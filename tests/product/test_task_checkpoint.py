@@ -4900,6 +4900,18 @@ class EnvironmentContextNativeTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertEqual(self.files(), before)
 
 
+def attachment_case(*args):
+    def run(self):
+        self.check_reviewed_attachment_next_turn(*args)
+    return run
+
+
+def restart_case(in_place, **options):
+    def run(self):
+        self.check_desktop_restart(in_place, **options)
+    return run
+
+
 class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_long_captured_png_review_reconcile_and_rebind_over_stdio(self):
         self.check_new_long_attachment(cross_turn=False)
@@ -4907,20 +4919,12 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_long_new_current_turn_attachment_after_earlier_origin(self):
         self.check_new_long_attachment(cross_turn=True)
 
-    def test_reviewed_attachment_checkpoint_binds_the_next_ordinary_turn(self):
-        self.check_reviewed_attachment_next_turn()
-
-    def test_checkpoint_binds_two_ordinary_roots_after_reviewed_attachment(self):
-        self.check_reviewed_attachment_next_turn('multiple')
-
-    def test_ordinary_interrupt_recovery_preserves_pause_inputs_and_full_effect_register(self):
-        self.check_reviewed_attachment_next_turn('ordinary-interrupt')
-
-    def test_reviewed_attachment_unbound_turn_then_new_input(self):
-        self.check_reviewed_attachment_next_turn('reviewed-unbound-ordinary')
-
-    def test_reviewed_attachment_unbound_interrupted_turn_recovery(self):
-        self.check_reviewed_attachment_next_turn('reviewed-unbound-interrupt')
+    test_reviewed_attachment_checkpoint_binds_the_next_ordinary_turn = attachment_case()
+    test_checkpoint_binds_two_ordinary_roots_after_reviewed_attachment = attachment_case('multiple')
+    test_ordinary_interrupt_recovery_preserves_pause_inputs_and_full_effect_register = attachment_case(
+        'ordinary-interrupt')
+    test_reviewed_attachment_unbound_turn_then_new_input = attachment_case('reviewed-unbound-ordinary')
+    test_reviewed_attachment_unbound_interrupted_turn_recovery = attachment_case('reviewed-unbound-interrupt')
 
     def _truncate_at(self, path, size):
         with path.open('r+b') as stream:
@@ -4991,17 +4995,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def _sc(self, reply):
         return reply['structuredContent']
 
-    def test_single_update_root_rejects_duplicate_ordinal_after_sealed_confirmation(self):
-        self.check_reviewed_attachment_next_turn('single-update')
-
-    def test_reviewed_attachment_checkpoint_rejects_a_late_old_turn_hook(self):
-        self.check_reviewed_attachment_next_turn('late-old-input')
-
-    def test_reviewed_attachment_checkpoint_binds_an_adjacent_app_server_turn(self):
-        self.check_reviewed_attachment_next_turn('app-server')
-
-    def test_reviewed_attachment_checkpoint_rejects_changed_app_server_permissions(self):
-        self.check_reviewed_attachment_next_turn('app-server-changed-permissions')
+    test_single_update_root_rejects_duplicate_ordinal_after_sealed_confirmation = attachment_case('single-update')
+    test_reviewed_attachment_checkpoint_rejects_a_late_old_turn_hook = attachment_case('late-old-input')
+    test_reviewed_attachment_checkpoint_binds_an_adjacent_app_server_turn = attachment_case('app-server')
+    test_reviewed_attachment_checkpoint_rejects_changed_app_server_permissions = attachment_case(
+        'app-server-changed-permissions')
 
     def rebuild_rows(self, context, settings, start):
         from tests.product.test_codex_context import LongCheckpointRecoveryTests
@@ -5104,38 +5102,22 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.append_numbered(self.deadline_pair(turn))
         self.assert_unknown(self.input_evidence(), 'native-input-control-unrecognized')
 
-    def test_persistent_desktop_update_is_not_a_user_receipt(self):
-        self.check_desktop_restart(False)
-
-    def test_persistent_restart_takes_later_input_in_place(self):
-        self.check_desktop_restart(True)
-
-    def test_short_restart_rejects_extra_input(self):
-        self.check_desktop_restart(True, short=True)
-
-    def test_restart_compacts_again_only_after_sealing(self):
-        self.check_desktop_restart(True, short=True, rebuild_before_seal=False)
-
-    def test_sealed_restart_checks_later_input_and_permissions(self):
-        self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True)
-
-    def test_legacy_restart_checks_later_input_and_permissions(self):
-        self.check_desktop_restart(True, short=True, rebuild_before_seal=False, append_after_bind=True, legacy=True)
-
-    def test_abrupt_desktop_restart_preserves_pause_until_effect_review(self):
-        self.check_desktop_restart(True, abrupt=True)
-
-    def test_abrupt_short_restart_holds_early_input_until_permission_rebuild(self):
-        self.check_desktop_restart(True, short=True, abrupt=True)
-
-    def test_abrupt_short_restart_with_later_input_keeps_the_original_anchor(self):
-        self.check_desktop_restart(True, short=True, abrupt=True, input_first=False)
-
-    def test_abrupt_long_restart_with_later_input_keeps_the_original_anchor(self):
-        self.check_desktop_restart(True, abrupt=True, input_first=False)
-
-    def test_paused_restart_reduces_retained_effects_then_checks_both_sides_of_the_turn(self):
-        self.check_desktop_restart(True, abrupt=True, input_first=False, pending=True)
+    test_persistent_desktop_update_is_not_a_user_receipt = restart_case(False)
+    test_persistent_restart_takes_later_input_in_place = restart_case(True)
+    test_short_restart_rejects_extra_input = restart_case(True, short=True)
+    test_restart_compacts_again_only_after_sealing = restart_case(True, short=True, rebuild_before_seal=False)
+    test_sealed_restart_checks_later_input_and_permissions = restart_case(
+        True, short=True, rebuild_before_seal=False, append_after_bind=True)
+    test_legacy_restart_checks_later_input_and_permissions = restart_case(
+        True, short=True, rebuild_before_seal=False, append_after_bind=True, legacy=True)
+    test_abrupt_desktop_restart_preserves_pause_until_effect_review = restart_case(True, abrupt=True)
+    test_abrupt_short_restart_holds_early_input_until_permission_rebuild = restart_case(True, short=True, abrupt=True)
+    test_abrupt_short_restart_with_later_input_keeps_the_original_anchor = restart_case(
+        True, short=True, abrupt=True, input_first=False)
+    test_abrupt_long_restart_with_later_input_keeps_the_original_anchor = restart_case(
+        True, abrupt=True, input_first=False)
+    test_paused_restart_reduces_retained_effects_then_checks_both_sides_of_the_turn = restart_case(
+        True, abrupt=True, input_first=False, pending=True)
 
     def check_desktop_restart(self, in_place, short=False, rebuild_before_seal=True, append_after_bind=False,
                               legacy=False, abrupt=False, input_first=True, pending=False):
@@ -5961,14 +5943,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         append_assistant_padding(transcript, 135)
         self.assert_complete_inputs(evidence())
 
-    def test_over_budget_origin_can_renew_sealed_prefix_then_bind(self):
-        self.check_reviewed_attachment_next_turn('renew-origin')
-
-    def test_reviewed_image_keeps_the_renewed_origin_for_binding(self):
-        self.check_reviewed_attachment_next_turn('renew-image')
-
-    def test_over_budget_origin_rejects_an_unanswered_call_at_the_only_cut(self):
-        self.check_reviewed_attachment_next_turn('renew-unanswered')
+    test_over_budget_origin_can_renew_sealed_prefix_then_bind = attachment_case('renew-origin')
+    test_reviewed_image_keeps_the_renewed_origin_for_binding = attachment_case('renew-image')
+    test_over_budget_origin_rejects_an_unanswered_call_at_the_only_cut = attachment_case('renew-unanswered')
 
     def reviewed_origin(self):
         self.native_context(v2=True)

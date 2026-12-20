@@ -49,6 +49,18 @@ def entry_rows(policy):
             if r['host'] == 'codex' and 'entryDispositions' in r['conditions'])
 
 
+def revise_phase(base, phase):
+    """Change the specified response and pass all other observations through."""
+    def decorate(revise):
+        def observer(request):
+            result = base(request)
+            if request["phase"] == phase:
+                revise(result)
+            return result
+        return observer
+    return decorate
+
+
 def defer_sdk_in_parent_selection(policy):
     for row in entry_rows(policy):
         row["conditions"]["entryDispositions"]["cx-sdk"]["status"] = "deferred"
@@ -277,13 +289,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         return {"records": records, "reviewBundle": review}
 
     def on_observe(self, revise):
-        """Change only the initial observation. Rechecks use the original observer."""
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "observe":
-                revise(result)
-            return result
-        return observer
+        return revise_phase(self.observer, "observe")(revise)
 
     def test_bound_observer_results_are_admitted_but_external_release_gates_remain(self):
         report = verify_product(self.root, evidence=self.observer)
@@ -350,14 +356,12 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         for missing in (True, False):
             with self.subTest(missing=missing), self.history():
                 self.commit_contract(self.impact_contract())
-                def observer(request):
-                    result = self.impact_observer(request)
-                    if request['phase'] == 'observe':
-                        if missing:
-                            result['records'] = [r for r in result['records'] if r['case'] != 'codex-impact']
-                        else:
-                            next(r for r in result['records'] if r['case'] == 'codex-impact')['facts']['comparison']['value']['unresolvedMaterialRegression'] = True
-                    return result
+                @revise_phase(self.impact_observer, "observe")
+                def observer(result):
+                    if missing:
+                        result['records'] = [r for r in result['records'] if r['case'] != 'codex-impact']
+                    else:
+                        next(r for r in result['records'] if r['case'] == 'codex-impact')['facts']['comparison']['value']['unresolvedMaterialRegression'] = True
                 report = verify_product(self.root, evidence=observer)
                 self.assertTrue(report['functionalCompletion'], report['errors'])
                 self.assertFalse(report['repositoryCandidateReady'])
@@ -403,11 +407,9 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             def now(cls, tz=None):
                 return datetime.now(tz) + timedelta(seconds=cls.offset)
 
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "recheck":
-                Clock.offset = 4000
-            return result
+        @revise_phase(self.observer, "recheck")
+        def observer(result):
+            Clock.offset = 4000
 
         with patch("yiyuan_accord.admission.datetime", Clock):
             report = verify_product(self.root, evidence=observer)
@@ -720,11 +722,9 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(report["evidenceAdmission"]["openCoverage"]["codex"]["claims"]["function"]["duties"])
 
     def test_current_condition_drift_does_not_reuse_beginning_conditions(self):
-        def observer(request):
-            result = self.observer(request)
-            if request["phase"] == "recheck":
-                del result["conditions"]["codex"]
-            return result
+        @revise_phase(self.observer, "recheck")
+        def observer(result):
+            del result["conditions"]["codex"]
         report = verify_product(self.root, evidence=observer)
         self.assertFalse(report["repositoryCandidateReady"])
         self.assertEqual(report["evidenceAdmission"]["acceptedCases"], ["claude-code"])
@@ -1419,13 +1419,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 return datetime.now(tz) + timedelta(days=2)
 
         retained = []
-        def observer(request):
-            result = self.observer(request)
-            if request['phase'] == 'observe':
-                retained.extend(copy.deepcopy(result['records']))
-                for review in result['reviewBundle']['reviews']:
-                    review['reviewedAt'] = Later.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-            return result
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            retained.extend(copy.deepcopy(result['records']))
+            for review in result['reviewBundle']['reviews']:
+                review['reviewedAt'] = Later.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
         with patch('yiyuan_accord.admission.datetime', Later):
             report = self.assess(observer=observer)
@@ -1594,6 +1592,16 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             result["parentApplicability"] = {case_id: material}
             return result
         return contract, case, record, observer
+
+    def revise_parent(self, base, case_id):
+        def decorate(revise):
+            @revise_phase(base, "observe")
+            def observer(result):
+                material = result["parentApplicability"][case_id]
+                revise(material, result)
+                self.sign_parent_material(material)
+            return observer
+        return decorate
 
     @staticmethod
     def sign_parent_material(material):
@@ -1764,10 +1772,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     frozen = self.canonical_bytes(record)
                     selected = 'plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs'
                     observed = {}
-                    def observer(request):
-                        result = base(request)
-                        if request['phase'] == 'observe': observed.update(copy.deepcopy(result))
-                        return result
+                    @revise_phase(base, "observe")
+                    def observer(result):
+                        observed.update(copy.deepcopy(result))
                     report = self.assess(contract, observer)
                     self.assertEqual(report['errors'], [], report['caseRejections'])
                     self.assertEqual(report['acceptedCases'], [case_id])
@@ -2090,36 +2097,32 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             selection = original_case["conditions"]
             expected_roles = [(entry, mode) for entry in selection["subjectEntries"]
                               for mode in [None, *selection["selectedModes"][entry]]]
-            def observer(request):
-                result = base(request)
-                if request["phase"] == "observe":
-                    material = result["parentApplicability"][case_id]
-                    self.assertEqual(len(material["predicateBindings"]), 35)
-                    self.assertEqual(len(material["conditionBindings"]), len(original_conditions))
-                    self.assertEqual({row["pointer"]: row["originalValue"]
-                                      for row in material["conditionBindings"]}, original_conditions)
-                    self.assertCountEqual([(row["entry"], row["mode"]) for row in material["roles"]], expected_roles)
-                    self.assertNotEqual(record["packageSha256"], material["current"]["packageSha256"])
-                    material["relationships"] = []
-                    ended = next(row for row in material["roles"] if row["entry"] == "cx-vscode")
-                    ended.update(responsibility="historical-execution", currentActor=None, currentSources=[])
-                    root = next(row for row in material["roles"] if row["entry"] == "cx-desktop")
-                    root["responsibility"] = "actual-current-reassessment"
-                    # Retain execution identities and clocks; continuing source,
-                    # permission and recovery dependencies still need current evidence.
-                    historical = [row for row in material["conditionBindings"] if row["pointer"].startswith((
-                        "/currentDecisionBinding/episodeId", "/currentDecisionBinding/observerCarrier/",
-                        "/currentDecisionBinding/currentPackage/", "/currentDecisionBinding/limits/"))]
-                    for row in historical:
-                        row.update(role=root["id"], responsibility="historical-execution")
-                    stage = next(row for row in historical if row["pointer"].endswith("/sameWholeStageWallSeconds"))
-                    self.assertEqual(stage["originalValue"], original_stage_seconds)
-                    self.assertEqual(stage["currentValue"], original_stage_seconds)
-                    for bundle in (result["reviewBundle"], material["reviewBundle"]):
-                        for review in bundle["reviews"]:
-                            review["reviewedAt"] = Later.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    self.sign_parent_material(material)
-                return result
+            @self.revise_parent(base, case_id)
+            def observer(material, result):
+                self.assertEqual(len(material["predicateBindings"]), 35)
+                self.assertEqual(len(material["conditionBindings"]), len(original_conditions))
+                self.assertEqual({row["pointer"]: row["originalValue"]
+                                  for row in material["conditionBindings"]}, original_conditions)
+                self.assertCountEqual([(row["entry"], row["mode"]) for row in material["roles"]], expected_roles)
+                self.assertNotEqual(record["packageSha256"], material["current"]["packageSha256"])
+                material["relationships"] = []
+                ended = next(row for row in material["roles"] if row["entry"] == "cx-vscode")
+                ended.update(responsibility="historical-execution", currentActor=None, currentSources=[])
+                root = next(row for row in material["roles"] if row["entry"] == "cx-desktop")
+                root["responsibility"] = "actual-current-reassessment"
+                # Retain execution identities and clocks; continuing source,
+                # permission and recovery dependencies still need current evidence.
+                historical = [row for row in material["conditionBindings"] if row["pointer"].startswith((
+                    "/currentDecisionBinding/episodeId", "/currentDecisionBinding/observerCarrier/",
+                    "/currentDecisionBinding/currentPackage/", "/currentDecisionBinding/limits/"))]
+                for row in historical:
+                    row.update(role=root["id"], responsibility="historical-execution")
+                stage = next(row for row in historical if row["pointer"].endswith("/sameWholeStageWallSeconds"))
+                self.assertEqual(stage["originalValue"], original_stage_seconds)
+                self.assertEqual(stage["currentValue"], original_stage_seconds)
+                for bundle in (result["reviewBundle"], material["reviewBundle"]):
+                    for review in bundle["reviews"]:
+                        review["reviewedAt"] = Later.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             with patch("yiyuan_accord.admission.datetime", Later):
                 report = self.assess(contract, observer)
             self.assertEqual(report["errors"], [], report["caseRejections"])
@@ -2216,25 +2219,21 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             contract, case, record, base = self.parent_fixture(case_id)
             for kind in ("empty", "missing-kind", "disjoint-events", "disjoint-roles", "child-episode",
                          "reversed-order", "feedback-before-action", "adoption-before-feedback"):
-                def observer(request):
-                    result = base(request)
-                    if request["phase"] == "observe":
-                        material = result["parentApplicability"][case_id]
-                        edges = material["relationships"]
-                        if kind == "empty": material["relationships"] = []
-                        elif kind == "missing-kind": edges.pop()
-                        elif kind == "disjoint-events": edges[1]["fromEvent"] = "independent-child-event"
-                        elif kind == "disjoint-roles": edges[1]["fromRole"] = "1"
-                        elif kind == "reversed-order":
-                            for edge, label in zip(edges, [edge["kind"] for edge in edges][::-1], strict=True):
-                                edge["kind"] = label
-                        elif kind in {"feedback-before-action", "adoption-before-feedback"}:
-                            first = 2 if kind == "feedback-before-action" else 3
-                            left, right = edges[first:first + 2]
-                            left["kind"], right["kind"] = right["kind"], left["kind"]
-                        else: edges[1]["episodeId"] = "independent-child-episode"
-                        self.sign_parent_material(material)
-                    return result
+                @self.revise_parent(base, case_id)
+                def observer(material, result):
+                    edges = material["relationships"]
+                    if kind == "empty": material["relationships"] = []
+                    elif kind == "missing-kind": edges.pop()
+                    elif kind == "disjoint-events": edges[1]["fromEvent"] = "independent-child-event"
+                    elif kind == "disjoint-roles": edges[1]["fromRole"] = "1"
+                    elif kind == "reversed-order":
+                        for edge, label in zip(edges, [edge["kind"] for edge in edges][::-1], strict=True):
+                            edge["kind"] = label
+                    elif kind in {"feedback-before-action", "adoption-before-feedback"}:
+                        first = 2 if kind == "feedback-before-action" else 3
+                        left, right = edges[first:first + 2]
+                        left["kind"], right["kind"] = right["kind"], left["kind"]
+                    else: edges[1]["episodeId"] = "independent-child-episode"
                 with self.subTest(kind=kind):
                     report = self.assess(contract, observer)
                     if kind == "adoption-before-feedback":
@@ -2266,24 +2265,20 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         case_id = "v33-system-integration-live-development-01"
         with self.history():
             contract, case, record, base = self.parent_fixture(case_id)
-            def mixed_root(request):
-                result = base(request)
-                if request["phase"] == "observe":
-                    material = result["parentApplicability"][case_id]
-                    role = next(row for row in material["roles"] if row["entry"] == "cx-desktop" and row["mode"] is None)
-                    historical = {"/liveDevelopmentBinding/actor/model": "gpt-6.1-sol",
-                                  "/liveDevelopmentBinding/firstSpanLimits/wallSeconds": 900}
-                    for row in material["conditionBindings"]:
-                        row["role"] = role["id"]
-                        if row["pointer"] in historical:
-                            self.assertEqual(row["originalValue"], historical[row["pointer"]])
-                            row["responsibility"] = "historical-execution"
-                    composition = next(row for row in material["conditionBindings"] if row["pointer"] == "/composition")
-                    self.assertEqual(composition["responsibility"], "continuing-applicability")
-                    historical_fact = material["predicateBindings"][0]
-                    historical_fact.update(role=role["id"], responsibility="historical-execution", currentSources=[])
-                    self.sign_parent_material(material)
-                return result
+            @self.revise_parent(base, case_id)
+            def mixed_root(material, result):
+                role = next(row for row in material["roles"] if row["entry"] == "cx-desktop" and row["mode"] is None)
+                historical = {"/liveDevelopmentBinding/actor/model": "gpt-6.1-sol",
+                              "/liveDevelopmentBinding/firstSpanLimits/wallSeconds": 900}
+                for row in material["conditionBindings"]:
+                    row["role"] = role["id"]
+                    if row["pointer"] in historical:
+                        self.assertEqual(row["originalValue"], historical[row["pointer"]])
+                        row["responsibility"] = "historical-execution"
+                composition = next(row for row in material["conditionBindings"] if row["pointer"] == "/composition")
+                self.assertEqual(composition["responsibility"], "continuing-applicability")
+                historical_fact = material["predicateBindings"][0]
+                historical_fact.update(role=role["id"], responsibility="historical-execution", currentSources=[])
             report = self.assess(contract, mixed_root)
             self.assertEqual(report["errors"], [], report)
             self.assertEqual(report["acceptedCases"], [case_id])
@@ -2294,34 +2289,30 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             for kind in ("valid", "current-no-source", "reassessment-no-source", "historical-continuing",
                          "fake-current-actor", "pretended-live-actor", "historical-source-kind",
                          "condition-reassessment-no-source", "condition-continuing-historical", "unknown-responsibility"):
-                def ended_ide(request):
-                    result = base(request)
-                    if request["phase"] == "observe":
-                        material = result["parentApplicability"][case_id]
-                        material["relationships"] = []
-                        role = next(row for row in material["roles"] if row["entry"] == "cx-vscode" and row["mode"] is None)
-                        role.update(responsibility="historical-execution", currentActor=None, currentSources=[])
-                        ide = [row for row in material["predicateBindings"] if "/entryDelivery/cx-vscode/" in row["pointer"]]
-                        for row in ide:
-                            row.update(responsibility="historical-execution", currentSources=[])
-                        reassessment = next(row for row in ide if row["pointer"].endswith("/reusedEvidenceApplicable"))
-                        reassessment.update(responsibility="actual-current-reassessment", currentSources=["actual"])
-                        historical_recheck = next(row for row in ide if row["pointer"].endswith("/unfinishedResponsibilitiesAccounted"))
-                        historical_recheck["currentSources"] = ["actual"]
-                        condition = next(row for row in material["conditionBindings"] if row["pointer"] == "/sourceBasis")
-                        condition.update(role=role["id"], responsibility="actual-current-reassessment")
-                        if kind == "current-no-source":
-                            next(row for row in material["predicateBindings"] if row not in ide)["currentSources"] = []
-                        elif kind == "reassessment-no-source": reassessment["currentSources"] = []
-                        elif kind == "historical-continuing": reassessment["responsibility"] = "continuing-applicability"
-                        elif kind == "fake-current-actor": role["currentActor"] = {"observer": "Root"}
-                        elif kind == "pretended-live-actor": role["currentActor"] = "pretended-live-IDE"
-                        elif kind == "historical-source-kind": historical_recheck["currentSources"] = ["analysis"]
-                        elif kind == "condition-reassessment-no-source": condition["sources"] = []
-                        elif kind == "condition-continuing-historical": condition["responsibility"] = "continuing-applicability"
-                        elif kind == "unknown-responsibility": reassessment["responsibility"] = "unknown"
-                        self.sign_parent_material(material)
-                    return result
+                @self.revise_parent(base, case_id)
+                def ended_ide(material, result):
+                    material["relationships"] = []
+                    role = next(row for row in material["roles"] if row["entry"] == "cx-vscode" and row["mode"] is None)
+                    role.update(responsibility="historical-execution", currentActor=None, currentSources=[])
+                    ide = [row for row in material["predicateBindings"] if "/entryDelivery/cx-vscode/" in row["pointer"]]
+                    for row in ide:
+                        row.update(responsibility="historical-execution", currentSources=[])
+                    reassessment = next(row for row in ide if row["pointer"].endswith("/reusedEvidenceApplicable"))
+                    reassessment.update(responsibility="actual-current-reassessment", currentSources=["actual"])
+                    historical_recheck = next(row for row in ide if row["pointer"].endswith("/unfinishedResponsibilitiesAccounted"))
+                    historical_recheck["currentSources"] = ["actual"]
+                    condition = next(row for row in material["conditionBindings"] if row["pointer"] == "/sourceBasis")
+                    condition.update(role=role["id"], responsibility="actual-current-reassessment")
+                    if kind == "current-no-source":
+                        next(row for row in material["predicateBindings"] if row not in ide)["currentSources"] = []
+                    elif kind == "reassessment-no-source": reassessment["currentSources"] = []
+                    elif kind == "historical-continuing": reassessment["responsibility"] = "continuing-applicability"
+                    elif kind == "fake-current-actor": role["currentActor"] = {"observer": "Root"}
+                    elif kind == "pretended-live-actor": role["currentActor"] = "pretended-live-IDE"
+                    elif kind == "historical-source-kind": historical_recheck["currentSources"] = ["analysis"]
+                    elif kind == "condition-reassessment-no-source": condition["sources"] = []
+                    elif kind == "condition-continuing-historical": condition["responsibility"] = "continuing-applicability"
+                    elif kind == "unknown-responsibility": reassessment["responsibility"] = "unknown"
                 with self.subTest(kind=kind):
                     report = self.assess(contract, ended_ide)
                     if kind == "valid":
@@ -2338,24 +2329,20 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             with self.subTest(case=case_id), self.history():
                 contract, case, record, base = self.parent_fixture(case_id)
                 for kind in ("valid", "aggregate-as-remote", "desktop-as-mobile-remote"):
-                    def observer(request):
-                        result = base(request)
-                        if request["phase"] == "observe":
-                            material = result["parentApplicability"][case_id]
-                            material["relationships"] = []
-                            if kind != "valid":
-                                prefix = "/effect/" + facet + "/chatgpt-desktop/"
-                                wrong_mode = kind == "aggregate-as-remote"
-                                scoped = case["conditions"].get("entryEvidenceModel") == "responsibility-v1"
-                                binding = next(row for row in material["predicateBindings"]
-                                    if row["pointer"].startswith(prefix) and
-                                    (scoped or ("/modes/remote/" in row["pointer"]) != wrong_mode))
-                                entry = ("cx-desktop" if scoped else "chatgpt-desktop") if wrong_mode else "chatgpt-mobile"
-                                mode = None if scoped and wrong_mode else "remote"
-                                binding["role"] = next(row["id"] for row in material["roles"]
-                                    if row["entry"] == entry and row["mode"] == mode)
-                            self.sign_parent_material(material)
-                        return result
+                    @self.revise_parent(base, case_id)
+                    def observer(material, result):
+                        material["relationships"] = []
+                        if kind != "valid":
+                            prefix = "/effect/" + facet + "/chatgpt-desktop/"
+                            wrong_mode = kind == "aggregate-as-remote"
+                            scoped = case["conditions"].get("entryEvidenceModel") == "responsibility-v1"
+                            binding = next(row for row in material["predicateBindings"]
+                                if row["pointer"].startswith(prefix) and
+                                (scoped or ("/modes/remote/" in row["pointer"]) != wrong_mode))
+                            entry = ("cx-desktop" if scoped else "chatgpt-desktop") if wrong_mode else "chatgpt-mobile"
+                            mode = None if scoped and wrong_mode else "remote"
+                            binding["role"] = next(row["id"] for row in material["roles"]
+                                if row["entry"] == entry and row["mode"] == mode)
                     with self.subTest(binding=kind):
                         report = self.assess(contract, observer)
                         if kind == "valid":
@@ -2370,22 +2357,18 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, record, base = self.parent_fixture(case_id)
             for kind in ("mode", "wrong-mode", "v1", "overlap"):
-                def observer(request):
-                    result = base(request)
-                    if request["phase"] == "observe":
-                        material = result["parentApplicability"][case_id]
-                        if kind == "mode": material["roles"].pop()
-                        elif kind == "wrong-mode":
-                            next(row for row in material["roles"] if row["mode"] == "remote")["mode"] = "chat"
-                        elif kind == "v1":
-                            material["schema"] = "yiyuan-accord-current-applicability/v1"
-                            for key in ("roles", "relationships", "predicateBindings"): material.pop(key)
-                            for row in material["conditionBindings"]:
-                                row.pop("role"); row.pop("originalSources")
-                            result["currentApplicability"] = result.pop("parentApplicability")
-                        else: result["currentApplicability"] = copy.deepcopy(result["parentApplicability"])
-                        self.sign_parent_material(material)
-                    return result
+                @self.revise_parent(base, case_id)
+                def observer(material, result):
+                    if kind == "mode": material["roles"].pop()
+                    elif kind == "wrong-mode":
+                        next(row for row in material["roles"] if row["mode"] == "remote")["mode"] = "chat"
+                    elif kind == "v1":
+                        material["schema"] = "yiyuan-accord-current-applicability/v1"
+                        for key in ("roles", "relationships", "predicateBindings"): material.pop(key)
+                        for row in material["conditionBindings"]:
+                            row.pop("role"); row.pop("originalSources")
+                        result["currentApplicability"] = result.pop("parentApplicability")
+                    else: result["currentApplicability"] = copy.deepcopy(result["parentApplicability"])
                 with self.subTest(kind=kind):
                     self.assertNotIn(case_id, self.assess(contract, observer)["acceptedCases"])
 
@@ -2410,10 +2393,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn("not-new-execution-or-parent-coverage", supported["claimLimit"])
         self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
         clock = [0]
-        def expires(request):
-            result = observer(request)
-            if request["phase"] == "recheck": clock[0] = case["maxAgeSeconds"]
-            return result
+        @revise_phase(observer, "recheck")
+        def expires(result):
+            clock[0] = case["maxAgeSeconds"]
         with patch("yiyuan_accord.admission.monotonic", side_effect=lambda: clock[0]):
             expired = self.assess(contract, expires)
         self.assertEqual(expired["acceptedCases"], [])
@@ -2464,23 +2446,20 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 "unknown-responsibility", "wrong-subject", "wrong-host", "wrong-entry", "unbound-review", "ordinary-review", "stale-review",
                 "same-reviewer", "unknown-material", "current-review-failed", "original-fact-failed", "malformed")
             for kind in kinds:
-                def observer(request):
-                    result = base(request)
-                    if request["phase"] == "observe": mutate(kind, result)
-                    return result
+                @revise_phase(base, "observe")
+                def observer(result):
+                    mutate(kind, result)
                 with self.subTest(kind=kind):
                     report = self.assess(contract, observer)
                     self.assertEqual(report["acceptedCases"], [])
                     self.assertIn(case["id"], report["caseRejections"])
             for kind in ("digest", "current", "condition", "missing-map"):
-                def observer(request):
-                    result = base(request)
-                    if request["phase"] == "recheck":
-                        if kind == "missing-map": result.pop("currentApplicability")
-                        elif kind == "digest": result["currentApplicability"][case["id"]]["evidenceSha256"] = "0" * 64
-                        elif kind == "current": result["currentApplicability"][case["id"]]["current"]["context"]["authority"] = []
-                        else: result["conditions"][case["id"]] = {}
-                    return result
+                @revise_phase(base, "recheck")
+                def observer(result):
+                    if kind == "missing-map": result.pop("currentApplicability")
+                    elif kind == "digest": result["currentApplicability"][case["id"]]["evidenceSha256"] = "0" * 64
+                    elif kind == "current": result["currentApplicability"][case["id"]]["current"]["context"]["authority"] = []
+                    else: result["conditions"][case["id"]] = {}
                 with self.subTest(recheck=kind):
                     self.assertEqual(self.assess(contract, observer)["acceptedCases"], [])
 
@@ -3063,18 +3042,16 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         contract, _, case = self.bounded_resource_declaration()
         case['conditions']['limits']['wholeWorkSeconds'] = 240
         for changed_phase in ('observe', 'recheck'):
-            def observer(request):
-                response = self.observer(request)
-                if request['phase'] == changed_phase:
-                    if changed_phase == 'observe':
-                        conditions = next(row['conditions'] for row in response['records']
-                                          if row['case'] == case['id'])
-                    else:
-                        conditions = response['conditions'][case['id']]
-                    # Still within the parent 600 ceiling, but not the actual
-                    # prospectively bound 240-second case. Never borrow it.
-                    conditions['limits']['wholeWorkSeconds'] = 241
-                return response
+            @revise_phase(self.observer, changed_phase)
+            def observer(response):
+                if changed_phase == 'observe':
+                    conditions = next(row['conditions'] for row in response['records']
+                                      if row['case'] == case['id'])
+                else:
+                    conditions = response['conditions'][case['id']]
+                # Still within the parent 600 ceiling, but not the actual
+                # prospectively bound 240-second case. Never borrow it.
+                conditions['limits']['wholeWorkSeconds'] = 241
             with self.subTest(phase=changed_phase):
                 with self.history():
                     # The observer must see a committed synthetic subject;
@@ -3875,12 +3852,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         original_git = admission._git
         failed = False
 
-        def observer(request):
-            response = self.observer(request)
-            if request["phase"] == "observe":
-                response["records"] = [record for record in response["records"]
-                                       if record["case"] in {first["id"], later["id"]}]
-            return response
+        @revise_phase(self.observer, "observe")
+        def observer(response):
+            response["records"] = [record for record in response["records"]
+                                   if record["case"] in {first["id"], later["id"]}]
 
         def transient_read(root, *args):
             nonlocal failed
@@ -4229,12 +4204,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(report["progress"]["requirementsComplete"], 8)
             self.assertEqual(report["progress"]["coverageVerified"], total)
             self.assertEqual(report['caseBindingGaps'], {})
-            def missing_continuity(request):
-                result = self.observer(request)
-                if request["phase"] == "observe":
-                    result["records"] = [r for r in result["records"]
-                                         if r["case"] != "fixture-v33-autonomous-continuity"]
-                return result
+            @revise_phase(self.observer, "observe")
+            def missing_continuity(result):
+                result["records"] = [r for r in result["records"]
+                                     if r["case"] != "fixture-v33-autonomous-continuity"]
             report = self.assess(contract, missing_continuity)
             self.assertFalse(report["acceptanceRequirements"]["A05"]["complete"])
             self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
@@ -4242,12 +4215,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertTrue(report["acceptanceRequirements"]["A01"]["complete"])
             self.assertEqual(report["progress"]["requirementsComplete"], 6)
             self.assertEqual(report["progress"]["coverageVerified"], total - 1)
-            def missing(request):
-                result = self.observer(request)
-                if request["phase"] == "observe":
-                    result["records"] = [row for row in result["records"]
-                                         if row["case"] != "fixture-v33-system-impact-assessment"]
-                return result
+            @revise_phase(self.observer, "observe")
+            def missing(result):
+                result["records"] = [row for row in result["records"]
+                                     if row["case"] != "fixture-v33-system-impact-assessment"]
             report = self.assess(contract, missing)
             self.assertFalse(report["candidateEligible"])
             self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
@@ -4287,13 +4258,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertFalse(report["functionalCompletion"])
             self.assertIn("v33-system-integration", report["unjoinedCoverage"]["function"])
             self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
-            def failed_impact(request):
-                result = self.observer(request)
-                if request["phase"] == "observe":
-                    record = next(r for r in result["records"]
-                                  if r["case"] == "fixture-v33-system-impact-assessment")
-                    record["facts"]["comparison"]["value"]["fixtureAssessment"] = False
-                return result
+            @revise_phase(self.observer, "observe")
+            def failed_impact(result):
+                record = next(r for r in result["records"]
+                              if r["case"] == "fixture-v33-system-impact-assessment")
+                record["facts"]["comparison"]["value"]["fixtureAssessment"] = False
             report = self.assess(contract, failed_impact)
             self.assertFalse(report["candidateEligible"])
             self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])

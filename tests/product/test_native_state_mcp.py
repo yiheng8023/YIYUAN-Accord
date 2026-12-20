@@ -2343,6 +2343,12 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
         self.goal_write_source()
 
 
+def effect_case(mode):
+    def run(self):
+        self.check_target_effect_reconciliation(mode)
+    return run
+
+
 class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
     def test_resumed_historical_interrupt_no_longer_blocks_current_input(self):
         original, _ = self._resume_control_resumed()
@@ -7349,134 +7355,54 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     def test_known_stopped_expired_preparation_keeps_its_original_deadline(self):
         self.check_stopped_reconciliation('expired')
 
-    def test_target_effect_reconciliation_returns_same_scope_to_current_source(self):
-        self.check_target_effect_reconciliation('source-current')
-
-    def test_real_effect_during_cancel_requires_target_reconciliation(self):
-        self.check_target_effect_reconciliation('late-effect')
-
-    def test_real_effect_during_cancel_stays_held_without_effect_review(self):
-        self.check_target_effect_reconciliation('late-effect-unknown')
-
-    def test_reconciliation_cancel_reaches_initializing_reader(self):
-        self.check_target_effect_reconciliation('source-intake-reader-start-cancel')
-
-    def test_target_effect_reconciliation_retains_ack_loss_without_replaying(self):
-        self.check_target_effect_reconciliation('ack-loss')
-
-    def test_target_effect_reconciliation_retains_target_unless_source_explicitly_selected(self):
-        self.check_target_effect_reconciliation('target-retained')
-
-    def test_target_effect_reconciliation_rejects_stale_basis(self):
-        self.check_target_effect_reconciliation('stale')
-
-    def test_target_effect_reconciliation_rejects_unknown_material_effects(self):
-        self.check_target_effect_reconciliation('unknown')
-
-    def test_target_effect_reconciliation_holds_paused_source(self):
-        self.check_target_effect_reconciliation('paused')
-
-    def test_target_effect_reconciliation_holds_native_target_activity(self):
-        self.check_target_effect_reconciliation('active-target')
-
-    def test_target_effect_reconciliation_rechecks_outputs_before_settlement(self):
-        self.check_target_effect_reconciliation('effect-drift')
-
-    def test_target_effect_reconciliation_rechecks_lease_before_settlement(self):
-        self.check_target_effect_reconciliation('lease-drift')
-
-    def test_target_effect_reconciliation_cancel_closes_only_reader(self):
-        self.check_target_effect_reconciliation('cancel')
-
-    def test_target_effect_reconciliation_does_not_retry_uncertain_settlement(self):
-        self.check_target_effect_reconciliation('settlement-unknown')
-
-    def test_target_effect_reconciliation_keeps_original_input_invariants(self):
-        self.check_target_effect_reconciliation('input-change')
-
-    def test_target_effect_reconciliation_rechecks_native_facts(self):
-        self.check_target_effect_reconciliation('native-drift')
-
-    def test_target_effect_reconciled_slot_is_durably_reclaimable(self):
-        self.check_target_effect_reconciliation('reclaim')
-
-    def test_completed_intake_source_lease_uses_effect_reconciliation_without_replay(self):
-        self.check_target_effect_reconciliation('source-intake')
-
-    def test_old_cancel_preserves_same_controller_reconciliation(self):
-        self.check_target_effect_reconciliation('source-intake-same-controller')
-
-    def test_completed_intake_reconciliation_cannot_grant_untransferred_writer(self):
-        self.check_target_effect_reconciliation('source-intake-grant-target')
-
-    def test_completed_intake_reconciliation_rechecks_native_turns(self):
-        self.check_target_effect_reconciliation('source-intake-native-drift')
-
-    def test_policy_denied_source_lease_uses_effect_reconciliation(self):
-        self.check_target_effect_reconciliation('source-policy')
-
-    def test_requirements_denied_source_lease_uses_effect_reconciliation(self):
-        self.check_target_effect_reconciliation('source-requirements')
-
-    def test_missing_policy_ack_preserves_effect_reconciliation(self):
-        self.check_target_effect_reconciliation('source-policy-missing')
-
-    def test_policy_prepared_commit_denial_keeps_source_recovery(self):
-        self.check_target_effect_reconciliation('source-policy-commit-denied')
-
-    def test_completed_intake_reconciliation_at_full_reference_capacity(self):
-        self.check_target_effect_reconciliation('source-intake-capacity')
-
-    def test_full_capacity_reconciliation_rechecks_effect_source_bytes(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-effect-source-drift')
-
-    def test_full_capacity_reconciliation_preserves_original_input_invariants(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-input-change')
-
-    def test_full_capacity_reconciliation_preserves_original_output_contract(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-output-change')
-
-    def test_full_capacity_reconciliation_rejects_effect_source_escape(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-effect-escape')
-
-    def test_full_capacity_reconciliation_rejects_effect_source_symlink(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-effect-symlink')
-
-    def test_full_capacity_reconciliation_rejects_effect_source_hardlink(self):
-        self.check_target_effect_reconciliation('source-intake-capacity-effect-hardlink')
-
-    def test_reconciliation_accepts_independently_reviewed_new_reader_version(self):
-        self.check_target_effect_reconciliation('source-intake-reader-new')
-
-    def test_reconciliation_rejects_empty_reader_version(self):
-        self.check_target_effect_reconciliation('source-intake-reader-empty')
-
-    def test_reconciliation_rejects_original_reader_connection(self):
-        self.check_target_effect_reconciliation('source-intake-reader-old-connection')
-
-    def test_reconciliation_rejects_prior_reader_connection(self):
-        self.check_target_effect_reconciliation('source-policy-reader-prior-connection')
-
-    def test_reconciliation_rejects_reader_identity_drift(self):
-        self.check_target_effect_reconciliation('source-intake-reader-drift')
-
-    def test_reconciliation_rejects_unbound_reader_request_reference(self):
-        self.check_target_effect_reconciliation('source-intake-reader-bad-ref')
-
-    def test_reconciliation_rejects_missing_original_turn(self):
-        self.check_target_effect_reconciliation('source-intake-reader-missing')
-
-    def test_reconciliation_rejects_wrong_original_turn(self):
-        self.check_target_effect_reconciliation('source-intake-reader-wrong')
-
-    def test_reconciliation_rejects_duplicate_original_turn(self):
-        self.check_target_effect_reconciliation('source-intake-reader-duplicate')
-
-    def test_reconciliation_rejects_extra_original_turn(self):
-        self.check_target_effect_reconciliation('source-intake-reader-extra')
-
-    def test_reconciliation_rejects_nonterminal_original_turn(self):
-        self.check_target_effect_reconciliation('source-intake-reader-nonterminal')
+    test_target_effect_reconciliation_returns_same_scope_to_current_source = effect_case('source-current')
+    test_real_effect_during_cancel_requires_target_reconciliation = effect_case('late-effect')
+    test_real_effect_during_cancel_stays_held_without_effect_review = effect_case('late-effect-unknown')
+    test_reconciliation_cancel_reaches_initializing_reader = effect_case('source-intake-reader-start-cancel')
+    test_target_effect_reconciliation_retains_ack_loss_without_replaying = effect_case('ack-loss')
+    test_target_effect_reconciliation_retains_target_unless_source_explicitly_selected = effect_case('target-retained')
+    test_target_effect_reconciliation_rejects_stale_basis = effect_case('stale')
+    test_target_effect_reconciliation_rejects_unknown_material_effects = effect_case('unknown')
+    test_target_effect_reconciliation_holds_paused_source = effect_case('paused')
+    test_target_effect_reconciliation_holds_native_target_activity = effect_case('active-target')
+    test_target_effect_reconciliation_rechecks_outputs_before_settlement = effect_case('effect-drift')
+    test_target_effect_reconciliation_rechecks_lease_before_settlement = effect_case('lease-drift')
+    test_target_effect_reconciliation_cancel_closes_only_reader = effect_case('cancel')
+    test_target_effect_reconciliation_does_not_retry_uncertain_settlement = effect_case('settlement-unknown')
+    test_target_effect_reconciliation_keeps_original_input_invariants = effect_case('input-change')
+    test_target_effect_reconciliation_rechecks_native_facts = effect_case('native-drift')
+    test_target_effect_reconciled_slot_is_durably_reclaimable = effect_case('reclaim')
+    test_completed_intake_source_lease_uses_effect_reconciliation_without_replay = effect_case('source-intake')
+    test_old_cancel_preserves_same_controller_reconciliation = effect_case('source-intake-same-controller')
+    test_completed_intake_reconciliation_cannot_grant_untransferred_writer = effect_case('source-intake-grant-target')
+    test_completed_intake_reconciliation_rechecks_native_turns = effect_case('source-intake-native-drift')
+    test_policy_denied_source_lease_uses_effect_reconciliation = effect_case('source-policy')
+    test_requirements_denied_source_lease_uses_effect_reconciliation = effect_case('source-requirements')
+    test_missing_policy_ack_preserves_effect_reconciliation = effect_case('source-policy-missing')
+    test_policy_prepared_commit_denial_keeps_source_recovery = effect_case('source-policy-commit-denied')
+    test_completed_intake_reconciliation_at_full_reference_capacity = effect_case('source-intake-capacity')
+    test_full_capacity_reconciliation_rechecks_effect_source_bytes = effect_case(
+        'source-intake-capacity-effect-source-drift')
+    test_full_capacity_reconciliation_preserves_original_input_invariants = effect_case(
+        'source-intake-capacity-input-change')
+    test_full_capacity_reconciliation_preserves_original_output_contract = effect_case(
+        'source-intake-capacity-output-change')
+    test_full_capacity_reconciliation_rejects_effect_source_escape = effect_case('source-intake-capacity-effect-escape')
+    test_full_capacity_reconciliation_rejects_effect_source_symlink = effect_case(
+        'source-intake-capacity-effect-symlink')
+    test_full_capacity_reconciliation_rejects_effect_source_hardlink = effect_case(
+        'source-intake-capacity-effect-hardlink')
+    test_reconciliation_accepts_independently_reviewed_new_reader_version = effect_case('source-intake-reader-new')
+    test_reconciliation_rejects_empty_reader_version = effect_case('source-intake-reader-empty')
+    test_reconciliation_rejects_original_reader_connection = effect_case('source-intake-reader-old-connection')
+    test_reconciliation_rejects_prior_reader_connection = effect_case('source-policy-reader-prior-connection')
+    test_reconciliation_rejects_reader_identity_drift = effect_case('source-intake-reader-drift')
+    test_reconciliation_rejects_unbound_reader_request_reference = effect_case('source-intake-reader-bad-ref')
+    test_reconciliation_rejects_missing_original_turn = effect_case('source-intake-reader-missing')
+    test_reconciliation_rejects_wrong_original_turn = effect_case('source-intake-reader-wrong')
+    test_reconciliation_rejects_duplicate_original_turn = effect_case('source-intake-reader-duplicate')
+    test_reconciliation_rejects_extra_original_turn = effect_case('source-intake-reader-extra')
+    test_reconciliation_rejects_nonterminal_original_turn = effect_case('source-intake-reader-nonterminal')
 
     def test_execution_snapshot_reobservation_preserves_input_control_and_independent_gates(self):
         for mode in ('assistant', 'assistant-before', 'assistant-after', 'user', 'control', 'pause',
