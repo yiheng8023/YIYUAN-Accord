@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r309 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r310 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -47,6 +47,8 @@
 **r308 · 2026-12-20。** 已复核 [Antigravity 的命令与提及修订](ACCEPTANCE-v3.3.md#r308-3322)。[两份隔离试验包](../../research/evaluations/accord-toggle-v1.md#undo-evidence-3322)能重建，撤回措辞仍有歧义。下一组保持常驻规则不变，单独检验续作指引。维护图已能逐文件核对同一提交生成的包。分发范围不变。
 
 **r309 · 2026-12-20。** 暂停时，旧轮的最后一条补充尚未绑定。其后又经过几轮讨论。原读取器在长记录上停住。[原地恢复实测](ACCEPTANCE-v3.3.md#r309-3322)先逐轮核对输入并保留暂停，再依据已有授权单独恢复。原写者继续负责，未决事项保留。这一例没有发生交权。
+
+**r310 · 2026-12-20。** [规划分支已汇合适配修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/65)。[同题换入口](ACCEPTANCE-v3.3.md#r310-3322)只在隔离副本验证材料归属。[两批交接](../../research/evaluations/accord-toggle-v1.md#shift-handoff-3322)核数正确，交接仍须区分本端行动与其他执行方的未知状态。保留 Windows 首次超时结果，只调整测试准备与计时。继续分入口验收。
 
 <a id="choices-3322"></a>
 
@@ -199,7 +201,7 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [反向断言和等价排版](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871801999)已复核。[下一组对照](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871938483)核对撤权、还原和其他写入者。[首轮空答](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7869772996)仍缺拒绝后的模型请求证据。Codex 继续核桌面、官方 VS Code 扩展和共享影响。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Antigravity · 逐入口 | [反向断言和等价排版](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871801999)已复核。[下一组对照](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871938483)核对撤权、还原和其他写入者，结果在[规划分支接续](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7878004657)。[首轮空答](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7869772996)仍缺拒绝后的模型请求证据。Codex 继续核桌面、官方 VS Code 扩展和共享影响。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
 | Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 对照[工具范围、额外读取和交付](../../research/evaluations/accord-toggle-v1.md#pi-conditions-3322)。对比[独立 ACP 单次拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)与[CLI 策略拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)，区分拒绝范围、当轮报告与次轮恢复。 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 
