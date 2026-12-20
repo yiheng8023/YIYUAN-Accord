@@ -1369,7 +1369,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
 
   | Decision to review | Scenario key | Evidence to seek |
   | --- | --- | --- |
-  | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds |
+  | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds. [Check a pause followed by several turns and another interruption](operations/ACCEPTANCE-v3.3.md#r309-3322) |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
   | Coordinate commands, mentions, Skills and other actions | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322). [Check changing conditions and pending effects](operations/ACCEPTANCE-v3.3.md#conditions-3322) |

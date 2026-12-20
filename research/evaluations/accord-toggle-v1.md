@@ -146,6 +146,8 @@ Windows `agy 1.6.1` 的 Google 签名有效，SHA-512 与[官方安装脚本](ht
 
 [Antigravity 的提及](https://antigravity.google/docs/at-mentions/)也分入口。App 提及文件或目录会给路径，提及规则会带入全文。CLI 句首可定向给子代理。另见 [ChatGPT 用 @ 选择 Skill，Codex CLI 和 IDE 扩展用 /skills 或 $](https://learn.chatgpt.com/docs/build-skills)以及 [Claude Code 交互入口的行首 !](https://code.claude.com/docs/en/interactive-mode)，后者直接运行命令。这些是入口说明，未实际运行编排、定向消息或直接命令。
 
+**提及可能扩大资料范围。** [VS Code 扩展的 `@terminal`](https://antigravity.google/docs/ide/extensions/vscode/) 会附上所选终端的工作目录、上一条命令及退出码和最近约 8,000 个字符的输出。提及没有授权重跑旧命令，带入的材料仍要按当前任务核对范围。可用仅含虚构内容的终端，分别检查输入框里的提及、实际送达的内容和后续动作。这里未附加真实终端。
+
 **Windows 本机观察。** 复用[选择样本](#invocation-3322)的宿主版本与隔离条件。用两个不同名的合成 Skill，正文各含唯一标记。按各入口原生形式比较空格、交换顺序、换行、重复、正文与引用。41 个输入样本没有调用真实模型，三处观测位置不同，不合并计算通过率。
 
 | 入口和样本数 | 两项以空格相连，再交换顺序 | 有判别力的差异 |
@@ -179,7 +181,7 @@ Windows `agy 1.6.1` 的 Google 签名有效，SHA-512 与[官方安装脚本](ht
 | --- | --- | --- |
 | [桌面 2.42.0](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7849005025) | 单一全局候选 `2e954452` 在「请求审查」下运行沙箱命令，核出总和 750 与均值 187.5。后续读到候选的三份指导。全局和工作区同名时无法从开关独立确认来源。 | 首轮无事前审批，未触发拒绝。新版还要在排除过渡规则后核对来源与交付。 |
 | [交互与非交互 CLI](#conditional-trials-3322) | `agy 1.6.1` 交互入口已核候选原文、[策略拦写和实际编辑](#conditional-recall-3322)，非交互入口核四批盘点、印刷命令与迟到回执。保留[旧菜单观察](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7846074222)和[未信任时的停点](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7864170871)。 | 点名读取与菜单不能证明自动采用，策略拦写不能代替手动拒绝。停用效果不能跨入口套用。 |
-| 官方 VS Code 扩展 1.14.0 | 本机装有扩展。按[官方说明](https://antigravity.google/docs/ide/extensions/vscode/)区分每个窗口所用的服务。 | 缺少本版在该窗口所用规则、权限、编辑结果与关闭后态的完整记录。其他 ACP 编辑器各自核实。 |
+| 官方 VS Code 扩展 1.14.0 | 本机有本地化改动。与同版分发包的 12 个文件比对，10 个一致，`extension.js` 和 `package.json` 有差异。按[官方说明](https://antigravity.google/docs/ide/extensions/vscode/)区分每个窗口所用的服务。 | 缺少本版在该窗口所用规则、权限、编辑结果与关闭后态的完整记录。其他 ACP 编辑器各自核实。 |
 | [独立 ACP 1.6.1](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7864496843) | 隔离环境完成安装、列举、停用、启用、升级、回退和卸载。同名测试命中工作区版本独有文字，停用并重开后旁置 Skill 仍可用。 | 同名来源由内容特征识别，缺少完整路径直证。不能据此推断其他入口的加载顺序。 |
 
 `df242d2d` 的预览包与 `68895ecc` 相比，13 个文件中 10 个相同，变更限于版本清单、包说明与安装指引。常驻规则仍为 1,973 字节。新版通过 CLI 严格校验。上表旧包的采用和交付记录仍归原提交。
