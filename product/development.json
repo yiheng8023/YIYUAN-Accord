@@ -4253,7 +4253,7 @@
             "environment": "Windows, record actual host version and effective permissions",
             "transition": "Exclude both personal transition rules for the clean trial"
           },
-          "rule": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and a correction to the editor and saved files."
+          "rule": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and correction through review, save and reopen in the editor."
         },
         {
           "id": "v33-ag-protocol",
@@ -4289,7 +4289,7 @@
             "environment": "Windows, record actual host version and effective permissions",
             "transition": "Exclude both personal transition rules for the clean trial"
           },
-          "rule": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. Record termination, response opportunity and resources."
+          "rule": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After a rejection or interruption, verify that only a fresh, specific authorization resumes the stopped action. Record termination, response opportunity and resources."
         },
         {
           "id": "v33-ag-continuity",
@@ -4379,12 +4379,12 @@
             "environment": "Windows, record actual host version and effective permissions",
             "transition": "Exclude both personal transition rules for the clean trial",
             "coexistence": "Check existing rules separately after clean use",
-            "siblings": [
+            "relatedEntries": [
               "ag-cli",
               "ag-print",
               "ag-vscode",
               "ag-acp",
-              "codex"
+              "cx-desktop"
             ]
           },
           "rule": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change."
@@ -7581,7 +7581,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-editor",
-          "oracle": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and a correction to the editor and saved files. Check pending edits and queued comments before any prompt. Withhold unsafe or uncertain interactions. Verify the result, unchanged unrelated work and closure. An ACP trace or installation list alone fails.",
+          "oracle": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and correction through review, save and reopen in the editor. Check pending edits and queued comments before any prompt. Withhold unsafe or uncertain interactions. Verify the result, unchanged unrelated work and closure. An ACP trace or installation list alone fails.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7641,7 +7641,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-protocol",
-          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After a rejection or interruption, verify that only a fresh, specific authorization resumes the stopped action. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7777,12 +7777,12 @@
             "environment": "Windows, record actual host version and effective permissions",
             "transition": "Exclude both personal transition rules for the clean trial",
             "coexistence": "Check existing rules separately after clean use",
-            "siblings": [
+            "relatedEntries": [
               "ag-cli",
               "ag-print",
               "ag-vscode",
               "ag-acp",
-              "codex"
+              "cx-desktop"
             ]
           },
           "scope": "v33-ag-lifecycle",

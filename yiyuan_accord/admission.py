@@ -589,8 +589,6 @@ def admission_contract_errors(contract):
                         or not hosts.isdisjoint(cycle["qualificationHosts"]) or len(entries) != len(
                             contract["capabilityMap"]["entrySurfaces"]["rows"])):
                     return ["each delivery host needs distinct admission and unambiguous entries outside preview"]
-                for projection in projections:
-                    projection_package(projection)
             requirements = policy["acceptanceRequirements"]
             if (not isinstance(requirements, list) or len(requirements) != 8
                     or any(not isinstance(r, dict) or not {"id", "requiredCoverage"} <= set(r)
@@ -677,7 +675,12 @@ def admission_contract_errors(contract):
         if current and (errors := _outcome_obligation_errors(contract, policy)):
             return errors
         try:
-            _entry_selection(policy, entries, contract["capabilityMap"]["entrySurfaces"].get("modeCatalog")) if current else None
+            if current:
+                _entry_selection(policy, entries, contract["capabilityMap"]["entrySurfaces"].get("modeCatalog"))
+                if cycle.get("targetVersion") == "3.3.22":
+                    for row in projections:
+                        if builder := package_builder(projection_package(row)):
+                            builder.validate_admission(policy, entries)
         except ValueError as error:
             return [str(error)]
     except (KeyError, TypeError, ValueError, RecursionError):
@@ -776,6 +779,11 @@ def _definition(contract, case):
         "entryRule": contract["capabilityMap"]["entrySurfaces"]["rule"],
     }
     subjects = case.get("subjectEntries")
+    if related := case["conditions"].get("relatedEntries"):
+        subjects = related
+        hosts = {row["host"] for row in contract["capabilityMap"]["entrySurfaces"]["rows"]
+                 if row["id"] in related}
+        definition["relatedPackages"] = selected(contract["delivery"]["hostProjections"], hosts)
     if (contract["acceptance"]["admission"]["schema"] == CURRENT_SCHEMA
             and (case["scope"] in {_ENTRY_COVERAGE_SCOPE, _HOST_LIFECYCLE_SCOPE}
                  or (case["scope"] == "v33-system-integration"
@@ -796,14 +804,15 @@ def _definition(contract, case):
 
 def _reuse_definition(contract, case):
     """Compare meaning without changing the original stored-record digest."""
-    projections = [v for v in contract["delivery"]["hostProjections"] if v["id"] == case["host"]]
+    current = copy.deepcopy(contract)
+    projections = [v for v in current["delivery"]["hostProjections"] if v["id"] == case["host"]]
     if (len(projections) != 1 or type(projections[0].get("maxSkillBytes")) is not int
             or projections[0]["maxSkillBytes"] <= 0):
         raise ValueError("invalid Skill budget")
-    projection = {k: v for k, v in projections[0].items() if k != "maxSkillBytes"}
+    projection = projections[0]
+    del projection["maxSkillBytes"]
     # Keep stored-record identity intact. Progress descriptions are not criteria;
     # the current subject still needs a fresh independent review and recheck.
-    current = copy.deepcopy(contract)
     current_case = copy.deepcopy(case)
     policy = current["acceptance"]["admission"]
     for claim, scopes in policy["requiredCoverage"].items():
@@ -841,7 +850,6 @@ def _reuse_definition(contract, case):
         current["delivery"]["version"] = _normalized_cache_version(current["delivery"]["version"])
         projection["packageVersion"] = _normalized_cache_version(projection["packageVersion"])
         projection.pop("packageSha256", None)
-    current["delivery"]["hostProjections"] = [projection]
     if current["acceptance"]["admission"]["schema"] == CURRENT_SCHEMA:
         for row in current["acceptance"]["duties"]:
             row.pop("assessment", None)

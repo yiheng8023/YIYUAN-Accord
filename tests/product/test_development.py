@@ -1731,6 +1731,27 @@ class SuccessorDevelopmentTests(ContractTestCase):
                 self.assertTrue(admission.admission_contract_errors(contract))
             group.pop()
 
+    def test_distinct_entry_and_shared_lifecycle(self):
+        contract = self.contract
+        policy = contract["acceptance"]["admission"]
+        lifecycle = next(c for c in policy["cases"] if c["scope"] == "v33-ag-lifecycle")
+        def identity():
+            return admission._reuse_definition(contract, lifecycle)
+        original = identity()
+        entries = contract["capabilityMap"]["entrySurfaces"]["rows"]
+        editor = next(e for e in entries if e["id"] == "ag-vscode")
+        with patch.dict(editor, execution="other"):
+            self.assertNotEqual(identity(), original)
+        codex = next(p for p in contract["delivery"]["hostProjections"] if p["id"] == "codex")
+        with patch.dict(codex, packageSha256="a" * 64):
+            self.assertNotEqual(identity(), original)
+        with patch.dict(lifecycle["conditions"], relatedEntries=["ag-vscode"]):
+            self.assertTrue(admission.admission_contract_errors(contract))
+        for row in policy["cases"] + policy["scopes"]:
+            if row["entry"] == "ag-vscode":
+                row["entry"] = "ag-acp"
+        self.assertTrue(admission.admission_contract_errors(contract))
+
     def test_root_manifest_cannot_claim_sibling_package_files(self):
         host = next(p for p in self.contract["delivery"]["hostProjections"] if p["id"] == "codex")
         original = host["manifest"]
@@ -2280,6 +2301,7 @@ class DeclarationCaseBindingTests(unittest.TestCase):
                 patch.object(admission.subprocess, "run", side_effect=AssertionError("unexpected external program")):
             current = admission.assess_development_evidence(ROOT, self.contract, None)
             actual = admission.assess_development_evidence(ROOT, historical_top, None)
+        self.assertEqual(current.pop("caseBindings"), {})
         self.assertEqual(actual, {**current, "scope": "caller-observed-development-candidate"})
         self.assertEqual(actual["errors"], [])
         self.assertFalse(actual["candidateEligible"])

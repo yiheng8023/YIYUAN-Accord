@@ -307,6 +307,28 @@ the saved copy. Check the version, enabled state and a fresh session in each aff
     return metadata, manifest, sources, files
 
 
+def validate_admission(policy, entries):
+    """Keep entry roles and the shared update check bound to their real targets."""
+    paths = {
+        "first-use": "desktop", "refusal": "desktop", "terminal": "cli",
+        "headless": "print", "editor": "vscode", "protocol": "acp",
+        "continuity": "desktop", "lifecycle": "desktop", "comparison": "print",
+    }
+    scopes = {row["id"]: row for row in policy["scopes"]}
+    tested = {case["scope"] for case in policy["cases"]}
+    for role, entry in paths.items():
+        key = "v33-ag-" + role
+        row = scopes.get(key)
+        if (key not in tested or not row or row["host"] != "antigravity"
+                or row["entry"] != "ag-" + entry):
+            raise ValueError(f"Antigravity {role} requires its own {entry} evidence")
+    related = {"ag-cli", "ag-print", "ag-vscode", "ag-acp", "cx-desktop"}
+    targets = scopes["v33-ag-lifecycle"]["conditions"].get("relatedEntries")
+    if (not isinstance(targets, list) or len(targets) != len(related)
+            or set(targets) != related or entries.get("cx-desktop") != "codex"):
+        raise ValueError("Antigravity lifecycle must check shared entries and Codex isolation")
+
+
 def delivery_projection(version, digest):
     """Describe the rule and Skills consumed by the native loader."""
     prefix = f"plugins/{PACKAGE}/"

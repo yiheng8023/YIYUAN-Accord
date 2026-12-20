@@ -30,8 +30,12 @@ FACTS = {"effect": {"total": 130}, "authority": {"inputPreserved": True},
                         "matchedConditions": True}}
 
 
+def policy_for(contract):
+    return contract["acceptance"]["admission"]
+
+
 def admission_row(contract, collection, identifier):
-    return next(row for row in contract['acceptance']['admission'][collection] if row['id'] == identifier)
+    return next(row for row in policy_for(contract)[collection] if row['id'] == identifier)
 
 
 def defer_pending_entries(conditions):
@@ -211,7 +215,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         for projection in c["delivery"]["hostProjections"]:
             entry = next(row for row in c["capabilityMap"]["entrySurfaces"]["rows"]
                          if row["host"] == projection["id"])
-            c["acceptance"]["admission"]["cases"].append({
+            policy_for(c)["cases"].append({
                 "id": projection["id"], "scope": projection["id"], "host": projection["id"], "entry": entry["id"],
                 "duties": [d["id"] for d in c["acceptance"]["duties"]],
                 "qualityAxes": [q["id"] for q in c["systemOptimization"]["qualityAxes"]],
@@ -222,8 +226,8 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 "conditions": {"hostVersion": "fixture-1", "effectivePolicy": "fixture-bounded"},
                 "maxAgeSeconds": 3600, "expected": copy.deepcopy(FACTS),
             })
-            case = c["acceptance"]["admission"]["cases"][-1]
-            c["acceptance"]["admission"]["scopes"].append({
+            case = policy_for(c)["cases"][-1]
+            policy_for(c)["scopes"].append({
                 **{k: copy.deepcopy(case[k]) for k in ("id", "host", "entry", "duties", "qualityAxes", "scenarios", "claims", "conditions")},
                 "rule": "Synthetic scope only; entry and environment may not borrow another scope's effects.",
             })
@@ -314,7 +318,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def impact_contract(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         policy['schema'] = 'yiyuan-accord-evidence-admission/v4'
         policy['requiredCoverage']['incremental-value'] = []
         policy['requiredCoverage']['impact-assessment'] = []
@@ -370,18 +374,18 @@ class DevelopmentEvidenceTests(unittest.TestCase):
     def test_v4_cannot_drop_required_floors_or_hide_an_active_gain_claim(self):
         for claim in ('function', 'package-lifecycle', 'impact-assessment'):
             contract = self.impact_contract()
-            contract['acceptance']['admission']['requiredCoverage'][claim] = []
+            policy_for(contract)['requiredCoverage'][claim] = []
             self.assertTrue(admission_contract_errors(contract), claim)
         contract = self.impact_contract()
         for rows in ('cases', 'scopes'):
-            contract['acceptance']['admission'][rows][0]['claims'].append('incremental-value')
+            policy_for(contract)[rows][0]['claims'].append('incremental-value')
         self.assertTrue(admission_contract_errors(contract))
-        contract['acceptance']['admission']['requiredCoverage']['incremental-value'] = ['codex']
+        policy_for(contract)['requiredCoverage']['incremental-value'] = ['codex']
         self.assertEqual(admission_contract_errors(contract), [])
 
     def test_declared_gain_still_requires_its_positive_evidence_under_v4(self):
         contract = self.impact_contract()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         for rows in ('cases', 'scopes'):
             policy[rows][0]['claims'].append('incremental-value')
         policy['requiredCoverage']['incremental-value'] = ['codex']
@@ -457,7 +461,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             with self.subTest(field=field), self.history():
                 records = self.capture_records()
                 contract = copy.deepcopy(self.contract)
-                policy = contract["acceptance"]["admission"]
+                policy = policy_for(contract)
                 if field == "rule":
                     policy[field] += " Revised independent-source requirement."
                 else:
@@ -481,10 +485,10 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_function_evidence_is_not_incremental_value_or_lifecycle_qualification(self):
         contract = copy.deepcopy(self.contract)
-        for case in contract["acceptance"]["admission"]["cases"]:
+        for case in policy_for(contract)["cases"]:
             case["claims"] = ["function"]
             del case["expected"]["comparison"]
-        for scope in contract["acceptance"]["admission"]["scopes"]:
+        for scope in policy_for(contract)["scopes"]:
             scope["claims"] = ["function"]
 
         def revise(result):
@@ -504,7 +508,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def scoped_contract(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         policy.update(schema="yiyuan-accord-evidence-admission/v3", requiredCoverage={
             "function": ["codex", "claude-code"],
             "package-lifecycle": ["codex-lifecycle", "claude-code-lifecycle"],
@@ -572,7 +576,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(report["currentHostBehavior"], "unverified" if key == "codex" else "verified-for-bound-cases")
                 self.assertEqual(report["incrementalValue"], "unverified" if key == "codex-value" else "supported-for-bound-cases")
                 self.assertEqual(set(report["evidenceAdmission"]["acceptedCases"]),
-                                 {c["id"] for c in contract["acceptance"]["admission"]["cases"]} - {key})
+                                 {c["id"] for c in policy_for(contract)["cases"]} - {key})
 
     @with_fixture_history
     def test_untrusted_evidence_still_blocks_all_independent_claims(self):
@@ -605,7 +609,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
     def test_removing_scopes_and_cases_leaves_the_required_claims_unbound(self):
         contract = copy.deepcopy(self.contract)
         for field in ("scopes", "cases"):
-            contract["acceptance"]["admission"][field].pop(0)
+            policy_for(contract)[field].pop(0)
         with self.history():
             self.commit_contract(contract)
             report = verify_product(self.root, evidence=self.observer)
@@ -615,7 +619,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_complementary_hosts_cannot_erase_product_inventory_gaps(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         for field in ("duties", "qualityAxes", "scenarios"):
             values = policy["scopes"][0][field]
             middle = len(values) // 2
@@ -633,7 +637,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_unselected_scenario_inventory_does_not_require_a_host_experiment(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         scenario = contract["environmentControl"]["adaptationScenarios"][0]["id"]
         for row in policy["scopes"] + policy["cases"]:
             row["scenarios"].remove(scenario)
@@ -644,7 +648,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_selected_scenario_without_case_evidence_still_blocks_completion(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         scenario = policy["scopes"][0]["scenarios"][0]
         policy["cases"][0]["scenarios"].remove(scenario)
         with self.history():
@@ -658,7 +662,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
     def test_invalid_prior_declaration_cannot_enter_the_revision_cache(self):
         with self.history():
             broken = copy.deepcopy(self.contract)
-            del broken["acceptance"]["admission"]["cases"][0]["expected"]["comparison"]
+            del policy_for(broken)["cases"][0]["expected"]["comparison"]
             self.commit_contract(broken)
             old = self.git("rev-parse", "HEAD")
             self.commit_contract(self.contract)
@@ -808,7 +812,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                 contract = copy.deepcopy(self.contract)
                 projection = contract["delivery"]["hostProjections"][0]
                 projection["maxSkillBytes"] += 1
-                policy = contract["acceptance"]["admission"]
+                policy = policy_for(contract)
                 case = policy["cases"][0]
                 if change == "oracle":
                     case["oracle"] += " Revised Codex-specific oracle."
@@ -832,14 +836,14 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def assert_incomplete_scopes(self, entry, version):
         contract = copy.deepcopy(self.contract)
-        cases = contract["acceptance"]["admission"]["cases"]
+        cases = policy_for(contract)["cases"]
         other = copy.deepcopy(cases[0])
         other.update(id="codex-other", scope="codex-other", entry=entry)
         other["conditions"]["hostVersion"] = version
-        scope = copy.deepcopy(contract["acceptance"]["admission"]["scopes"][0])
+        scope = copy.deepcopy(policy_for(contract)["scopes"][0])
         scope.update(id=other["scope"], entry=other["entry"])
         scope["conditions"]["hostVersion"] = version
-        contract["acceptance"]["admission"]["scopes"].append(scope)
+        policy_for(contract)["scopes"].append(scope)
         middle = len(other["duties"]) // 2
         cases[0]["duties"] = other["duties"][:middle]
         other["duties"] = other["duties"][middle:]
@@ -874,7 +878,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
             contract["changeBoundary"]["allowedPaths"].append(path)
             # This fixture owns one extra file; the production ceiling is unchanged.
             contract["changeBoundary"]["complexityBudget"]["maxTrackedFiles"] += 1
-            for case in contract["acceptance"]["admission"]["cases"]:
+            for case in policy_for(contract)["cases"]:
                 case["oracleFiles"] = [path]
             self.git("add", path)
             self.commit_contract(contract)
@@ -979,12 +983,12 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         # Current required semantics win only in this synthetic subject;
         # the exact historical case remains unchanged in its Git snapshot.
         case['conditions'] = {**case['conditions'], **copy.deepcopy(scope['conditions'])}
-        contract['acceptance']['admission']['cases'].append(case)
+        policy_for(contract)['cases'].append(case)
         return contract, case
 
     def historical_mapping_fixture(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         entry_cases = {case['id']: case for case in policy['cases']
                        if {'entryDispositions', 'selectedModes'} & case['conditions'].keys()}
         historical = self.historical_contract()['acceptance']['admission']['cases']
@@ -997,7 +1001,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     @staticmethod
     def isolate_codex_history(contract):
         # Only the original single-host 3.3.0 transition can use its promotion exception.
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         policy['requiredHosts'] = ['codex']
         cycle = contract['cycle']
         other_hosts = [h for h in cycle['existingHosts'] if h != 'codex']
@@ -1033,14 +1037,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(admission_contract_errors(self.contract), [])
         for index in range(8):
             missing = copy.deepcopy(self.contract)
-            del missing['acceptance']['admission']['acceptanceRequirements'][index]['outcomeObligations']
+            del policy_for(missing)['acceptanceRequirements'][index]['outcomeObligations']
             self.assertIn('current acceptance must bind nonempty source outcome obligations for every requirement',
                           admission_contract_errors(missing))
 
     def test_ended_current_instances_leave_gates_with_exact_history_and_scope_floors(self):
         old = self.historical_contract()
         record = development_observations(self.root, self.contract)[0]
-        policy = self.contract['acceptance']['admission']
+        policy = policy_for(self.contract)
         self.assertEqual(record['historicalSource']['observationCount'], len(old['developmentObservations']))
         self.assertEqual(record['historicalSource']['observationsSha256'], hashlib.sha256(json.dumps(
             old['developmentObservations'], sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
@@ -1050,8 +1054,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(declaration['caseObjectSha256'], hashlib.sha256(json.dumps(
                 case, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest())
             self.assertEqual(declaration['definitionSha256'], _definition(old, case))
-        self.assert_preserved_requirements_with_current_outcomes(old['acceptance']['admission'])
-        for prior in old['acceptance']['admission']['scopes']:
+        self.assert_preserved_requirements_with_current_outcomes(policy_for(old))
+        for prior in policy_for(old)['scopes']:
             scope = admission_row(self.contract, 'scopes', prior['id'])
             for key in ('id', 'host', 'entry', 'duties', 'qualityAxes', 'scenarios', 'claims'):
                 self.assertEqual(scope[key], prior[key])
@@ -1098,7 +1102,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         reordered = copy.deepcopy(self.contract)
         reordered["capabilityMap"]["entrySurfaces"]["modeCatalog"]["chatgpt-desktop"].reverse()
         self.assertEqual(admission_contract_errors(reordered), [])
-        for case in self.contract["acceptance"]["admission"]["cases"]:
+        for case in policy_for(self.contract)["cases"]:
             if "subjectEntries" not in case:
                 continue
             original = _definition(self.contract, case)
@@ -1111,7 +1115,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for operation in (lambda values: values.remove("remote"), lambda values: values.append("new-mode")):
             changed = copy.deepcopy(self.contract)
             operation(changed["capabilityMap"]["entrySurfaces"]["modeCatalog"]["chatgpt-desktop"])
-            for case in self.contract["acceptance"]["admission"]["cases"]:
+            for case in policy_for(self.contract)["cases"]:
                 if "subjectEntries" in case:
                     self.assertNotEqual(_reuse_definition(self.contract, case), _reuse_definition(changed, case))
 
@@ -1120,12 +1124,12 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for key in ("duties", "qualityAxes", "scenarios", "claims", "subjectEntries"):
             reordered = copy.deepcopy(self.contract)
             for group in ("scopes", "cases"):
-                for row in reordered["acceptance"]["admission"][group]:
+                for row in policy_for(reordered)[group]:
                     if key in row:
                         row[key].reverse()
             self.assertEqual(admission_contract_errors(reordered), [])
-            for old, new in zip(self.contract["acceptance"]["admission"]["cases"],
-                                reordered["acceptance"]["admission"]["cases"]):
+            for old, new in zip(policy_for(self.contract)["cases"],
+                                policy_for(reordered)["cases"]):
                 with self.subTest(field=key, case=old["id"]):
                     stored = _definition(self.contract, old)
                     self.assertEqual(_reuse_definition(self.contract, old), _reuse_definition(reordered, new))
@@ -1136,18 +1140,18 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         from yiyuan_accord.admission import _reuse_definition, admission_contract_errors
         for key in ("duties", "qualityAxes", "scenarios"):
             changed = copy.deepcopy(self.contract)
-            scope = changed["acceptance"]["admission"]["scopes"][0]
+            scope = policy_for(changed)["scopes"][0]
             removed = scope[key].pop()
-            for row in changed["acceptance"]["admission"]["cases"]:
+            for row in policy_for(changed)["cases"]:
                 if row["scope"] == scope["id"]:
                     row[key] = [value for value in row[key] if value != removed]
             self.assertEqual(admission_contract_errors(changed), [])
-            for old, new in zip(self.contract["acceptance"]["admission"]["cases"],
-                                changed["acceptance"]["admission"]["cases"]):
+            for old, new in zip(policy_for(self.contract)["cases"],
+                                policy_for(changed)["cases"]):
                 if old["scope"] == scope["id"]:
                     with self.subTest(field=key, case=old["id"]):
                         self.assertNotEqual(_reuse_definition(self.contract, old), _reuse_definition(changed, new))
-        first = copy.deepcopy(self.contract["acceptance"]["admission"]["cases"][0])
+        first = copy.deepcopy(policy_for(self.contract)["cases"][0])
         first["expected"]["effect"]["orderedActions"] = ["read", "write"]
         reversed_actions = copy.deepcopy(first)
         reversed_actions["expected"]["effect"]["orderedActions"].reverse()
@@ -1157,7 +1161,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         original = copy.deepcopy(self.contract)
         for kind in ("coverage", "requirement-rows", "requirement-coverage"):
             reordered = copy.deepcopy(self.contract)
-            policy = reordered["acceptance"]["admission"]
+            policy = policy_for(reordered)
             if kind == "coverage":
                 for ids in policy["requiredCoverage"].values():
                     ids.reverse()
@@ -1168,7 +1172,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     for ids in row["requiredCoverage"].values():
                         ids.reverse()
             self.assertEqual(admission_contract_errors(reordered), [])
-            for case in self.contract["acceptance"]["admission"]["cases"]:
+            for case in policy_for(self.contract)["cases"]:
                 with self.subTest(kind=kind, case=case["id"]):
                     stored = _definition(self.contract, case)
                     self.assertEqual(_reuse_definition(self.contract, case), _reuse_definition(reordered, case))
@@ -1178,7 +1182,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_requirement_to_scope_mapping_change_remains_material(self):
         from yiyuan_accord.admission import _reuse_definition, admission_contract_errors
         changed = copy.deepcopy(self.contract)
-        requirements = changed["acceptance"]["admission"]["acceptanceRequirements"]
+        requirements = policy_for(changed)["acceptanceRequirements"]
         # Move one actual scope between requirements while preserving global
         # membership. A mapping change must not be mistaken for presentation.
         source, target, claim, scope = next(
@@ -1200,7 +1204,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             row['source']['anchor'] = target['id']
         target['outcomeObligations'].extend(moved)
         self.assertEqual(admission_contract_errors(changed), [])
-        for case in self.contract["acceptance"]["admission"]["cases"]:
+        for case in policy_for(self.contract)["cases"]:
             self.assertNotEqual(_reuse_definition(self.contract, case), _reuse_definition(changed, case))
 
     git = DevelopmentEvidenceTests.__dict__["git"]
@@ -1318,7 +1322,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                          "coordinator": {"role": "observer", "sourceRef": "synthetic-only"},
                          "worker": worker, **{key: worker[key] for key in ("runner", "caseFile", "caseSha256")}}
             parent["conditions"] = {**copy.deepcopy(scope["conditions"]), "execution": copy.deepcopy(execution)}
-            contract["acceptance"]["admission"]["cases"].append(parent)
+            policy_for(contract)["cases"].append(parent)
             self.commit(contract)
             bound = bind_evidence_execution(self.root, parent["id"], execution, files)
             self.assertEqual(bound["execution"]["entry"], "cx-desktop")
@@ -1630,7 +1634,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         final['delivery']['version'] = '3.3.0'
         final['delivery']['hostProjections'][0]['packageVersion'] = '3.3.0'
         before = self.canonical_bytes(original)
-        cases = original['acceptance']['admission']['cases']
+        cases = policy_for(original)['cases']
         for case in cases:
             with self.subTest(case=case['id']):
                 self.assertEqual(a._impact_comparison(original, case, final, case),
@@ -1760,7 +1764,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     and not (p.startswith(root + "assets/") and p.endswith(".svg"))}
         self.assertIn(root + "runtime/native-task-execution.cjs", expected)
         for name in ("resource-pressure", "environment-adaptation"):
-            case, = [c for c in self.contract["acceptance"]["admission"]["cases"]
+            case, = [c for c in policy_for(self.contract)["cases"]
                      if c["id"].startswith(f"v33-{name}-current-capacity-")]
             self.assertEqual(set(case["packageFiles"]), expected)
 
@@ -1836,7 +1840,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         twin_case = copy.deepcopy(case)
         twin_case['id'] += '-capacity-twin'
         if twin:
-            contract['acceptance']['admission']['cases'].append(twin_case)
+            policy_for(contract)['cases'].append(twin_case)
         original_contract = copy.deepcopy(contract)
         with patch.object(self, 'contract', contract):
             contract, case, record, base = self.parent_fixture(case_id)
@@ -2538,7 +2542,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         from yiyuan_accord.reviews import evaluate_review_bundle
         subject = {"revision": "a" * 40, "tree": "b" * 40}
         bundle = self.observer({"phase": "observe", "subject": subject, "cases": {}})["reviewBundle"]
-        policy = self.contract["acceptance"]["admission"]["reviewPolicy"]
+        policy = policy_for(self.contract)["reviewPolicy"]
         self.assertEqual(evaluate_review_bundle(bundle, **{"subject_revision": subject["revision"],
             "subject_tree": subject["tree"]}, policy=policy)["decision"], "pass")
         impact = copy.deepcopy(bundle)
@@ -2560,7 +2564,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_current_applicability_window_covers_observe_recheck_and_final_checks(self):
         limits = {case['id']: case['maxAgeSeconds']
-                  for case in self.contract['acceptance']['admission']['cases']}
+                  for case in policy_for(self.contract)['cases']}
         stages = ('observe', 'recheck', 'final', 'criterion-source')
         for stage, limit in product(stages, sorted(set(limits.values()))):
             clock = [0]
@@ -2689,7 +2693,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_current_applicability_expiry_is_case_scoped_and_rejects_clock_rollback(self):
         contract = copy.deepcopy(self.contract)
-        cases = contract['acceptance']['admission']['cases']
+        cases = policy_for(contract)['cases']
         cases[0]['maxAgeSeconds'] = 1
         all_ids = {case['id'] for case in cases}
         with self.history():
@@ -2711,7 +2715,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             report = self.assess(contract, self.observer)
         self.assertEqual(report["errors"], [])
         self.assertEqual(report["acceptedCases"], sorted(
-            case["id"] for case in contract["acceptance"]["admission"]["cases"]))
+            case["id"] for case in policy_for(contract)["cases"]))
         self.assertEqual(report["entrySelection"], {
             "final": True,
             "selected": ["chatgpt-desktop", "chatgpt-mobile", "cx-cli", "cx-desktop", "cx-sdk", "cx-vscode"],
@@ -2786,7 +2790,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def source_case_binding_gaps(self, contract):
         """Independent declaration oracle; never read verifier output as truth."""
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         dimensions = ('duties', 'qualityAxes', 'scenarios')
         joint_scopes = next(row for row in policy['acceptanceRequirements'] if row['id'] == 'A08')
         joint_scopes = joint_scopes['requiredCoverage']['function']
@@ -2815,7 +2819,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def assert_current_declaration_reports_missing_coverage(self, contract):
         report = self.assess(contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         expected_gaps, without_cases = self.source_case_binding_gaps(contract)
         self.assertEqual(report["errors"], [])
         total = sum(map(len, policy['requiredCoverage'].values()))
@@ -2859,11 +2863,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_resource_and_environment_declarations_do_not_promote_evidence(self):
         baseline = copy.deepcopy(self.contract)
-        policy = baseline['acceptance']['admission']
+        policy = policy_for(baseline)
         scope_ids = {'v33-resource-pressure-and-exit', 'v33-environment-adaptation'}
         policy['cases'] = [case for case in policy['cases'] if case['scope'] not in scope_ids]
         expanded = copy.deepcopy(baseline)
-        expanded_policy = expanded['acceptance']['admission']
+        expanded_policy = policy_for(expanded)
         # Exercise both declaration layouts without executing the real cases
         # or supplying an observer. These clones cover declarations only.
         for scope in policy['scopes']:
@@ -2877,10 +2881,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             expanded_policy['cases'].append(case)
         reports = []
         for contract in (baseline, expanded):
-            with self.subTest(cases=len(contract['acceptance']['admission']['cases'])):
+            with self.subTest(cases=len(policy_for(contract)['cases'])):
                 for key in ('scopes', 'requiredCoverage', 'acceptanceRequirements'):
-                    self.assertEqual(contract['acceptance']['admission'][key],
-                                     self.contract['acceptance']['admission'][key])
+                    self.assertEqual(policy_for(contract)[key],
+                                     policy_for(self.contract)[key])
                 # Reuse the full comparison, including all zero-evidence and
                 # false-qualification assertions, without reassessing twice.
                 reports.append(self.assert_current_declaration_reports_missing_coverage(contract))
@@ -2894,14 +2898,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def without_resource_and_environment_cases(self):
         """An explicit no-case counterexample, with all scope floors intact."""
         contract = self.historical_mapping_fixture()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         policy['cases'] = [case for case in policy['cases'] if case['scope'] not in
                            {'v33-resource-pressure-and-exit', 'v33-environment-adaptation'}]
         return contract
 
     def without_correction_and_user_environment_cases(self):
         contract = self.without_resource_and_environment_cases()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         policy['cases'] = [c for c in policy['cases'] if c['scope'] != 'v33-systemic-correction'
                            and not (c['scope'] == 'v33-codex-cli-ordinary-delivery'
                                     and 'effective-user-environment' in c['scenarios'])]
@@ -2911,7 +2915,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         historical = json.loads(git_bytes(self.root, 'show', '916ff322680ea5f0df6ee45b1fe326ec286a1603:product/development.json'))
         record = next(r for r in self.historical_contract()['developmentObservations']
                       if r['id'] == 'resource-environment-ended-instance-disposition-20260930')
-        policy = self.contract['acceptance']['admission']
+        policy = policy_for(self.contract)
         self.assertEqual(record['outcome'], 'not-admitted')
         self.assertEqual(record['originalLimits']['wholeWorkSeconds'], 600)
         self.assertEqual(record['originalLimits']['workerMemoryMiB'], [160, 96])
@@ -2937,7 +2941,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_resource_scope_allows_fresh_prebinding_without_replaying_ended_case(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         scope = next(r for r in policy['scopes'] if r['id'] == 'v33-environment-adaptation')
         case = {k: copy.deepcopy(scope[k]) for k in
                 ('host', 'entry', 'duties', 'qualityAxes', 'scenarios', 'claims', 'conditions')}
@@ -2960,7 +2964,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def bounded_resource_declaration(self, scope_id='v33-environment-adaptation'):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         # This variant changes its scope policy; current real cases keep their
         # original conditions and must not be silently migrated into the fixture.
         policy['cases'] = [case for case in policy['cases'] if case['scope'] != scope_id]
@@ -3068,9 +3072,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         record = next(row for row in self.historical_contract()['developmentObservations']
                       if row['id'] == 'ended-fixed-sdk-case-disposition-20261005')
         historical = json.loads(git_bytes(self.root, 'show', record['declarations'][0]['declarationSnapshot']))
-        policy = self.contract['acceptance']['admission']
+        policy = policy_for(self.contract)
         self.assertEqual(record['outcome'], 'not-admitted')
-        self.assert_preserved_requirements_with_current_outcomes(historical['acceptance']['admission'])
+        self.assert_preserved_requirements_with_current_outcomes(policy_for(historical))
         for declaration in record['declarations']:
             with self.subTest(case=declaration['caseId']):
                 old = admission_row(historical, 'cases', declaration['caseId'])
@@ -3117,7 +3121,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
         original = json.loads(source_at(revision, DEVELOPMENT_FILE))
         checked = set()
-        for case in self.contract['acceptance']['admission']['cases']:
+        for case in policy_for(self.contract)['cases']:
             if case['id'] in definitions:
                 bound = admission_row(original, 'cases', case['id'])
                 self.assertEqual(_definition(original, bound), definitions[case['id']])
@@ -3153,7 +3157,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                       if row['id'] == 'ended-release-ack-case-disposition-20261006')
         declaration = record['declarations'][0]
         historical = json.loads(git_bytes(self.root, 'show', declaration['declarationSnapshot']))
-        policy = self.contract['acceptance']['admission']
+        policy = policy_for(self.contract)
         old = admission_row(historical, 'cases', declaration['caseId'])
         self.assertNotIn(old['id'], {row['id'] for row in policy['cases']})
         self.assertEqual(record['executionVerdict'], 'failed')
@@ -3170,8 +3174,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             declaration['declarationSnapshot'].split(':')[0] + ':' + declaration['caseFile'])
         self.assertEqual((self.root / declaration['caseFile']).read_bytes(), original_file)
         self.assertEqual(hashlib.sha256(original_file).hexdigest(), declaration['caseFileSha256'])
-        self.assert_preserved_requirements_with_current_outcomes(historical['acceptance']['admission'])
-        prior_scopes = {row['id']: row for row in historical['acceptance']['admission']['scopes']}
+        self.assert_preserved_requirements_with_current_outcomes(policy_for(historical))
+        prior_scopes = {row['id']: row for row in policy_for(historical)['scopes']}
         prior_hosts = {row['host'] for row in prior_scopes.values()}
         current_scopes = [s for s in policy['scopes'] if s['host'] in prior_hosts]
         self.assertEqual({s['id'] for s in current_scopes}, set(prior_scopes))
@@ -3197,9 +3201,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_ended_ordinary_instances_keep_history_without_erasing_live_scope(self):
         record = next(row for row in development_observations(self.root, self.contract)
                       if row['id'] == 'ended-ordinary-cli-case-disposition-20261017')
-        policy = self.contract['acceptance']['admission']
+        policy = policy_for(self.contract)
         historical = json.loads(git_bytes(self.root, 'show', record['declarations'][0]['declarationSnapshot']))
-        prior = historical['acceptance']['admission']
+        prior = policy_for(historical)
         ended = {row['caseId'] for row in record['declarations']}
         self.assertEqual(ended, {'v33-cli-action-diagnostics-01', 'v33-cli-tool-recovery-01'})
         self.assertEqual(record['outcome'], 'not-admitted')
@@ -3227,7 +3231,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_partial_allocation_case_keeps_uncovered_duties_and_scenarios_open(self):
         contract = self.without_resource_and_environment_cases()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         scope = next(row for row in policy['scopes'] if row['id'] == 'v33-dynamic-model-routing')
         case = copy.deepcopy(policy['cases'][0])
         # Test an explicit unallocated baseline, independent of current real
@@ -3254,8 +3258,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_diagnostic_retains_unplanned_scope_and_scenario_gaps(self):
         contract = self.without_correction_and_user_environment_cases()
         # This negative explicitly asks for an unplanned allocation scope.
-        contract['acceptance']['admission']['cases'] = [case for case in
-            contract['acceptance']['admission']['cases'] if case['scope'] != 'v33-dynamic-model-routing']
+        policy_for(contract)['cases'] = [case for case in
+            policy_for(contract)['cases'] if case['scope'] != 'v33-dynamic-model-routing']
         report = self.assess(contract)
         self.assertEqual(report['errors'], [])
         self.assertEqual(report['progress']['coverageWithoutCases'], 7)
@@ -3276,7 +3280,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_case_bindings_do_not_count_as_accepted_evidence(self):
         contract = self.without_correction_and_user_environment_cases()
-        case = next(c for c in contract['acceptance']['admission']['cases']
+        case = next(c for c in policy_for(contract)['cases']
                     if c['scope'] == 'v33-codex-cli-ordinary-delivery')
         case['scenarios'].append('effective-user-environment')
         report = self.assess(contract)
@@ -3302,7 +3306,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                        lambda p: p["cases"][0]["oracleFiles"].remove("docs/operations/PLAN-v3.3.md"),
                        lambda p: p.update(requiredHosts=[])):
             contract = copy.deepcopy(self.contract)
-            change(contract["acceptance"]["admission"])
+            change(policy_for(contract))
             variants.append(contract)
         for contract in variants:
             self.assertTrue(admission_contract_errors(contract))
@@ -3317,7 +3321,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def final_entry_fixture(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         for row in entry_rows(policy):
             row['conditions']['selectionFinal'] = True
             defer_pending_entries(row['conditions'])
@@ -3325,7 +3329,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_entry_parent_contract_rejects_omissions_and_cross_scope_drift(self):
         def parts(contract, scope_id):
-            policy = contract["acceptance"]["admission"]
+            policy = policy_for(contract)
             return (next(row for row in policy["scopes"] if row["id"] == scope_id),
                     next(row for row in policy["cases"] if row["scope"] == scope_id))
         variants = []
@@ -3363,7 +3367,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_entry_parent_cases_stay_unaccepted_until_selection_is_final(self):
         for selection_final, clear_pending in ((False, False), (True, False), (False, True)):
             contract = copy.deepcopy(self.contract)
-            policy = contract["acceptance"]["admission"]
+            policy = policy_for(contract)
             for row in [*policy["scopes"], *policy["cases"]]:
                 if row.get("scope", row.get("id")) not in ENTRY_PARENTS:
                     continue
@@ -3426,7 +3430,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def entry_coverage_contract(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         if any(case["scope"] == "v33-codex-entry-coverage" for case in policy["cases"]):
             return contract
         scope = next(row for row in policy["scopes"] if row["id"] == "v33-codex-entry-coverage")
@@ -3474,7 +3478,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for variant in ("missing-effect", "shrunk-both", "missing-mode", "pending-chat",
                         "pending-web", "weakened-facet", "stale-source"):
             changed = copy.deepcopy(contract)
-            policy = changed["acceptance"]["admission"]
+            policy = policy_for(changed)
             case = next(row for row in policy["cases"] if row["scope"] == "v33-codex-entry-coverage")
             rows = case["expected"]["effect"]["entryCapabilityCoverage"]
             if variant in ("missing-effect", "shrunk-both"):
@@ -3500,13 +3504,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_entry_coverage_waits_for_selection_and_binds_its_source(self):
         contract = self.entry_coverage_contract()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         for row in entry_rows(policy):
             row['conditions']['selectionFinal'] = False
         case = next(row for row in policy['cases'] if row['scope'] == 'v33-codex-entry-coverage')
         before = _definition(contract, case)
         changed = copy.deepcopy(contract)
-        for row in entry_rows(changed['acceptance']['admission']):
+        for row in entry_rows(policy_for(changed)):
             row['conditions']['entryDispositions']['cx-cli']['basis'] += " Updated supported source."
         self.assertNotEqual(before, _definition(changed, case))
         report = self.observe_commit(contract)
@@ -3515,7 +3519,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_entry_coverage_accepts_reordered_and_rebound_selection(self):
         contract = self.entry_coverage_contract()
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         case = next(row for row in policy["cases"] if row["scope"] == "v33-codex-entry-coverage")
         case["conditions"]["subjectEntries"].reverse()
         for values in case["conditions"]["selectedModes"].values():
@@ -3534,7 +3538,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def lifecycle_binding_contract(self, scope_id='v33-codex-lifecycle'):
         contract = copy.deepcopy(self.contract)
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         scope = next(row for row in policy['scopes'] if row['id'] == scope_id)
         parent = next(row for row in policy['cases'] if row['scope'] == 'v33-admitted-entry-lifecycle')
         case = copy.deepcopy(parent)
@@ -3556,7 +3560,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for variant in ('missing-subject', 'missing-modes', 'missing-mode', 'unknown-mode', 'pending-mode',
                         'missing-applicability'):
             changed = copy.deepcopy(contract)
-            policy = changed['acceptance']['admission']
+            policy = policy_for(changed)
             conditions = policy['cases'][-1]['conditions']
             if variant == 'missing-subject':
                 conditions['subjectEntries'].remove('cx-sdk')
@@ -3579,13 +3583,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_integration_definition_binds_selection_sources(self):
         contract = self.lifecycle_binding_contract('v33-system-integration')
-        case = contract['acceptance']['admission']['cases'][-1]
+        case = policy_for(contract)['cases'][-1]
         original = _definition(contract, case)
         for source in ('basis', 'subject', 'mode-catalog'):
             changed = copy.deepcopy(contract)
             surfaces = changed['capabilityMap']['entrySurfaces']
             if source == 'basis':
-                policy = changed['acceptance']['admission']
+                policy = policy_for(changed)
                 for row in [*policy['scopes'], *policy['cases']]:
                     if 'entryDispositions' in row['conditions']:
                         row['conditions']['entryDispositions']['cx-cli']['basis'] += ' Revised source.'
@@ -3601,7 +3605,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_integration_complete_evidence_waits_for_final_selection(self):
         contract = self.lifecycle_binding_contract('v33-system-integration')
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         case = policy['cases'][-1]
         case['conditions']['subjectEntries'].reverse()
         for modes in case['conditions']['selectedModes'].values(): modes.reverse()
@@ -3624,13 +3628,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_integration_reuse_preserves_set_meaning_and_business_order(self):
         contract = self.lifecycle_binding_contract('v33-system-integration')
-        case = contract['acceptance']['admission']['cases'][-1]
+        case = policy_for(contract)['cases'][-1]
         case['conditions']['actions'] = ['inspect', 'deliver']
         original = copy.deepcopy(contract)
         stored, reusable = _definition(contract, case), _reuse_definition(contract, case)
         for variant in ('subjects-reordered', 'subject-removed', 'mode-removed', 'actions-reordered'):
             changed = copy.deepcopy(contract)
-            target = changed['acceptance']['admission']['cases'][-1]
+            target = policy_for(changed)['cases'][-1]
             conditions = target['conditions']
             if variant == 'subjects-reordered': conditions['subjectEntries'].reverse()
             elif variant == 'subject-removed':
@@ -3654,7 +3658,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_host_lifecycle_cannot_close_while_entry_selection_is_pending(self):
         contract = self.lifecycle_binding_contract()
-        for row in entry_rows(contract['acceptance']['admission']):
+        for row in entry_rows(policy_for(contract)):
             row['conditions']['entryDispositions']['cx-jetbrains']['status'] = 'pending'
         report = self.observe_commit(contract)
         self.assertEqual(report['errors'], [])
@@ -3666,7 +3670,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual(admission_contract_errors(contract), [])
         for variant in ('missing-subject', 'missing-mode', 'pending-mode', 'unknown-mode'):
             changed = copy.deepcopy(contract)
-            case = changed['acceptance']['admission']['cases'][-1]
+            case = policy_for(changed)['cases'][-1]
             if variant == 'missing-subject':
                 case['conditions']['subjectEntries'].remove('cx-sdk')
                 case['conditions']['selectedModes'].pop('cx-sdk')
@@ -3679,17 +3683,17 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_host_lifecycle_definition_depends_on_applicability_source(self):
         contract = self.lifecycle_binding_contract()
-        case = contract['acceptance']['admission']['cases'][-1]
+        case = policy_for(contract)['cases'][-1]
         old = _definition(contract, case)
         changed = copy.deepcopy(contract)
-        for row in [*changed['acceptance']['admission']['scopes'], *changed['acceptance']['admission']['cases']]:
+        for row in [*policy_for(changed)['scopes'], *policy_for(changed)['cases']]:
             if 'entryDispositions' in row['conditions']:
                 row['conditions']['entryDispositions']['cx-cli']['basis'] += ' Changed supported source.'
         self.assertNotEqual(_definition(changed, case), old)
 
     def test_host_lifecycle_accepts_final_reordered_binding(self):
         contract = self.lifecycle_binding_contract()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         for row in entry_rows(policy):
             row['conditions']['selectionFinal'] = True
             defer_pending_entries(row['conditions'])
@@ -3706,7 +3710,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                      "row-selected-without-mode", "mode-selected-without-row", "parent-drift",
                      "missing-effect", "extra-effect", "weakened-effect"):
             contract = copy.deepcopy(self.contract)
-            policy = contract["acceptance"]["admission"]
+            policy = policy_for(contract)
             for row in entry_rows(policy):
                 dispositions = row["conditions"]["entryDispositions"]
                 desktop = dispositions["chatgpt-desktop"]
@@ -3731,7 +3735,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def test_legacy_pending_modes_remain_readable_but_cannot_finalize_by_deletion(self):
         from yiyuan_accord.admission import admission_contract_errors, _entry_selection
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         for row in entry_rows(policy):
             for value in row["conditions"]["entryDispositions"].values():
                 if value.pop("modes", None) is not None:
@@ -3763,13 +3767,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_subject_entry_semantics_are_bound_without_changing_old_case_identity(self):
         from yiyuan_accord.admission import _definition, _reuse_definition
-        policy = self.contract["acceptance"]["admission"]
+        policy = policy_for(self.contract)
         old_case = next(case for case in policy["cases"] if "subjectEntries" not in case)
         without_parents = copy.deepcopy(self.contract)
-        without_parents["acceptance"]["admission"]["scopes"] = [
-            row for row in without_parents["acceptance"]["admission"]["scopes"] if "subjectEntries" not in row]
-        without_parents["acceptance"]["admission"]["cases"] = [
-            row for row in without_parents["acceptance"]["admission"]["cases"] if "subjectEntries" not in row]
+        policy_for(without_parents)["scopes"] = [
+            row for row in policy_for(without_parents)["scopes"] if "subjectEntries" not in row]
+        policy_for(without_parents)["cases"] = [
+            row for row in policy_for(without_parents)["cases"] if "subjectEntries" not in row]
         self.assertEqual(_definition(self.contract, old_case), _definition(without_parents, old_case))
         parent = next(case for case in policy["cases"] if case["scope"] == "v33-admitted-entry-delivery")
         before = _reuse_definition(self.contract, parent)
@@ -3792,7 +3796,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 return result
             with self.subTest(kind=kind):
                 report = self.assess(observer=observer)
-                self.assertNotIn(self.contract["acceptance"]["admission"]["cases"][0]["id"], report["acceptedCases"])
+                self.assertNotIn(policy_for(self.contract)["cases"][0]["id"], report["acceptedCases"])
                 self.assertFalse(report["candidateEligible"])
                 self.assertTrue(report["errors"])
 
@@ -3826,7 +3830,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         a08_requirement["requiredCoverage"]["function"].append(case["scope"])
         self.assertTrue(admission_contract_errors(a08))
         aggregate = copy.deepcopy(self.contract)
-        parent = next(row for row in aggregate["acceptance"]["admission"]["cases"]
+        parent = next(row for row in policy_for(aggregate)["cases"]
                       if row["scope"] == "v33-admitted-entry-delivery")
         parent["packageFiles"] = valid
         self.assertTrue(admission_contract_errors(aggregate))
@@ -3848,7 +3852,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertNotEqual(original, _reuse_definition(changed, target))
 
     def test_oracle_read_failure_recovers_without_leaking_between_assessments(self):
-        first, later = self.contract["acceptance"]["admission"]["cases"][:2]
+        first, later = policy_for(self.contract)["cases"][:2]
         path = sorted(set(first["oracleFiles"]) & set(later["oracleFiles"]))[0]
         locator = f"{self.git('rev-parse', 'HEAD')}:{path}"
         original_git = admission._git
@@ -4059,7 +4063,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.update_package_identity(changed)
         self.commit(changed)
         report = self.assess(changed, self.replay(original_records))
-        unaffected = {c['id'] for c in self.contract['acceptance']['admission']['cases'] if c['host'] != 'codex'}
+        unaffected = {c['id'] for c in policy_for(self.contract)['cases'] if c['host'] != 'codex'}
         self.assertEqual(set(report['acceptedCases']), unaffected)
         self.assertTrue(report['errors'])
 
@@ -4071,13 +4075,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             path = self.root / locator
             path.write_text(path.read_text(encoding="utf-8") + "\nChanged synthetic acceptance dependency.\n", encoding="utf-8")
             self.commit(self.contract)
-            expected = sorted(case["id"] for case in self.contract["acceptance"]["admission"]["cases"]
+            expected = sorted(case["id"] for case in policy_for(self.contract)["cases"]
                               if locator not in case["oracleFiles"])
             self.assertEqual(self.assess(observer=self.replay(records()))["acceptedCases"], expected)
 
     def test_navigation_updates_preserve_evidence_but_changed_case_criteria_do_not(self):
         capture, records = self.capture()
-        expected = sorted(case["id"] for case in self.contract["acceptance"]["admission"]["cases"])
+        expected = sorted(case["id"] for case in policy_for(self.contract)["cases"])
         before = self.assess(observer=capture)
         self.assertEqual(before["acceptedCases"], expected)
         replay = self.replay(records())  # Reviews still bind the current candidate.
@@ -4091,7 +4095,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(report["acceptedCases"], expected)
             self.assertEqual(report["candidateEligible"], before["candidateEligible"])
             changed = copy.deepcopy(self.contract)
-            case = changed["acceptance"]["admission"]["cases"][0]
+            case = policy_for(changed)["cases"][0]
             case["oracle"] += " Changed synthetic normative decision."
             self.commit(changed)
             self.assertEqual(self.assess(changed, observer=replay)["acceptedCases"],
@@ -4099,7 +4103,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_progress_descriptions_do_not_change_reuse_but_quality_floors_do(self):
         from yiyuan_accord.admission import _definition, _reuse_definition
-        case = self.contract["acceptance"]["admission"]["cases"][0]
+        case = policy_for(self.contract)["cases"][0]
         old = _definition(self.contract, case)
         reusable = _reuse_definition(self.contract, case)
         changed = copy.deepcopy(self.contract)
@@ -4121,7 +4125,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_complete_synthetic_coverage_uses_existing_review_and_recheck_chain(self):
         contract = copy.deepcopy(self.contract)
-        policy = contract["acceptance"]["admission"]
+        policy = policy_for(contract)
         total = sum(map(len, policy['requiredCoverage'].values()))
         template = next(c for c in policy['cases'] if c['host'] == 'codex')
         coverage_template = next(c for c in policy['cases'] if c['scope'] == 'v33-codex-entry-coverage')
@@ -4178,7 +4182,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         node = node.setdefault(part, {})
                     node[parts[-1]] = True
         split = copy.deepcopy(contract)
-        split_cases = split['acceptance']['admission']['cases']
+        split_cases = policy_for(split)['cases']
         first = next(c for c in split_cases if c['scope'] == 'v33-system-integration')
         second = copy.deepcopy(first)
         second['id'] += '-remaining-duties'
@@ -4231,7 +4235,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for empty_scope, requirement in (("v33-systemic-correction", "A04"),
                                          ("v33-codex-cli-ordinary-delivery", "A07")):
             missing_case = copy.deepcopy(contract)
-            remaining = missing_case["acceptance"]["admission"]["cases"]
+            remaining = policy_for(missing_case)["cases"]
             remaining[:] = [case for case in remaining if case["scope"] != empty_scope]
             with self.subTest(empty_scope=empty_scope), self.history():
                 self.commit(missing_case)
