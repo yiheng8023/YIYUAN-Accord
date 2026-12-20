@@ -341,6 +341,11 @@ For a standalone trial in the folder containing `accord-trial.mjs`, the
 equivalent command is `pi -e "./accord-trial.mjs"`. The flag applies to that
 process only. Verify what loaded. Project Skill discovery and trust are separate.
 
+The single-file extension embeds the shared entry sections and Pi guidance.
+It does not bundle the separate `coordinate-capabilities` Skill. Check
+[personal choices and tool grants](operations/ACCEPTANCE-v3.3.md#confirmation-3322)
+at the actual Pi entry before attributing that behavior to the extension.
+
 **After changing a project Skill.** In Pi 1.10.0 the command list can
 show the old description while an explicit invocation reads the new body.
 Check the current invocation policy and any files the decision depends on.

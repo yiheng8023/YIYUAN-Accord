@@ -50,7 +50,7 @@
 
 **r310 · 2026-12-20。** [规划分支已汇合适配修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/65)。[同题换入口](ACCEPTANCE-v3.3.md#r310-3322)只在隔离副本验证材料归属。[两批交接](../../research/evaluations/accord-toggle-v1.md#shift-handoff-3322)核数正确，交接仍须区分本端行动与其他执行方的未知状态。保留 Windows 首次超时结果，只调整测试准备与计时。继续分入口验收。
 
-**r311 · 2026-12-20。** 负责人采纳了 [Antigravity 的独立意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879584687)和 [Codex 复核的入口限制](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879667677)。[已有授权照用](#entry-path-3322)，确需本人决定时才分项确认。先查确认本身会改变什么。更新按需指引和[验收反例](ACCEPTANCE-v3.3.md#confirmation-3322)，不自建弹窗、不改个人权限，分发范围不变。
+**r311 · 2026-12-20。** 负责人采纳了 [Antigravity 的独立意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879584687)和 [Codex 复核的入口限制](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879667677)。[已有授权照用](#entry-path-3322)，确需本人决定时才分项确认。先查确认本身会改变什么。已更新按需指引和[验收反例](ACCEPTANCE-v3.3.md#confirmation-3322)。[开发包复核](ACCEPTANCE-v3.3.md#r311-3322)覆盖四个宿主的按需材料，Pi 另核。没有自建弹窗、改个人权限或扩大发行范围。
 
 <a id="choices-3322"></a>
 
