@@ -85,6 +85,38 @@ jobs:
         run: python -B -m yiyuan_accord verify --root . --json
       - name: Verify Codex projection
         run: python -B -m yiyuan_accord host-check --adapter codex --root . --json
+      - name: Verify Antigravity projection
+        run: python -B -m yiyuan_accord host-check --adapter antigravity --root . --json
+      - name: Rebuild and inspect the Antigravity package at the checked-out commit
+        shell: python
+        run: |
+          import hashlib, json, subprocess, sys, tempfile
+          from pathlib import Path
+
+          def git(ref):
+              return subprocess.check_output(["git", "rev-parse", ref], text=True).strip()
+
+          subject = {"revision": git("HEAD"), "tree": git("HEAD^{tree}")}
+          contract = json.loads(Path("product/development.json").read_bytes())
+          package = next(row for row in contract["delivery"]["hostProjections"] if row["id"] == "antigravity")
+          with tempfile.TemporaryDirectory() as temp:
+              output = Path(temp) / "delivery"
+              subprocess.run([sys.executable, "-B", "-m", "scripts.build_antigravity_plugin",
+                              "--delivery", "--output", str(output)], check=True)
+              record = json.loads((output / "build.json").read_bytes())
+              plugin = output / "plugins" / package["packageId"]
+              manifest = json.loads((plugin / "plugin.json").read_bytes())
+              members = {p.relative_to(plugin).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                         for p in plugin.rglob("*") if p.is_file()}
+              digest = hashlib.sha256()
+              for name, value in sorted(members.items()):
+                  digest.update((plugin / name).relative_to(output).as_posix().encode() + b"\0" + bytes.fromhex(value))
+              if not (record["subject"] == subject and record["hostAdapter"] == "antigravity"
+                      and record["packageVersion"] == manifest["version"] == package["packageVersion"]
+                      and record["packageFiles"] == members
+                      and record["packageSha256"] == digest.hexdigest() == package["packageSha256"]):
+                  raise SystemExit("Generated Antigravity package differs from the checked-out delivery declaration")
+              print(subject["revision"], package["packageVersion"], len(members), digest.hexdigest())
       - name: Check shared Skill sources against the Codex package
         run: python -B scripts/build_claude_plugin.py --check-codex-skills
       - name: Check declared case gaps before the full suite

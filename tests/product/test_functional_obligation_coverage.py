@@ -17,7 +17,7 @@ class FunctionalObligationCoverageTests(unittest.TestCase):
     def setUp(self):
         self.fixture = self.fixture_type()
         self.contract = copy.deepcopy(self.fixture.contract)
-        policy = self.contract['acceptance']['admission']
+        policy = self.fixture.isolate_codex_history(self.contract)
         # Use the real observer, package/source guards and final recheck. Freeze
         # generic-only expected facts instead of copying improved declarations.
         claims = ['function', 'package-lifecycle', 'impact-assessment']
@@ -44,7 +44,6 @@ class FunctionalObligationCoverageTests(unittest.TestCase):
                 'comparison': {'independentPoststateVerified': True},
             },
         }
-        policy['requiredHosts'] = ['codex']
         policy['requiredCoverage'] = {claim: [scope['id']] for claim in claims}
         policy['requiredCoverage']['incremental-value'] = []
         policy['scopes'], policy['cases'] = [scope], [self.case]

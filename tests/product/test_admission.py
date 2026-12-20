@@ -1003,6 +1003,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         other_hosts = [h for h in cycle['existingHosts'] if h != 'codex']
         cycle['existingHosts'] = ['codex']
         cycle['qualificationHosts'][:0] = other_hosts
+        rows = contract['capabilityMap']['entrySurfaces']['rows']
+        rows[:] = [row for row in rows if row['host'] not in other_hosts]
         cycle['priorityHosts'] = [h for h in cycle['priorityHosts'] if h not in other_hosts]
         delivery = contract['delivery']
         delivery['hostProjections'] = [p for p in delivery['hostProjections'] if p['id'] == 'codex']

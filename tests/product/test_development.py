@@ -424,7 +424,7 @@ class NativeOnboardingContractTests(unittest.TestCase):
         definition = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
         self.delivery = definition["delivery"]
         self.frozen = definition["status"] == "candidate-frozen"
-        self.projection = self.delivery["hostProjections"][0]
+        self.projection = next(p for p in self.delivery["hostProjections"] if p["id"] == "codex")
         self.manifest = json.loads((ROOT / self.projection["manifest"]).read_text(encoding="utf-8"))
         self.identity = json.loads((ROOT / "product/constitution.json").read_text(
             encoding="utf-8"))["identity"]
@@ -1700,28 +1700,23 @@ class SuccessorDevelopmentTests(ContractTestCase):
         super().setUp()
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
 
+    def test_both_packages_required_at_freeze(self):
+        self._check_release_projection(self.contract, frozen=True)
+        self.isolate_codex(self.contract)
+        self.assertIn("delivery hosts must match the authorized version scope", self.errors(self.contract))
+
+    @staticmethod
+    def isolate_codex(contract):
+        from tests.product.test_admission import CurrentDevelopmentEvidenceTests
+        CurrentDevelopmentEvidenceTests.isolate_codex_history(contract)
+
     def test_selected_package_does_not_inherit_other_hosts_coverage(self):
-        from scripts import build_antigravity_plugin as ag
-        cycle = self.contract["cycle"]
-        host = "antigravity"
-        delivery = self.contract["delivery"]
-        cycle["existingHosts"] = [host, "codex"]
-        cycle["priorityHosts"] = ["chatgpt", "codex", host]
-        cycle["qualificationHosts"] = [h for h in cycle["qualificationHosts"] if h != host]
-        delivery["hostProjections"] = [p for p in delivery["hostProjections"] if p["id"] == "codex"]
-        delivery["hostProjections"].insert(0, ag.delivery_projection(delivery["version"], "a" * 64))
-        policy = self.contract["acceptance"]["admission"]
-        policy["requiredHosts"] = [host, "codex"]
-        rows = self.contract["capabilityMap"]["entrySurfaces"]["rows"]
-        rows.append({"host": host, "id": "example-editor", "name": "VS Code",
-                     "officialSource": "https://antigravity.google/docs/ide/extensions/vscode/",
-                     "execution": "local service", "environment": "editor", "observation": "fixture",
-                     "currentEffect": "unverified"})
         self.assertEqual(self.errors(self.contract), [])
         report = admission.assess_development_evidence(ROOT, self.contract, None)
         self.assertFalse(report["candidateEligible"])
-        self.assertTrue(report["productCoverage"][host]["duties"])
-        rows[-1]["officialSource"] = "https://developers.openai.com/codex/"
+        self.assertFalse(report["acceptedCases"])
+        rows = self.contract["capabilityMap"]["entrySurfaces"]["rows"]
+        next(r for r in rows if r["host"] == "antigravity")["officialSource"] = "https://developers.openai.com/codex/"
         self.assertTrue(self.errors(self.contract))
 
     def test_delivery_cannot_skip_a_host_or_count_a_preview(self):
@@ -1818,7 +1813,8 @@ class SuccessorDevelopmentTests(ContractTestCase):
                                  if frozen else 'development-target-not-published')
         version = cycle['targetVersion'] if frozen else cycle['targetVersion'] + '-dev.1'
         candidate['delivery']['version'] = version
-        candidate['delivery']['hostProjections'][0]['packageVersion'] = version
+        for p in candidate["delivery"]["hostProjections"]:
+            p["packageVersion"] = version
         self.assertEqual(self.errors(candidate), [])
         self.assertFalse(release['ready'])
         self.assertFalse(claims['functionalCompletion'])
@@ -1829,6 +1825,8 @@ class SuccessorDevelopmentTests(ContractTestCase):
             with self.subTest(target=target, frozen=frozen):
                 candidate = copy.deepcopy(self.contract)
                 candidate['cycle']['targetVersion'] = target
+                if target != '3.3.22':
+                    self.isolate_codex(candidate)
                 if target not in ('3.3.21', '3.3.22'):
                     candidate['cycle'].pop('qualificationHosts')
                     candidate['cycle']['additionalHostAdaptation'] = 'deferred'
@@ -1944,11 +1942,11 @@ class SuccessorDevelopmentTests(ContractTestCase):
         if self.contract["status"] == 'candidate-frozen':
             self.assertEqual(manifest["version"], base_version)
         self.assertEqual(self.contract["predecessorSnapshot"], old["predecessorSnapshot"])
-        self.assertEqual({p["id"] for p in self.contract["delivery"]["hostProjections"]}, {"codex"})
+        self.assertEqual({p["id"] for p in self.contract["delivery"]["hostProjections"]}, {"codex", "antigravity"})
         self.assertEqual({p["id"] for p in old["delivery"]["hostProjections"]}, {"codex", "claude-code"})
         self.assertEqual(self.contract["cycle"]["claudeAdaptation"], "candidate-only")
         self.assertEqual(self.contract["cycle"]["futureAdaptationVersion"], "undecided")
-        self.assertEqual(self.contract["cycle"]["existingHosts"], ["codex"])
+        self.assertEqual(self.contract["cycle"]["existingHosts"], ["codex", "antigravity"])
 
     def test_development_cannot_borrow_publication_or_expand_hosts(self):
         for section, field, value in (

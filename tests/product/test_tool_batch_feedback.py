@@ -250,7 +250,7 @@ async function runSeq(steps) {
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
         from yiyuan_accord.guardrails import hook_repository_entry
         development = json.loads((ROOT / 'product/development.json').read_bytes())
-        self.assertEqual([p['id'] for p in development['delivery']['hostProjections']],
+        self.assertEqual([p['id'] for p in development['delivery']['hostProjections'] if p['mechanismFiles']],
                          ['codex'])
         canonical = (ROOT / 'runtime/accord-hook.cjs').read_bytes()
         package = ROOT / 'plugins/yiyuan-accord-codex'

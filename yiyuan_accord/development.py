@@ -463,7 +463,8 @@ def development_contract_errors(contract, golden_task_ids):
     additional = {}
     selected_hosts = cycle.get("existingHosts")
     if (successor and cycle.get("targetVersion") == "3.3.22"
-            and _strings(selected_hosts) and "antigravity" in selected_hosts):
+            and (contract.get("status") == "candidate-frozen"
+                 or _strings(selected_hosts) and "antigravity" in selected_hosts)):
         additional["antigravity"] = {"antigravity.google", "www.antigravity.google"}
     existing = ["codex", *additional] if successor else ["codex", "claude-code"]
     if successor:

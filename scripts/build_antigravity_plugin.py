@@ -231,13 +231,36 @@ def build_package_files(sources=None, *, delivery=False):
         ],
     }
 
-    files = {
-        "plugin.json": json_bytes(manifest),
-        "LICENSE": sources["LICENSE"],
-        "NOTICE": sources["NOTICE"],
-        "README.md": (
-            "# YIYUAN Accord for Google Antigravity\n\n"
-            f"This workspace-portable Antigravity {'plugin' if delivery else 'candidate'} packages Accord {version} guidance "
+    title = "# YIYUAN Accord for Google Antigravity\n\n"
+    if delivery:
+        readme = f"""Accord {version} includes five Skills and a project rule. It registers no hooks or MCP servers.
+
+## Start with one copy
+
+Use the extracted plugin folder containing `plugin.json`, not the surrounding build folder.
+Validate it with `agy plugin validate "<folder>" --strict --json`. If you already use Accord,
+check `agy plugin list` and your project's `.agents/plugins/` for same-name copies first.
+
+- For one project, place the folder at `.agents/plugins/{PACKAGE}/`.
+- For a user installation shared across projects, run `agy plugin install "<folder>"`.
+  Use this only when you intend that scope. A project copy alone does not ensure isolation.
+
+Check the active source in a new session. Try “Review this draft and flag any numbers that
+do not match the source. Leave the files unchanged.” Check the result against your source.
+Verify each app, terminal or editor separately. Keep personal settings and permissions.
+
+## Update or restore
+
+Keep the previous working folder outside discovery paths. Save work and close affected apps
+and editors normally before replacement. If Windows reports a lock, stop and check the
+old copy. Never force replacement. To restore, use the same installation method with
+the saved copy. Check the version, enabled state and a fresh session in each affected app.
+
+{PLUGIN_SCOPE}
+"""
+    else:
+        readme = (
+            f"This workspace-portable Antigravity candidate packages Accord {version} guidance "
             "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule, zero blocking hooks "
             "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
             "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
@@ -247,7 +270,12 @@ def build_package_files(sources=None, *, delivery=False):
             f"{PLUGIN_SCOPE}\n\n"
             "Keep personal settings and transition rules. Verify the result in a new "
             "session in each affected app, terminal or editor.\n"
-        ).encode("utf-8"),
+        )
+    files = {
+        "plugin.json": json_bytes(manifest),
+        "LICENSE": sources["LICENSE"],
+        "NOTICE": sources["NOTICE"],
+        "README.md": (title + readme).encode("utf-8"),
         ENTRY_RULE: ANTIGRAVITY_ENTRY_RULE.encode("utf-8"),
         **({LOGO: sources[LOGO_SOURCE]} if delivery else {}),
     }
@@ -317,7 +345,7 @@ def build(output, *, delivery=False):
         **{f"plugins/{PACKAGE}/{name}": data for name, data in files.items()},
         "build.json": json_bytes({
             **provenance,
-            "candidateVersion": manifest["version"],
+            ("packageVersion" if delivery else "candidateVersion"): manifest["version"],
             "hostAdapter": "antigravity",
             "packageFiles": {name: sha256(data).hexdigest() for name, data in files.items()},
         }),
@@ -342,8 +370,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path, help="A new output directory for build.json and plugins/")
-    destination.add_argument("--plugin-dir", type=Path, help="A new standalone Antigravity plugin directory")
-    parser.add_argument("--delivery", action="store_true", help="Build the declared HEAD package with --output")
+    destination.add_argument("--plugin-dir", type=Path, help="A new standalone preview plugin directory")
+    parser.add_argument("--delivery", action="store_true", help="Build the declared HEAD package with --output (otherwise preview)")
     args = parser.parse_args()
     if args.delivery and args.plugin_dir is not None:
         parser.error("--delivery requires --output to retain build.json")

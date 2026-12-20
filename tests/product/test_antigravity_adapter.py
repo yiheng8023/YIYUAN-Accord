@@ -85,6 +85,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(manifest["version"], metadata["version"])
         self.assertEqual(files[manifest["logo"]], (builder.ROOT / builder.LOGO_SOURCE).read_bytes())
         self.assertEqual(set(files), {*preview, builder.LOGO})
+        self.require(files["README.md"].decode(), "agy plugin install", "same-name", "restore")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 
     def test_preview_skills_keep_host_fallback_and_handoff(self):

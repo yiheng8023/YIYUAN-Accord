@@ -247,6 +247,27 @@ Squirrel as the Windows local Code reference for the current adapter. If a user
 report or host change points to a packaging difference, check the affected MSIX
 session's engine, effective configuration, Hook behavior and observed result.
 
+### Build the Antigravity delivery package
+
+Use a clean Git checkout of the revision under review. Check the version in
+`product/development.json` before building. The 3.3.22 development series
+requires both Codex and Antigravity for release. Entry checks are still open.
+
+From the repository root, choose a new output directory. In a POSIX shell
+or PowerShell 7+, run these two commands.
+
+```sh
+python -B -m scripts.build_antigravity_plugin --delivery --output ../accord-delivery &&
+agy plugin validate ../accord-delivery/plugins/yiyuan-accord-antigravity --strict --json
+```
+
+Compare the revision, `packageVersion` and `packageSha256` in the outer
+`build.json` with the intended revision and its Antigravity declaration.
+Only `plugins/yiyuan-accord-antigravity` inside the output is installable.
+Its README covers installation and recovery. A GitHub source archive omits
+the generated package. Validation leaves the host unchanged. Check
+[each entry](operations/ACCEPTANCE-v3.3.md#r315-3322) separately.
+
 ### Local Antigravity preview
 
 From the repository root, use a new directory for a standalone plugin.
@@ -1369,8 +1390,9 @@ two endpoints remain in the view. Query results can include isolated nodes.
   The outer `build.json` records
   the commit, tree, source digests, member digests and package digest.
   Only the plugin directory belongs to the installable package. The
-  default command still builds a preview. The current projection keeps
-  Antigravity in qualification, so the delivery command stops before writing.
+  default command still builds a preview. The [delivery build](#build-the-antigravity-delivery-package)
+  uses the selected projection. Both package results and the effects they
+  share are required for the 3.3.22 release decision.
 
   At `78c1e8ab`, the local preview renders 13 files from 12 inputs. The
   delivery renderer adds a packaged square logo and updates the manifest

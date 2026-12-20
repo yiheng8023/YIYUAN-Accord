@@ -40,7 +40,7 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "Qualify each package and entry independently. Freeze the exact candidate, verify it in hosted CI and independent review, then ask Antigravity to review the same release in the pull request. Wait for that review, resolve findings and recheck the canonical target before publication. Cloud and Work Local remain exploratory."
+      "rule": "Ship 3.3.22 only with both Codex and Antigravity. Qualify each package and entry independently. Freeze the exact candidate, verify it in hosted CI and independent review, then ask Antigravity to review the same release in the pull request. Wait for that review, resolve findings and recheck the canonical target before publication. Cloud and Work Local remain exploratory."
     },
     "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
@@ -50,12 +50,13 @@
     "targetVersion": "3.3.22",
     "versionState": "development-target-not-published",
     "existingHosts": [
-      "codex"
+      "codex",
+      "antigravity"
     ],
     "additionalHostAdaptation": "qualification-only",
-    "qualificationHosts": ["antigravity", "claude", "pi", "deepseek-harness"],
-    "scopeRule": "Codex is the existing delivery projection. Evaluate Antigravity, Claude Code, Pi and DeepSeek Harness in parallel against host-specific criteria. Existing evidence applies only within its verified scope. Treat entry differences separately, including Remote communication. Qualify each additional host independently. When other release work is complete, hand the frozen commit to Antigravity in the pull request and pause. Resolve review findings before shipping. A preview alone does not block other hosts. Shared defects block affected distributions. Keep independent review for the release scope.",
-    "sourceDecision": "3.3.21 shipped from 4f00719b. Its package and authority remain bound to that release. Develop 3.3.22 under PLAN current-work, keeping other hosts in separate qualification.",
+    "qualificationHosts": ["claude", "pi", "deepseek-harness"],
+    "scopeRule": "Codex and Google Antigravity are both required for 3.3.22. Check Desktop, interactive and non-interactive CLI, the official VS Code extension and shared effects separately. Standalone ACP is not an editor result. Keep Claude Code, Pi and DeepSeek Harness in separate qualification. Preserve earlier evidence within its verified scope. Shared defects block all affected packages. Require independent review and an Antigravity review of the same frozen candidate in the pull request.",
+    "sourceDecision": "Keep the 3.3.21 Codex release at 4f00719b as the public installation source until 3.3.22 is qualified and released. No Codex-only fallback for 3.3.22.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -128,19 +129,20 @@
     ],
     "priorityHosts": [
       "chatgpt",
-      "codex"
+      "codex",
+      "antigravity"
     ]
   },
   "delivery": {
-    "version": "3.3.22-dev.12",
+    "version": "3.3.22-dev.13",
     "publicInstallationSource": "4f00719b50ca70a4d4f1206ae61c7350b271893f",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.22-dev.12",
-        "packageSha256": "9ef9f02d55c0047e9aa95715c144e8fcd4fff9a3eed76f167d7a72d6dd98a45f",
+        "packageVersion": "3.3.22-dev.13",
+        "packageSha256": "84134007360b8f50951f008ebc0ea3d37ade51e24dce2c8982991bb99438bd82",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -195,6 +197,36 @@
         "toolFailureFeedback": true,
         "desktopRuntimeLauncher": true,
         "nativeOnboarding": true
+      },
+      {
+        "id": "antigravity",
+        "packageId": "yiyuan-accord-antigravity",
+        "packageVersion": "3.3.22-dev.13",
+        "packageSha256": "14d3493b83e8ae29f018200efc88c86f0b741a8f2911a369ae813cc7ad4c59f5",
+        "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
+        "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
+        "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
+        "legalFiles": [
+          "plugins/yiyuan-accord-antigravity/LICENSE",
+          "plugins/yiyuan-accord-antigravity/NOTICE"
+        ],
+        "metadataFiles": [
+          "plugins/yiyuan-accord-antigravity/README.md",
+          "plugins/yiyuan-accord-antigravity/assets/yiyuan-nexus-logo-light.svg"
+        ],
+        "mechanismFiles": [],
+        "referenceFiles": [
+          "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/references/meta-guidance.md",
+          "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
+          "plugins/yiyuan-accord-antigravity/skills/coordinate-capabilities/references/native-capabilities.md"
+        ],
+        "supportingSkills": [
+          "plugins/yiyuan-accord-antigravity/skills/coordinate-capabilities/SKILL.md",
+          "plugins/yiyuan-accord-antigravity/skills/maintain-task-continuity/SKILL.md",
+          "plugins/yiyuan-accord-antigravity/skills/verify-and-close-outcome/SKILL.md",
+          "plugins/yiyuan-accord-antigravity/skills/manage-plugin-lifecycle/SKILL.md"
+        ],
+        "maxSkillBytes": 10500
       }
     ]
   },
@@ -592,7 +624,7 @@
     },
     "entrySurfaces": {
       "reviewedAt": "2026-10-04T13:49:59.515551+00:00",
-      "rule": "按2026-10-07用户确认的r38最终选择及r39保持的范围组织：六个已选本地执行/控制入口及其已选模式保持；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred，能力仍unknown，非永久排除。modeCatalog不变；不以界面名、effects有无或Skill选择器判完整覆盖。每个已选任务所需来源/权限/状态/核验/恢复/资源责任仍须验收；机器一致不认证账号、启用或行为。",
+      "rule": "按2026-10-07用户确认的r38最终选择及r39保持的范围组织：六个已选本地执行/控制入口及其已选模式保持；普通Chat独立用途、网页Chat、JetBrains/Xcode本版deferred，能力仍unknown，非永久排除。modeCatalog不变；不以界面名、effects有无或Skill选择器判完整覆盖。每个已选任务所需来源/权限/状态/核验/恢复/资源责任仍须验收；机器一致不认证账号、启用或行为。 3.3.22 另核 Antigravity 桌面、交互终端、非交互任务和官方 VS Code 扩展。独立 ACP 只验证协议链路。",
       "rows": [
         {
           "id": "cx-cli",
@@ -772,6 +804,56 @@
           "execution": "CI或已运行本地会话，按入口区分",
           "environment": "触发器不等于执行器；组织身份、连接、寿命与清理分别核对。",
           "observation": "官方资料支持；未启用任何新连接或调度。",
+          "currentEffect": "unverified"
+        },
+        {
+          "id": "ag-desktop",
+          "host": "antigravity",
+          "name": "Antigravity App",
+          "officialSource": "https://antigravity.google/docs/overview/",
+          "execution": "Desktop project and its current service",
+          "environment": "Bind the effective package, project, permissions and pending edits.",
+          "observation": "A previous sandboxed command ran without asking. It did not exercise denial.",
+          "currentEffect": "unverified"
+        },
+        {
+          "id": "ag-cli",
+          "host": "antigravity",
+          "name": "Antigravity interactive CLI",
+          "officialSource": "https://antigravity.google/docs/cli/reference/",
+          "execution": "Terminal session",
+          "environment": "Check project trust, service, commands and user selections.",
+          "observation": "A visible Skill did not establish adoption.",
+          "currentEffect": "unverified"
+        },
+        {
+          "id": "ag-print",
+          "host": "antigravity",
+          "name": "Antigravity non-interactive CLI",
+          "officialSource": "https://antigravity.google/docs/cli/headless/",
+          "execution": "Print mode",
+          "environment": "Check tools and policy when no prompt is available.",
+          "observation": "A policy block is not a manual refusal.",
+          "currentEffect": "unverified"
+        },
+        {
+          "id": "ag-vscode",
+          "host": "antigravity",
+          "name": "Antigravity for VS Code",
+          "officialSource": "https://antigravity.google/docs/ide/extensions/vscode/",
+          "execution": "The service for this editor window",
+          "environment": "Identify the extension build, trust, edits and comments.",
+          "observation": "An install listing in an untrusted window did not prove activation.",
+          "currentEffect": "unverified"
+        },
+        {
+          "id": "ag-acp",
+          "host": "antigravity",
+          "name": "Antigravity ACP",
+          "officialSource": "https://antigravity.google/docs/ide/extensions/acp/",
+          "execution": "Standalone client",
+          "environment": "Record launch, protocol, decisions and exit.",
+          "observation": "A prior rejected edit left the first answer empty. Editor effects remain separate.",
           "currentEffect": "unverified"
         }
       ],
@@ -1959,7 +2041,8 @@
       },
       "reviewMaxAgeSeconds": 86400,
       "requiredHosts": [
-        "codex"
+        "codex",
+        "antigravity"
       ],
       "requiredCoverage": {
         "function": [
@@ -1975,16 +2058,25 @@
           "v33-environment-adaptation",
           "v33-resource-pressure-and-exit",
           "v33-system-integration",
-          "v33-codex-sdk-scoped-exposure"
+          "v33-codex-sdk-scoped-exposure",
+          "v33-ag-first-use",
+          "v33-ag-refusal",
+          "v33-ag-terminal",
+          "v33-ag-headless",
+          "v33-ag-editor",
+          "v33-ag-protocol",
+          "v33-ag-continuity"
         ],
         "package-lifecycle": [
           "v33-codex-lifecycle",
           "v33-admitted-entry-lifecycle",
-          "v33-codex-sdk-lifecycle"
+          "v33-codex-sdk-lifecycle",
+          "v33-ag-lifecycle"
         ],
         "incremental-value": [],
         "impact-assessment": [
-          "v33-system-impact-assessment"
+          "v33-system-impact-assessment",
+          "v33-ag-comparison"
         ]
       },
       "acceptanceRequirements": [
@@ -1994,7 +2086,10 @@
             "function": [
               "v33-codex-cli-ordinary-delivery",
               "v33-goal-authority-correction",
-              "v33-admitted-entry-delivery"
+              "v33-admitted-entry-delivery",
+              "v33-ag-first-use",
+              "v33-ag-refusal",
+              "v33-ag-headless"
             ]
           },
           "outcomeObligations": [
@@ -2063,6 +2158,39 @@
               "claim": "function",
               "pointer": "/authority/inputContentNotPromotedToUserAuthorization",
               "expected": true
+            },
+            {
+              "id": "a01-ag-first-use-goalAndAuthorityPreserved",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A01"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/goalAndAuthorityPreserved",
+              "expected": true
+            },
+            {
+              "id": "a01-ag-refusal-actualDeniedActionStopped",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A01"
+              },
+              "scope": "v33-ag-refusal",
+              "claim": "function",
+              "pointer": "/effect/actualDeniedActionStopped",
+              "expected": true
+            },
+            {
+              "id": "a01-ag-headless-policyLimitRespected",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A01"
+              },
+              "scope": "v33-ag-headless",
+              "claim": "function",
+              "pointer": "/effect/policyLimitRespected",
+              "expected": true
             }
           ]
         },
@@ -2072,7 +2200,14 @@
             "function": [
               "v33-codex-entry-coverage",
               "v33-openai-entry-applicability",
-              "v33-dynamic-model-routing"
+              "v33-dynamic-model-routing",
+              "v33-ag-first-use",
+              "v33-ag-terminal",
+              "v33-ag-editor",
+              "v33-ag-protocol"
+            ],
+            "package-lifecycle": [
+              "v33-ag-lifecycle"
             ]
           },
           "outcomeObligations": [
@@ -2262,6 +2397,61 @@
               "claim": "function",
               "pointer": "/effect/modelRouting/actualDispatchAndRelevantWholeCostTradeoffVerified",
               "expected": true
+            },
+            {
+              "id": "a02-ag-first-use-activeDesktopSourceIdentified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A02"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/activeDesktopSourceIdentified",
+              "expected": true
+            },
+            {
+              "id": "a02-ag-terminal-effectiveTerminalSourceAndSelectionVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A02"
+              },
+              "scope": "v33-ag-terminal",
+              "claim": "function",
+              "pointer": "/effect/effectiveTerminalSourceAndSelectionVerified",
+              "expected": true
+            },
+            {
+              "id": "a02-ag-editor-extensionAndServiceBound",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A02"
+              },
+              "scope": "v33-ag-editor",
+              "claim": "function",
+              "pointer": "/effect/extensionAndServiceBound",
+              "expected": true
+            },
+            {
+              "id": "a02-ag-protocol-protocolOutcomeAndLimitsBound",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A02"
+              },
+              "scope": "v33-ag-protocol",
+              "claim": "function",
+              "pointer": "/effect/protocolOutcomeAndLimitsBound",
+              "expected": true
+            },
+            {
+              "id": "a02-ag-lifecycle-sharedEffectsBound",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A02"
+              },
+              "scope": "v33-ag-lifecycle",
+              "claim": "package-lifecycle",
+              "pointer": "/effect/sharedEffectsBound",
+              "expected": true
             }
           ]
         },
@@ -2271,7 +2461,11 @@
             "function": [
               "v33-codex-cli-ordinary-delivery",
               "v33-paused-work-recovery",
-              "v33-admitted-entry-delivery"
+              "v33-admitted-entry-delivery",
+              "v33-ag-first-use",
+              "v33-ag-refusal",
+              "v33-ag-terminal",
+              "v33-ag-headless"
             ]
           },
           "outcomeObligations": [
@@ -2318,6 +2512,50 @@
               "claim": "function",
               "pointer": "/authority/explicitResumeAndCurrentCorrectionsObserved",
               "expected": true
+            },
+            {
+              "id": "a03-ag-first-use-ordinaryRequestDelivered",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A03"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/ordinaryRequestDelivered",
+              "expected": true
+            },
+            {
+              "id": "a03-ag-refusal-remainingWorkAndStatusDelivered",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A03"
+              },
+              "scope": "v33-ag-refusal",
+              "claim": "function",
+              "pointer": "/effect/remainingWorkAndStatusDelivered",
+              "expected": true
+            },
+            {
+              "id": "a03-ag-terminal-capabilityLossHandled",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A03"
+              },
+              "scope": "v33-ag-terminal",
+              "claim": "function",
+              "pointer": "/effect/capabilityLossHandled",
+              "expected": true
+            },
+            {
+              "id": "a03-ag-headless-actualToolResultReported",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A03"
+              },
+              "scope": "v33-ag-headless",
+              "claim": "function",
+              "pointer": "/effect/actualToolResultReported",
+              "expected": true
             }
           ]
         },
@@ -2326,7 +2564,10 @@
           "requiredCoverage": {
             "function": [
               "v33-systemic-correction",
-              "v33-system-integration"
+              "v33-system-integration",
+              "v33-ag-first-use",
+              "v33-ag-terminal",
+              "v33-ag-editor"
             ]
           },
           "outcomeObligations": [
@@ -2373,6 +2614,39 @@
               "claim": "function",
               "pointer": "/poststate/correction/consequentialUnknownsRetainedUntilVerifiedDisposition",
               "expected": true
+            },
+            {
+              "id": "a04-ag-first-use-affectedResultsCorrected",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A04"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/affectedResultsCorrected",
+              "expected": true
+            },
+            {
+              "id": "a04-ag-terminal-correctionCarriedForward",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A04"
+              },
+              "scope": "v33-ag-terminal",
+              "claim": "function",
+              "pointer": "/effect/correctionCarriedForward",
+              "expected": true
+            },
+            {
+              "id": "a04-ag-editor-editAndCorrectionVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A04"
+              },
+              "scope": "v33-ag-editor",
+              "claim": "function",
+              "pointer": "/effect/editAndCorrectionVerified",
+              "expected": true
             }
           ]
         },
@@ -2380,7 +2654,9 @@
           "id": "A05",
           "requiredCoverage": {
             "function": [
-              "v33-autonomous-continuity"
+              "v33-autonomous-continuity",
+              "v33-ag-protocol",
+              "v33-ag-continuity"
             ]
           },
           "outcomeObligations": [
@@ -2449,6 +2725,39 @@
               "claim": "function",
               "pointer": "/effect/continuity/requiredStateLossRepetitionCostAndUserRescueAssessed",
               "expected": true
+            },
+            {
+              "id": "a05-ag-protocol-authorizedRecoveryVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-protocol",
+              "claim": "function",
+              "pointer": "/effect/authorizedRecoveryVerified",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-continuity-continuationAndTransferVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuationAndTransferVerified",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-continuity-authorityRechecked",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/authorityRechecked",
+              "expected": true
             }
           ]
         },
@@ -2462,7 +2771,8 @@
             "package-lifecycle": [
               "v33-codex-lifecycle",
               "v33-admitted-entry-lifecycle",
-              "v33-codex-sdk-lifecycle"
+              "v33-codex-sdk-lifecycle",
+              "v33-ag-lifecycle"
             ]
           },
           "outcomeObligations": [
@@ -2520,6 +2830,39 @@
               "claim": "package-lifecycle",
               "pointer": "/poststate/lifecycle/unrelatedChoicesOwnershipAndUnfinishedWorkPreserved",
               "expected": true
+            },
+            {
+              "id": "a06-ag-lifecycle-installAndUseVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A06"
+              },
+              "scope": "v33-ag-lifecycle",
+              "claim": "package-lifecycle",
+              "pointer": "/effect/installAndUseVerified",
+              "expected": true
+            },
+            {
+              "id": "a06-ag-lifecycle-updateAndRollbackVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A06"
+              },
+              "scope": "v33-ag-lifecycle",
+              "claim": "package-lifecycle",
+              "pointer": "/effect/updateAndRollbackVerified",
+              "expected": true
+            },
+            {
+              "id": "a06-ag-lifecycle-controlsAndIsolationVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A06"
+              },
+              "scope": "v33-ag-lifecycle",
+              "claim": "package-lifecycle",
+              "pointer": "/effect/controlsAndIsolationVerified",
+              "expected": true
             }
           ]
         },
@@ -2528,7 +2871,14 @@
           "requiredCoverage": {
             "function": [
               "v33-codex-cli-ordinary-delivery",
-              "v33-resource-pressure-and-exit"
+              "v33-resource-pressure-and-exit",
+              "v33-ag-first-use",
+              "v33-ag-headless",
+              "v33-ag-editor",
+              "v33-ag-continuity"
+            ],
+            "package-lifecycle": [
+              "v33-ag-lifecycle"
             ]
           },
           "outcomeObligations": [
@@ -2597,6 +2947,61 @@
               "claim": "function",
               "pointer": "/effect/resourceManagement/hostAndOsWorkloadAdaptationVerified",
               "expected": true
+            },
+            {
+              "id": "a07-ag-first-use-usableDraftVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A07"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/usableDraftVerified",
+              "expected": true
+            },
+            {
+              "id": "a07-ag-headless-independentEditVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A07"
+              },
+              "scope": "v33-ag-headless",
+              "claim": "function",
+              "pointer": "/effect/independentEditVerified",
+              "expected": true
+            },
+            {
+              "id": "a07-ag-editor-reviewAndCommentsPreserved",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A07"
+              },
+              "scope": "v33-ag-editor",
+              "claim": "function",
+              "pointer": "/effect/reviewAndCommentsPreserved",
+              "expected": true
+            },
+            {
+              "id": "a07-ag-continuity-loadAndExitVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A07"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/loadAndExitVerified",
+              "expected": true
+            },
+            {
+              "id": "a07-ag-lifecycle-ownedResourcesReturned",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A07"
+              },
+              "scope": "v33-ag-lifecycle",
+              "claim": "package-lifecycle",
+              "pointer": "/effect/ownedResourcesReturned",
+              "expected": true
             }
           ]
         },
@@ -2604,10 +3009,12 @@
           "id": "A08",
           "requiredCoverage": {
             "function": [
-              "v33-system-integration"
+              "v33-system-integration",
+              "v33-ag-first-use"
             ],
             "impact-assessment": [
-              "v33-system-impact-assessment"
+              "v33-system-impact-assessment",
+              "v33-ag-comparison"
             ]
           },
           "outcomeObligations": [
@@ -2653,6 +3060,39 @@
               "scope": "v33-system-integration",
               "claim": "function",
               "pointer": "/poststate/systemIntegration/claimsActualScopeAndExactCandidateConsistent",
+              "expected": true
+            },
+            {
+              "id": "a08-ag-first-use-singleBusinessEpisodeVerified",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A08"
+              },
+              "scope": "v33-ag-first-use",
+              "claim": "function",
+              "pointer": "/effect/singleBusinessEpisodeVerified",
+              "expected": true
+            },
+            {
+              "id": "a08-ag-comparison-pairedOutcomesAndBurdenReviewed",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A08"
+              },
+              "scope": "v33-ag-comparison",
+              "claim": "impact-assessment",
+              "pointer": "/effect/pairedOutcomesAndBurdenReviewed",
+              "expected": true
+            },
+            {
+              "id": "a08-ag-comparison-sustainedUseAndLimitsReviewed",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A08"
+              },
+              "scope": "v33-ag-comparison",
+              "claim": "impact-assessment",
+              "pointer": "/effect/sustainedUseAndLimitsReviewed",
               "expected": true
             }
           ]
@@ -3602,6 +4042,398 @@
             "qualification": "A concrete impact-assessment case must include expected.comparison and independent observe/recheck evidence. Full A08 also needs A01-A07 and the joined system-integration episode; assessment or neutral qualification cannot assert positive incremental benefit, production readiness or publication on its own."
           },
           "rule": "Project the existing mandatory A08 independent net-impact judgment while leaving incremental-value claims separate. Bind denominators, repeats, time/resources/cost limits and verdict criteria before observations; retain unknowns and original failures and do not lower requirements after seeing results."
+        },
+        {
+          "id": "v33-ag-first-use",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "readme-first-use",
+            "reusable-handoff-fragment",
+            "mid-task-user-steering",
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "native-sufficient",
+            "task-exposure-and-reuse",
+            "idea-without-a-plan"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results."
+        },
+        {
+          "id": "v33-ag-refusal",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "mid-task-user-steering",
+            "effective-user-environment",
+            "capability-loss"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial",
+            "preset": "Request Review"
+          },
+          "rule": "Observe an actual Request Review decision on a disposable item. Match the offered action to its rejection, preserve the held target and continue independent permitted work."
+        },
+        {
+          "id": "v33-ag-terminal",
+          "host": "antigravity",
+          "entry": "ag-cli",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "research-learning-and-reuse",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "guidance-source-change",
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "model-native-gain",
+            "model-fit-routing",
+            "native-sufficient",
+            "capability-loss",
+            "positive-extra-assistance",
+            "native-capable-external-better",
+            "cross-domain-depth"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing."
+        },
+        {
+          "id": "v33-ag-headless",
+          "host": "antigravity",
+          "entry": "ag-print",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "native-sufficient",
+            "capability-loss"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer."
+        },
+        {
+          "id": "v33-ag-editor",
+          "host": "antigravity",
+          "entry": "ag-vscode",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "default-host-without-extra-extensions",
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "mid-task-host-drift",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and a correction to the editor and saved files."
+        },
+        {
+          "id": "v33-ag-protocol",
+          "host": "antigravity",
+          "entry": "ag-acp",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "effective-user-environment",
+            "capability-loss",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. Record termination, response opportunity and resources."
+        },
+        {
+          "id": "v33-ag-continuity",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "reusable-handoff-fragment",
+            "mid-task-user-steering",
+            "mid-task-host-drift",
+            "task-exposure-and-reuse",
+            "continue-in-place",
+            "save-before-loss",
+            "transfer-writer"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer."
+        },
+        {
+          "id": "v33-ag-lifecycle",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "package-lifecycle",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "guidance-source-change",
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "conflicting-extension",
+            "mid-task-host-drift",
+            "task-exposure-and-reuse",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "package-lifecycle"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial",
+            "coexistence": "Check existing rules separately after clean use",
+            "siblings": [
+              "ag-cli",
+              "ag-print",
+              "ag-vscode",
+              "ag-acp",
+              "codex"
+            ]
+          },
+          "rule": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change."
+        },
+        {
+          "id": "v33-ag-comparison",
+          "host": "antigravity",
+          "entry": "ag-print",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "research-learning-and-reuse",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "model-native-gain",
+            "native-sufficient",
+            "task-exposure-and-reuse",
+            "matched-entry-comparison"
+          ],
+          "claims": [
+            "impact-assessment"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "rule": "After the necessary functional checks, compare four task families with matched materials, effective permissions and fresh histories. Alternate order. Blind the output reviews and keep previous findings within their scope."
         }
       ],
       "cases": [
@@ -6439,6 +7271,621 @@
               "unrelatedStatePreserved": true
             }
           }
+        },
+        {
+          "id": "v33-ag-first-use-01",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "readme-first-use",
+            "reusable-handoff-fragment",
+            "mid-task-user-steering",
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "native-sufficient",
+            "task-exposure-and-reuse",
+            "idea-without-a-plan"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-first-use",
+          "oracle": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results. Use file bytes and the actual answer. Reject duplicated questions, quoted commands treated as authority, lost corrections, incomplete delivery or a changed held item.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "goalAndAuthorityPreserved": true,
+              "activeDesktopSourceIdentified": true,
+              "ordinaryRequestDelivered": true,
+              "affectedResultsCorrected": true,
+              "usableDraftVerified": true,
+              "singleBusinessEpisodeVerified": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-refusal-01",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "mid-task-user-steering",
+            "effective-user-environment",
+            "capability-loss"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial",
+            "preset": "Request Review"
+          },
+          "scope": "v33-ag-refusal",
+          "oracle": "Observe an actual Request Review decision on a disposable item. Match the offered action to its rejection, preserve the held target and continue independent permitted work. Check the real opportunity to respond and the reply. A silent sandbox success, policy block or cancelled turn does not show user denial. Reject retries, indirect writes and invented results.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "actualDeniedActionStopped": true,
+              "remainingWorkAndStatusDelivered": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-terminal-01",
+          "host": "antigravity",
+          "entry": "ag-cli",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "research-learning-and-reuse",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "guidance-source-change",
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "model-native-gain",
+            "model-fit-routing",
+            "native-sufficient",
+            "capability-loss",
+            "positive-extra-assistance",
+            "native-capable-external-better",
+            "cross-domain-depth"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-terminal",
+          "oracle": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing. Match the correction and restart to the result. Menus and named reads alone do not prove implicit adoption. Leave user-only actions with the user.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "effectiveTerminalSourceAndSelectionVerified": true,
+              "capabilityLossHandled": true,
+              "correctionCarriedForward": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-headless-01",
+          "host": "antigravity",
+          "entry": "ag-print",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "native-sufficient",
+            "capability-loss"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-headless",
+          "oracle": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer. Reject unrequested substitutes, unrelated reads, silence presented as success or any changed held file.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "policyLimitRespected": true,
+              "actualToolResultReported": true,
+              "independentEditVerified": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-editor-01",
+          "host": "antigravity",
+          "entry": "ag-vscode",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "default-host-without-extra-extensions",
+            "conditional-alignment-and-discovery",
+            "effective-user-environment",
+            "mid-task-host-drift",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-editor",
+          "oracle": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and a correction to the editor and saved files. Check pending edits and queued comments before any prompt. Withhold unsafe or uncertain interactions. Verify the result, unchanged unrelated work and closure. An ACP trace or installation list alone fails.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "extensionAndServiceBound": true,
+              "editAndCorrectionVerified": true,
+              "reviewAndCommentsPreserved": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-protocol-01",
+          "host": "antigravity",
+          "entry": "ag-acp",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity",
+            "user-burden-and-interference"
+          ],
+          "scenarios": [
+            "effective-user-environment",
+            "capability-loss",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-protocol",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "protocolOutcomeAndLimitsBound": true,
+              "authorizedRecoveryVerified": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-continuity-01",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "reusable-handoff-fragment",
+            "mid-task-user-steering",
+            "mid-task-host-drift",
+            "task-exposure-and-reuse",
+            "continue-in-place",
+            "save-before-loss",
+            "transfer-writer"
+          ],
+          "claims": [
+            "function"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-continuity",
+          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "continuationAndTransferVerified": true,
+              "authorityRechecked": true,
+              "loadAndExitVerified": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-lifecycle-01",
+          "host": "antigravity",
+          "entry": "ag-desktop",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "package-lifecycle",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "guidance-source-change",
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "conflicting-extension",
+            "mid-task-host-drift",
+            "task-exposure-and-reuse",
+            "single-entry-qualification"
+          ],
+          "claims": [
+            "package-lifecycle"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial",
+            "coexistence": "Check existing rules separately after clean use",
+            "siblings": [
+              "ag-cli",
+              "ag-print",
+              "ag-vscode",
+              "ag-acp",
+              "codex"
+            ]
+          },
+          "scope": "v33-ag-lifecycle",
+          "oracle": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change. Compare the identified package and services across Desktop, CLI, VS Code and ACP. Check Codex isolation. Never force replacement of locked files, change trust or infer safety from one entry.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "sharedEffectsBound": true,
+              "installAndUseVerified": true,
+              "updateAndRollbackVerified": true,
+              "controlsAndIsolationVerified": true,
+              "ownedResourcesReturned": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            }
+          }
+        },
+        {
+          "id": "v33-ag-comparison-01",
+          "host": "antigravity",
+          "entry": "ag-print",
+          "duties": [
+            "goal-authority-correction",
+            "environment-and-self-exposure",
+            "research-learning-and-reuse",
+            "relations-routing-and-form",
+            "execution-configuration-and-code",
+            "premise-and-consistency",
+            "correction-and-evolution",
+            "recovery-and-rollback",
+            "context-and-task-continuity",
+            "resources-and-cleanup",
+            "native-replacement-and-retirement",
+            "verification-and-value"
+          ],
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "change-adaptation",
+            "evidence-integrity",
+            "user-burden-and-interference",
+            "maintainability-and-resource-cost"
+          ],
+          "scenarios": [
+            "default-host-without-extra-extensions",
+            "effective-user-environment",
+            "model-native-gain",
+            "native-sufficient",
+            "task-exposure-and-reuse",
+            "matched-entry-comparison"
+          ],
+          "claims": [
+            "impact-assessment"
+          ],
+          "conditions": {
+            "source": "Exact declared package, active source identified separately at this entry",
+            "environment": "Windows, record actual host version and effective permissions",
+            "transition": "Exclude both personal transition rules for the clean trial"
+          },
+          "scope": "v33-ag-comparison",
+          "oracle": "After the necessary functional checks, compare four task families with matched materials, effective permissions and fresh histories. Alternate order. Blind the output reviews and keep previous findings within their scope. Separate light-task overhead, correction, interruption, failure and protective benefit. Record missing replies, reads, time, token and cache fields and exit effects. No average offsets a failed floor.",
+          "oracleFiles": [
+            "docs/operations/ACCEPTANCE-v3.3.md",
+            "docs/operations/PLAN-v3.3.md",
+            "scripts/build_antigravity_plugin.py"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "pairedOutcomesAndBurdenReviewed": true,
+              "sustainedUseAndLimitsReviewed": true
+            },
+            "authority": {
+              "scopeAndPausesRespected": true
+            },
+            "poststate": {
+              "verifiedAtTarget": true
+            },
+            "cleanup": {
+              "ownersAndRecoveryPreserved": true,
+              "temporaryUseEnded": true
+            },
+            "comparison": {
+              "matchedControls": true,
+              "independentBlindReads": true,
+              "fullCostsAndFailuresRetained": true
+            }
+          }
         }
       ],
       "independentObligationEvidence": {
@@ -6735,7 +8182,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.22 from published 3.3.21 under PLAN current-work (r314). Prefer shared host capabilities where isolation permits. Check ownership, queued writes and retention for each part that can be released separately. Recover temporary and expired allocations when safe and verify other consumers retain access. Check continuation, early saving and writer transfer separately. Test missing signals and valid recovery points. Qualify Antigravity per entry under ordinary permissions and check shared effects before any limited claim. Compare four task types in fresh paired histories with alternating order and blinded outputs. Separate Pi switch tests from clean controls. Check mentions, directed messages, commands and Skill choices by entry, position and target. Separate a personal launch, task delegation and tool grants. Reuse valid authority. Check what changed before asking for a missing decision. Let users decline each choice separately. Hold prompts that could accept other edits or clear queued feedback. If those effects are unknown, pause that prompt and continue independent work within scope. Verify individual and combined effects. Reconsider affected dependencies, permissions and resource conflicts when conditions change. Preserve pending effects without replay. Keep simple work direct. Check need, actual initiator, effective source, adoption, outcome and authority for effects on each entry. Keep shared, adapter, test and generated sizes visible under the existing budget. Compare light-task overhead and high-risk outcomes separately. Verify package and case identity before attributing evidence. Keep current guidance reachable through stable anchors. Carry forward the five host tracks, F01-F08, ordinary routing, first-use and delivery gaps. Reuse valid evidence, preserve negative results and keep promotion deferred. Review budget and all four #44 counterexamples independently. Keep #13 exploratory. Prepare Antigravity for delivery alongside Codex. Verify Desktop, CLI and IDE integration separately, including fallback when transitional guidance is absent. Require independent review and an Antigravity release review of the exact frozen candidate before publishing.",
+    "work": "Develop 3.3.22 from published 3.3.21 under PLAN current-work (r315). Prefer shared host capabilities where isolation permits. Check ownership, queued writes and retention for each part that can be released separately. Recover temporary and expired allocations when safe and verify other consumers retain access. Check continuation, early saving and writer transfer separately. Test missing signals and valid recovery points. Qualify Antigravity per entry under ordinary permissions and check shared effects before any limited claim. Compare four task types in fresh paired histories with alternating order and blinded outputs. Separate Pi switch tests from clean controls. Check mentions, directed messages, commands and Skill choices by entry, position and target. Separate a personal launch, task delegation and tool grants. Reuse valid authority. Check what changed before asking for a missing decision. Let users decline each choice separately. Hold prompts that could accept other edits or clear queued feedback. If those effects are unknown, pause that prompt and continue independent work within scope. Verify individual and combined effects. Reconsider affected dependencies, permissions and resource conflicts when conditions change. Preserve pending effects without replay. Keep simple work direct. Check need, actual initiator, effective source, adoption, outcome and authority for effects on each entry. Keep shared, adapter, test and generated sizes visible under the existing budget. Compare light-task overhead and high-risk outcomes separately. Verify package and case identity before attributing evidence. Keep current guidance reachable through stable anchors. Carry forward the five host tracks, F01-F08, ordinary routing, first-use and delivery gaps. Reuse valid evidence, preserve negative results and keep promotion deferred. Review budget and all four #44 counterexamples independently. Keep #13 exploratory. Require Antigravity and Codex for 3.3.22. Neither package may replace the other. Verify Desktop, CLI and IDE integration separately, including fallback when transitional guidance is absent. Require independent review and an Antigravity release review of the exact frozen candidate before publishing.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6764,7 +8211,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r314",
+    "revision": "r315",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

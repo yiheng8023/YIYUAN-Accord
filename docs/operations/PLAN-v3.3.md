@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r314 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r315 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.22 当前工作
 
-**长任务不必重讲，暂停的事不被误办，已获准的事能继续。** 从 [3.3.21 正式版](#release-3.3.21) 接续。先在 Codex 核对何时保存、何时换人，并行验证 Antigravity 各入口和普通任务启停差异。传播后置。负责人已委托 Codex 把关最终验收、审查与发版，Antigravity 共同参加发版审查。经 PR 集成。
+**长任务不必重讲，暂停的事不被误办，已获准的事能继续。** 从 [3.3.21 正式版](#release-3.3.21) 接续。3.3.22 须同时发布 ChatGPT/Codex 和 Google Antigravity 两个正式包。先在 Codex 核对何时保存、何时换人，并行验证 Antigravity 各入口和普通任务启停差异。传播后置。负责人已委托 Codex 把关最终验收、审查与发版，Antigravity 共同参加发版审查。经 PR 集成。
 
 [本版交付](#release-path-3322) · [保存与交权](#decisions-3322) · [资源回收](#reclaim-3322) · [动态协同与准入](#entry-path-3322) · [启停对照](#toggle-3322) · [当前分工](#work-3322) · [验收依据](ACCEPTANCE-v3.3.md#checks-3322) · [维护图](../architecture.md#planning-3322)
 
@@ -17,6 +17,8 @@
 <a id="release-path-3322"></a>
 
 ### 本版如何验收到发版？
+
+**r315 · 2026-12-20。** 负责人确认 Antigravity 为本版必交付项，其余计划保持不变。任一包缺席、关键入口没有实证或整版审查未通过，均暂缓 3.3.22。保留原有 Codex 案例、启停对照和各项质量要求。在同一提交上[生成 Antigravity 交付包](../architecture.md#build-the-antigravity-delivery-package)，按[九项验收](ACCEPTANCE-v3.3.md#r315-3322)核对各入口及共享影响。开发包已列入交付范围，公开版本仍是 3.3.21。
 
 **r297 · 2026-12-19。** 目标是在 Codex 之外，让 Antigravity 正式可用。桌面为主，同时核 CLI 与 IDE 集成。先复用各宿主已经在多个入口共享的能力，再核对入口差异。按[各入口实际表现](ACCEPTANCE-v3.3.md#handover-3322)确认哪些功能可独立接管。现有预览包、已有的过渡规则和将来的正式包分开核对。
 
