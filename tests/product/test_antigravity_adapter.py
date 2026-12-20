@@ -85,7 +85,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(manifest["version"], metadata["version"])
         self.assertEqual(files[manifest["logo"]], (builder.ROOT / builder.LOGO_SOURCE).read_bytes())
         self.assertEqual(set(files), {*preview, builder.LOGO})
-        self.require(files["README.md"].decode(), "agy plugin install", "same-name", "restore")
+        self.require(files["README.md"].decode(), "agy plugin install", "same-name", "restore",
+                     "transition rules", f"version `{manifest['version']}`")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 
     def test_preview_skills_keep_host_fallback_and_handoff(self):
@@ -164,7 +165,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "current binary limit, leave `disable-model-invocation: true` Skills to the user",
                 "Distinguish real selection from prose quotes/explanations",
                 "same-name built-ins from Skills", "The same expansion can follow personal or delegated input",
-                "only `plugin.json` at the active plugin root", "`disable-slash-command: true` blocks the slash route",
+                "For the Accord version, read only `plugin.json` at the active plugin root", "`disable-slash-command: true` blocks the slash route",
                 "`antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending background edits",
                 "next chat message clears queued code comments", "Hold any uncertain route, including an in-turn control.",
                 "Check actual tool results even when `agy -p` exits successfully.",
@@ -206,7 +207,7 @@ class AntigravityAdapterTests(unittest.TestCase):
 
     def test_native_entry_rule_is_lightweight_plain_markdown_and_references_packaged_skills(self):
         rule_path = self.package / builder.ENTRY_RULE
-        self.assertTrue(rule_path.is_file(), f"missing {rule_path}")
+        self.assertTrue(rule_path.is_file(), rule_path)
         raw = rule_path.read_bytes()
         self.assertLessEqual(len(raw), 2000)
         # PR #35 verified these two paragraphs together. Recheck changes before repinning.
@@ -217,7 +218,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         for skill in EXPECTED_SKILLS:
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)
-            self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
+            self.assertTrue((self.package / rel).is_file(), rel)
         self.assertIn("Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
         self.assertIn(f"- {DELIVERY}\n", text)
         for duty in (
@@ -226,7 +227,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",
             "enabled paths", "plugin-relative", "verify the active source",
-            "expansion proves neither sender nor consent", "root `plugin.json` only",
+            "expansion proves neither sender nor consent", "accord version via root `plugin.json` only",
             "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):

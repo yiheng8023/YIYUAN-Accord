@@ -77,14 +77,15 @@ Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default`
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
 `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted folders, and
 `~/.gemini/config/config.json` user-owned. When a capability is missing, check `.agents/skills/`,
-`.agents/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
+`.agents/plugins/`, `~/.gemini/config/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
 `search_marketplace`; `agy plugin list` covers global installs only, and menu visibility proves
 neither model visibility nor rule loading. Verify active source per entry without installing,
 assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
 settings; fall back to available tools or report the gap.
 Bind the actual selection using a verified active path or equivalent per-invocation evidence.
 A name or static listing alone cannot distinguish same-name sources.
-For version checks read only `plugin.json` at the active plugin root. If missing, report the gap.
+For the Accord version, read only `plugin.json` at the active plugin root. Report a missing manifest.
+Other plugins can use a different manifest location. Follow the host's lookup order for those.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
 With `antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending
@@ -152,25 +153,26 @@ Project `.agents/plugins/` alone does not guarantee isolation; check active sour
 install exists. Use `~/.gemini/config/plugins/` or Marketplace within user authority.
 
 Validate with `agy plugin validate <path> --strict --json`. Use the Desktop Plugins or
-Customizations view for the installed version. Keep `~/.gemini/config/config.json` user-owned.
+Customizations view to locate the installation. Check the active path and its root `plugin.json`
+for the Accord version. Keep `~/.gemini/config/config.json` user-owned.
 On a Windows file lock, stop and verify the old copy. Have the user save work and close the
 owning app or editor normally before replacement, rollback or removal. Preserve shared services.
 
 Change only the identified installation through its owning interface.
-Preserve user MCP, hooks, Skills and transition rules. Check active rules, Skill discovery,
+Preserve unrelated plugins, user MCP, hooks, Skills and transition rules. Check active rules, Skill discovery,
 permissions and behavior in fresh sessions on each affected entry.
 """
 
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
 
 - {ANTIGRAVITY_DELIVERY_RULE}
-- Verify the active source and enabled paths (plugin-relative). Version via root `plugin.json` only.
+- Verify the active source and enabled paths (plugin-relative). Accord version via root `plugin.json` only.
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
   - Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments.
-- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Users own `config.json`. Check effects beyond status.
+- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Users own `config.json`. Verify actual effects.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 
@@ -239,13 +241,15 @@ def build_package_files(sources=None, *, delivery=False):
 
     title = "# YIYUAN Accord for Google Antigravity\n\n"
     if delivery:
-        readme = f"""Accord {version} includes five Skills and a project rule. It registers no hooks or MCP servers.
+        readme = f"""Accord {version} includes five Skills and one rule. It registers no hooks or MCP servers.
 
 ## Start with one copy
 
 Use the extracted plugin folder containing `plugin.json`, not the surrounding build folder.
-Validate it with `agy plugin validate "<folder>" --strict --json`. If you already use Accord,
-check `agy plugin list` and your project's `.agents/plugins/` for same-name copies first.
+Check for an existing copy before installing. Inspect `.agents/plugins/` in your project
+and `~/.gemini/config/plugins/` for user installs. With the CLI, check `agy plugin list`
+and run `agy plugin validate "<folder>" --strict --json`. Stop on a validation error.
+If replacing a copy, [back it up first](#update-or-restore).
 
 - For one project, place the folder at `.agents/plugins/{PACKAGE}/`.
 - For a user installation shared across projects, run `agy plugin install "<folder>"`.
@@ -255,16 +259,21 @@ In VS Code, review pending edits and queued comments first. By default, sending 
 or queued message accepts pending edits in background files. The next message clears
 queued comments. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
 
-Check the active source in a new session. Try “Review this draft and flag any numbers that
-do not match the source. Leave the files unchanged.” Check the result against your source.
-Verify each app, terminal or editor separately. Keep personal settings and permissions.
+In a new session, identify the active copy and check for version `{version}` in its root
+`plugin.json`. A menu entry or a successful task alone cannot identify the copy.
+Try “Review this draft and flag any numbers that do not match the source. Leave the files
+unchanged.” Check the result against your source in each app, terminal or editor you use.
 
 ## Update or restore
 
-Keep the previous working folder outside discovery paths. Save work and close affected apps
-and editors normally before replacement. If Windows reports a lock, stop and check the
-old copy. Never force replacement. To restore, use the same installation method with
-the saved copy. Check the version, enabled state and a fresh session in each affected app.
+Back up the working copy outside both discovery paths. Keep personal settings, permissions
+and transition rules. Save work and close the app or editor holding the copy normally.
+Preserve shared services. If Windows reports a lock, stop and check the old copy.
+Never force replacement. Replace only the identified plugin folder in the project or use
+the original user install method. Keep a single copy in the intended scope.
+To restore, reinstall the backup in its original scope and restore its enabled state.
+Verify the version and behavior in a fresh session in each affected app. Check which duties
+the new copy covers before deciding separately whether to retire any transition rule.
 
 {PLUGIN_SCOPE}
 """

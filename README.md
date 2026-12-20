@@ -52,7 +52,7 @@ Download `yiyuan-accord-antigravity-3.3.22.zip` from the [3.3.22 release](https:
 
 Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> Check this release asset and any existing Accord copies. Install only where I asked. Keep my personal rules and settings. Tell me about any duplicate, file lock or permission that needs my decision before proceeding. Verify the version in a fresh session, then review a draft and report issues without changing the original.
+> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, verify the active path and version `3.3.22` in that folder’s `plugin.json`. Then review a draft and report issues without changing the original.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
 
