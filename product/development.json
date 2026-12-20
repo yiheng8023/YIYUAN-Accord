@@ -202,7 +202,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.22",
-        "packageSha256": "33e2576947a50e17271948a27699f2f3945c21a2d4d438c2bb0e912cc16e18d3",
+        "packageSha256": "3c11c313a31e162ba0a528985cfcef2162a9a041ffca9d8f0134cdc7c483dcc4",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -8211,7 +8211,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r317",
+    "revision": "r318",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

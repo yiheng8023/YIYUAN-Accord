@@ -163,7 +163,8 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "disabled items", pw, "resource ownership",
                 "current binary limit, leave `disable-model-invocation: true` Skills to the user",
                 "Distinguish real selection from prose quotes/explanations",
-                "same-name built-ins from Skills", "`disable-slash-command: true` blocks the slash route",
+                "same-name built-ins from Skills", "The same expansion can follow personal or delegated input",
+                "only `plugin.json` at the active plugin root", "`disable-slash-command: true` blocks the slash route",
                 "`antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending background edits",
                 "next chat message clears queued code comments", "Hold any uncertain route, including an in-turn control.",
                 "Check actual tool results even when `agy -p` exits successfully.",
@@ -217,19 +218,20 @@ class AntigravityAdapterTests(unittest.TestCase):
             rel = f"skills/{skill}/SKILL.md"
             self.assertIn(rel, text)
             self.assertTrue((self.package / rel).is_file(), f"missing referenced skill {rel}")
-        self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
-        self.assertIn(f"- **Lightweight & one-shot delivery:** {DELIVERY}\n", text)
+        self.assertIn("Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
+        self.assertIn(f"- {DELIVERY}\n", text)
         for duty in (
             "stop denied actions until reauthorized", "continue allowed work",
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",
             "enabled paths", "plugin-relative", "verify the active source",
+            "expansion proves neither sender nor consent", "root `plugin.json` only",
             "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):
             self.assertIn(duty, text.lower())
-        self.assertIn("Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
+        self.assertIn("Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`", text)
         for f in BAD:
             self.assertNotIn(f, text)
 

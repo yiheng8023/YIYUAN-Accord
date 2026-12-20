@@ -3972,6 +3972,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertGreater(batch_budget["files"], 0)
         self.assertEqual(batch_budget["bytes"], 2 * admission._PACKAGE_TREE_BYTES)
 
+    def change_coordinate_skill(self):
+        path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write("\nCoordinate skill fixture change.\n")
+
     def test_sparse_package_reuses_unselected_skill_and_manifest_version_only(self):
         for change in ("unselected-skill", "manifest-version"):
             with self.subTest(change=change), self.history():
@@ -3982,8 +3987,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 original_records = records()
                 old_package = next(row for row in original_records if row["case"] == case["id"])["packageSha256"]
                 if change == "unselected-skill":
-                    path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
-                    path.write_text(path.read_text(encoding="utf-8") + "\nUnselected fixture change.\n", encoding="utf-8")
+                    self.change_coordinate_skill()
                 else:
                     projection = contract["delivery"]["hostProjections"][0]
                     manifest_path = self.root / projection["manifest"]
@@ -4050,8 +4054,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             capture, records = self.capture()
             self.assess(contract, capture)
             original_records = records()
-            path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
-            path.write_text(path.read_text(encoding="utf-8") + "\nUnselected fixture change.\n", encoding="utf-8")
+            self.change_coordinate_skill()
             self.update_package_identity(contract)
             self.commit(contract)
             current_hash = contract["delivery"]["hostProjections"][0]["packageSha256"]
@@ -4067,13 +4070,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assess(self.contract, capture)
         original_records = records()
         changed = deepcopy(self.contract)
-        path = self.root / "plugins/yiyuan-accord-codex/skills/coordinate-capabilities/SKILL.md"
-        path.write_text(path.read_text(encoding="utf-8") + "\nWhole-package fixture change.\n", encoding="utf-8")
+        self.change_coordinate_skill()
         self.update_package_identity(changed)
         self.commit(changed)
         report = self.assess(changed, self.replay(original_records))
-        unaffected = {c['id'] for c in policy_for(self.contract)['cases'] if c['host'] != 'codex'}
-        self.assertEqual(set(report['acceptedCases']), unaffected)
+        shared = 'v33-ag-lifecycle-01'
+        other = {c['id'] for c in policy_for(self.contract)['cases'] if c['host'] != 'codex'}
+        self.assertEqual(set(report['acceptedCases']), other - {shared})
+        self.assertIn('reuse-definition-mismatch', report['caseRejections'][shared])
         self.assertTrue(report['errors'])
 
     def test_changed_executable_oracle_invalidates_only_dependent_current_cases(self):

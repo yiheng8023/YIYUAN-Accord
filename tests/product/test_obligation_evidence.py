@@ -8,12 +8,12 @@ import unittest
 from unittest.mock import patch
 
 from tests.product import test_admission as fixtures
-from tests.product.test_admission import with_fixture_history
+from tests.product.test_admission import admission_row, policy_for, with_fixture_history
 from yiyuan_accord import admission as a, development as d
 
 
 def obligation(contract, key):
-    requirements = contract['acceptance']['admission']['acceptanceRequirements']
+    requirements = policy_for(contract)['acceptanceRequirements']
     return next(o for r in requirements for o in r['outcomeObligations'] if o['id'] == key)
 
 
@@ -259,7 +259,7 @@ class ObligationEvidenceTests(unittest.TestCase):
 
     def flat_fixture(self):
         contract = copy.deepcopy(self.contract)
-        case = next(c for c in contract['acceptance']['admission']['cases']
+        case = next(c for c in policy_for(contract)['cases']
                     if c['scope'] == 'v33-dynamic-model-routing' and c['claims'] == ['function'])
         old_subject = a.evidence_subject(self.root)
         old_contract = copy.deepcopy(contract)
@@ -560,7 +560,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         contract, case, base, state = self.fixture()
         changes = {
             'parent-obligation': lambda w: w['obligations'][0].update(id='a08-same-business-complete-composition'),
-            'cross-scope': lambda w: w['base'].update(case=next(c['id'] for c in contract['acceptance']['admission']['cases'] if c['scope'] != case['scope'])),
+            'cross-scope': lambda w: w['base'].update(case=next(c['id'] for c in policy_for(contract)['cases'] if c['scope'] != case['scope'])),
             'duplicate-obligation': lambda w: w['obligations'].append(copy.deepcopy(w['obligations'][0])),
             'same-original-episode': lambda w: w['execution'].update(episodeId=case['id']),
             'foreign-native-episode': lambda w: w['chain'][2].update(episodeId='foreign'),
@@ -757,8 +757,8 @@ class ObligationEvidenceTests(unittest.TestCase):
                          (report['errors'], report.get('obligationEvidenceRejections')))
         self.assertEqual(leaf.get('operationId'), 'operation-1')
         missing = self.missing(report, 'A04')
-        self.assertNotIn('a04-actual-retroactive-correction', missing)
-        self.assertEqual(len(missing), 3)
+        owed = admission_row(contract, 'acceptanceRequirements', 'A04')['outcomeObligations']
+        self.assertCountEqual(missing, {o['id'] for o in owed} - set(leaf['supportedObligations']))
         self.assertFalse(report['acceptanceRequirements']['A04']['complete'])
         self.assertFalse(report['candidateEligible'])
         key, = leaf['supportedObligations']
@@ -780,7 +780,8 @@ class ObligationEvidenceTests(unittest.TestCase):
 
     def check_links(self, contract, report, key, links, valid):
         view = {'observedObligations': [key], 'obligationToCase': {key: links}}
-        args = contract, {'codex': 'a'*64}, report, view, False
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        args = contract, packages, report, view, False
         if valid:
             d._check_case_bindings(*args)
         else:
@@ -859,7 +860,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     @with_fixture_history
     def test_undeclared_independent_route_stays_closed(self):
         contract, observer = self.correction_fixture()
-        contract['acceptance']['admission'].pop('independentObligationEvidence')
+        policy_for(contract).pop('independentObligationEvidence')
         self.commit(contract)
         report = self.assess(contract, observer)
         self.assert_correction_missing(report)
@@ -867,7 +868,7 @@ class ObligationEvidenceTests(unittest.TestCase):
     @with_fixture_history
     def test_current_entry_deferral_holds_independent_leaf(self):
         contract, observer = self.correction_fixture()
-        policy = contract['acceptance']['admission']
+        policy = policy_for(contract)
         for row in [*policy['scopes'], *policy['cases']]:
             conditions = row['conditions']
             parent = row.get('scope', row.get('id')) in {
@@ -917,10 +918,10 @@ class ObligationEvidenceTests(unittest.TestCase):
     def goal_fixture(self, change=lambda w: None, *, enabled=True, continuity=False):
         contract, _, base, state = self.role_fixture()
         key = 'supplementalContinuityEvidence' if continuity else 'supplementalGoalEvidence'
-        policy = contract['acceptance']['admission'][key]
-        case = next(c for c in contract['acceptance']['admission']['cases'] if c['id'] == policy['baseCase'])
+        policy = policy_for(contract)[key]
+        case = admission_row(contract, 'cases', policy['baseCase'])
         if not enabled:
-            contract['acceptance']['admission'].pop(key)
+            policy_for(contract).pop(key)
             self.commit(contract)
         def observer(request):
             result = base(request)
@@ -1103,7 +1104,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                        {'baseCase': 'another-case'}, {'extra': True}):
             with self.subTest(change=change):
                 contract = copy.deepcopy(self.contract)
-                contract['acceptance']['admission']['supplementalGoalEvidence'].update(change)
+                policy_for(contract)['supplementalGoalEvidence'].update(change)
                 self.assertIn('supplemental goal evidence policy is invalid', a.admission_contract_errors(contract))
 
     def test_a01_v3_resealed_wrong_relationships_do_not_rescue_leaf(self):

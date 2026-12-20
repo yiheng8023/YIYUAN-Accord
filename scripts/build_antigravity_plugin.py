@@ -67,6 +67,8 @@ Only the user's explicit `/<name>` can start one. A form or tool grant cannot re
 `disable-slash-command: true` blocks the slash route but can leave automatic use available.
 Distinguish real selection from prose quotes/explanations, host-expanded `/<name>` from literal `/<name>`
 to a subagent (`invoke_subagent` does not establish expansion), and same-name built-ins from Skills.
+The same expansion can follow personal or delegated input. Verify who chose each Skill
+independently of the host preamble. If unknown, say so and hold any user-only action.
 Verify chained leading commands by active-entry reception and effects, not syntax order. Distinguish
 `@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without
 auto-sending. Never auto-invoke or read hidden `disable-model-invocation: true` bodies; leave unlisted
@@ -82,6 +84,7 @@ assuming fixed precedence across entries, claiming `/<name>` works unverified, o
 settings; fall back to available tools or report the gap.
 Bind the actual selection using a verified active path or equivalent per-invocation evidence.
 A name or static listing alone cannot distinguish same-name sources.
+For version checks read only `plugin.json` at the active plugin root. If missing, report the gap.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
 With `antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending
@@ -158,16 +161,16 @@ Preserve user MCP, hooks, Skills and transition rules. Check active rules, Skill
 permissions and behavior in fresh sessions on each affected entry.
 """
 
-ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
+ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
 
-- **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
-- Verify the active source and enabled paths (plugin-relative).
+- {ANTIGRAVITY_DELIVERY_RULE}
+- Verify the active source and enabled paths (plugin-relative). Version via root `plugin.json` only.
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
-  - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
-  - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
+  - Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
+  - Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments.
-- Allow host-expanded `/<name>`; never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills; leave unlisted unprobed and unknown; honor bans/exclusions; keep `config.json` user-owned; verify state, not exit codes.
+- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Users own `config.json`. Check effects beyond status.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 
