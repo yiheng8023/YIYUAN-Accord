@@ -25,7 +25,8 @@ flowchart TD
     D --> A
     A -->|Guidance and state| H
     U --> H
-    H -->|Selects as needed| E
+    H -->|Uses existing authority| E
+    H -->|Only when a personal decision is needed| U
     E -->|Availability and results| H
     E -->|Can read or change the task artifact| R
     H -->|Acts within authority| R
@@ -1332,6 +1333,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | --- | --- | --- |
   | Package identity | Bind the host, version, exact members and digest to one source revision | How to locate a checked-in package or reproduce generated files |
   | Skill selection | Check the need, actual caller, effective authority, adoption and result | What a command resolves to, which catalog and policy apply, and how the entry delivers the Skill |
+  | [User confirmation](operations/ACCEPTANCE-v3.3.md#confirmation-3322) | Distinguish one launch, an active task delegation and a tool grant. Keep independent choices separable | Which control identifies the person, what a reply changes, whether a timeout can answer and when a grant expires |
   | Recovery and release | Preserve holds, avoid replay and release only owned resources | Resume signals, approvals, caches and the host's lifecycle controls |
 
   A package digest can support several entries. A successful action in one
@@ -1372,7 +1374,7 @@ two endpoints remain in the view. Query results can include isolated nodes.
   | Continue with the current writer | `continue-in-place` | A valid recovery point and a completed step that preserved other holds. [Check a pause followed by several turns and another interruption](operations/ACCEPTANCE-v3.3.md#r309-3322) |
   | Save before losing context | `save-before-loss` | Readback with missing or volatile pressure signals |
   | Change writers | `transfer-writer` | User request or failed in-place recovery, then verified handoff to a single authorized writer |
-  | Coordinate commands, mentions, Skills and other actions | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322). [Check changing conditions and pending effects](operations/ACCEPTANCE-v3.3.md#conditions-3322) |
+  | Coordinate commands, mentions, Skills and other actions | `conditional-alignment-and-discovery` | [Skill selection, source and adoption](operations/ACCEPTANCE-v3.3.md#selection-3322). [Check who decided and what changed](operations/ACCEPTANCE-v3.3.md#confirmation-3322). [Check each effect, recipient and permission, then the combined result and any remaining state](operations/ACCEPTANCE-v3.3.md#combinations-3322). [Check changing conditions and pending effects](operations/ACCEPTANCE-v3.3.md#conditions-3322) |
   | Review changes to a host adapter | `mid-task-host-drift` | Recheck [affected choices](operations/PLAN-v3.3.md#entry-path-3322) when command order, mention targets, precedence, delegation, policy or the loaded source changes. Check [costs by layer](operations/ACCEPTANCE-v3.3.md#cost-3322) under the same total budget |
   | Qualify a single entry | `single-entry-qualification` | [Case and package identity](operations/ACCEPTANCE-v3.3.md#case-3322), then [shared risks](operations/ACCEPTANCE-v3.3.md#entry-3322) |
   | Compare entry costs and outcomes | `matched-entry-comparison` | [Light-task overhead and high-risk outcomes in matched histories](operations/PLAN-v3.3.md#toggle-3322) |

@@ -138,6 +138,13 @@ closure describe the launcher. Open pipes after its exit still hold the result.
 
 ## Execute through the actual target
 
+When using App Server, prefer a `skill` item with the name and path alongside
+the invocation text. Verify who initiated it. A `tool/requestUserInput`
+answer may resolve automatically (`autoResolutionMs`). Check for a human
+decision before relying on it. Apply a file or network grant only to its
+approved targets and lifetime (current turn by default, session if granted).
+Neither a form answer nor a tool grant substitutes for a required Skill launch.
+
 Preparation returns `nativeInput` with a typed Skill item bound to the selected
 path. An authorized Codex delegation can pass these items with the bounded task
 through `spawn_agent.items` when the current interface offers it. For an existing

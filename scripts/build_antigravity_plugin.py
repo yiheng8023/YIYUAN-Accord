@@ -60,6 +60,8 @@ Use native tools, `.agents/plugins/`, `.agents/skills/`, built-in subagents (`re
 `invoke_subagent`, `run_workflow`, `search_marketplace`, and Orchestrator/Executor when authorized.
 
 Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
+Only the user's explicit `/<name>` can start one. A form or tool grant cannot replace it.
+`disable-slash-command: true` blocks the slash route but can leave automatic use available.
 Distinguish real selection from prose quotes/explanations, host-expanded `/<name>` from literal `/<name>`
 to a subagent (`invoke_subagent` does not establish expansion), and same-name built-ins from Skills.
 Verify chained leading commands by active-entry reception and effects, not syntax order. Distinguish
@@ -76,8 +78,11 @@ neither model visibility nor rule loading. Verify active source per entry withou
 assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
 settings; fall back to available tools or report the gap.
 
-Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors;
-verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
+Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
+With `antigravity.autoAcceptOnChat` enabled, sending a new or queued message accepts pending
+background edits. Hold that route if it could accept any other edit. Leave settings alone.
+Check actual tool results even when `agy -p` exits successfully. ACP grants cover tool calls.
+Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
 official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
 ## Transfer responsibility

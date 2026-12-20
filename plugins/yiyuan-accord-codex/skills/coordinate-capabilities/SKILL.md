@@ -11,39 +11,46 @@ Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
 Combine intent, host signals, policy and upstream results. A turn may need
-no extra action, one or several, together or over time. Events can satisfy
-conditions but cannot grant permission. Keep the host's order. Distinguish
-references, directed messages, method choices and direct actions by entry,
-position and target. Even quoted commands may expand. Check what each
-recipient received, used and produced.
+no extra action, one or several, together or over time. Events can meet
+conditions but cannot grant permission. Keep host order. By entry, position
+and target, distinguish references, directed messages, method choices and
+direct actions. Even quoted commands may expand. Check what each recipient
+received, used and produced.
 
-Search enabled metadata by task and author terms. Compare descriptions
-when literal matches fail. Fall back to visible enabled options. Reuse the
-host's inventory and current checks. Recheck source and enablement changes.
-User-only Skills require the user's own selection. For Skills excluded from
-implicit matching by default, check that user, host and author all allow
-delegated selection. Honor exclusions, prohibitions and disabled components.
-Reuse valid delegation. Withdrawal stops only work that depends on it.
-Recheck cached choices. Verify authority for each effect separately.
+Search enabled metadata by task and author terms. If wording differs,
+compare descriptions by meaning. Fall back to visible enabled options.
+Reuse host inventory and valid checks. Honor bans, exclusions and disabled
+items. Where a Skill requires explicit selection by default, reuse valid
+task delegation only while user, host and author allow it. Recheck cached
+choices on source or policy changes. Withdrawal stops only dependent work.
+
+User-only Skills require the user's own selection for each new invocation.
+Use the required host entry. Delegation cannot substitute.
+Continue the same invocation without asking again.
+When a decision is due, prefer native controls showing capability, source
+and effects. Allow refusal per item. Never bundle other actions.
+Hold prompts that could accept other edits. Silence and auto-replies cannot
+prove personal consent. Honor refusals across routes until the user
+explicitly changes that decision. Recheck the affected scope.
+Tool approval cannot select a Skill. Check the grant's target and lifetime.
+Verify authority for each effect.
 
 Distinguish installation, enablement, discovery, matching, selection, use
-and outcomes. Read, wrap or dispatch a reviewed original only through an
-authorized route. Attach native Skill input when supported. Preserve the
-request, delegation and observed selection. Verify recipient control.
+and results. Read, wrap or dispatch reviewed originals only as authorized.
+Attach native Skill input where supported. Verify recipient control,
+source, adoption and effects. Record the request, delegation and who chose.
 Use the [native interface](references/native-capabilities.md) for inventory,
-input preparation or missing receipts. If blocked, use an authorized
-alternative or report the missing condition.
+input preparation or missing receipts. Report gaps or use permitted alternatives.
 
-Compare managed sources, scope, ownership and effects across names. Reuse
-compatible guidance. Preserve distinct duties and independent checks.
-Resolve conflicts by host priority and user choice. A Hook event identifies
-a lifecycle point. Verify which component acted and how.
+Compare sources, scope, owners and effects across names. Reuse compatible
+guidance, preserving distinct duties and independent checks. Resolve conflicts
+by host priority and user choice. A Hook marks a lifecycle point. Verify who
+acted and how.
 
-Independent work may run in parallel. If steps wait on each other, find
-the missing prerequisite. Recheck affected dependencies, authority and
-shared resources on change. Until pending effects are known, hold retries,
-conflicting work and dependent actions. A missing file alone cannot rule
-out a pending write. Withdrawal alone cannot authorize a rollback.
+Run independent work in parallel when helpful. If steps wait on each other,
+find the missing prerequisite. Hold retries, conflicts and dependent work
+until pending effects are known. A missing file cannot rule out a pending
+write. Withdrawal alone cannot authorize rollback.
 
 Compare maintained external options for a
 material gap, uncertainty, domain shift or plausible net benefit, even if native
@@ -140,12 +147,12 @@ For dependent effects, bind the target, executor, authority, expected observatio
 and recovery boundary. Missing or conflicting state stays unknown; hold only
 dependent actions and continue safe independent work. Keep one writer per target.
 
-Reassess affected shared dependencies when the user, host or another component
-changes the environment during work. Distinguish installed, enabled, loaded and
-running state; cooperate with compatible additions. Recheck ownership and actual
-effects before retries, resource release or conflicting writes. A saved Accord
-checkpoint cannot overrule newer external facts. Resolve conflicts within authority
-and retain unknowns; do not retire user-selected components merely because unused.
+On change, recheck affected dependencies, authority and shared resources.
+Distinguish installed, enabled, loaded and running state. Cooperate with
+compatible additions. Verify ownership and effects before retries, release
+or conflicting writes. New facts take precedence over saved checkpoints.
+Resolve conflicts within authority. Keep unknowns open and preserve unused
+user choices.
 
 ## Compose temporarily for the task
 

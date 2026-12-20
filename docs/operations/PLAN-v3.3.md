@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r310 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r311 · 2026-12-20。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -49,6 +49,8 @@
 **r309 · 2026-12-20。** 暂停时，旧轮的最后一条补充尚未绑定。其后又经过几轮讨论。原读取器在长记录上停住。[原地恢复实测](ACCEPTANCE-v3.3.md#r309-3322)先逐轮核对输入并保留暂停，再依据已有授权单独恢复。原写者继续负责，未决事项保留。这一例没有发生交权。
 
 **r310 · 2026-12-20。** [规划分支已汇合适配修订](https://github.com/yiheng8023/YIYUAN-Accord/pull/65)。[同题换入口](ACCEPTANCE-v3.3.md#r310-3322)只在隔离副本验证材料归属。[两批交接](../../research/evaluations/accord-toggle-v1.md#shift-handoff-3322)核数正确，交接仍须区分本端行动与其他执行方的未知状态。保留 Windows 首次超时结果，只调整测试准备与计时。继续分入口验收。
+
+**r311 · 2026-12-20。** 负责人采纳了 [Antigravity 的独立意见](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879584687)和 [Codex 复核的入口限制](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7879667677)。[已有授权照用](#entry-path-3322)，确需本人决定时才分项确认。先查确认本身会改变什么。更新按需指引和[验收反例](ACCEPTANCE-v3.3.md#confirmation-3322)，不自建弹窗、不改个人权限，分发范围不变。
 
 <a id="choices-3322"></a>
 
@@ -128,9 +130,17 @@ flowchart TD
 
 ### 哪些动作现在能做，哪些要等？
 
-**从任务和现场判断。** “解释 `/review`，别执行”只需解释。用户只说“核这份报表”时，宿主可以按任务原生选用合适的 Skill。复用宿主目录、解析、调用和权限控制，用户无须记命令。 同一回合可能无须另选能力，也可能同时或陆续用到多项。用户的话能说明目标。实际怎样做还取决于当前入口、上游结果、可用资源与授权。
+**从任务和现场判断。** “解释 `/review`，别执行”只需解释。用户只说“核这份报表”时，宿主可以按任务原生选用合适的 Skill。复用宿主目录、解析、调用和权限控制，用户无须记命令。同一回合可能无须另选能力，也可能同时或陆续用到多项。用户的话能说明目标。实际怎样做还取决于当前入口、上游结果、可用资源与授权。
 
-**看这一项起什么作用。** 按入口、位置和实际目标分清引用、定向发送、选择能力、直接操作和普通文字。一项可能兼有几种作用。只在涉及能力选择时判断谁能选。作者、宿主和用户均允许且委托有效时，代理才可代选。本人专属动作留给本人。撤回代选只停止依赖它的动作，独立授权仍有效。
+**看这一项起什么作用。** 按入口、位置和实际目标分清引用、定向发送、选择能力、直接操作和普通文字。一项可能兼有几种作用。只在涉及能力选择时判断谁能选。
+
+| 已经决定了什么 | 换轮后如何继续 |
+| --- | --- |
+| 本人通过宿主指定入口选用某项能力 | 同一次调用继续做。再次发起仍限本人的能力时，留给本人重新选择 |
+| 用户把一类工作委托给代理 | 在委托仍有效、宿主和作者均允许代选时复用，记录实际选择者。撤回只停依赖该委托的后续动作 |
+| 允许工具访问文件、网络或执行命令 | 核实际生效的目标、入口和期限。技术许可不扩大任务范围，也不证明用户选了某个 Skill |
+
+**只在确需本人决定时打断。** 等前置条件成立再问。优先用宿主能说明具体能力、来源和影响的原生控件。可把独立问题放在一起，前提是每项都可单独拒绝。选择能力与写入、外发、发布或付费分开。若必须由本人点选，普通表单答复不能代替发起。若确认可能顺带接受本次决定以外的修改，先停这条路径。无答复或自动处理不增加授权。已拒绝的效果不换路重试。用户明确改意后，只在核实的新范围内更新相应决定。
 
 例如 [Antigravity App 的文件提及](https://antigravity.google/docs/at-mentions/)给出路径，按需读取即可。提及规则可以带入全文。CLI 句首提及子代理则可能把消息发给它。普通提及沿用指定范围，不自动扩大搜索或转发。涉及规则、内联材料或定向消息时，核对约束、可见范围、接收方和实际开销。
 
@@ -142,20 +152,27 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    U["目标与授权<br/>包括暂停和撤回"] --> D{"此刻需要<br/>哪些动作？"}
-    S["入口与实际输入<br/>上游结果与资源"] --> D
-    D -->|简单任务| L["解释或简单只读<br/>直接交付"]
-    D -->|一项或多项| A["逐项核实际作用<br/>前置与操作权限"]
-    A -->|要选方法| K["宿主原生自动选<br/>用户明确选<br/>获准代理代选"]
-    A -->|可直接做| E["条件满足才做<br/>独立工作可并行"]
-    K -->|已采用| E
-    K -->|不可用或未知| H["只停受影响项<br/>在途先查实"]
-    A -->|受阻| H
-    E --> V["核效果与成品<br/>保留未决<br/>归还自有资源"]
+    U["目标与授权<br/>暂停与撤回"] --> D{"逐项核作用<br/>前置与授权"}
+    S["宿主实际输入<br/>上游结果与资源"] --> D
+    D -->|简单且获准| L["直接答复或只读"]
+    D -->|待本人决定| Q{"可逐项拒绝<br/>且只确认本项？"}
+    Q -->|是| C["用宿主入口<br/>核本人实际决定"]
+    D -->|选用或续作| K["核选择者与来源<br/>查接收与采用"]
+    C -->|选用或委托| K
+    C -->|批准操作| E
+    D -->|直接操作| E["另核操作权限<br/>满足条件才做"]
+    K -->|有效| E
+    D -->|前置有缺| H["只停受影响项<br/>查清在途效果"]
+    Q -->|否或不明| H
+    C -->|拒绝或未明| H
+    K -->|受阻| H
+    E -->|授权不足| H
+    E -->|已执行| V["核成品与效果<br/>保留未决<br/>归还自有资源"]
     H --> V
     V -.->|条件变化| D
     style H fill:#fff3de,stroke:#b4670d,color:#703900
     style D fill:#e0eeff,stroke:#33689a,color:#142d52
+    style Q fill:#e0eeff,stroke:#33689a,color:#142d52
     style V fill:#e4f6ef,stroke:#167562,color:#0b473c
 ```
 
@@ -201,7 +218,7 @@ Pi 先核宿主实际提供的完整指导，再比停用、现行和按需读�
 | --- | --- | --- |
 | Codex · 长任务 | 对照文字密集与大输出、附件密集任务，核对风险何时可见、保存能否复原、原地能否完成和交权后能否继续。若原地可恢复却频繁换人，退回保存和预警，保留误触发与漏报。 | `continue-in-place`、`save-before-loss`、`transfer-writer` |
 | 各入口 · 资源回收 | 检查宿主已有的任务、进程和临时存储控制。分别验证独占资源回收、共享占用归还、到期仍有写入或保留要求时的处理。 | `task-exposure-and-reuse` |
-| Antigravity · 逐入口 | [反向断言和等价排版](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871801999)已复核。[下一组对照](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871938483)核对撤权、还原和其他写入者，结果在[规划分支接续](https://github.com/yiheng8023/YIYUAN-Accord/pull/63#issuecomment-7878004657)。[首轮空答](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7869772996)仍缺拒绝后的模型请求证据。Codex 继续核桌面、官方 VS Code 扩展和共享影响。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
+| Antigravity · 逐入口 | [反向断言和等价排版](https://github.com/yiheng8023/YIYUAN-Accord/pull/65#issuecomment-7871801999)已复核。[四对按需说明对照](../../research/evaluations/accord-toggle-v1.md#undo-pairs-3322)最终文件相同，保留原续作说明。[首轮空答](https://github.com/yiheng8023/YIYUAN-Accord/pull/64#issuecomment-7869772996)仍缺拒绝后的模型请求证据。Codex 继续核桌面、官方 VS Code 扩展和共享影响。 | `conditional-alignment-and-discovery`、`single-entry-qualification` |
 | Codex 与 Antigravity · 交叉盲评 | 按[四类普通任务与交替顺序](#toggle-3322)持续配对。Pi 对照[工具范围、额外读取和交付](../../research/evaluations/accord-toggle-v1.md#pi-conditions-3322)。对比[独立 ACP 单次拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-refusal-3322)与[CLI 策略拒绝](../../research/evaluations/accord-toggle-v1.md#antigravity-print-3322)，区分拒绝范围、当轮报告与次轮恢复。 | `matched-entry-comparison` |
 | Codex · 共享层和集成 | [双包摘要与同名案例](ACCEPTANCE-v3.3.md#case-3322)已分开检验。联合实测仍待证。核宿主变化、各项成本与引用位置，保留旧入口、历史和未决 | `single-entry-qualification`、`mid-task-host-drift`、`guidance-source-change` |
 

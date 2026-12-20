@@ -111,7 +111,13 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertNotRegex(text, r"search_skill_catalog|inventoryRead|reviewedSkillRead|skillRequest|"
                                           r"spawn_agent|send_input|coordinate_task_execution|accord_request_handoff|"
                                           r"(?:inspect|manage)_task_state|read_task_input|\$name")
-                native = root / "coordinate-capabilities/references/native-capabilities.md"
+                skill = root / "coordinate-capabilities"
+                rules = " ".join((skill / "SKILL.md").read_text("utf-8").split())
+                self.assertIn("User-only Skills require the user's own selection for each new invocation.", rules)
+                self.assertIn("Tool approval cannot select a Skill.", rules)
+                self.assertIn("Allow refusal per item.", rules)
+                self.assertIn("Hold prompts that could accept other edits.", rules)
+                native = skill / "references/native-capabilities.md"
                 content = " ".join(native.read_text(encoding="utf-8").split())
                 self.assertIn("## Transfer responsibility", content)
                 self.assertIn("fall back to", content)
@@ -129,8 +135,6 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertNotIn("entry Hook", text)
                 self.assertIn("current Accord entry", text)
                 self.assertIn("active package path and manifest version", text)
-            if skill == "coordinate-capabilities":
-                self.assertIn("User-only Skills require the user's own selection", text)
             if skill == "manage-plugin-lifecycle":
                 self.assertIn("only the identified installation", text)
                 self.assertIn("transition rules", text)

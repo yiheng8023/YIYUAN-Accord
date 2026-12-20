@@ -74,7 +74,9 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-例如，维护项目时直接说明需要修复的现象。agent 应根据诊断、写作或审阅的需要，代为选用通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
+**什么时候需要我来选？** [3.3.22 开发版指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受这次决定以外的修改，agent 应先停下这条确认路径。
+
+维护项目时直接说明需要修复的现象。你、宿主和作者都允许时，agent 可根据诊断、写作或审阅的需要，代选通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
 
 **长聊天什么时候会交接？** 压缩后还能保留目标、暂停和未完事项，并完成下一步时，可以留在原聊天。如果继续工作会丢失这些信息，或剩余空间不足以完成下一步和必要的恢复，agent 应主动准备交接。入口须能在你的授权内启动接收方。接收方核对原件，交付首项实际结果或说明有据可查的暂停，才算接管。任务涉及写入时，还要确认同一份工作只有一方在写。入口受限时，agent 应说明具体卡在哪一步，并保留源端恢复能力。[开发版的实测与限制](operations/PLAN-v3.3.md#r228-continuity)
 
@@ -250,9 +252,18 @@ For example, you want to try an extension and keep your settings. The agent shou
 
 Sometimes the agent can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 
-For project maintenance, describe the problem you want fixed. The agent
-should select suitable workflows, including ones usually started by name, as
-work moves from diagnosis to writing or review. If two investigations need the
+**When do I need to choose?** The [3.3.22 development guidance](operations/PLAN-v3.3.md#entry-path-3322)
+calls for reusing valid approvals. If you asked for four reports to be checked
+and declined to send them, independent checks can continue. File access covers
+only the granted scope. If only you can start a workflow, the agent should
+explain its source and effects and wait for you to select it in the app.
+Continuing that invocation across turns needs no new selection. You should
+be able to decline each choice separately. If replying could also accept
+edits outside your choice, the agent should pause that confirmation route.
+
+For project maintenance, describe the problem you want fixed. When you,
+the host and the author allow it, the agent can select workflows usually
+started by name for diagnosis, writing or review. If two investigations need the
 same history and separate checks can change the choice, it can use an authorized
 host fork and bring verified findings back. Simple work can stay in one chat.
 A missing capability or repeated workaround can justify checking alternatives.
