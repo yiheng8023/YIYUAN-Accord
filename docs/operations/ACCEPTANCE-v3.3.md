@@ -245,7 +245,7 @@
 
 **r311 · 2026-12-20。** [开发提交 `6d0e36a0`](https://github.com/yiheng8023/YIYUAN-Accord/commit/6d0e36a0c88a72d9f96f27819ba9b66a29401d07) 的产品、开发约定和 Codex 静态检查及 124 项本机回归通过。完整维护图与 `scenario:conditional-alignment-and-discovery` 视图都能读回[本人确认](#confirmation-3322)的要求和失败条件。图中场景仍是声明。
 
-- **按需规则。** Codex、Claude Code、Antigravity 和 DeepSeek Harness 装配出的 `coordinate-capabilities` 正文相同，10,410 字节，比上一版增加 238 字节。去掉工具审批与本人选择的区别，或漏掉连带接受编辑的停点，Claude Code、Antigravity 和 DeepSeek Harness 的装配检查都会失败。Pi 单文件扩展不带这份专题正文，另核其原有入口，不能据此认领新规则。
+- **按需规则。** Codex、Claude Code、Antigravity 和 DeepSeek Harness 装配出的[能力协调指引](../../product/skill-sources/coordinate-capabilities.md)正文相同，10,410 字节，比上一版增加 238 字节。去掉工具审批与本人选择的区别，或漏掉连带接受编辑的停点，Claude Code、Antigravity 和 DeepSeek Harness 的装配检查都会失败。Pi 单文件扩展不带这份专题正文，另核其原有入口，不能据此认领新规则。
 - **构建结果。** `3.3.22-dev.10` 的 Codex 包 30 个文件（`d306ce76…`）。Antigravity 的预览包 13 个文件（`d3775d6c…`），交付形态样本 14 个文件（`88ed0ac6…`）。两份样本都通过 `agy 1.6.1` 严格校验，常驻规则仍是原来的 1,967 字节。构建器按现有分发范围拒绝生成正式交付包。未据此认定用户亲选、控件隔离或实机采用。
 - **维护成本。** 256 个跟踪文件，代码与测试 6,253,130 字节。新增测试净增 316 字节，原 5% 预留之外还余 28 字节。[另四对撤权与还原样本](../../research/evaluations/accord-toggle-v1.md#undo-pairs-3322)使用旧版和隔离变体，保留无增益与误述的结果。
 
