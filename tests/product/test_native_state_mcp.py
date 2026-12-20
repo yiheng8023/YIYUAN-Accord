@@ -1550,13 +1550,12 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
 
     def check_stopped_reconciliation(self, mode):
         contract = self.execution_contract()
-        if mode == 'expired':
-            contract['deadlineMs'] = int(time.time()*1000)+2000
         process, _, _, call = self.start_execution_wire()
+        if mode == 'expired':
+            # Expire during target review. Keep fixture startup outside the plan's deadline.
+            contract['deadlineMs'] = int(time.time()*1000)+5000
         operation_id = self.execution_prepare(call, **contract)
-        waiting = self.wait_for_execution_review(call, operation_id)
-        review = waiting['reviewRequest']
-        self.assertFalse(self.execution_review(call, operation_id, review, 'allow', 'fixed-plan-review')['isError'])
+        self.execution_accept(call, operation_id, 'prepare')
         self.wait_for_execution_review(call, operation_id, stage='target-created')
         if mode == 'expired':
             self.execution_at_phase(call, operation_id, 'held')
