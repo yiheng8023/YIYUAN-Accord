@@ -28,7 +28,9 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 > 我用的这个应用能用 Accord 吗？帮我查查 GitHub 上的 yiheng8023/YIYUAN-Accord，不要改动现有设置。查不到的地方请告诉我。要安装或启用什么，先说清楚有何影响，等我同意。
 
-目前可在 ChatGPT 桌面端的 Codex 或 Codex CLI 中[安装正式版插件](#install-codex)。日常使用这款插件无需配置 Python，其他运行条件可以请 agent 核对。
+按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
+
+以下安装说明适用于 [3.3.22 正式发布](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)后。若该版本尚未发布，请沿用 [3.3.21 的 Codex 插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)，保留现有 Antigravity 设置。
 
 ## 我的 agent 能用 Accord 吗？
 
@@ -36,15 +38,25 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 | 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
 | :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **正式插件 · 3.3.21**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **插件 · 3.3.22**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
 | <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
 | <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
 | ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **3.3.22 开发包，待验收**。[开发者本地构建（英文）](docs/architecture.md#build-the-antigravity-delivery-package) · [桌面、CLI、VS Code 与独立 ACP 实测范围](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **插件 · 3.3.22**。[从发行附件安装](#install-antigravity) · [桌面、CLI、VS Code 与独立 ACP 实测范围](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
+
+<a id="install-antigravity"></a>
+
+### 安装 Google Antigravity 插件 3.3.22
+
+在 [3.3.22 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)下载 `yiyuan-accord-antigravity-3.3.22.zip`，核对发行页的 SHA-256，解压到新目录。GitHub 自动生成的源码压缩包不含插件。桌面、CLI 与编辑器可能共用一份安装。
+
+> 请核对这个发行附件和已有的 Accord 副本。只在我指定的范围安装，保留个人规则与设置。发现同名副本、文件占用或需要我决定的权限时，请先告诉我。装好后用新会话核实版本，检查一份草稿，列出问题，保留原文。
+
+[选择项目或用户安装、验证与恢复](docs/user-guide.md#ag-install-zh) · [从指定提交重建（英文）](docs/architecture.md#build-the-antigravity-delivery-package)
 
 <a id="install-codex"></a>
 
-### 安装 ChatGPT/Codex 正式版插件 3.3.21
+### 安装 ChatGPT/Codex 正式版插件 3.3.22
 
 启用输入 Hook 后，Accord 会在这台电脑上保留任务输入，方便恢复工作，其中可能包含敏感文字。请先了解[会话结束后会保留什么](docs/user-guide.md#输入保存与隐私)。
 
@@ -61,12 +73,12 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
 
-安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.21 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
+安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.22 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 
-1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.21 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需回退，请[先检查旧版能否接续](docs/user-guide.md#排查更新与退出)，再看 [3.3.20 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/README.zh-CN.md#开始使用)。
+1. **先核对，再操作。** 如果宿主或组织不允许使用插件，或你想保持停用，到此即可。在要使用的 Codex 配置中核对 `yiyuan-accord` 来源和已安装版本。任一版本不符，先看[更新步骤](docs/user-guide.md#排查更新与退出)。已登记 v3.3.22 就直接看第 2 步。仅在缺少来源时，才用同一配置执行下方命令。如需回退，请[先检查旧版能否接续](docs/user-guide.md#排查更新与退出)，再看 [3.3.21 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/4f00719b50ca70a4d4f1206ae61c7350b271893f/README.zh-CN.md#开始使用)。
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.22
    ```
 
 2. **按需安装。** 若未安装 **YIYUAN Accord**，在 CLI 的 `/plugins` 中选择来源安装，或从桌面端插件目录安装。已启用时无需切换。在 CLI 中，`Space` 会切换所选插件的状态。仅在 Accord 已停用且想启用时按一次。在桌面端，分别核对全局插件开关和目标范围内的 Accord 开关。
@@ -95,7 +107,7 @@ agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需�
 
 Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
 
-3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+3.3.21 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
 在 Codex 中，你可以让 agent 为任务选择已启用的 Skill。通常需要点名的 Skill，只有宿主和作者都允许代选时才包含在内。agent 会核对原文及其对交付的实际帮助。在 Antigravity 中，限用户调用的 Skill 需要你通过宿主亲自选择。其他宿主按各自的调用规则处理。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 

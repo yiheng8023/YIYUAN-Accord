@@ -1015,6 +1015,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         other_scopes = {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
         for key in ('scopes', 'cases'):
             policy[key] = [row for row in policy[key] if row['host'] == 'codex']
+        CurrentDevelopmentEvidenceTests.drop_coverage(policy, other_scopes)
+        return policy
+
+    @staticmethod
+    def drop_coverage(policy, other_scopes):
         for row in [policy, *policy['acceptanceRequirements']]:
             coverage = row['requiredCoverage']
             for claim, ids in list(coverage.items()):
@@ -1023,7 +1028,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     del coverage[claim]
             if row is not policy:
                 row['outcomeObligations'] = [o for o in row['outcomeObligations'] if o['scope'] not in other_scopes]
-        return policy
+
+    def test_editor_coverage_cannot_disappear(self):
+        contract = copy.deepcopy(self.contract)
+        self.drop_coverage(policy_for(contract), {'v33-ag-editor'})
+        self.assertIn("Antigravity editor", str(admission_contract_errors(contract)))
 
     def assert_preserved_requirements_with_current_outcomes(self, prior):
         policy = self.isolate_codex_history(copy.deepcopy(self.contract))

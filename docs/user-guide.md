@@ -8,11 +8,11 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.21 的发行范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。Antigravity 的 [3.3.22 开发包](architecture.md#build-the-antigravity-delivery-package)正在验收。仓库另提供 Claude Code 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。下方命令安装 ChatGPT/Codex 插件。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.22 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)。发布前沿用 [3.3.21 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/4f00719b50ca70a4d4f1206ae61c7350b271893f/docs/user-guide.md#首次安装与信任)。3.3.22 有两个插件。ChatGPT/Codex 适配涵盖下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。Google Antigravity 从[发行附件安装](#ag-install-zh)。仓库另提供 Claude Code 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**试用 Antigravity 开发包。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。下一条聊天消息还会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
+**Antigravity 的入口差异。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。下一条聊天消息还会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
 
-**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.21 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
+**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.22 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
 
 以下入口条件最初于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -20,7 +20,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 |---|---|
 | Codex CLI、ChatGPT 桌面中的 Codex | 使用实际支持插件、Hook 与 MCP 的版本和作用域，完成启用与 Hook 信任后核验加载。 |
 | VS Code 中的 Codex 扩展 | 在桌面和扩展打开同一项目，即可从任一端打开并继续当前 Codex 对话。VS Code、Cursor 和 Devin Desktop（原 Windsurf）等兼容编辑器使用官方 Codex 扩展时，适用同一规则。[产品更名公告](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| 桌面本地任务（Work Local） | 3.3.21 暂未纳入正式支持。编排和执行均在本机的 Work 任务仍可使用原有 Hook。由 agent 核实当前任务实际加载了哪些插件。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
+| 桌面本地任务（Work Local） | 3.3.22 暂未纳入正式支持。编排和执行均在本机的 Work 任务仍可使用原有 Hook。由 agent 核实当前任务实际加载了哪些插件。[OpenAI Hook 支持](https://learn.chatgpt.com/docs/hooks) |
 | 云端编排（含 Synced Work） | 即使工具能在所连电脑上执行，云端编排也不会加载 Accord 插件自带的 Hook。只有符合条件的工作区可使用管理员配置的全局 MCP Hook。[云端 Hook 兼容范围](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | 手机 Remote 与所连电脑 | 手机上发送提示、处理审批、查看结果。电脑运行 Accord，执行任务并保留权限与恢复状态。重连后可在手机核对同一任务的结果。 |
 | SDK、普通 Chat、网页 Chat、其它 IDE | SDK 的版本绑定后端验证不产生通用安装界面；普通 Chat 独立用途、网页 Chat、JetBrains 与 Xcode 未纳入当前适配承诺。按具体路线的证据判断。 |
@@ -37,13 +37,27 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 ### 首次安装与信任
 
+<a id="ag-install-zh"></a>
+
+#### 安装和更新 Google Antigravity 插件
+
+1. **先选范围。** 在 [3.3.22 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)找到 `yiyuan-accord-antigravity-3.3.22.zip`。核对 SHA-256，解压到一个新目录。找不到对应附件或校验不符时保留原安装。下方的 `<插件目录>` 指解压后的 `plugins/yiyuan-accord-antigravity`，里面有 `plugin.json`。外层的 `build.json` 记录来源和文件摘要。
+2. **检查同名副本。** 用 `agy plugin list` 查用户安装，再查看项目的 `.agents/plugins/` 和桌面 Customizations。先核对来源与启用状态。若有重名，先分清正在使用哪份。按名称停用可能同时影响两份。
+3. **安装一份。** 有 CLI 时先运行 `agy plugin validate "<插件目录>" --strict --json`。只给一个项目使用时，将该目录放在项目的 `.agents/plugins/yiyuan-accord-antigravity/`。确定要在多个项目间共享时，才用 `agy plugin install "<插件目录>"` 装到用户范围。保留现有个人规则。该包使用五个 Skill 和一条规则，无需信任 Codex Hook。
+4. **在实际入口验证。** 新开会话，请 agent 核对来源和版本，再交给它一份可检查的小任务。对照原件、实际回复和文件。若只看见菜单，仍需验证任务效果。桌面、交互终端、非交互命令和 VS Code 分别核实。不要在有待审修改时用发送消息测试。
+5. **更新、退出或恢复。** 先在发现目录之外备份可用副本。保存工作，正常退出相关应用和服务，再在原范围替换。若报占用，停止并核实旧文件，勿强制覆盖。需恢复时用备份按原范围重装。若要停用或移除，先核其他项目和入口的依赖，再用[宿主插件管理](https://antigravity.google/docs/plugins/)处理指定副本。新会话复查原有设置与实际结果。
+
+比较[各入口的已知限制](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)或[从同一提交重建附件](architecture.md#build-the-antigravity-delivery-package)。
+
+#### 安装和更新 ChatGPT/Codex 插件
+
 三个动作分别完成：**安装插件、启用插件、信任 Hook**。还需确认实际加载，不能只看“已安装”。已经安装的用户可直接看[更新步骤](#排查更新与退出)。
 
 1. 先确认你希望启用 Accord，且宿主和组织允许使用插件。若希望保持停用或当前不允许使用，到此即可。核对目标入口、运行时和配置目录，再对照正式发行的 tag 检查已有来源和插件版本。同名来源或已装版本不符时，先看[更新步骤](#排查更新与退出)。正式版本见 [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)，插件 ID 为 `yiyuan-accord-codex`，来源名为 `yiyuan-accord`。
-2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需回退，请[先检查旧版能否接续](#排查更新与退出)，再看 [3.3.20 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. 已登记目标来源就跳过这条命令。缺少来源时，你或已获授权的 agent 可用宿主的插件管理入口登记。若用终端，先确认它和目标入口使用同一 Codex 配置目录，包括自定义的 `CODEX_HOME`。如需回退，请[先检查旧版能否接续](#排查更新与退出)，再看 [3.3.21 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/4f00719b50ca70a4d4f1206ae61c7350b271893f/docs/user-guide.md#首次安装与信任)。[官方 marketplace 命令](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.22
    ```
 
    确认目标入口能看到 `yiyuan-accord`。仅在缺少 YIYUAN Accord 时，从 CLI 的 `/plugins` 中选择该来源安装，或在桌面插件目录中安装。登记仓库来源不代表已进入官方公共目录。
@@ -74,7 +88,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-**什么时候需要我来选？** [3.3.22 开发版指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受其他修改或清空待发批注，agent 应先说明已知影响，暂停这种确认方式。独立且已获准的工作仍可继续。
+**什么时候需要我来选？** [3.3.22 指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受其他修改或清空待发批注，agent 应先说明已知影响，暂停这种确认方式。独立且已获准的工作仍可继续。
 
 维护项目时直接说明需要修复的现象。你、宿主和作者都允许时，agent 可根据诊断、写作或审阅的需要，代选通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
 
@@ -116,7 +130,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 
 切换版本、回滚或移除前，使用不依赖待变更插件的健康执行者，核对未完任务、稍后才触发的 Hook、有效权限和恢复副本。无法确认安全切换时保留准备成果；备份存在不等于已经恢复。安装状态、已进入上下文的内容、连接与运行进程分别核验和处理，卸载本身不能证明后两者已消失。维护引导见[生命周期 Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md)。
 
-**准备回退到 3.3.20 或更早版本时**，请先让 agent 在副本里确认旧版能读完原消息、保留暂停和未完事项，并能接上下一条输入。长聊天在桌面更新后形成的检查点可能超出旧版能力。核实前请勿让旧版接收新消息。[重启后的回退与恢复](task-state-clients.md#restart-origin-3321)
+**准备回退到 3.3.21 或更早版本时**，请先让 agent 在副本里确认旧版能读完原消息、保留暂停和未完事项，并能接上下一条输入。长聊天在桌面更新后形成的检查点可能超出旧版能力。核实前请勿让旧版接收新消息。[重启后的回退与恢复](task-state-clients.md#restart-origin-3321)
 
 回退到 3.3.19 前，在兼容版本中逐项核对并处置超额未决，减到 32 项及以下。先确认旧版能读检查点，再核对旧版能否续接实际输入。长转录仍受旧版读取上限约束。[检查点回退条件](task-state-clients.md#retained-unresolved)
 
@@ -147,6 +161,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 | 3.3.18 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18)的精确源码为 `699b24c3092edbafc431f0760a539eeca3f175e3`。双语首页和架构图已更新，普通回执说明已精简。1,492 项本地回归、三项静态检查、独立审阅和正式验收通过，[CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) 全部 10 项通过。[标签 CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) 补跑后全部 10 项通过。每次更新仍需手动允许 Hook。 |
 | 3.3.19 | 桌面端的安装 Skill 可说明两种 Hook 允许入口，CLI 可用 `/hooks`。四条安装命令指向已核验的发行标签。[正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 | 3.3.20 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。ChatGPT/Codex 插件增加 Skill 目录检索、任务关系查询和长输入复核。 |
+| 3.3.21 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)。ChatGPT/Codex 插件增强重启后输入、权限与检查点的核对。Antigravity 当时仍为预览。 |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
@@ -160,7 +175,7 @@ Accord 在宿主权限下使用已有的模型和上下文窗口。源对话在 
 
 agents 和宿主组件可通过受支持的 MCP 接口读取结构化的任务目标、相关输入和未决责任。接口的适用范围、身份核对与接续方式见[任务状态调用指南](task-state-clients.md)。
 
-3.3.21 通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
+3.3.22 的 Codex 插件通过一个协调入口 Skill、四个专用 Skill、原生事件 Hook 与可选状态机制参与工作。Accord 以[英文原文](../product/skill-sources/meta-guidance.md)为准，按需查阅[中文译文](../product/skill-sources/meta-guidance.zh-CN.md)。你可以用自己的语言或混合语种描述目标。元指导不改变宿主指令的优先级，也不要求你创建或替换 `AGENTS.md`。
 
 状态工具读取已存根任务状态和输入，评估有界工作段，并管理 Accord 自有检查点；它们不重放输入、不写业务文件、不改变宿主模式、不派发交接。共享处理器在已有所属执行来源失效时可能保护性停止该执行并留证。单独的 `coordinate_task_execution` 提供能力库存、受托 Skill 准备及受当前根任务约束的有限目标，默认只读；范围写入另需实际原生限制、来源静止、写者归属及独立核验。它不控制已有 GUI 线程或自动替换根 agent。详见[能力接口](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)和[交接接口](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)。
 
@@ -186,11 +201,11 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. The 3.3.21 release covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The [3.3.22 Antigravity development package](architecture.md#build-the-antigravity-delivery-package) is under evaluation. The repository also provides a Claude Code adapter preview, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. The commands below install the ChatGPT/Codex plugin. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord's general design is separate from vendor-specific adapters. Check the [3.3.22 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22) first. Until publication follow the [3.3.21 guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/4f00719b50ca70a4d4f1206ae61c7350b271893f/docs/user-guide.md#first-installation-and-trust). There are two plugins for 3.3.22. The ChatGPT/Codex plugin covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. For Google Antigravity, use the [release asset](#ag-install-en). The repository also provides a Claude Code adapter preview, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**Trying the Antigravity development package?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The next chat message also clears queued code comments. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
+**Using Antigravity?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The next chat message also clears queued code comments. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
 
-**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.21, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
+**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.22, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
 
 We first checked these entry conditions on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
@@ -198,7 +213,7 @@ We first checked these entry conditions on **2026-11-14** using the official [pl
 |---|---|
 | Codex CLI and Codex in the ChatGPT desktop app | Use a version and scope that support plugins and the required Hooks/MCP; enable, trust and verify actual loading. |
 | Codex extension in VS Code | Open the same project in the desktop app and the IDE extension to open and continue active Codex chats from either surface. This applies when using the official Codex extension in a compatible editor such as VS Code, Cursor or Devin Desktop (formerly Windsurf). [Product rename](https://devin.ai/blog/windsurf-is-now-devin-desktop) |
-| Local desktop tasks (Work Local) | Work Local remains outside the 3.3.21 release scope. Work retains its existing Hooks when both orchestration and execution run locally. The agent should check which plugins loaded for the task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
+| Local desktop tasks (Work Local) | Work Local remains outside the 3.3.22 release scope. Work retains its existing Hooks when both orchestration and execution run locally. The agent should check which plugins loaded for the task. [OpenAI Hook support](https://learn.chatgpt.com/docs/hooks) |
 | Cloud orchestration (including Synced Work) | Cloud orchestration does not load Accord’s bundled Hooks, even when a tool runs on a connected computer. Only eligible workspaces can use administrator-configured Global MCP Hooks. [Cloud Hook compatibility](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration) |
 | Mobile Remote and the connected computer | Send prompts, respond to approvals and read results on the phone. The computer runs Accord, executes the task and keeps its permissions and recovery state. After reconnecting, check the result in the same chat. |
 | SDK, ordinary Chat, web Chat and other IDEs | Backend-specific SDK evidence creates no universal installation UI. Independent ordinary Chat, web Chat, JetBrains and Xcode are outside current adaptation commitments; assess the exact route. |
@@ -215,13 +230,27 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 
 ### First installation and trust
 
+<a id="ag-install-en"></a>
+
+#### Install and update the Google Antigravity plugin
+
+1. **Choose the scope.** Find `yiyuan-accord-antigravity-3.3.22.zip` on the [3.3.22 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22), verify its SHA-256 and extract to a new directory. Keep your existing setup if the asset is missing or the hash differs. Below, `<folder>` is the extracted `plugins/yiyuan-accord-antigravity` directory containing `plugin.json`. The outer `build.json` identifies the source and file hashes.
+2. **Look for duplicates.** Check user installations with `agy plugin list`. Also check the project’s `.agents/plugins/` and Desktop Customizations. Identify the active source and enabled state first. Disabling by name can affect both copies.
+3. **Install one copy.** With the CLI, first run `agy plugin validate "<folder>" --strict --json`. For one project, place the folder at `.agents/plugins/yiyuan-accord-antigravity/` in that project. For an installation shared across projects, run `agy plugin install "<folder>"` only if you want that scope. Keep personal rules. This package has five Skills and one rule. It needs no Codex Hook approval.
+4. **Verify where you work.** In a new session, ask the agent to check the source and version and try a small task you can verify. Compare the inputs, reply and actual files. A menu listing leaves task behavior open. Check Desktop, interactive CLI, non-interactive commands and VS Code separately. Review pending edits before sending any test messages.
+5. **Update, remove or restore.** Save a working copy outside discovery directories. Save your work and close affected apps and services normally before replacing it in the same scope. If a file is locked, stop and verify the old files. To restore, reinstall the saved copy in the original scope. Before disabling or removing a copy with the [host’s plugin manager](https://antigravity.google/docs/plugins/), check other projects and entries that depend on it. Recheck settings and results in fresh sessions.
+
+See [known entry limits](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) or [rebuild the archive from the same commit](architecture.md#build-the-antigravity-delivery-package).
+
+#### Install and update the ChatGPT/Codex plugin
+
 Complete **installation, enablement and Hook trust** separately, then verify actual loading. An installed label is insufficient. If you already use Accord, see the [update steps](#troubleshooting-updates-and-exit).
 
 1. Stop here if you want Accord to stay off or if the host or organization disallows plugins. Check the target entry, runtime and configuration directory. Compare the marketplace source and any installed version with the intended release tag. If a source with the same name points elsewhere or the installed version differs, follow the [update steps](#troubleshooting-updates-and-exit). Published versions are listed in [Releases](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest); the plugin ID is `yiyuan-accord-codex`, in the `yiyuan-accord` marketplace.
-2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. To roll back, [test recovery on a copy](#troubleshooting-updates-and-exit) before following the [3.3.20 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/dec97f94060b9903b6a81778e18ff91bdf1f478e/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
+2. Skip the command if the intended source is already registered. If it is missing, you or an authorized agent can add it through the plugin manager. Before using the terminal, make sure it uses the same Codex configuration directory as the target entry, including any custom `CODEX_HOME`. To roll back, [test recovery on a copy](#troubleshooting-updates-and-exit) before following the [3.3.21 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/4f00719b50ca70a4d4f1206ae61c7350b271893f/docs/user-guide.md#first-installation-and-trust). [Official marketplace command](https://developers.openai.com/plugins/build/plugins#add-a-marketplace-from-the-cli)
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.21
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.22
    ```
 
    Verify that `yiyuan-accord` appears in the target entry. If YIYUAN Accord is missing, install it from that source in CLI `/plugins` or the desktop plugin catalog. Adding a repository marketplace does not list it in the official directory.
@@ -252,7 +281,7 @@ For example, you want to try an extension and keep your settings. The agent shou
 
 Sometimes the agent can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 
-**When do I need to choose?** The [3.3.22 development guidance](operations/PLAN-v3.3.md#entry-path-3322)
+**When do I need to choose?** The [3.3.22 guidance](operations/PLAN-v3.3.md#entry-path-3322)
 calls for reusing valid approvals. If you asked for four reports to be checked
 and declined to send them, independent checks can continue. File access covers
 only the granted scope. If only you can start a workflow, the agent should
@@ -308,7 +337,7 @@ When changing a fixed source revision, if the host reports an existing different
 
 Before update, rollback or removal, use a healthy executor independent of the plugin being changed. Check unfinished work, later-triggered Hooks, authority and a recovery copy. If a safe switch cannot be established, preserve preparation. A backup is not completed recovery. Installed files, loaded context, connections and processes have separate lifecycles; uninstalling alone does not establish that context or activity disappeared. See the [lifecycle Skill](../plugins/yiyuan-accord-codex/skills/manage-plugin-lifecycle/SKILL.md).
 
-**Before going back to 3.3.20 or earlier**, ask your agent to check a copy with the older version. It must read the original messages, preserve pauses and unfinished work, and bind the next input. An older reader may be unable to resume a long conversation after a Desktop update. Keep new messages on the compatible version until this check passes. [Restart recovery and rollback](task-state-clients.md#restart-origin-3321)
+**Before going back to 3.3.21 or earlier**, ask your agent to check a copy with the older version. It must read the original messages, preserve pauses and unfinished work, and bind the next input. An older reader may be unable to resume a long conversation after a Desktop update. Keep new messages on the compatible version until this check passes. [Restart recovery and rollback](task-state-clients.md#restart-origin-3321)
 
 Before rolling back to 3.3.19, use a compatible release to verify and resolve outstanding items until the checkpoint contains at most 32. Then verify that 3.3.19 can read the checkpoint and resume the actual input. Long transcripts remain subject to the older reader's limit. [Checkpoint rollback conditions](task-state-clients.md#retained-unresolved)
 
@@ -339,6 +368,7 @@ The table links to the original records or closeout for each version. See the [p
 | 3.3.18 | [Released](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.18) from `699b24c3092edbafc431f0760a539eeca3f175e3`. Adds bilingual diagrams and shorter ordinary receipt guidance. All 1,492 local tests, three static checks, four-axis review and formal qualification passed. [CI #1074](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44351612238) passed all ten jobs. All ten [tag CI #1075](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/44368158635/attempts/2) jobs passed after a selective retry. Review and manually allow Hooks after updating. |
 | 3.3.19 | The desktop onboarding skill identifies both hook approval controls. CLI users can review hooks with `/hooks`. All four installation examples select the verified release tag. [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.19) |
 | 3.3.20 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20). The ChatGPT/Codex plugin adds Skill catalog search, task graph queries and review of long inputs. |
+| 3.3.21 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21). The ChatGPT/Codex plugin rechecks inputs, permissions and checkpoints after restarts. Antigravity was still a preview. |
 
 Original failures, versions, environments and conditions retain their identities. Later documentation does not move release tags or validate changed versions through an old PASS. Reuse common-mechanism evidence across CLI, SDK, desktop, IDE, Work or Remote after checking applicability and differences. When general upstream descriptions and specific build observations differ, preserve both and resolve their scope rather than treating either as an automatic override.
 
@@ -352,7 +382,7 @@ Current guidance asks the agent to retrieve relevant authorized host memory or t
 
 Agents and host components can read structured task goals, relevant inputs and outstanding responsibilities through supported MCP interfaces. See the [task state client guide](task-state-clients.md) for scope, identity checks and recovery.
 
-Version 3.3.21 combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
+The 3.3.22 Codex plugin combines one coordination Skill, four specialist Skills, native Hooks and optional state mechanisms. Accord uses the [English original](../product/skill-sources/meta-guidance.md) and offers a [Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md) on demand. You can describe your goal in your own language or mix languages. The guidance preserves host instruction priority. You can leave your `AGENTS.md` as it is.
 
 State tools read saved root state/input, assess a bounded work span and manage Accord checkpoints. They do not replay input, write business files, change host modes or dispatch handoff. Their shared handler may protectively stop owned execution when its source becomes invalid and retain evidence. The separate `coordinate_task_execution` provides inventory, delegated Skill preparation and bounded targets under the current root task. It defaults to read-only; scoped writes additionally need verified effective native restrictions, source quiescence, writer ownership and independent checks. It does not control existing GUI threads or automatically replace the root agent. See the [capability](../plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md) and [handoff](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md) interfaces.
 

@@ -46,14 +46,15 @@ Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`,
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only for low-risk tasks with evidence. Keep release/completion/evidence/recovery "
-    "checks even without edits. Read named files directly. Skip optional `run_command` when blocked or "
-    "files suffice. Never pair it with edits. Keep needed authorized command checks. Report missing "
-    "required sources without guessing or editing targets (creating a requested new file is fine). "
-    "In print mode, never use commands or delegation for unapproved listings. Report missing listing "
-    "tools. Never bypass permissions. Verify digests from "
-    "bytes. Match requested brevity. Deliver verified results now. Report execution separately. "
-    "Verified launch suffices for launch-only asks."
+    "Skip optional reads only for verified low-risk work. Keep "
+    "release/completion/evidence/recovery checks even without edits. Read named files directly. "
+    "Skip optional `run_command` if blocked or files suffice. Never pair it with edits. Keep "
+    "needed authorized command checks. Report missing sources. Don't guess or edit targets "
+    "(creating a requested new file is fine). In print mode report missing list tools. No "
+    "unapproved listings via commands or agents. Never bypass permissions. Stop denied actions "
+    "until reauthorized. Continue allowed work. Verify digests from bytes. Match requested "
+    "brevity. Deliver verified work now. Report execution separately. Verified launch suffices for "
+    "launch-only asks."
 )
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
@@ -318,8 +319,12 @@ def validate_admission(policy, entries):
     }
     scopes = {row["id"]: row for row in policy["scopes"]}
     tested = {case["scope"] for case in policy["cases"]}
+    claims = {"lifecycle": "package-lifecycle", "comparison": "impact-assessment"}
     for role, entry in paths.items():
         key = "v33-ag-" + role
+        claim = claims.get(role, "function")
+        if key not in policy["requiredCoverage"].get(claim, ()):
+            raise ValueError(f"Antigravity {role} must be required for {claim}")
         row = scopes.get(key)
         if (key not in tested or not row or row["host"] != "antigravity"
                 or row["entry"] != "ag-" + entry):

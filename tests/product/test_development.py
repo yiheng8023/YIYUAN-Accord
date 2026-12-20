@@ -1,6 +1,6 @@
 """Fast source-contract regressions; none of these tests runs an Agent host."""
 
-import copy
+from copy import deepcopy
 import hashlib
 from contextlib import contextmanager
 from itertools import product
@@ -473,9 +473,9 @@ class NativeOnboardingContractTests(unittest.TestCase):
         self.assertEqual(current["behaviorEvidenceState"], "unverified")
 
     def test_legacy_and_onboarding_manifest_shapes_are_separate(self):
-        legacy = copy.deepcopy(self.manifest)
+        legacy = deepcopy(self.manifest)
         legacy.pop("extensions", None)
-        before = copy.deepcopy(legacy)
+        before = deepcopy(legacy)
         self.assertEqual(self.errors(legacy), [])
         self.assertEqual(legacy, before)
         current = {**legacy, "extensions": {"com.openai": {"onboardingSkill": self.SKILL}}}
@@ -485,7 +485,7 @@ class NativeOnboardingContractTests(unittest.TestCase):
         self.assertEqual(current["interface"], legacy["interface"])
 
     def test_onboarding_extension_rejects_unknown_fields_and_unbound_targets(self):
-        legacy = copy.deepcopy(self.manifest)
+        legacy = deepcopy(self.manifest)
         legacy.pop("extensions", None)
         invalid = [
             None, {}, {"com.openai": {}},
@@ -651,7 +651,7 @@ class ContractTestCase(unittest.TestCase):
 
     @contextmanager
     def rejected_change(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         yield altered
         self.assertTrue(self.errors(altered))
 
@@ -686,12 +686,12 @@ class DevelopmentContractTests(ContractTestCase):
             altered["authority"]["conditionalRelease"]["conditions"] = ["some-check"]
         for condition in self.contract["authority"]["conditionalRelease"]["conditions"]:
             with self.subTest(removed=condition):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 altered["authority"]["conditionalRelease"]["conditions"].remove(condition)
                 self.assertTrue(self.errors(altered), "bound publication condition was lost")
 
     def test_release_plan_follows_bound_conditions_without_freezing_extra_guards(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         conditions = altered["authority"]["conditionalRelease"]["conditions"]
         conditions.reverse()
         conditions.append("additional task-bound release check")
@@ -727,7 +727,7 @@ class DevelopmentContractTests(ContractTestCase):
                 altered["capabilityMap"][collection][0][field] = value
         for collection in ("native", "accord", "localObservations"):
             with self.rejected_change() as altered:
-                altered["capabilityMap"][collection].append(copy.deepcopy(altered["capabilityMap"][collection][0]))
+                altered["capabilityMap"][collection].append(deepcopy(altered["capabilityMap"][collection][0]))
 
     def test_entry_surfaces_cannot_promote_shared_engine_or_installation_to_effect(self):
         for field, value in (("rule", ""), ("reviewedAt", "yesterday"),
@@ -744,13 +744,13 @@ class DevelopmentContractTests(ContractTestCase):
                 altered["capabilityMap"]["entrySurfaces"]["rows"][0][field] = value
         with self.rejected_change() as altered:
             rows = altered["capabilityMap"]["entrySurfaces"]["rows"]
-            rows.append(copy.deepcopy(rows[0]))
+            rows.append(deepcopy(rows[0]))
 
     def test_entry_surface_set_is_revisable_and_visible_from_one_source(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         entries = altered["capabilityMap"]["entrySurfaces"]
         entries["rule"] = "Bind the actual execution surface."
-        row = copy.deepcopy(entries["rows"][0])
+        row = deepcopy(entries["rows"][0])
         row.update(id="newly-reviewed-entry", name="Newly reviewed entry")
         entries["rows"].append(row)
         self.assertEqual(self.errors(altered), [])
@@ -762,7 +762,7 @@ class DevelopmentContractTests(ContractTestCase):
             self.assertIn(row["observation"], rendered)
 
     def test_shared_capability_mapping_does_not_force_a_native_route_or_a_runtime(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered["capabilityMap"]["accord"][0]["nativeIds"] = []
         altered["capabilityMap"]["accord"][0]["role"] = "No sufficient native candidate demonstrated; inspect the gap."
         self.assertEqual(self.errors(altered), [])
@@ -782,9 +782,9 @@ class DevelopmentContractTests(ContractTestCase):
                 stage["duties"] = [item for item in stage["duties"] if item != "verification-and-value"]
 
     def test_work_sequence_can_change_shape_without_losing_acceptance(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         stages = altered["systemOptimization"]["workSequence"]
-        extra = copy.deepcopy(stages[0])
+        extra = deepcopy(stages[0])
         extra["id"] = "bounded-source-counterexample"
         extra["title"] = "A newly evidenced source check"
         extra["state"] = "pending"
@@ -798,7 +798,7 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertEqual(self.errors(altered), [])
 
     def test_quality_floor_cannot_be_listed_without_an_execution_stage(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         axes = [axis["id"] for axis in altered["systemOptimization"]["qualityAxes"]]
         for stage in altered["systemOptimization"]["workSequence"]:
             stage["qualityAxes"] = axes[:]
@@ -808,7 +808,7 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertTrue(self.errors(altered))
 
     def test_current_instruction_budget_is_explicit_not_inherited_from_history(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         budget = altered["changeBoundary"]["complexityBudget"]
         budget["maxPrimaryInstructionBytes"] = 28000
         self.assertEqual(self.errors(altered), [])
@@ -820,7 +820,7 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertTrue(self.errors(altered))
 
     def test_old_development_schema_cannot_claim_the_new_mapping_contract(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         for version in (2, 3):
             altered["schema"] = f"yiyuan-accord-development/v{version}"
             self.assertTrue(self.errors(altered))
@@ -840,11 +840,11 @@ class DevelopmentContractTests(ContractTestCase):
         for field, value in (("schema", "yiyuan-accord-evidence-admission/v1"), ("rule", ""),
                              ("reviewMaxAgeSeconds", True), ("scopes", {}), ("cases", [{}]),
                              ("requiredCoverage", {}), ("requiredCoverage", [])):
-            altered = copy.deepcopy(self.contract)
+            altered = deepcopy(self.contract)
             altered["acceptance"]["admission"][field] = value
             self.assertTrue(self.errors(altered), field)
         for value in ([], None, [["nested"]], [""], ["x", "x"], ["x"] * 129):
-            altered = copy.deepcopy(self.contract)
+            altered = deepcopy(self.contract)
             altered["acceptance"]["admission"]["requiredCoverage"]["function"] = value
             self.assertTrue(self.errors(altered), value)
 
@@ -859,7 +859,7 @@ class DevelopmentContractTests(ContractTestCase):
             altered["systemOptimization"]["qualityAxes"][0]["name"] = ""
 
     def test_quality_plan_follows_source_floor_and_stage_allocation(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         axis = altered["systemOptimization"]["qualityAxes"][-1]
         axis.update(name="Revised maintenance need", floor="Bounded verification cost.")
         stages = altered["systemOptimization"]["workSequence"]
@@ -901,7 +901,7 @@ class DevelopmentContractTests(ContractTestCase):
                           verify_development(ROOT)["errors"])
 
     def test_visible_environment_policy_follows_current_source(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         policy = "Inspect only the currently consequential environment fields."
         altered["environmentControl"]["handlingRule"] = policy
         rendered = render_development_plan(altered)
@@ -909,12 +909,12 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertNotIn("核对全局、父目录与项目的 AGENTS.md、config.toml 等全部生效配置", rendered)
 
     def test_visible_coverage_follows_revised_acceptance_not_a_fixed_issue_list(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered["acceptance"]["coverageRule"] = "Discover unlisted gaps in the required outcomes."
         self.assertIn(altered["acceptance"]["coverageRule"], render_development_plan(altered))
 
     def test_contextual_variation_and_order_are_not_frozen(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered["source"]["variables"].append("future-host-surface")
         altered["implementation"]["modes"].reverse()
         altered["acceptance"]["duties"].reverse()
@@ -931,7 +931,7 @@ class DevelopmentContractTests(ContractTestCase):
                 altered["cycle"][field] = value
 
     def test_final_candidate_freeze_keeps_external_qualification_required(self):
-        candidate = copy.deepcopy(self.contract)
+        candidate = deepcopy(self.contract)
         candidate["status"] = "candidate-frozen"
         candidate["cycle"]["versionState"] = "final-candidate-not-publication-proof"
         candidate["delivery"]["version"] = candidate["cycle"]["targetVersion"]
@@ -941,7 +941,7 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertIn("版本冻结不证明外部验收或发布", render_development_plan(candidate))
         for section, field in (("authority", "conditionalRelease"), ("claimCeiling", "candidateEligible"),
                                ("claimCeiling", "functionalCompletion")):
-            altered = copy.deepcopy(candidate)
+            altered = deepcopy(candidate)
             if section == "authority":
                 altered[section][field]["ready"] = True
             else:
@@ -951,21 +951,21 @@ class DevelopmentContractTests(ContractTestCase):
                                        ("cycle", "versionState", "development-target-not-published"),
                                        ("delivery", "version", "3.2.0-dev.17"),
                                        ("delivery", "version", "3.3.0")):
-            altered = copy.deepcopy(candidate)
+            altered = deepcopy(candidate)
             altered[section][field] = value
             self.assertTrue(self.errors(altered))
-        altered = copy.deepcopy(candidate)
+        altered = deepcopy(candidate)
         altered["status"] = "in-development"
         self.assertTrue(self.errors(altered))
         for malformed in (None, [], "published"):
-            altered = copy.deepcopy(candidate)
+            altered = deepcopy(candidate)
             altered["authority"]["conditionalRelease"] = malformed
             self.assertTrue(self.errors(altered))
 
     def test_patch_cycle_requires_matching_bounded_release_authority(self):
         for target in ("3.2.0", "3.2.1"):
             with self.subTest(target=target):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 altered["status"] = "in-development"
                 altered["cycle"]["targetVersion"] = target
                 altered["cycle"]["versionState"] = "development-target-not-published"
@@ -986,7 +986,7 @@ class DevelopmentContractTests(ContractTestCase):
         self.assertTrue(self.errors(altered), "future planning is not release authority")
 
     def test_development_package_phase_remains_valid_after_candidate_support(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered["status"] = "in-development"
         altered["cycle"]["versionState"] = "development-target-not-published"
         altered["delivery"]["version"] = altered["cycle"]["targetVersion"] + "-dev.17"
@@ -1000,7 +1000,7 @@ class DevelopmentContractTests(ContractTestCase):
         for suffix, valid in (("+codex.20260920015610", True), ("+build-1.0", True),
                               ("+", False), ("+codex..x", False), ("+../escape", False)):
             with self.subTest(suffix=suffix):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 altered['status'] = 'in-development'
                 altered['cycle']['versionState'] = 'development-target-not-published'
                 version = altered['cycle']['targetVersion'] + '-dev.1' + suffix
@@ -1024,7 +1024,7 @@ class DevelopmentContractTests(ContractTestCase):
                 altered["systemOptimization"]["qualityAxes"][0][field] = value
 
     def test_local_strategy_cannot_become_a_global_invariant(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered["source"]["globalInvariants"].append({
             "id": "always-use-a-hook", "scope": "global", "meaning": "fixture",
         })
@@ -1050,7 +1050,7 @@ class DevelopmentContractTests(ContractTestCase):
     def test_accounting_stop_function_outcome_and_value_stay_distinct(self):
         for state in self.contract["source"]["successStates"]:
             with self.subTest(state=state):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 del altered["source"]["successStates"][state]
                 self.assertIn("must remain distinct", " ".join(self.errors(altered)))
 
@@ -1064,7 +1064,7 @@ class DevelopmentContractTests(ContractTestCase):
     def test_every_inherited_function_requires_a_disposition_even_if_tasks_overlap(self):
         for duty in self.contract["acceptance"]["duties"]:
             with self.subTest(duty=duty["id"]):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 altered["acceptance"]["duties"] = [
                     item for item in altered["acceptance"]["duties"]
                     if item["id"] != duty["id"]
@@ -1072,7 +1072,7 @@ class DevelopmentContractTests(ContractTestCase):
                 self.assertIn("functional responsibility coverage", " ".join(self.errors(altered)))
 
     def test_a_function_can_retire_with_a_reason_and_reconciled_acceptance(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         duty = next(item for item in altered["acceptance"]["duties"] if item["id"] == "native-replacement-and-retirement")
         altered["acceptance"]["duties"].remove(duty)
         altered["acceptance"]["retiredDuties"] = [{
@@ -1572,8 +1572,8 @@ class ReleaseGraphTests(unittest.TestCase):
                 hosts.reverse()
                 report, readback = self._observation(commit(), contract["delivery"]["version"],
                                                      packages, list(bindings))
-                report["evidenceAdmission"]["caseBindings"] = copy.deepcopy(bindings)
-                readback.update(caseBindings=copy.deepcopy(bindings), obligationToCase={"result": ["codex"]})
+                report["evidenceAdmission"]["caseBindings"] = deepcopy(bindings)
+                readback.update(caseBindings=deepcopy(bindings), obligationToCase={"result": ["codex"]})
                 observed = view()
                 self.assertTrue(observed["valid"], observed.get("error"))
                 self.assertEqual(observed["acceptance"]["hosts"], sorted(packages))
@@ -1581,7 +1581,7 @@ class ReleaseGraphTests(unittest.TestCase):
                     for key in ("entry", "packageSha256", "host"):
                         owner["caseBindings"]["claude-code"][key] = bindings["codex"][key]
                         self.assertFalse(view()["valid"])
-                        owner["caseBindings"] = copy.deepcopy(bindings)
+                        owner["caseBindings"] = deepcopy(bindings)
                 evidence = report["evidenceAdmission"]
                 evidence["obligationEvidence"] = {"extra": {"baseCase": "claude-code",
                     "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}}
@@ -1669,7 +1669,7 @@ class ReleaseGraphTests(unittest.TestCase):
             foreign = query_release_graph(root, run=run, **{**pins, "readback_sha256": altered})
             self.assertEqual(foreign["state"], "unavailable", foreign)
             self.assertIn("same acceptance subject", foreign["error"])
-            drift = copy.deepcopy(readback)
+            drift = deepcopy(readback)
             drift["phases"][1]["root"] = {**receipt, "epoch": "different-input"}
             changed_pin = write(readback_path, drift)
             self.assertFalse(query_release_graph(root, run=run, **{**pins, "readback_sha256": changed_pin})["valid"])
@@ -1809,7 +1809,7 @@ class SuccessorDevelopmentTests(ContractTestCase):
         message = 'public installation source must identify a full, nonzero Git commit'
         for bad in (None, 'invalid', '0' * 40):
             with self.subTest(source=bad):
-                candidate = copy.deepcopy(self.contract)
+                candidate = deepcopy(self.contract)
                 if bad is None:
                     candidate['delivery'].pop('publicInstallationSource')
                 else:
@@ -1844,7 +1844,7 @@ class SuccessorDevelopmentTests(ContractTestCase):
     def test_selected_targets_retain_unversioned_future_and_unqualified_claims(self):
         for target, frozen in product(SELECTED_PATCHES, (False, True)):
             with self.subTest(target=target, frozen=frozen):
-                candidate = copy.deepcopy(self.contract)
+                candidate = deepcopy(self.contract)
                 candidate['cycle']['targetVersion'] = target
                 if target != '3.3.22':
                     self.isolate_codex(candidate)
@@ -1860,11 +1860,11 @@ class SuccessorDevelopmentTests(ContractTestCase):
                               self.errors(candidate))
 
     def test_authorized_v33_final_freeze_preserves_unqualified_claims(self):
-        candidate = copy.deepcopy(self.contract)
+        candidate = deepcopy(self.contract)
         self._check_release_projection(candidate, frozen=True)
         for kind in ('missing-authority', 'unauthorized', 'wrong-authority', 'ready', 'complete', 'eligible',
                      'target', 'unselected-patch', 'published', 'state', 'status', 'dev-version', 'final-build', 'projection'):
-            altered = copy.deepcopy(candidate)
+            altered = deepcopy(candidate)
             release = altered['authority']['conditionalRelease']
             if kind == 'missing-authority': altered['authority'].pop('conditionalRelease')
             elif kind == 'unauthorized': release['decision'] = 'not-authorized'
@@ -1894,7 +1894,7 @@ class SuccessorDevelopmentTests(ContractTestCase):
     def test_unselected_development_target_is_not_admitted(self):
         for target in (self.unselected_patch_target(), '3.4.0'):
             with self.subTest(target=target):
-                altered = copy.deepcopy(self.contract)
+                altered = deepcopy(self.contract)
                 altered['status'] = 'in-development'
                 altered['cycle']['versionState'] = 'development-target-not-published'
                 altered['cycle']['targetVersion'] = altered['authority']['conditionalRelease']['target'] = target
@@ -1903,7 +1903,7 @@ class SuccessorDevelopmentTests(ContractTestCase):
                 self.assertIn('conditional publication authority is not present readiness', self.errors(altered))
 
     def test_native_codex_source_accepts_help_center_without_promoting_effect(self):
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         native = next(row for row in altered["capabilityMap"]["native"]
                       if row["host"] == "codex")
         native["officialSource"] = (
@@ -2026,7 +2026,7 @@ class SuccessorDevelopmentTests(ContractTestCase):
                       development._successor_navigation_errors(ROOT, self.contract["consensusNode"], cycle))
 
     def test_consensus_revision_is_data_but_must_match_the_plan(self):
-        changed = copy.deepcopy(self.contract)
+        changed = deepcopy(self.contract)
         revision = "r" + str(int(self.contract["consensusNode"]["revision"][1:]) + 1)
         changed["consensusNode"]["revision"] = revision
         self.assertEqual(self.errors(changed), [])
@@ -2170,7 +2170,7 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         self.assertEqual(report["incrementalValue"], "unverified")
 
     def test_summary_matches_admission_and_never_observes_or_mutates(self):
-        before = copy.deepcopy(self.contract)
+        before = deepcopy(self.contract)
         with patch.object(admission, "_git", side_effect=AssertionError("unexpected Git observation")), \
                 patch.object(admission, "evidence_subject", side_effect=AssertionError("unexpected subject lookup")), \
                 patch.object(admission.subprocess, "run", side_effect=AssertionError("unexpected external program")):
@@ -2187,19 +2187,19 @@ class DeclarationCaseBindingTests(unittest.TestCase):
 
     def test_aggregate_case_dimensions_do_not_replace_one_complete_episode(self):
         from yiyuan_accord.admission import declaration_case_binding_summary, assess_development_evidence
-        contract = copy.deepcopy(self.contract)
+        contract = deepcopy(self.contract)
         policy = contract["acceptance"]["admission"]
         scope = next(row for row in policy["scopes"] if row["id"] == "v33-system-integration")
         policy['cases'] = [c for c in policy['cases'] if c['scope'] != scope['id']]
-        first = copy.deepcopy(policy["cases"][0])
+        first = deepcopy(policy["cases"][0])
         first.pop("packageFiles", None)
-        first.update({field: copy.deepcopy(scope[field]) for field in (
+        first.update({field: deepcopy(scope[field]) for field in (
             "host", "entry", "duties", "qualityAxes", "scenarios", "claims", "conditions")})
         first.update(id="split-integration-first", scope=scope["id"])
         selected = next(row for row in policy["cases"] if row["scope"] == "v33-codex-entry-coverage")
         for key in ("subjectEntries", "selectedModes"):
-            first["conditions"][key] = copy.deepcopy(selected["conditions"][key])
-        second = copy.deepcopy(first)
+            first["conditions"][key] = deepcopy(selected["conditions"][key])
+        second = deepcopy(first)
         second["id"] = "split-integration-rest"
         first["duties"], second["duties"] = first["duties"][:1], second["duties"][1:]
         policy["cases"].extend([first, second])
@@ -2214,7 +2214,7 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         self.assertFalse(report["functionalCompletion"])
         self.assertFalse(report["candidateEligible"])
         # A complete declaration removes only this planning gap; it admits no evidence.
-        first["duties"] = copy.deepcopy(scope["duties"])
+        first["duties"] = deepcopy(scope["duties"])
         summary = declaration_case_binding_summary(contract)
         self.assertNotIn(scope["id"], summary["caseBindingGaps"])
         report = assess_development_evidence(ROOT, contract, None)
@@ -2227,10 +2227,10 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         variants = [None, [], {}, {"schema": self.contract["schema"], "acceptance": None}]
         for field, value in (("cases", None), ("cases", [None]), ("scopes", None),
                              ("requiredCoverage", {}), ("acceptanceRequirements", [])):
-            changed = copy.deepcopy(self.contract)
+            changed = deepcopy(self.contract)
             changed["acceptance"]["admission"][field] = value
             variants.append(changed)
-        unknown_scope = copy.deepcopy(self.contract)
+        unknown_scope = deepcopy(self.contract)
         unknown_scope["acceptance"]["admission"]["cases"][0]["scope"] = "missing-scope"
         variants.append(unknown_scope)
         for index, contract in enumerate(variants):
@@ -2239,13 +2239,13 @@ class DeclarationCaseBindingTests(unittest.TestCase):
 
     def test_invalid_source_cli_preserves_unknown_summary_and_false_qualification(self):
         original_read = development._bounded_regular_bytes
-        missing_cases = copy.deepcopy(self.contract)
+        missing_cases = deepcopy(self.contract)
         missing_cases["acceptance"]["admission"].pop("cases")
-        invalid_ceiling = copy.deepcopy(self.contract)
+        invalid_ceiling = deepcopy(self.contract)
         invalid_ceiling["claimCeiling"]["functionalCompletion"] = True
-        malformed_acceptance = copy.deepcopy(self.contract)
+        malformed_acceptance = deepcopy(self.contract)
         malformed_acceptance["acceptance"] = None
-        malformed_cases = copy.deepcopy(self.contract)
+        malformed_cases = deepcopy(self.contract)
         malformed_cases["acceptance"]["admission"]["cases"] = [None]
         for data in (b"{invalid-json", *[json.dumps(contract).encode() for contract in (
                 missing_cases, invalid_ceiling, malformed_acceptance, malformed_cases)]):
@@ -2267,7 +2267,7 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         legacy_program = subprocess.check_output(
             ["git", "show", f"{V4_REVISION}:product/program.json"], cwd=ROOT,
             env=owned_git_environment(), timeout=30)
-        legacy_v3 = copy.deepcopy(legacy)
+        legacy_v3 = deepcopy(legacy)
         policy = legacy_v3["acceptance"]["admission"]
         policy["schema"] = admission.SCHEMA
         policy["requiredCoverage"]["incremental-value"] = policy["requiredCoverage"].pop("impact-assessment")
@@ -2295,7 +2295,7 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         self.assertNotIn("declarationSummary", report)
 
     def test_historical_top_schema_keeps_existing_current_policy_report(self):
-        historical_top = copy.deepcopy(self.contract)
+        historical_top = deepcopy(self.contract)
         historical_top["schema"] = "yiyuan-accord-development/v4"
         with patch.object(admission, "_git", side_effect=AssertionError("unexpected Git observation")), \
                 patch.object(admission.subprocess, "run", side_effect=AssertionError("unexpected external program")):
@@ -2340,7 +2340,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         return verify_product(self.root)
 
     def test_historical_observations_reference_is_source_checked_without_promotion(self):
-        source = copy.deepcopy(self.contract)
+        source = deepcopy(self.contract)
         source.pop('developmentObservations', None)
         source['historicalDevelopmentObservations'] = {
             'snapshot': '519d1a9ea378afa8b56532ef91d3cd2ffaa5ef58:product/development.json#/developmentObservations',
@@ -2359,7 +2359,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertTrue(any('historical observation' in error for error in report['errors']))
 
     def test_historical_reference_rejects_unavailable_reordered_and_ambiguous_history(self):
-        source = copy.deepcopy(self.contract)
+        source = deepcopy(self.contract)
         rows = development_observations(self.root, source)
         source.pop('developmentObservations', None)
         source['historicalDevelopmentObservations'] = {
@@ -2368,7 +2368,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             'observationsSha256': hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':'),
                 ensure_ascii=False).encode()).hexdigest(), 'claimLimit': 'Historical only; original failures retained.'}
         for kind in ('missing', 'mutable', 'wrong-path', 'count', 'bool-count', 'reordered', 'ambiguous'):
-            changed = copy.deepcopy(source)
+            changed = deepcopy(source)
             target = changed['historicalDevelopmentObservations']
             if kind == 'missing':
                 target['snapshot'] = '0' * 40 + ':product/development.json#/developmentObservations'
@@ -2397,7 +2397,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
     def test_original_inline_history_is_readable_without_git_or_authority_changes(self):
         legacy = {'developmentObservations': [{'id': 'original', 'remaining': 'unknown',
                     'qualificationPassed': False, 'failure': 'retained'}]}
-        frozen = copy.deepcopy(legacy)
+        frozen = deepcopy(legacy)
         with tempfile.TemporaryDirectory(prefix='accord-inline-history-') as temporary:
             self.assertEqual(development_observations(Path(temporary), legacy), legacy['developmentObservations'])
         self.assertEqual(legacy, frozen)
@@ -2428,7 +2428,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
 
     def test_onboarding_declaration_and_contract_must_agree_without_promotion(self):
         for value in (None, "true", 1, False):
-            declaration = copy.deepcopy(self.contract)
+            declaration = deepcopy(self.contract)
             projection = declaration["delivery"]["hostProjections"][0]
             if value is None:
                 projection.pop("nativeOnboarding")
@@ -2456,7 +2456,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         self.assertFalse(report["repositoryCandidateReady"])
 
     def test_onboarding_target_requires_declared_and_present_package_membership(self):
-        declaration = copy.deepcopy(self.contract)
+        declaration = deepcopy(self.contract)
         projection = declaration["delivery"]["hostProjections"][0]
         locator = (Path(projection["manifest"]).parent.parent /
                    NativeOnboardingContractTests.SKILL[2:]).as_posix()
@@ -2483,7 +2483,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         original = json.loads((self.root / locator).read_text(encoding="utf-8"))
         for matcher in ("startup|resume|clear|compact", ".*"):
             with self.subTest(matcher=matcher):
-                hooks = copy.deepcopy(original)
+                hooks = deepcopy(original)
                 hooks["hooks"]["SessionStart"][0]["matcher"] = matcher
                 with self.changed(locator, json.dumps(hooks).encode()):
                     self.assertTrue(any("activation mechanism contract" in error
@@ -2494,7 +2494,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
                                  ({"startupEntry": False}, "requires the declared full guidance entry"),
                                  ({"metaGuidance": False}, "requires the declared full guidance entry")):
             with self.subTest(change=change):
-                definition = copy.deepcopy(self.contract)
+                definition = deepcopy(self.contract)
                 definition["delivery"]["hostProjections"][0].update(change)
                 with self.changed(DEVELOPMENT_FILE, json.dumps(definition).encode()):
                     self.assertTrue(any("input state notice" in error and expected in error
@@ -2543,7 +2543,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertEqual(host["behaviorEvidenceState"], "unverified")
 
     def test_current_admission_enforces_the_declared_instruction_budget(self):
-        declaration = copy.deepcopy(self.contract)
+        declaration = deepcopy(self.contract)
         declaration["changeBoundary"]["complexityBudget"]["maxPrimaryInstructionBytes"] = 1
         with self.changed(DEVELOPMENT_FILE, json.dumps(declaration).encode()):
             report = self.report()
@@ -2569,7 +2569,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             altered_source = self.report()
         self.assertFalse(altered_source['valid'])
         self.assertTrue(any('Chinese translation meta guidance bytes differ' in x for x in altered_source['errors']))
-        altered = copy.deepcopy(self.contract)
+        altered = deepcopy(self.contract)
         altered['delivery']['hostProjections'][0]['referenceFiles'].remove(locator)
         for case in altered['acceptance']['admission']['cases']:
             if locator in case.get('packageFiles', []):
@@ -2579,7 +2579,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         self.assertFalse(undeclared['valid'])
         self.assertTrue(any('meta guidance reference is undeclared' in x for x in undeclared['errors']))
         # Only the loaded English guidance contributes to primary exposure.
-        without = copy.deepcopy(self.contract)
+        without = deepcopy(self.contract)
         without['delivery']['hostProjections'][0]['metaGuidance'] = False
         with self.changed(DEVELOPMENT_FILE, json.dumps(without).encode()):
             baseline_cost = self.report()['complexity']['primaryInstructionBytes']
@@ -2734,7 +2734,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         for field, value in (('tool_timeout_sec', 10),
                              ('env_vars', ['YIYUAN_ACCORD_TASK_STATE_DIR', 'CODEX_HOME'])):
             with self.subTest(transport_field=field):
-                altered = copy.deepcopy(original)
+                altered = deepcopy(original)
                 altered['mcpServers']['accord-state'][field] = value
                 with self.changed(configuration, json.dumps(altered).encode()):
                     self.assertTrue(any('native-state MCP configuration' in error
@@ -2800,7 +2800,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             ("plugins/yiyuan-accord-codex/runtime/carrier-recorder.cjs", b"changed recorder", "canonical bytes"),
             ("plugins/yiyuan-accord-codex/runtime/codex-session.cjs", b"changed session", "canonical bytes"),
         ):
-            declaration = copy.deepcopy(self.contract)
+            declaration = deepcopy(self.contract)
             if locator not in declaration["changeBoundary"]["allowedPaths"]:
                 declaration["changeBoundary"]["allowedPaths"].append(locator)
             with self.subTest(locator=locator), self.changed(

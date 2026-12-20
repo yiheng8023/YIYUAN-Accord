@@ -2,7 +2,7 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "in-development",
+  "status": "candidate-frozen",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
     "basis": "The maintainer assigned 3.3.22 integration, final acceptance, review and conditional publication to Codex. Antigravity participates in release review. Target ordinary Desktop, CLI and IDE use with shared host capabilities and entry-specific evidence. Preserve personal trust and unrelated settings. Integrate through reviewed pull requests.",
@@ -48,7 +48,7 @@
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
     "targetVersion": "3.3.22",
-    "versionState": "development-target-not-published",
+    "versionState": "final-candidate-not-publication-proof",
     "existingHosts": [
       "codex",
       "antigravity"
@@ -134,15 +134,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.22-dev.13",
+    "version": "3.3.22",
     "publicInstallationSource": "4f00719b50ca70a4d4f1206ae61c7350b271893f",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.22-dev.13",
-        "packageSha256": "84134007360b8f50951f008ebc0ea3d37ade51e24dce2c8982991bb99438bd82",
+        "packageVersion": "3.3.22",
+        "packageSha256": "b06a2f06f6e0ee06aedff552f84db81b6dfe475010663ce1122d932c0aac1e5b",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -201,8 +201,8 @@
       {
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
-        "packageVersion": "3.3.22-dev.13",
-        "packageSha256": "14d3493b83e8ae29f018200efc88c86f0b741a8f2911a369ae813cc7ad4c59f5",
+        "packageVersion": "3.3.22",
+        "packageSha256": "dd7fab4132a1011050fc984e9cefa70f90df7060d281cbc88ac7170956899481",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -7786,7 +7786,7 @@
             ]
           },
           "scope": "v33-ag-lifecycle",
-          "oracle": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change. Compare the identified package and services across Desktop, CLI, VS Code and ACP. Check Codex isolation. Never force replacement of locked files, change trust or infer safety from one entry.",
+          "oracle": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change. Compare the active package and services across Desktop, interactive CLI, non-interactive CLI, VS Code and standalone ACP. Check Codex Desktop isolation. Never force replacement of locked files, change trust or infer safety from one entry.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -8211,7 +8211,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r315",
+    "revision": "r316",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

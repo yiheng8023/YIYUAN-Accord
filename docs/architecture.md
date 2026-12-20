@@ -6,7 +6,7 @@
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
-distinguishes the 3.3.21 ChatGPT/Codex package from previews and observations.
+distinguishes the two 3.3.22 delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
 [Qualification](operations/ACCEPTANCE-v3.3.md#host-qualification) applies separately to each host.
 
@@ -75,7 +75,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Work Local remains outside the 3.3.21 release scope. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.22 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
@@ -250,8 +250,9 @@ session's engine, effective configuration, Hook behavior and observed result.
 ### Build the Antigravity delivery package
 
 Use a clean Git checkout of the revision under review. Check the version in
-`product/development.json` before building. The 3.3.22 development series
-requires both Codex and Antigravity for release. Entry checks are still open.
+`product/development.json` before building. 3.3.22 requires both Codex and Antigravity.
+Check the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)
+for publication status, the archive digest and the tested scope.
 
 From the repository root, choose a new output directory. In a POSIX shell
 or PowerShell 7+, run these two commands.

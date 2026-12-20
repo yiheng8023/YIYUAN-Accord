@@ -220,6 +220,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`", text)
         self.assertIn(f"- **Lightweight & one-shot delivery:** {DELIVERY}\n", text)
         for duty in (
+            "stop denied actions until reauthorized", "continue allowed work",
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",

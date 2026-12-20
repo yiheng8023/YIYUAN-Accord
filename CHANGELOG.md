@@ -1,5 +1,18 @@
 # 更新日志
 
+## 3.3.22
+
+本版为 [ChatGPT/Codex](docs/user-guide.md#首次安装与信任) 和 [Google Antigravity](docs/user-guide.md#ag-install-zh) 分别提供插件。安装前请核对[公开发行记录](https://github.com/yiheng8023/YIYUAN-Accord/releases)，开发分支的版本号不能证明已经发布。
+
+### 使用与升级
+
+- **Google Antigravity** 使用单独的 ZIP 附件，包含五个 Skill、一条规则和构建记录。先查项目与用户范围的同名副本。更新前请保存工作，正常退出使用该插件的应用。确认各入口能独立接管后，再决定是否停用自己的过渡规则。
+- **ChatGPT/Codex** 在持久会话重启和上下文重建后核对本轮输入与原有约束。任务中断时先核对操作结果。升级后请查看 Hook 待审项并核实新会话加载。回退前在副本验证旧版能否续作。
+- **协同与确认** 结合授权、作者限制、实际工具和任务状态分别判断多项命令、Skill 或提及。需要本人决定的事项逐项确认。发送消息可能同时接受其他改动时，先保护待审内容。
+- **资源回收** 先查仍在使用的资源、待完成的写入和恢复需要，再释放任务自己的占用。保留失败和待核事项。
+
+[版本计划](docs/operations/PLAN-v3.3.md#release-path-3322) · [验收范围](docs/operations/ACCEPTANCE-v3.3.md#r315-3322) · [启停对照与限制](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)
+
 ## 3.3.21
 
 本版分发 [ChatGPT/Codex 插件](docs/user-guide.md#当前入口与运行条件)。如果你在长任务中改了主意，agent 可以在重启或上下文重建后核对你补充的要求，再继续手头的事。升级后请按宿主提示审阅发生变化的 Hook。其他宿主的变化见下方预览记录。
