@@ -80,7 +80,8 @@ settings; fall back to available tools or report the gap.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
 With `antigravity.autoAcceptOnChat` enabled, sending a new or queued message accepts pending
-background edits. Hold that route if it could accept any other edit. Leave settings alone.
+background edits. Where other edits await review, verify that asking leaves them pending.
+Hold any uncertain route, including an in-turn control. Leave settings alone.
 Check actual tool results even when `agy -p` exits successfully. ACP grants cover tool calls.
 Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
 official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}

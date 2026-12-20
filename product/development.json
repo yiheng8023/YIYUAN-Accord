@@ -132,15 +132,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.22-dev.10",
+    "version": "3.3.22-dev.11",
     "publicInstallationSource": "4f00719b50ca70a4d4f1206ae61c7350b271893f",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.22-dev.10",
-        "packageSha256": "d306ce76ec7eb45b8b3abadc02a68bf90c0c7c82749b4e13d43107db632287be",
+        "packageVersion": "3.3.22-dev.11",
+        "packageSha256": "1aba6291532a65ae02d056adfa544562274a25df0576309c14a1bf2aab3abb3a",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -1721,8 +1721,8 @@
           "verification-and-value"
         ],
         "trigger": "当前共识与证据足够，或出现影响下一安全决策的需求/领域变化、证据失效、能力缺口或可信净收益机会。同一回合可同时或陆续需要零项、一项或多项命令、Skill、工具或委派。结合用户意图、宿主实际解析、上游结果、现场条件和授权判断。",
-        "requiredEffect": "没有决策相关收益时复用并推进。否则按需澄清或外查，比较适用原生、官方支持渠道及可靠外部候选，证据足够即交付。原生可完成不等于最合适。发现不授权安装或改变目标/验收。优先复用宿主目录、原生调用和权限控制。区分无须调用、宿主原生自动选、用户明确选、获准代理代选、不可用或未知。按入口、位置与实际目标分清引用、定向消息、能力选择、直接操作和普通文字。按原序核实各项与组合的实际效果、剩余状态和资源归还，前置互等要查缺项。条件变化只重核受影响的依赖、共享资源与授权。已发未明先核执行方和目标，暂停相关重试、冲突与依赖项。独立获准工作继续。按当前策略与委托核实实际发起者、入口解析和生效来源、接收与采用、业务结果及独立的操作授权。区分工作区与插件来源。默认显式偏好本身不排除受托选择。本人专选只认这次发起，续作不重选。有效委托在原任务范围内复用，工具许可按实际目标和期限核对。确需本人决定时优先用宿主能逐项拒绝的入口，先核确认动作自身的影响。",
-        "failureOracle": "不能每轮强制全量需求访谈或联网。不能把现有清单当全部候选，也不能借动态之名静默放宽验收或在关键未知下冒进。只凭文字推定调用或授权，未见成品就重复写入，缺少新条件仍反复调度，对轻任务强加审批或额外调用，把命令引述当成选用，以输入顺序代替生效证据，忽略正文误展开、漏项或已生效的前项，整串重发，把外部显式命令展开、同名匹配或清单校验当作采用或会话内代选授权，把工具许可、代选答复或自动回应记为本人发起，捆绑独立决定，确认时连带接受其他编辑，未经本人明确变更就重试已拒效果，继续已撤回的代选，绕读隐藏正文或忽略作者禁令、用户排除和本人操作限制。"
+        "requiredEffect": "没有决策相关收益时复用并推进。否则按需澄清或外查，比较适用原生、官方支持渠道及可靠外部候选，证据足够即交付。原生可完成不等于最合适。发现不授权安装或改变目标/验收。优先复用宿主目录、原生调用和权限控制。区分无须调用、宿主原生自动选、用户明确选、获准代理代选、不可用或未知。按入口、位置与实际目标分清引用、定向消息、能力选择、直接操作和普通文字。按原序核实各项与组合的实际效果、剩余状态和资源归还，前置互等要查缺项。条件变化只重核受影响的依赖、共享资源与授权。已发未明先核执行方和目标，暂停相关重试、冲突与依赖项。独立获准工作继续。按当前策略与委托核实实际发起者、入口解析和生效来源、接收与采用、业务结果及独立的操作授权。区分工作区与插件来源。默认显式偏好本身不排除受托选择。本人专选只认这次发起，续作不重选。有效委托在原任务范围内复用，工具许可按实际目标和期限核对。代理先核变化，优先走不增加额外影响的获准路径。确需本人决定时优先用宿主能逐项拒绝的入口，先核确认动作自身的影响。",
+        "failureOracle": "不能每轮强制全量需求访谈或联网。不能把现有清单当全部候选，也不能借动态之名静默放宽验收或在关键未知下冒进。只凭文字推定调用或授权，未见成品就重复写入，缺少新条件仍反复调度，对轻任务强加审批或额外调用，把命令引述当成选用，以输入顺序代替生效证据，忽略正文误展开、漏项或已生效的前项，整串重发，把外部显式命令展开、同名匹配或清单校验当作采用或会话内代选授权，把工具许可、代选答复或自动回应记为本人发起，一有变化就要求重新确认，捆绑独立决定，确认时连带接受其他编辑，未经本人明确变更就重试已拒效果，继续已撤回的代选，绕读隐藏正文或忽略作者禁令、用户排除和本人操作限制。"
       },
       {
         "id": "effective-user-environment",
@@ -6735,7 +6735,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Develop 3.3.22 from published 3.3.21 under PLAN current-work (r311). Prefer shared host capabilities where isolation permits. Recover temporary and expired allocations and verify other consumers retain access. Check continuation, early saving and writer transfer separately. Test missing signals and valid recovery points. Qualify Antigravity per entry under ordinary permissions and check shared effects before any limited claim. Compare four task types in fresh paired histories with alternating order and blinded outputs. Separate Pi switch tests from clean controls. Check mentions, directed messages, commands and Skill choices by entry, position and target. Separate a personal launch, task delegation and tool grants. Reuse valid authority. Ask only for necessary, decisions that users can decline individually. Hold prompts that could accept edits beyond that choice. Verify individual and combined effects. Reconsider affected dependencies, permissions and resource conflicts when conditions change. Preserve pending effects without replay. Keep simple work direct. Check need, actual initiator, effective source, adoption, outcome and authority for effects on each entry. Keep shared, adapter, test and generated sizes visible under the existing budget. Compare light-task overhead and high-risk outcomes separately. Verify package and case identity before attributing evidence. Keep current guidance reachable through stable anchors. Carry forward the five host tracks, F01-F08, ordinary routing, first-use and delivery gaps. Reuse valid evidence, preserve negative results and keep promotion deferred. Review budget and all four #44 counterexamples independently. Keep #13 exploratory. Prepare Antigravity for delivery alongside Codex. Verify Desktop, CLI and IDE integration separately, including fallback when transitional guidance is absent. Require independent review and an Antigravity release review of the exact frozen candidate before publishing.",
+    "work": "Develop 3.3.22 from published 3.3.21 under PLAN current-work (r312). Prefer shared host capabilities where isolation permits. Recover temporary and expired allocations and verify other consumers retain access. Check continuation, early saving and writer transfer separately. Test missing signals and valid recovery points. Qualify Antigravity per entry under ordinary permissions and check shared effects before any limited claim. Compare four task types in fresh paired histories with alternating order and blinded outputs. Separate Pi switch tests from clean controls. Check mentions, directed messages, commands and Skill choices by entry, position and target. Separate a personal launch, task delegation and tool grants. Reuse valid authority. Check what changed before asking for a missing decision. Let users decline each choice separately. Hold prompts that could accept edits beyond that choice. Verify individual and combined effects. Reconsider affected dependencies, permissions and resource conflicts when conditions change. Preserve pending effects without replay. Keep simple work direct. Check need, actual initiator, effective source, adoption, outcome and authority for effects on each entry. Keep shared, adapter, test and generated sizes visible under the existing budget. Compare light-task overhead and high-risk outcomes separately. Verify package and case identity before attributing evidence. Keep current guidance reachable through stable anchors. Carry forward the five host tracks, F01-F08, ordinary routing, first-use and delivery gaps. Reuse valid evidence, preserve negative results and keep promotion deferred. Review budget and all four #44 counterexamples independently. Keep #13 exploratory. Prepare Antigravity for delivery alongside Codex. Verify Desktop, CLI and IDE integration separately, including fallback when transitional guidance is absent. Require independent review and an Antigravity release review of the exact frozen candidate before publishing.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. The F/A, quality, capacity and reserve declarations remain the starting requirements. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -6764,7 +6764,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r311",
+    "revision": "r312",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

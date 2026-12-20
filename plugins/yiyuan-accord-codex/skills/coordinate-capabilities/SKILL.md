@@ -27,11 +27,12 @@ choices on source or policy changes. Withdrawal stops only dependent work.
 User-only Skills require the user's own selection for each new invocation.
 Use the required host entry. Delegation cannot substitute.
 Continue the same invocation without asking again.
-When a decision is due, prefer native controls showing capability, source
-and effects. Allow refusal per item. Never bundle other actions.
-Hold prompts that could accept other edits. Silence and auto-replies cannot
-prove personal consent. Honor refusals across routes until the user
-explicitly changes that decision. Recheck the affected scope.
+Recheck affected choices yourself. Reuse valid authority. Choose a permitted
+route without extra effects. Ask only for a missing decision. Prefer native
+controls showing source, capability and effects. Allow refusal per item.
+Hold prompts that could accept other edits. Never bundle other actions.
+Silence or automation cannot prove consent. Honor refusals across routes
+until the user explicitly revises the decision.
 Tool approval cannot select a Skill. Check the grant's target and lifetime.
 Verify authority for each effect.
 
