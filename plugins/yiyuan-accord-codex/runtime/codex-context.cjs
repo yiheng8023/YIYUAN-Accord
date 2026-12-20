@@ -968,6 +968,15 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   }
   if (!prior || !at || at < prior.at || !integer(line.ordinal) || line.ordinal !== prior.ordinal + 1) return null;
   const next = {...prior, ordinal: line.ordinal, at};
+  // A process started before closure can finish in a different working
+  // directory. Its terminal report carries no input or permission decision.
+  if (!prior.turnId && !prior.settings && event === 'item_completed') {
+    const closed = Date.parse(prior.at + 'Z');
+    return prior.closedTurn === turn && !prior.report && producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
+      completedCommand(line, binding.sessionId, turn) && (path.isAbsolute(p.item.cwd) || p.item.cwd.startsWith('file:///')) &&
+      p.started_at_ms <= closed && closed <= p.completed_at_ms && p.completed_at_ms <= Date.parse(line.timestamp)
+      ? {...next, report: true} : null;
+  }
   if (!prior.turnId && event === 'thread_settings_applied') {
     const settings = p.thread_settings;
     return producerKeys(p, ['type', 'thread_id', 'thread_settings']) && p.thread_id === binding.sessionId &&
@@ -1070,7 +1079,7 @@ function pairedContext(p, settings, mode) {
 
 function checkpointRootContext(edge, line, binding, previous) {
   const original = line.payload;
-  const paired = (edge.abrupt || edge.attribution?.turn_trigger === 'composer') && previous?.effort === 'persistent' &&
+  const paired = (edge.trigger === RESUME_TRIGGER || edge.attribution?.turn_trigger === 'composer') && previous?.effort === 'persistent' &&
     !Object.hasOwn(previous, 'collaboration_mode') && previous.model === edge.candidateModel;
   if (paired) line = {...line, payload: pairedContext(line.payload, edge.settings, edge.mode)};
   const strictPermissions = paired || edge.multipleRoots || edge.catalogOrdinal != null || edge.updated;
@@ -1187,7 +1196,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
         : false;
     }
     const settings = event === 'thread_settings_applied';
-    const expected = !edge ? event === 'task_complete' : settings ? !edge.settings || multipleRoots : event === 'task_started';
+    const expected = !edge ? event === 'task_complete' : settings ? !edge.settings || multipleRoots :
+      event === 'task_started' || event === 'item_completed';
     const applied = line.payload.thread_settings;
     if (!expected || turn !== previousTurn || !multipleRoots && model !== suffix.model || !prefixMatched ||
         !edge && lastClosure === turn || !text(suffix.turnId) || seenTurns.has(suffix.turnId) ||
@@ -2796,6 +2806,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
+    if (event === 'item_completed' && pending?.closedTurn === turn && !pending.turnId &&
+        (!integer(expectedStartedAt()) || payload.started_at_ms < expectedStartedAt() * 1000)) {
+      return empty('native-input-current-turn-conflict');
+    }
     // A producer-side witness without its human record cannot be explained
     // away by a restart. Let ordinary receipt matching handle other turns.
     if (!update && !restartWitness && (checkRestart || stream && !sealed && turn === binding.turnId)) {
@@ -4081,7 +4095,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const next = scan.nextBasis;
   // The open root can be interrupted after this seal. Keep its settings and
   // task_started in the next scan when the previous origin still fits.
-  if (independentOrigin?.source.turnId === turn && previousOrigin &&
+  if (!next && independentOrigin?.source.turnId === turn && previousOrigin &&
       Number(identity.size) - previousOrigin.offset <= MAX_LONG_BYTES) independentOrigin = previousOrigin;
   // A verified adjacent root can restore ordinary reads before the long limit.
   const sourceKey = s => canonical(process.platform === 'win32'
@@ -4169,7 +4183,7 @@ function sealedRootStart(rows, context, binding) {
     for (let j = i + 1; j <= rows.length; j++) {
       const line = j === rows.length ? context : parseRow(rows[j]);
       if (!line || edge.complete) return null;
-      edge = nextCheckpointRoot(edge, line, null, binding, turn, p.model, mode, null, null, true, null, null, context.payload, false);
+      edge = nextCheckpointRoot(edge, line, null, binding, turn, p.model, mode, null, null, true, null, null, context.payload, true);
       if (!edge) return null;
     }
     if (!edge.complete) return null;
@@ -4540,7 +4554,9 @@ function persistentFrames(frame, turn, settings, previousPersistentModel, first,
   if (!first || !Object.hasOwn(state, 'host_skills') ||
       !directoryDelta({...frame, payload: {full: false, state: {host_skills: state.host_skills}}})) return false;
   if (hostInstructionMessage(first, turn, SESSION_SKILLS, true)) {
-    return producerKeys(state, ['host_skills','persistent_turn_budget','environments']) &&
+    return producerKeys(state, ['host_skills','persistent_turn_budget','environments'], ['command_sessions']) &&
+      (!Object.hasOwn(state, 'command_sessions') ||
+        directoryDelta({...frame, payload: {full: false, state: {command_sessions: state.command_sessions}}})) &&
       producerKeys(state.environments, ['subagents']) && typeof state.environments.subagents === 'string';
   }
   if (!producerKeys(state, ['host_skills','persistent_turn_budget'], ['model']) ||
@@ -6646,16 +6662,21 @@ function retryNonControlAppend(row, binding, onlyType = null) {
       (!Object.hasOwn(p, 'model') || boundedText(p.model, 200)) &&
       nativeRootUsage(line, binding, binding.turnId, binding.model);
   }
+  return completedCommand(line, binding.sessionId, binding.turnId) && samePath(p.item.cwd, binding.cwd);
+}
+
+function completedCommand(line, thread, turn) {
+  const p = line.payload;
   if (line.type !== 'event_msg' || !producerKeys(p,
       ['type', 'thread_id', 'turn_id', 'item', 'started_at_ms', 'completed_at_ms']) ||
-      p.type !== 'item_completed' || p.thread_id !== binding.sessionId || p.turn_id !== binding.turnId ||
+      p.type !== 'item_completed' || p.thread_id !== thread || p.turn_id !== turn ||
       !integer(p.started_at_ms) || !integer(p.completed_at_ms) || p.completed_at_ms < p.started_at_ms) return false;
   const item = p.item;
   return producerKeys(item, ['type', 'id', 'process_id', 'command', 'cwd', 'parsed_cmd',
     'source', 'status', 'aggregated_output', 'exit_code', 'duration']) &&
     item.type === 'CommandExecution' && boundedText(item.id, 200) && boundedText(item.process_id, 200) &&
     Array.isArray(item.command) && item.command.length > 0 && item.command.every(text) &&
-    text(item.cwd) && samePath(item.cwd, binding.cwd) && Array.isArray(item.parsed_cmd) &&
+    text(item.cwd) && Array.isArray(item.parsed_cmd) &&
     item.source === 'unified_exec_startup' && item.status === 'completed' &&
     typeof item.aggregated_output === 'string' && Number.isSafeInteger(item.exit_code) &&
     producerKeys(item.duration, ['secs', 'nanos']) && integer(item.duration.secs) &&

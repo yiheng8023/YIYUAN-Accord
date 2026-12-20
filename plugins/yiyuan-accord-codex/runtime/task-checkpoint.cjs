@@ -847,25 +847,26 @@ function checkpointExtension(input, request, state, basis, entries) {
     entries[boundary].source === 'native-input-event' && !entries[boundary].nativeEvidence?.recordSha256
     ? entries[boundary].turnId : null;
   const suffix = entries.slice(multiReviewed ? firstCurrent : previousTurn ? boundary + 1 : crossTurn ? from : 0);
-  const multipleRoots = multiReviewed || Boolean(previousTurn && exactBoundary >= 0 && suffix.some(item => item.turnId !== input.turnId));
+  const exactPrevious = previousTurn && exactBoundary >= 0;
   if (from < 0 || (reviewedBoundary && !multiReviewed && !previousTurn) || !multiReviewed && boundary === entries.length - 1 ||
       multiReviewed && entries.slice(from, firstCurrent).some(item => item.source === 'native-input-event'
         ? !text(item.turnId) || item.nativeEvidence?.recordSha256
         : item.source !== 'reconciled-native-input' || !text(item.nativeEvidence?.recordSha256)) ||
       last.epoch !== input.epoch && last.epoch !== review?.previousEpoch || last.promptSha256 !== input.promptSha256 ||
       suffix.some(item => item.source !== 'native-input-event' || !text(item.turnId) ||
-        !multipleRoots && item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
+        !multiReviewed && !exactPrevious && item.turnId !== input.turnId || item.nativeEvidence?.recordSha256) ||
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
   // An ordinary next turn can arrive before the final message of this
   // turn was bound. The reader must locate every such message before closure.
-  const split = firstCurrent - boundary - 1;
-  const supplements = previousTurn && exactBoundary >= 0 && split > 0 &&
-    (previousTurn === basis.source.turnId || state.originWindow?.seal && state.originWindow.hookEpoch === hookEpoch) &&
-    suffix.every((item, i) => item.turnId === (i < split ? previousTurn : input.turnId)) ? split : 0;
+  const supplements = exactPrevious &&
+    (previousTurn === basis.source.turnId || state.originWindow?.seal && state.originWindow.hookEpoch === hookEpoch)
+    ? suffix.findIndex(item => item.turnId !== previousTurn) : 0;
+  const roots = suffix.slice(supplements);
+  if (supplements < 0 || roots.some(item => item.turnId === previousTurn)) return null;
   return {cursor: proof.cursor, hookEpoch, prefixInputs, previousTurn, ...(multiReviewed ? {reviewedPrefixBoundary: true} : {}),
-    continued, supplements, multipleRoots: multipleRoots && !supplements};
+    continued, supplements, multipleRoots: multiReviewed || roots.some(item => item.turnId !== input.turnId)};
 }
 function selectedInputOrigin(input, request, state) {
   const proof = checkpointOriginProof(input, request, state), renewal = state?.originRenewal;
@@ -1001,8 +1002,9 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const selectedProof = currentProof ?? historical;
   const originState = selectedProof === state?.nativeInputOriginProof ? state : null;
   const window = originState?.originWindow;
-  const adjacent = execution && extension?.previousTurn && !extension.multipleRoots &&
-    (extension.previousTurn === basis.source.turnId || window?.seal && window.hookEpoch === extension.hookEpoch);
+  const adjacent = execution && extension?.previousTurn &&
+    (!extension.multipleRoots && extension.previousTurn === basis.source.turnId ||
+      window?.seal && window.hookEpoch === extension.hookEpoch);
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) &&
     (adjacent || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
@@ -1013,7 +1015,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     (!crossTurn || execution && originState && extension.continued);
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
     ((['status', 'pause', 'read-native-input'].includes(request.op) || revision && window?.seal) && checkpointCursor ||
-      sameTurn && extension.cursor || adjacent && nextBasis && extension.cursor);
+      (sameTurn || adjacent && nextBasis) && extension.cursor);
   return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
