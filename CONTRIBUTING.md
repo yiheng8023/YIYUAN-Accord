@@ -6,10 +6,14 @@ plan. Include an exact revision, safe log, screenshot or patch when available.
 
 ## Current development
 
-Use English as the source for Accord product copy, plugin metadata, Skills
-and [meta-guidance](product/skill-sources/meta-guidance.md). Update the
-[Chinese translation](product/skill-sources/meta-guidance.zh-CN.md) in the
-same change. Preserve meaning across languages and check the built entries. Review language by audience and file role. Preserve
+Propose changes to the framework in [Meta-Guidance](https://github.com/yiheng8023/meta-guidance),
+its single source of truth. For an Accord update, follow the
+[AI edition adoption notes](docs/architecture.md#meta-guidance-source)
+and verify both languages against the same upstream commit.
+
+Use English as the source for Accord product copy, plugin metadata and Skills.
+Preserve meaning across languages and check the built entries.
+Review language by audience and file role. Preserve
 machine identifiers and the intended language of executable guidance.
 Use `agent` or `agents` for the acting role in both English and Chinese. Keep
 terms such as `subagent` and protocol values such as `assistant` distinct.

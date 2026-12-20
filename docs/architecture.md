@@ -215,8 +215,9 @@ Confirm the previous writer has stopped. Start a fresh session, pass on those
 facts and verify the workspace and sole writer before continuing.
 [Claude Code 2.1.346 observations](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-resume-3321) · [2.1.348 update and removal](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#source-change-3321)
 
-For the shared capability and verification Skills and the two meta-guidance texts,
-edit the portable sources and keep the corresponding Codex package files in sync.
+For the shared capability and verification Skills, edit the portable sources
+and keep the corresponding Codex package files in sync. For meta-guidance,
+[adopt the upstream AI edition](#meta-guidance-source).
 The shared continuity text contains the introduction and interruption guidance.
 Keep the Codex mode and handoff sections in its packaged Skill. The
 [adapter tests](../tests/product/test_claude_code_adapter.py) compare these
@@ -482,10 +483,23 @@ old/new state formats, removal during unfinished work and shared-library changes
 Bind each verdict to its host, entry, version and conditions. This direction
 does not prebuild empty candidate interfaces or schedule another adaptation.
 
-Starting with 3.3.21-dev.2, maintain Accord's
-[English original](../product/skill-sources/meta-guidance.md) and its
-[Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md).
-Use English to resolve differences and correct any drift in the translation.
+<a id="meta-guidance-source"></a>
+
+**Adopting the AI edition.** The
+[Meta-Guidance repository](https://github.com/yiheng8023/meta-guidance)
+is the sole source for revisions to the framework.
+The AI edition uses English as its source. Accord's
+[English copy](../product/skill-sources/meta-guidance.md) and
+[Chinese translation](../product/skill-sources/meta-guidance.zh-CN.md)
+match the [upstream pair at `b5e71fcd`](https://github.com/yiheng8023/meta-guidance/tree/b5e71fcde760d179d0836425acb54752fa03a9b6/guidance/ai)
+byte for byte.
+
+Propose changes upstream first. To adopt a revision, update the commit link
+and compare both files with that revision, including line endings. Sync the
+Codex package copies and check the affected host builds. Runtime loading uses
+the packaged texts and does not fetch a moving branch.
+
+Accord has used English as the source since 3.3.21-dev.2.
 The earlier [reviewed editions](https://github.com/yiheng8023/YIYUAN-CALIBRATION/tree/31cb6070ed37f84fcb14c4b987e3e4a270119479/common/meta-guidance)
 retain their provenance. Version 3.3.20 and 3.3.21-dev.1 used the Chinese
 original. Each package contract pins both texts separately.
