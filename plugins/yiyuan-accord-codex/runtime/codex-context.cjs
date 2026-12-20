@@ -968,15 +968,6 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
   }
   if (!prior || !at || at < prior.at || !integer(line.ordinal) || line.ordinal !== prior.ordinal + 1) return null;
   const next = {...prior, ordinal: line.ordinal, at};
-  // A process started before closure can finish in a different working
-  // directory. Its terminal report carries no input or permission decision.
-  if (!prior.turnId && !prior.settings && event === 'item_completed') {
-    const closed = Date.parse(prior.at + 'Z');
-    return prior.closedTurn === turn && !prior.report && producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) &&
-      completedCommand(line, binding.sessionId, turn) && (path.isAbsolute(p.item.cwd) || p.item.cwd.startsWith('file:///')) &&
-      p.started_at_ms <= closed && closed <= p.completed_at_ms && p.completed_at_ms <= Date.parse(line.timestamp)
-      ? {...next, report: true} : null;
-  }
   if (!prior.turnId && event === 'thread_settings_applied') {
     const settings = p.thread_settings;
     return producerKeys(p, ['type', 'thread_id', 'thread_settings']) && p.thread_id === binding.sessionId &&
@@ -1146,7 +1137,7 @@ function nextPersistentNotice(edge, line, previous, at) {
 }
 
 function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previousTurn, suffix,
-    prefixMatched, lastClosure, seenTurns, previousContext, multipleRoots) {
+    prefixMatched, lastClosure, seenTurns, previousContext, multipleRoots, startedAt) {
   if (!edge && event !== 'task_complete') {
     // Ordinary output may follow the checkpoint before the old root closes.
     return line.type === 'turn_context' || line.type === 'response_item' && line.payload?.role === 'user' ||
@@ -1186,6 +1177,16 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   if (!producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload'], notice ? ['metadata'] : []) || !at ||
       edge && (line.ordinal !== edge.ordinal + 1 || at < edge.at)) return false;
   if (!edge?.turnId) {
+    // A late terminal report can bridge ordinary roots. Adopted pages
+    // account for their own late effects, including incomplete reports.
+    if (edge && !edge.settings && event === 'item_completed') {
+      const p = line.payload, closed = Date.parse(edge.at + 'Z');
+      return !edge.report && edge.closedTurn === turn && integer(startedAt) &&
+        completedCommand(line, binding.sessionId, turn) && (path.isAbsolute(p.item.cwd) || p.item.cwd.startsWith('file:///')) &&
+        startedAt * 1000 <= p.started_at_ms && p.started_at_ms <= closed &&
+        closed <= p.completed_at_ms && p.completed_at_ms <= Date.parse(line.timestamp)
+        ? {...edge, ordinal: line.ordinal, at, report: true} : false;
+    }
     // A native App Server turn/start may follow completion directly. Its
     // adjacent context must match the previous settings and permission fields.
     if (edge && !edge.settings && event === 'task_started') {
@@ -1196,8 +1197,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
         : false;
     }
     const settings = event === 'thread_settings_applied';
-    const expected = !edge ? event === 'task_complete' : settings ? !edge.settings || multipleRoots :
-      event === 'task_started' || event === 'item_completed';
+    const expected = !edge ? event === 'task_complete' : settings ? !edge.settings || multipleRoots : event === 'task_started';
     const applied = line.payload.thread_settings;
     if (!expected || turn !== previousTurn || !multipleRoots && model !== suffix.model || !prefixMatched ||
         !edge && lastClosure === turn || !text(suffix.turnId) || seenTurns.has(suffix.turnId) ||
@@ -2806,10 +2806,6 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
     }
     const event = line.type === 'event_msg' ? payload?.type : null;
-    if (event === 'item_completed' && pending?.closedTurn === turn && !pending.turnId &&
-        (!integer(expectedStartedAt()) || payload.started_at_ms < expectedStartedAt() * 1000)) {
-      return empty('native-input-current-turn-conflict');
-    }
     // A producer-side witness without its human record cannot be explained
     // away by a restart. Let ordinary receipt matching handle other turns.
     if (!update && !restartWitness && (checkRestart || stream && !sealed && turn === binding.turnId)) {
@@ -3500,7 +3496,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const next = extension.multipleRoots ? {turnId: hooks[inputIndex]?.turnId} : suffix;
       const closed = rootEdge?.complete ? rootEdge.turnId : previous;
       rootEdge = nextCheckpointRoot(rootEdge?.complete ? null : rootEdge, line, event, binding, turn, model, turnMode,
-        closed, next, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext, extension.multipleRoots);
+        closed, next, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext, extension.multipleRoots, expectedStartedAt());
       if (rootEdge === false) return empty('native-input-current-turn-conflict');
     } else if (ordinaryRoot && line.type === 'turn_context') return empty('native-input-current-turn-conflict');
     else if (ordinaryRoot && extension.multipleRoots && event === 'thread_settings_applied' &&
