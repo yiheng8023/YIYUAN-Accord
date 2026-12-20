@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-import copy
+from copy import deepcopy
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -507,7 +507,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         }
         for name, mutate in mutations.items():
             with self.subTest(case=name):
-                altered = copy.deepcopy(baseline)
+                altered = deepcopy(baseline)
                 mutate(altered)
                 write_fixture_json(checkpoint, altered)
                 before = checkpoint.read_bytes()
@@ -1933,7 +1933,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                      model="discovered-model", contextGeneration="after-reconciliation")
         now = int(time.time() * 1000)
         return dict(op="assess-context", **expected_version_fields(current),
-                    conditions=scope, assessment=dict(conditions=copy.deepcopy(scope), epoch=current["epoch"],
+                    conditions=scope, assessment=dict(conditions=deepcopy(scope), epoch=current["epoch"],
                     observedAtMs=now - 100, validUntilMs=now + 30000, sourceRef="offline-bound-fixture",
                     integrity="verified", usageEvent={"method": "thread/tokenUsage/updated", "params": {
                         "threadId": scope["threadId"], "turnId": scope["turnId"], "tokenUsage": {
@@ -2546,7 +2546,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assertIsNone(result["remainingTokens"])
         self.assertIsNone(result["efficiency"])
         self.assertEqual(result["integrity"], "unknown")
-        changed = copy.deepcopy(request)
+        changed = deepcopy(request)
         changed["binding"]["connectionId"] = "reconnected"
         self.assertNotEqual(result["conditions"]["contextGeneration"],
                             self.signals(changed)["conditions"]["contextGeneration"])
@@ -2592,7 +2592,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 elif change == "item":
                     self.append_standard_remaining(request, 2500, "third_party")
                 else:
-                    event = copy.deepcopy(request["events"][1])
+                    event = deepcopy(request["events"][1])
                     event["event"]["params"]["tokenUsage"]["last"]["totalTokens"] = 4500
                     request["events"].append(event)
                 result = self.signals(request)
@@ -2696,7 +2696,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             'windowTokens': 10000,
         })
 
-        refreshed = copy.deepcopy(signals)
+        refreshed = deepcopy(signals)
         for window in (None, 10000):
             refreshed["events"].append(dict(receivedAtMs=signals["events"][-1]["receivedAtMs"], event={
                 "method": "thread/tokenUsage/updated", "params": {"threadId": "thread", "turnId": "turn",
@@ -2735,7 +2735,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             at = request["events"][-1]["receivedAtMs"]
             request["events"].append(dict(receivedAtMs=at, event=event))
             self.assert_unknown_signals(request)
-            request["events"].append(copy.deepcopy(request["events"][1]))
+            request["events"].append(deepcopy(request["events"][1]))
             new = self.signals(request)
             self.assertEqual(new["state"], "window-observed")
             self.assertNotEqual(old["observationId"], new["observationId"])
@@ -2744,7 +2744,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         request["events"].append(dict(receivedAtMs=request["events"][-1]["receivedAtMs"], event={
             "method": "item/started", "params": {"threadId": "thread", "turnId": "turn", "item": {
                 "type": "contextCompaction", "id": "still-running"}}}))
-        request["events"].append(copy.deepcopy(request["events"][1]))
+        request["events"].append(deepcopy(request["events"][1]))
         self.assert_unknown_signals(request)
 
     def test_native_signals_reject_old_turn_future_expired_and_reordered_records(self):
@@ -2795,7 +2795,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         ]
         request["turnId"] = "next-turn"
         self.assert_unknown_signals(request)
-        usage = copy.deepcopy(request["events"][1])
+        usage = deepcopy(request["events"][1])
         usage["event"]["params"]["turnId"] = "next-turn"
         request["events"].append(usage)
         result = self.signals(request)
@@ -2810,10 +2810,10 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         at = request["events"][-1]["receivedAtMs"]
         request["events"].append(dict(receivedAtMs=at, event={"method": "model/rerouted", "params": {
             "threadId": "thread", "turnId": "turn", "toModel": "fallback-model"}}))
-        request["events"].append(copy.deepcopy(request["events"][2]))
+        request["events"].append(deepcopy(request["events"][2]))
         current = self.signals(request)
         self.assertEqual(current["conditions"]["model"], "fallback-model")
-        duplicate = copy.deepcopy(settings); duplicate["receivedAtMs"] = at
+        duplicate = deepcopy(settings); duplicate["receivedAtMs"] = at
         request["events"].append(duplicate)
         self.assertEqual(self.signals(request), current)
         request["events"].append(dict(receivedAtMs=at, event={"method": "turn/completed", "params": {
@@ -2821,7 +2821,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         request["events"].append(dict(receivedAtMs=at, event={"method": "turn/started", "params": {
             "threadId": "thread", "turn": {"id": "next-turn"}}}))
         request["turnId"] = "next-turn"
-        usage = copy.deepcopy(request["events"][2]); usage["event"]["params"]["turnId"] = "next-turn"
+        usage = deepcopy(request["events"][2]); usage["event"]["params"]["turnId"] = "next-turn"
         request["events"].append(usage)
         self.assertEqual(self.signals(request)["conditions"]["model"], "configured-model")
 
@@ -4794,7 +4794,7 @@ class CompanionSelectionNativeTests(NativeStateMcpFixture, unittest.TestCase):
             ('part', 'text', body + ' extra'),
         ):
             with self.subTest(owner=owner, field=field, value=value):
-                variant = copy.deepcopy(row)
+                variant = deepcopy(row)
                 payload = variant['payload']
                 meta = payload['internal_chat_message_metadata_passthrough']
                 targets = {'frame': variant, 'payload': payload, 'metadata': meta, 'part': payload['content'][0],
@@ -5216,7 +5216,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             edge = self.ordinary_root_boundary(prior, follow, settings, at)
             if later and prior == restart:
                 stamp = datetime.now(timezone.utc)
-                ms = int(stamp.timestamp()*1000)
+                ms = (at + 1) * 1000
                 report = rollout_event('item_completed', thread_id=self.turn_metadata['thread_id'],
                     turn_id=prior, started_at_ms=ms-1, completed_at_ms=ms,
                     item=dict(type='CommandExecution', id='exec-id', process_id='7', command=['test'],
@@ -5292,7 +5292,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 if later:
                     for follow, prior, at in [('ask', follow, 5), ('resume', 'ask', 7)]:
                         received = next_turn(follow, prior, at)
-                    reject_changes(pos, [(1, 'turn_id', follow), (1, 'thread_id', 'other'),
+                    reject_changes(pos, [(0, 'completed_at', 2), (0, 'completed_at', 2**50),
+                        (1, 'started_at_ms', 4000), (1, 'turn_id', follow), (1, 'thread_id', 'other'),
                         (1, 'started_at_ms', 2**52), (1, 'started_at_ms', 0), (1, 'input', True),
                         (3, 'root_turn_id', restart), (9, 'model', 'other')])
                     before = self.state_snapshot()
@@ -5568,7 +5569,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             rows[1:2] = [applied_settings(self.turn_metadata['thread_id'], applied), started_root(old, 'composer', 1),
                          self.native_message(old, 'Updated', 'persistent_mode.turn_budget', host_input_provenance()), budget_dir]
             rows = [dict(row, ordinal=i, timestamp=rows[0]['timestamp']) for i, row in enumerate(rows)]
-            bundle = copy.deepcopy(refresh)
+            bundle = deepcopy(refresh)
             p = bundle['payload']
             p['content'].insert(0, input_text('<command_sessions>none</command_sessions>'))
             meta = p['internal_chat_message_metadata_passthrough']
@@ -5791,6 +5792,24 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertTrue(snapshot['currentInputReconciled'])
         self.assert_complete_inputs(snapshot['nativeInputEvidence'])
 
+    def test_image_review_does_not_silently_drop_pause(self):
+        transcript, turn, _, _ = self.reviewed_origin()
+        self.assert_bound(self.receipt_epoch(), 0, **output_contract("Draft", "Verify"))
+        photo = self.wrapped_png(self.png_fixture(), text="Hold this.")
+        self.submit_turn(turn, "Hold this.", [rollout_record("response_item", photo)])
+        call = self.direct_state_caller()
+        def pause(epoch, revision):
+            return call("manage_task_state", action="pause", epoch=epoch, expectedRevision=revision, reason="Hold")
+        epoch = self.receipt_epoch()
+        before = self.read_checkpoint()
+        self.assertIn("retry pause", self._sc(pause(epoch, 1))["recoveryHint"])
+        append_assistant_padding(transcript, 160)
+        self.assertIn("Pause was not saved", self._sc(pause(epoch, 1))["recoveryHint"])
+        self.assertEqual(self.read_checkpoint(), before)
+        fresh = self.review_captured_media(call, pause, epoch, 1)
+        self.assert_mcp_success(pause(fresh, 1))
+        self.assert_paused(self.read_checkpoint(), before)
+
     def test_paused_in_turn_image_rebind_keeps_both_seals_and_source_parts(self):
         transcript, old, _, call, bind = self.paused_growth()
         append_assistant_padding(transcript, 80)
@@ -5842,7 +5861,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             self.assertTrue(inspect()['currentInputReconciled'])
 
         self.assertEqual(current['originWindow']['seal']['cursor'], seal)
-        changed = copy.deepcopy(current)
+        changed = deepcopy(current)
         changed['originWindow']['seal']['cursor']['endOffset'] += 1
         self.check_invalid_origin(call, changed)
         end = transcript.stat().st_size
@@ -5980,7 +5999,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(proof['cursor']['prefixSha256'], hashlib.sha256(self._read_tail(transcript, anchor)).hexdigest())
         self.assert_complete_inputs(evidence())
 
-        changed = copy.deepcopy(state)
+        changed = deepcopy(state)
         changed['originPermissions']['digest'] = '0' * 64
         self.check_invalid_origin(call, changed)
         self.check_successor_rebuild(transcript, evidence, turn, settings)
@@ -6660,7 +6679,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
             event = dict(text=data, chunk=chunk, **options)
             trigger.write_text(json.dumps(event), encoding='utf-8')
         initial_size = transcript.stat().st_size
-        foreign = copy.deepcopy(usage)
+        foreign = deepcopy(usage)
         foreign['payload']['turn_id'] = 'foreign'
         for row, extra in [(foreign,{}),(rr('response_item', self.wrapped_png(png)),{}),   (rollout_event('turn_aborted'),{}),   (rollout_item('reasoning',summary=[]),{}),   ('unfinished',{}),   ('\n'+json.dumps(usage)+'\n',{}),(usage,{'rewrite':True}),   (usage,{'second':dict(text=json.dumps(usage)+'\n',chunk=1024*1024)})]:
             with self.subTest(kind=str(row)[:25],change=list(extra)):
@@ -6730,7 +6749,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         # make a second locator page; both pages are read under one epoch.
         expected = {}
         for i in range(65):
-            message = copy.deepcopy(payload) if i == 0 else self.wrapped_png(png)
+            message = deepcopy(payload) if i == 0 else self.wrapped_png(png)
             prompt = f'Inspect capture {i}'
             message['content'][0]['text'] = prompt
             sub_np(prompt, transcript, meta)
@@ -6912,7 +6931,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
                 (lambda r: r[32]['payload']['thread_settings'].update(cwd=str(self.work / 'other')), 'native-input-update-unproven'),
             ]
             for mutate, expected_reason in bad_cases:
-                mutated = copy.deepcopy(rows_tail)
+                mutated = deepcopy(rows_tail)
                 mutate(mutated)
                 self._replace_rows(transcript, start_offset, mutated)
                 denied = sc(bind(epoch, rev))

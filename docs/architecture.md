@@ -8,7 +8,7 @@ acceptance view defines the criteria. [product/development.json](../product/deve
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
 distinguishes the two 3.3.22 delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
-[Qualification](operations/ACCEPTANCE-v3.3.md#host-qualification) applies separately to each host.
+[Qualification](operations/ACCEPTANCE-v3.3.md#r315-3322) applies separately to each host.
 
 <a id="design-to-host"></a>
 
@@ -2191,8 +2191,9 @@ cannot be attributed to unobserved hosts. Optional scopes cannot fill this ledge
 Scopes bind entry, decisive conditions and applicable requirements. Cases may
 vary other conditions for legitimate transitions but cannot borrow another
 scope's effects. Complementary hosts cannot fill each other's inventory gaps.
-`functionalCompletion` closes only required function scopes, not the product's
-lifecycle, value or total-coverage gates. The entry inventory is not a promise to
+`functionalCompletion` requires the function scopes and every mandatory outcome
+obligation, including lifecycle and comparison. Check the lifecycle, value and
+total-coverage gates separately. The entry inventory is not a promise to
 test every entry. Requirement/definition changes invalidate dependent evidence;
 independent review must still judge coverage, oracle adequacy and the legitimacy
 of any reduction. A valid hash does not make a convenient sample representative.

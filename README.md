@@ -50,6 +50,8 @@ The source previews are for developers. Each report describes the versions and c
 
 Download `yiyuan-accord-antigravity-3.3.22.zip` from the [3.3.22 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22), check the SHA-256 against the release and extract it into a new folder. GitHub’s automatic source archives omit the generated plugin. Desktop, the CLI and editors can share an installation.
 
+Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
+
 > Check this release asset and any existing Accord copies. Install only where I asked. Keep my personal rules and settings. Tell me about any duplicate, file lock or permission that needs my decision before proceeding. Verify the version in a fresh session, then review a draft and report issues without changing the original.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
@@ -107,7 +109,7 @@ Accord helps the agent decide when another tool would help, how to combine it wi
 
 Accord’s design is independent of any one vendor or model. Each host has its own integration requirements. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
 
-Version 3.3.21 introduced a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+Version 3.3.20 introduced a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
 
 In Codex, you can ask the agent to choose an enabled Skill for the task. This can include a Skill that usually needs to be named when the host and its author permit delegation. The agent checks the original instructions and how they helped with the result. In Antigravity, select a user-only Skill yourself through the host. Other hosts follow their own invocation rules. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [Further reading](docs/user-guide.md#principles-and-further-reading)
 

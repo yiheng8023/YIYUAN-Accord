@@ -31,6 +31,10 @@ def assert_fields(case, record, expected):
         case.assertEqual(actual, value, path)
 
 
+def utc_stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def rollout_record(record_type, payload):
     return {'type': record_type, 'payload': payload}
 
@@ -758,7 +762,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertFalse(self.bind_output(preview['epoch'], result='Paused', next_action='Wait')['isError'])
         self.assert_pause_applied(preview['epoch'], 1, reason='Pause')
         transcript = self.rollout_path()
-        row = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'world_state',
+        row = {'timestamp': utc_stamp(), 'type': 'world_state',
                'payload': {'full': False, 'state': change}}
         self.append_rollout(transcript, row)
         now = self.input_evidence()
@@ -771,7 +775,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         transcript = self.rollout_path()
         with transcript.open('a', encoding='utf-8') as stream:
             for row in rows:
-                stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), **row}) + '\n')
+                stream.write(json.dumps({'timestamp': utc_stamp(), **row}) + '\n')
         return transcript
 
     def _resume_control_resumed(self, *, alter=None, replay=True, before=None, initialize=True, turn='resume-turn'):
@@ -902,7 +906,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             alter(rows)
         transcript = self.rollout_path()
         with transcript.open('a', encoding='utf-8') as stream:
-            stamp = datetime.now(timezone.utc).isoformat()
+            stamp = utc_stamp()
             for row in rows:
                 stream.write(json.dumps({'timestamp': stamp, **row}) + '\n')
         meta['turn_id'] = turn
@@ -959,7 +963,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.write_rollout(transcript, rows)
         before = self.files()
         snapshot, evidence = self.preview_with_evidence()
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         return before, snapshot, evidence
 
     def native_input_preview(self):
@@ -1004,7 +1008,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         if control:
             transcript = self.rollout_path()
             entry = self.configuration_control()
-            entry['timestamp'] = datetime.now(timezone.utc).isoformat()
+            entry['timestamp'] = utc_stamp()
             self.append_rollout(transcript, entry)
         for index in range(300):
             self.append_native_message(text='Follow next authorized step', id=f'ordinary-{index}')
@@ -1044,7 +1048,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertFalse(evidence['latestInputReconciled'])
         self.assertEqual(len(full_evidence['pendingInputs']), 300)
         self.assertEqual(len(full_evidence['controls']), 1 if control else 0)
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.assertTrue(self.manage(action='reconcile-input', epoch=snapshot['epoch'],
                                     expectedRevision=revision)['isError'])
         self.assert_reconciled(snapshot['epoch'], revision, full_evidence['cursor'])
@@ -1053,7 +1057,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         self.assertEqual(captured['counts'], {'records': 301, 'pendingInputs': 0, 'enrichments': 0, **({'controls': 1} if control else {})})
         self.assertTrue(captured['latestInputReconciled'])
         self.assertNotIn('cursor', captured)
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.assertEqual(self.stored_status(fallback['request']['session_id'])['mode'],
                          'paused' if paused else 'unbound')
 
@@ -1069,7 +1073,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
             rollout_item('message', role='assistant',
                 content='x' * (2 * 1024 * 1024)),
             rollout_record('compacted', {'kind': 'fixture'}),
-            {'timestamp': datetime.now(timezone.utc).isoformat(),
+            {'timestamp': utc_stamp(),
              'type': 'turn_context', 'payload': {'turn_id': meta['turn_id'],
                 'model': meta['model'], 'cwd': str(self.work)}},
         ]
@@ -1086,7 +1090,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
         observed = self.inspect(params)['value']
         evidence = observed['checkpoint']['snapshot']['nativeInputEvidence']
         context = observed['context']
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.assert_observed(evidence)
         self.assertTrue(evidence['latestInputReconciled'])
         self.assertTrue(evidence['latestNativeInputsComplete'])
@@ -1146,6 +1150,9 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def unchanged_files(self):
         before = self.files()
         yield
+        self.assert_files(before)
+
+    def assert_files(self, before):
         self.assertEqual(self.files(), before)
 
     def files(self):
@@ -1233,7 +1240,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
 
     def append_context_usage(self, total_tokens, usage=None):
         transcript = self.rollout_path()
-        record = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'event_msg',
+        record = {'timestamp': utc_stamp(), 'type': 'event_msg',
                   'payload': {'type': 'token_count', 'info': {
                       'last_token_usage': usage or {'total_tokens': total_tokens},
                       'total_token_usage': {'total_tokens': 600000},
@@ -2128,7 +2135,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
                 {'input': self.read_receipt(), 'host': host})
             result = self.json_output(process)
             self.assertEqual(result['state'], 'observed' if accepted else 'unknown', result)
-            self.assertEqual(self.files(), before)
+            self.assert_files(before)
             return
         result = self.goal_reconcile(preview)
         self.assertEqual(not result['isError'], accepted, result)
@@ -2139,7 +2146,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
             self.assertEqual(self.goal_evidence()['pendingInputs'], [])
         else:
             self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
-            self.assertEqual(self.files(), before)
+            self.assert_files(before)
 
     def goal_record_anchor_source(self, *, child=False):
         original_helper = self.helper
@@ -2218,7 +2225,7 @@ b.promptSha256,e.records.map(r=>r.promptSha256),accepted,scan)));'''
     def goal_preview(self):
         before = self.files()
         s = self.native_input_preview()
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         return s
 
     def goal_evidence(self):
@@ -2666,7 +2673,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(other['workspace']['cwd'], str(business))
         self.assertEqual(other['checkpoint'], {'state': 'unavailable',
                          'reason': 'native-user-input-receipt-missing'})
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_captured_input_pages_preserve_unicode_hashes_and_read_only_state(self):
         expected = ['甲🌱乙\n"quoted"', '', 'Preserve the pause.']
@@ -2690,7 +2697,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertNotEqual(page['next'], cursor)
             cursor = page['next']
         self.assertEqual(list(restored.values()), expected)
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_captured_input_cursor_rejects_later_receipt_without_returning_text(self):
         self.submit_prompt('Initial source.')
@@ -2704,7 +2711,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         rejected = self.read_input(**cursor)
         self.assert_mcp_error(rejected, 'captured-input-basis-changed')
         self.assertNotIn('input', rejected['value'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_captured_input_rejects_identity_and_operation_overrides_or_bad_pages(self):
         for key, value in [('session_id', 'foreign'), ('op', 'retire'), ('recovery_epoch', 'invented'),
@@ -2772,13 +2779,13 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(page['entries'][0]['text'], prompt)
         self.assertEqual(page['entries'][0]['turnId'], 'current-turn')
         self.assertTrue(page['inputStatus']['needsNativeReplay'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         inspected = self.inspect()['value']['checkpoint']['snapshot']
         self.assertFalse(inspected['currentInputReconciled'])
         rejected = self.bind_output(observed['epoch'], result='Review local material.',
             next_action='Reconcile current input first.', output='result.txt')
         self.assertTrue(rejected['isError'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.assertEqual(self.event('Stop'), {})
         # The caller separately reconciles the actual current event before replay.
         self.submit_prompt(prompt, turn_id='current-turn', recovery_epoch=observed['epoch'])
@@ -3097,12 +3104,12 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         stale_epoch = self.pause_checkpoint(
             current['epoch'], current['revision'], reason='Attempt using an old epoch.')
         self.assertEqual(stale_epoch['value']['reason'], 'task-revision-or-input-conflict')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.turn_metadata['turn_id'] = 'different-current-turn'
         turn_conflict = self.pause_checkpoint(
             second['epoch'], second['revision'], reason='Attempt from a different native turn.')
         self.assertEqual(turn_conflict['value']['reason'], 'native-call-turn-conflict')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_app_message_continuation_binds_and_observes_without_human_input_replacement(self):
         session, status, contract = self.app_message_contract()
@@ -3294,7 +3301,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             output='<codex_delegation><source_thread_id>aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee</source_thread_id>'
                       '<input>Changed scope must be reviewed.</input></codex_delegation>',
             internal_chat_message_metadata_passthrough={'turn_id': 'message-turn'})
-        self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), **late})
+        self.append_rollout(transcript, {'timestamp': utc_stamp(), **late})
         with self.unchanged_files():
             rejected = self.reconcile_input(status['epoch'], 1, evidence['cursor'])
             self.assert_mcp_error(rejected, 'native-input-evidence-changed')
@@ -3321,7 +3328,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                           '<input>Authorized task data, without a human receipt.</input></codex_delegation>',
                 internal_chat_message_metadata_passthrough={'turn_id': 'cold-tool-turn'}),
         ]
-        stamp = datetime.now(timezone.utc).isoformat()
+        stamp = utc_stamp()
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row}) + '\n' for row in rows),
             encoding='utf-8')
         with self.unchanged_files():
@@ -3591,7 +3598,7 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.automatic_capacity_retry('retry-two')
         with transcript.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(rollout_record('compacted', {'kind': 'fixture'}))+'\n')
-            stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(),
+            stream.write(json.dumps({'timestamp': utc_stamp(),
                 'type': 'turn_context', 'payload': {'turn_id': 'retry-two',
                     'cwd': str(self.work), 'model': 'observed-model'}})+'\n')
         self.append_context_usage(3000)
@@ -3757,7 +3764,7 @@ process.stdout.write(JSON.stringify({result,changed}));
             fields = contract if action == 'bind' else {'reason': 'Preserve pause'} if action == 'pause' else {}
             denied = self.manage(action=action, epoch=first['epoch'], expectedRevision=2, **fields)
             self.assertEqual(denied['value']['reason'], 'native-input-reconciliation-required')
-            self.assertEqual(self.files(), before)
+            self.assert_files(before)
         self.append_native_message(role='assistant', text='Benign preview follow-up')
         with self.rollout_path().open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(rollout_item('custom_tool_call_output', call_id='preview', output='Benign tool result'))+'\n')
@@ -3861,7 +3868,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 prefix.append(rollout_text_message('Late bound input',
                     internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'], 'content_item_kinds': ['user.text']}))
                 with transcript.open('a', encoding='utf-8') as stream:
-                    for row in prefix: stream.write(json.dumps({'timestamp': datetime.now(timezone.utc).isoformat(), **row})+'\n')
+                    for row in prefix: stream.write(json.dumps({'timestamp': utc_stamp(), **row})+'\n')
                 f.submit_native_prompt('Late bound input', transcript, meta,
                     turn_id='' if kind == 'unscoped-hook' else None)
                 if kind == 'unscoped-hook':
@@ -3955,7 +3962,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                 preview = self.native_input_preview()
                 transcript = self.rollout_path()
                 control = self.configuration_control()
-                control['timestamp'] = datetime.now(timezone.utc).isoformat()
+                control['timestamp'] = utc_stamp()
                 if kind == 'extra': control['payload']['permission'] = 'allow'
                 if kind == 'untrusted': control['metadata']['harness_authored_configuration'] = False
                 if kind == 'wrong-type': control['payload']['reasoning']['effort'] = False
@@ -3975,7 +3982,7 @@ process.stdout.write(JSON.stringify({result,changed}));
         transcript = self.rollout_path()
         control = self.configuration_control('future-custom')
         control['metadata'].update(history_sequence=17, sampled_through_sequence=12)
-        control['timestamp'] = datetime.now(timezone.utc).isoformat()
+        control['timestamp'] = utc_stamp()
         self.append_rollout(transcript, control)
         with self.unchanged_files():
             now = self.input_evidence()
@@ -4005,10 +4012,10 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assertFalse(self.goal_reconcile(preview)['isError'])
                 elif preview['nativeInputEvidence']['state'] == 'observed':
                     self.assertTrue(self.goal_reconcile(preview)['isError'])
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
                 else:
                     self.assertEqual(preview['nativeInputEvidence']['state'], 'unknown')
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
 
     def test_native_origin_skips_usage_without_hiding_input_or_control(self):
         for kind in ('count', 'usage', 'both', 'foreign-count', 'foreign-usage', 'human', 'interrupt'):
@@ -4073,7 +4080,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assertNotEqual(changed['cursor']['signalsSha256'], evidence['cursor']['signalsSha256'])
                     rejected = self.reconcile_input(preview['epoch'], 2, evidence['cursor'])
                     self.assert_mcp_error(rejected, 'native-input-evidence-changed')
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
                     self.automatic_capacity_retry('retry-after-compaction')
                     self.assert_bound(preview['epoch'], 2, **contract)
                     self.assertEqual(self.stored_status(meta['thread_id'])['mode'], 'paused')
@@ -4081,7 +4088,7 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assert_unknown(evidence, 'native-input-origin-unavailable')
                     rejected = self.bind_checkpoint(original['epoch'], 0, **contract)
                     self.assertTrue(rejected['isError'])
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
 
     def test_native_origin_accepts_only_bound_initial_thread_settings(self):
         for kind in ('matching', 'matching-turn', 'missing-thread', 'foreign-thread',
@@ -4235,7 +4242,7 @@ try {
                     'cwd': str(case.work), 'action': 'bind', 'epoch': preview['epoch'],
                     'expectedRevision': 1, **contract, 'nextAction': 'Keep verifying protected work'})
                 row = rollout_item('message', role=role, content=[{'type': part_type, 'text': 'New record.'}])
-                row['timestamp'] = datetime.now(timezone.utc).isoformat()
+                row['timestamp'] = utc_stamp()
                 run = case.run_node_json(['-e', script, str(BRIDGE)],
                     {'params': params, 'transcript': str(transcript), 'row': row})
                 outcome = case.json_output(run)
@@ -4633,7 +4640,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                         {'stage': 'initial-validation', 'readerReason': reasons[change]})
                 # An expected cursor supplied by the caller cannot enable located recovery.
                 self.assertTrue(self.read_source_part(valid, evidence, record, 0)['isError'])
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
                 self.turn_metadata['model'] = 'observed-model'
 
     def test_retained_cursor_exact_32mib_budget_measures_reads_and_locked_recheck(self):
@@ -4659,7 +4666,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             return result
         def typed(total, stamp=None):
             record = self.response_usage_record(self.turn_metadata['turn_id'], total)
-            self.append_rollout(transcript, {'timestamp': stamp or datetime.now(timezone.utc).isoformat(), **record})
+            self.append_rollout(transcript, {'timestamp': stamp or utc_stamp(), **record})
             return record['payload']['usage']
         def fill_to(remaining):
             full, rest = divmod(limit - transcript.stat().st_size - remaining, mib)
@@ -4974,7 +4981,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.write_rollout(transcript, rows)
                 before = self.files(); evidence = self.input_evidence()
                 self.assert_unknown(evidence, 'native-input-origin-unavailable')
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
                 shutil.rmtree(self.state)
 
     def test_native_browser_context_retains_pending_source_and_rejects_spoofs(self):
@@ -5071,7 +5078,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 denied = self.reconcile_input(preview['epoch'], 0, evidence.get('cursor', prior_cursor))
                 self.assertEqual(denied['value']['reason'], 'native-input-content-unsupported'
                                  if condition == 'attachment' else 'native-input-recovery-required')
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
                 if condition == 'attachment':
                     self.assertFalse(preview['nativeInputEvidence']['latestNativeInputsComplete'])
 
@@ -5094,7 +5101,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         write_fixture_json(receipt, value)
         transcript = self.rollout_path()
         meta.update(turn_id='resume-turn', model='resumed-model')
-        self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'turn_context',
+        self.append_rollout(transcript, {'timestamp': utc_stamp(), 'type': 'turn_context',
                 'payload': {'turn_id': meta['turn_id'], 'cwd': str(self.work), 'model': meta['model']}})
         self.submit_native_prompt(
             'Continue this work.', transcript, meta, session=session, recovery_epoch=status['epoch'])
@@ -5130,7 +5137,7 @@ process.stdout.write(JSON.stringify({response,changed}));
             fields = contract if action == 'bind' else {'evidenceCursor': pending['nativeInputEvidence']['cursor']}
             rejected = self.manage(action=action, epoch=pending['epoch'], expectedRevision=3, **fields)
             self.assertEqual(rejected['value']['reason'], 'native-call-turn-conflict', rejected)
-            self.assertEqual(self.files(), before)
+            self.assert_files(before)
 
     def test_native_input_captured_attachment_is_text_only_and_cannot_authorize_mutation(self):
         self.native_context()
@@ -5357,7 +5364,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 if evidence['state'] == 'observed':
                     self.assertFalse(evidence['records'][0]['supported'])
                     self.assertTrue(self.reconcile_input(preview['epoch'], 0, evidence['cursor'])['isError'])
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
                 shutil.rmtree(self.state)
 
     def test_native_untyped_gap_before_a_later_hook_stays_unknown(self):
@@ -5476,7 +5483,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 denied = self.read_source_part(preview, evidence, record, 2)
                 self.assert_mcp_failure(denied)
                 self.assertTrue(self.reconcile_input(preview['epoch'], 0, evidence['cursor'])['isError'])
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
 
     def test_native_png_source_read_rejects_epoch_selectors_and_source_changes(self):
         for change in ('epoch', 'index', 'hash', 'part', 'missing-cursor', 'cursor-key',
@@ -5506,7 +5513,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     write_fixture_json(receipt_sibling(receipt, '.input-failure.json'), {'schema': 1, 'generation': 'changed-watermark'})
                 before = self.files(); rejected = self.read_input(**args)
                 self.assert_mcp_failure(rejected)
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
                 if change in ('missing-cursor', 'cursor-key'):
                     meta = self.turn_metadata
                     body = {'op': 'read-native-input', **args, 'nativeTurnId': meta['turn_id'],
@@ -5516,7 +5523,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                     helper = self.run_node_json([str(CHECKPOINT)], body)
                     self.assertNotEqual(helper.returncode, 0, helper.stdout)
                     self.assertIn('invalid-native-source-selection', helper.stderr)
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
 
     def test_native_png_result_derivation_rechecks_same_source_before_bind_reconcile_or_read(self):
         for operation in ('bind', 'reconcile-input', 'source-read'):
@@ -5614,7 +5621,7 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.turn_metadata['session_id'] = 'ancestor-root'
         descendant = self.manage(**base)
         self.assertEqual(descendant['value']['reason'], 'shared-session-scope-requires-reconciliation')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         self.turn_metadata['session_id'] = 'current-thread'
         for key, value in [('op', 'recover-lock'), ('session_id', 'foreign'), ('storage', 'foreign'),
                            ('recovery_epoch', 'invented'), ('replay', True), ('turnId', 'invented'),
@@ -5627,12 +5634,12 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(rejected['value']['unsupportedFields'], [key] if key == 'result' else [])
                 self.assertEqual(rejected['value']['unknownFieldRanges'], [] if key == 'result' else [[5, 5]])
                 self.assertEqual(rejected['value']['effect'], 'not-requested')
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
         invalid_binding = self.bind_checkpoint(status['epoch'], status['revision'],
             result='Deliver report', inputs=[], outputs=[{'path': 'report.txt', 'op': 'write'}],
             nextAction='Create report.txt', canContinue=True)
         self.assertEqual(invalid_binding['value']['reason'], 'invalid-task-state-binding')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_manage_unsupported_fields_are_action_specific_names_without_values_or_writes(self):
         status = self.receive_current_input('PRIVATE_INPUT_DO_NOT_RETURN')
@@ -5656,7 +5663,7 @@ process.stdout.write(JSON.stringify({response,changed}));
                 self.assertEqual(value['unsupportedFields'], sorted(fields))
                 self.assertEqual(value['unknownFieldRanges'], [[4 + len(fields), 5 + len(fields)]])
                 self.assertNotIn('PRIVATE_', json.dumps(response))
-                self.assertEqual(self.files(), before)
+                self.assert_files(before)
 
     def test_private_field_names_and_complete_wire_response_are_bounded(self):
         args = {'cwd': str(self.work), 'action': 'pause', 'epoch': 'PRIVATE_EPOCH', 'expectedRevision': 0}
@@ -5988,7 +5995,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'lastResponseTokens': 4000, 'epoch': result['checkpoint']['snapshot']['epoch'],
         })
         self.assertFalse(context['sourceReleaseAllowed'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_context_missing_stale_or_mismatched_remains_unknown(self):
         self.include_context()
@@ -6101,12 +6108,12 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'contextAssessment.windowTokens': 12000,
         })
         self.assertFalse(first['contextAssessment']['sourceReleaseAllowed'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
         # A later response boundary in the same generation is consumed by the
         # assessment itself; the caller does not need an observe/assess retry loop.
         usage = self.response_usage_record(self.turn_metadata['turn_id'], 9000)
-        self.append_rollout(self.rollout_path(), {'timestamp': datetime.now(timezone.utc).isoformat(), **usage})
+        self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **usage})
         pending = self.inspect()['value']['contextAssessment']
         assert_fields(self, pending, {'reasons': ['native-window-report-pending'], 'decision': 'reassess'})
         self.assertIn('independent', pending['recoveryAdvice'])
@@ -6138,10 +6145,10 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         unknown = self.inspect(missing_identity)['value']['contextAssessment']
         self.assertEqual(unknown['decision'], 'unknown')
         self.assertIn('current-host-conditions-missing', unknown['reasons'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
         transcript = self.rollout_path()
-        self.append_rollout(transcript, {'timestamp': datetime.now(timezone.utc).isoformat(),
+        self.append_rollout(transcript, {'timestamp': utc_stamp(),
                                      'type': 'compacted', 'payload': {'kind': 'fixture'}})
         self.append_context_usage(4000)
         compacted = self.inspect()['value']['contextAssessment']
@@ -6224,7 +6231,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'source.sessionTreeId': 'current-thread',
         })
         self.assertNotIn('DO_NOT_RETURN_SENTINEL', json.dumps(observed))
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_descendant_does_not_silently_adopt_shared_root_state(self):
         self.submit_prompt('Root responsibility.', session='ancestor-root')
@@ -6237,7 +6244,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'checkpoint': {'state': 'unavailable', 'reason': 'shared-session-scope-requires-reconciliation'},
             'context.reason': 'shared-session-scope-requires-reconciliation',
         })
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_pause_and_resume_unknowns_survive_without_writes(self):
         (self.work / 'source.txt').write_text('protected', encoding='utf-8')
@@ -6257,7 +6264,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         page = self.read_input()['value']['input']
         self.assertEqual(page['entries'][0]['text'], 'Create report.')
         self.assertTrue(page['inputStatus']['needsResumeReconciliation'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_missing_receipt_remains_unknown_and_mutation_arguments_are_rejected(self):
         value = self.inspect()['value']
@@ -7567,7 +7574,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.native_context()
         transcript = self.rollout_path()
         ident = json.dumps(['authority', 'package', 'skill'])
-        full = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'world_state',
+        full = {'timestamp': utc_stamp(), 'type': 'world_state',
                 'payload': {'full': True, 'state': {'model': {'model': 'observed-model'},
                     'environments': {'environments': {'local': {'cwd': str(self.work)}}},
                     'host_skills': {'entries': {ident: {'fingerprint': 'a' * 64, 'shown': False}}}}}}
@@ -7618,7 +7625,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.setUp(); self.native_context()
                 transcript = self.rollout_path()
                 ident = json.dumps(['authority', 'package', 'skill'])
-                row = {'timestamp': datetime.now(timezone.utc).isoformat(), 'type': 'world_state',
+                row = {'timestamp': utc_stamp(), 'type': 'world_state',
                        'payload': {'full': True, 'state': {
                            'model': {'model': 'observed-model', 'instructions': 'synthetic'},
                            'environments': {'environments': {'local': {'cwd': str(self.work), 'shell': 'synthetic'}}},
@@ -7837,7 +7844,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     events.insert(1, deepcopy(events[0]))
                 if change == 'duplicate-start':
                     events.insert(3, deepcopy(start))
-                stamp = datetime.now(timezone.utc).isoformat()
+                stamp = utc_stamp()
                 for offset, event in enumerate(events, len(rows)):
                     event.update(timestamp=stamp, ordinal=-1 if event is delta and change == 'negative-ordinal' else offset)
                     self.append_rollout(transcript, event)
@@ -7955,7 +7962,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 if preview['nativeInputEvidence']['state'] == 'observed':
                     result = self.goal_reconcile(preview)
                     self.assertEqual(not result['isError'], kind in ('valid', 'control-before-goal'), result)
-                    if result['isError']: self.assertEqual(self.files(), before)
+                    if result['isError']: self.assert_files(before)
                 else: self.assertNotIn(kind, ('valid', 'control-before-goal'), preview)
 
     def test_root_child_combinations(self):
@@ -8552,7 +8559,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             self.assertTrue(self.goal_reconcile(preview)['isError'], name)
         else:
             self.assertEqual(state, 'unknown')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_goal_then_human_rejects_incomplete_boundary(self):
         variants = {
@@ -8647,7 +8654,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     self.assertEqual(self.read_receipt()['nativeInputReconciliation']['turnId'], prior_goal)
                 else:
                     self.assert_mcp_error(r, 'native-call-turn-conflict')
-                    self.assertEqual(self.files(), before)
+                    self.assert_files(before)
 
 
 
@@ -8765,7 +8772,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         raw = self.transcript.read_bytes()[record['recordOffset']:].splitlines()[0]
         self.assertEqual(''.join(pages), raw.decode())
         self.assertEqual(hashlib.sha256(''.join(pages).encode()).hexdigest(), record['recordSha256'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
         blocked = self.bind_output(s['epoch'], result='Outcome', next_action='Review',
             output='result.txt')
         self.assertTrue(blocked['isError']); self.assertIn('reconciliation-required', blocked['value']['reason'])
@@ -8819,7 +8826,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.assertTrue(self.goal_reconcile(s)['isError'])
                 stale = self.read_input(sourcePart=source_part(s['nativeInputEvidence'], record, 0),
                     expectedReceiptEpoch=s['epoch'])
-                self.assertTrue(stale['isError']); self.assertEqual(self.files(), before)
+                self.assertTrue(stale['isError']); self.assert_files(before)
                 fresh = self.goal_preview(); self.assertFalse(self.goal_reconcile(fresh)['isError'])
                 self.assertTrue(self.goal_reconcile(fresh)['isError'])
                 self.assertTrue(self.read_input(expectedReceiptEpoch=fresh['epoch'])['isError'])
@@ -8838,7 +8845,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.event('Interrupt')
         seen = self.goal_preview(); before = self.files()
         self.assertTrue(self.goal_reconcile(seen)['isError'])
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_user_goal_classification_rederived_and_caller_flags_cannot_spoof(self):
         self.user_goal_source(); s = self.goal_preview(); self.assertFalse(self.goal_reconcile(s)['isError'])
@@ -8851,7 +8858,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         saved['nativeInputs'][-2]['nativeEvidence']['sourceCategory'] = 'goal-runtime-context'
         write_fixture_json(p, saved); before = self.files()
         self.assertEqual(self.goal_evidence()['state'], 'unknown')
-        self.assertEqual(self.files(), before)
+        self.assert_files(before)
 
     def test_user_goal_controls_compose_with_goal_and_human_callers(self):
         for kind in ('child', 'root', 'human', 'mixed', 'between-close-start', 'needs-goal', 'human-proof'):
@@ -8877,7 +8884,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 s, e = self.observed_goal_with_evidence()
                 before = self.files(); result = self.goal_reconcile(s)
                 self.assertEqual(result['isError'], kind in ('needs-goal','human-proof'), result)
-                if result['isError']: self.assertEqual(self.files(), before)
+                if result['isError']: self.assert_files(before)
                 else:
                     self.assertTrue(self.goal_evidence()['latestInputReconciled'])
                     self.append_context_usage(4500)
@@ -8895,7 +8902,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.rows = self.read_rollout(self.transcript)
                 # Append source controls within the proved current execution;
                 # keep the old origin row bytes untouched after reconciliation.
-                stamp = datetime.now(timezone.utc).isoformat()
+                stamp = utc_stamp()
                 with self.transcript.open('a',encoding='utf-8') as stream:
                     for row in (self.user_goal_record(), self.user_goal_state()):
                         stream.write(json.dumps({'timestamp':stamp,**row})+'\n')
@@ -8930,7 +8937,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                     'cwd': str(self.work), 'action': 'reconcile-input', 'epoch': s['epoch'],
                     'expectedRevision': 0, 'evidenceCursor': s['nativeInputEvidence']['cursor']})
                 late = self.user_goal_record(clear=True) if kind == 'instruction' else self.user_goal_state('paused')
-                late['timestamp'] = datetime.now(timezone.utc).isoformat()
+                late['timestamp'] = utc_stamp()
                 script = r"""
 const fs=require('node:fs'),x=JSON.parse(fs.readFileSync(0,'utf8'));
 const open=fs.openSync,close=fs.closeSync,read=fs.readSync,fds=new Set();let reads=0,changed=false;

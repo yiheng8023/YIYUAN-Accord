@@ -1184,7 +1184,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
       return !edge.report && edge.closedTurn === turn && integer(startedAt) &&
         completedCommand(line, binding.sessionId, turn) && (path.isAbsolute(p.item.cwd) || p.item.cwd.startsWith('file:///')) &&
         startedAt * 1000 <= p.started_at_ms && p.started_at_ms <= closed &&
-        closed <= p.completed_at_ms && p.completed_at_ms <= Date.parse(line.timestamp)
+        Math.floor(p.started_at_ms / 1000) <= edge.completedAt && edge.completedAt * 1000 <= closed &&
+        p.completed_at_ms <= Date.parse(line.timestamp)
         ? {...edge, ordinal: line.ordinal, at, report: true} : false;
     }
     // A native App Server turn/start may follow completion directly. Its
@@ -1206,6 +1207,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     const next = composerModelBoundary(edge, line, event, binding, turn, model, mode,
       !multipleRoots || edge?.candidateModel === model);
     if (!next || next.turnId && next.turnId !== suffix.turnId) return false;
+    // The turn ends in Unix seconds. Its record and the command report can arrive later.
+    if (event === 'task_complete') next.completedAt = line.payload.completed_at;
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
     return {...next, multipleRoots};
   }

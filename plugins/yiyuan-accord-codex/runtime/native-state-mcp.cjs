@@ -770,11 +770,14 @@ function manageTaskState(params, recover = null) {
     ...(source.model && source.hostVersion ? {currentHost: {threadId: source.threadId, turnId: source.turnId,
       model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`}} : {})};
   for (const key of byAction[args.action]) if (own(args, key)) request[key] = args[key];
+  const pendingPause = 'Hold work. Check state. After input review and reconciliation, if active, retry pause with the current epoch and revision. Verify paused before binding.';
   const failure = (error, effect = 'unknown-check-post-state') => {
     const response = rejected(inspectionReason(error), effect);
     const diagnostic = nativeInputDiagnostic(error);
     if (diagnostic) response.value.nativeInputDiagnostic = diagnostic;
     Object.assign(response.value, adoptedRecoveryHint(diagnostic?.readerReason ?? response.value.reason));
+    if (args.action === 'pause' && response.value.reason === 'native-input-content-coverage-unknown')
+      response.value.recoveryHint = pendingPause;
     if (diagnostic?.readerReason === 'native-rollout-discarded-input-review-required') {
       response.value.recoveryHint = 'Inspect with includeNativeInputs. Read both originals by rotationReview inputIndex. Keep prior authority and obligations. Bind with the reviewed discarded record digest only after resolving any difference that matters.';
     } else if (diagnostic?.readerReason === 'native-adopted-history-review-required') {
@@ -785,8 +788,10 @@ function manageTaskState(params, recover = null) {
   const success = observation => {
     if (observation.mediaReview) {
       const response = rejected('native-input-content-coverage-unknown');
+      if (args.action === 'pause') response.value.recoveryHint = 'Pause was not saved. ' + pendingPause;
       const value = {...response.value, nativeInputEvidence: observation.mediaReview, recoveryHint:
-        'Review the source parts with read_task_input at the current receipt epoch, using indices 0 through partCount minus one. Follow next with read_task_input(reviewPage) for remaining records. Reconcile-input with the cursor and bind the original contract under the returned epoch.'};
+        'Review parts 0 to partCount - 1 with read_task_input at the current epoch. Follow next with read_task_input(reviewPage). Use reconcile-input with the cursor. ' +
+        (response.value.recoveryHint || 'Bind the original contract under the returned epoch.')};
       if (Buffer.byteLength(JSON.stringify(value)) <= MAX_RESULT) response.value = value;
       return response;
     }

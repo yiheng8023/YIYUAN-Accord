@@ -50,6 +50,8 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 在 [3.3.22 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)下载 `yiyuan-accord-antigravity-3.3.22.zip`，核对发行页的 SHA-256，解压到新目录。GitHub 自动生成的源码压缩包不含插件。桌面、CLI 与编辑器可能共用一份安装。
 
+在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
+
 > 请核对这个发行附件和已有的 Accord 副本。只在我指定的范围安装，保留个人规则与设置。发现同名副本、文件占用或需要我决定的权限时，请先告诉我。装好后用新会话核实版本，检查一份草稿，列出问题，保留原文。
 
 [选择项目或用户安装、验证与恢复](docs/user-guide.md#ag-install-zh) · [从指定提交重建（英文）](docs/architecture.md#build-the-antigravity-delivery-package)
@@ -107,7 +109,7 @@ agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需�
 
 Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
 
-3.3.21 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
 
 在 Codex 中，你可以让 agent 为任务选择已启用的 Skill。通常需要点名的 Skill，只有宿主和作者都允许代选时才包含在内。agent 会核对原文及其对交付的实际帮助。在 Antigravity 中，限用户调用的 Skill 需要你通过宿主亲自选择。其他宿主按各自的调用规则处理。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 

@@ -46,11 +46,11 @@ Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`,
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only for verified low-risk work. Keep "
+    "Skip optional reads only if verified low-risk. Keep "
     "release/completion/evidence/recovery checks even without edits. Read named files directly. "
     "Skip optional `run_command` if blocked or files suffice. Never pair it with edits. Keep "
-    "needed authorized command checks. Report missing sources. Don't guess or edit targets "
-    "(creating a requested new file is fine). In print mode report missing list tools. No "
+    "needed authorized command checks. Missing source? Report it. Don't guess or edit dependent files "
+    "(creating a requested new file is fine). In print mode flag missing list tools. No "
     "unapproved listings via commands or agents. Never bypass permissions. Stop denied actions "
     "until reauthorized. Continue allowed work. Verify digests from bytes. Match requested "
     "brevity. Deliver verified work now. Report execution separately. Verified launch suffices for "
@@ -161,7 +161,7 @@ permissions and behavior in fresh sessions on each affected entry.
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
 
 - **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
-- Verify the active source. Map enabled paths (plugin-relative).
+- Verify the active source and enabled paths (plugin-relative).
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
   - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
@@ -247,6 +247,10 @@ check `agy plugin list` and your project's `.agents/plugins/` for same-name copi
 - For one project, place the folder at `.agents/plugins/{PACKAGE}/`.
 - For a user installation shared across projects, run `agy plugin install "<folder>"`.
   Use this only when you intend that scope. A project copy alone does not ensure isolation.
+
+In VS Code, review pending edits and queued comments first. By default, sending a new
+or queued message accepts pending edits in background files. The next message clears
+queued comments. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
 
 Check the active source in a new session. Try “Review this draft and flag any numbers that
 do not match the source. Leave the files unchanged.” Check the result against your source.

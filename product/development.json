@@ -142,7 +142,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.22",
-        "packageSha256": "b06a2f06f6e0ee06aedff552f84db81b6dfe475010663ce1122d932c0aac1e5b",
+        "packageSha256": "005b19e42498289afde669cf29eff8020a3e251efdd5edb635c7c166d855a0b1",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -202,7 +202,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.22",
-        "packageSha256": "dd7fab4132a1011050fc984e9cefa70f90df7060d281cbc88ac7170956899481",
+        "packageSha256": "33e2576947a50e17271948a27699f2f3945c21a2d4d438c2bb0e912cc16e18d3",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -4289,7 +4289,7 @@
             "environment": "Windows, record actual host version and effective permissions",
             "transition": "Exclude both personal transition rules for the clean trial"
           },
-          "rule": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After a rejection or interruption, verify that only a fresh, specific authorization resumes the stopped action. Record termination, response opportunity and resources."
+          "rule": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources."
         },
         {
           "id": "v33-ag-continuity",
@@ -7641,7 +7641,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-protocol",
-          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After a rejection or interruption, verify that only a fresh, specific authorization resumes the stopped action. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -8211,7 +8211,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r316",
+    "revision": "r317",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
