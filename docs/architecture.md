@@ -263,6 +263,9 @@ agy plugin validate ../accord-delivery/plugins/yiyuan-accord-antigravity --stric
 
 Compare the revision, `packageVersion` and `packageSha256` in the outer
 `build.json` with the intended revision and its Antigravity declaration.
+The versioned ZIP next to it contains the same record and package files.
+To check a release attachment, compare the ZIP digest to a local build
+from the same commit. Extract it into a new directory.
 Only `plugins/yiyuan-accord-antigravity` inside the output is installable.
 Its README covers installation and recovery. A GitHub source archive omits
 the generated package. Validation leaves the host unchanged. Check

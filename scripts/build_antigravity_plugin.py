@@ -2,8 +2,10 @@
 
 import argparse
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
+from zipfile import ZipFile, ZipInfo
 
 
 if __package__:
@@ -372,6 +374,16 @@ def build(output, *, delivery=False):
             "packageFiles": {name: sha256(data).hexdigest() for name, data in files.items()},
         }),
     }
+    if delivery:
+        # Fixed member order, timestamps, platform and mode across build hosts.
+        archive = BytesIO()
+        with ZipFile(archive, "w") as bundle:
+            for name, data in sorted(written.items()):
+                info = ZipInfo(name)
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                bundle.writestr(info, data)
+        written[f"{PACKAGE}-{manifest['version']}.zip"] = archive.getvalue()
     output.parent.mkdir(parents=True, exist_ok=True)
     write_new_package_directory(output, written)
     return output / "plugins" / PACKAGE
@@ -393,7 +405,7 @@ def main():
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument("--output", type=Path, help="A new output directory for build.json and plugins/")
     destination.add_argument("--plugin-dir", type=Path, help="A new standalone preview plugin directory")
-    parser.add_argument("--delivery", action="store_true", help="Build the declared HEAD package with --output (otherwise preview)")
+    parser.add_argument("--delivery", action="store_true", help="Write the declared HEAD package and ZIP with --output (otherwise preview)")
     args = parser.parse_args()
     if args.delivery and args.plugin_dir is not None:
         parser.error("--delivery requires --output to retain build.json")

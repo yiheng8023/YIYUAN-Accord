@@ -988,7 +988,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def historical_mapping_fixture(self):
         contract = copy.deepcopy(self.contract)
-        policy = policy_for(contract)
+        policy = self.isolate_codex_history(contract)
         entry_cases = {case['id']: case for case in policy['cases']
                        if {'entryDispositions', 'selectedModes'} & case['conditions'].keys()}
         historical = self.historical_contract()['acceptance']['admission']['cases']

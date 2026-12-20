@@ -90,7 +90,7 @@ jobs:
       - name: Rebuild and inspect the Antigravity package at the checked-out commit
         shell: python
         run: |
-          import hashlib, json, subprocess, sys, tempfile
+          import hashlib, json, subprocess, sys, tempfile, zipfile
           from pathlib import Path
 
           def git(ref):
@@ -117,6 +117,13 @@ jobs:
                       and record["packageSha256"] == digest.hexdigest() == package["packageSha256"]):
                   raise SystemExit("Generated Antigravity package differs from the checked-out delivery declaration")
               print(subject["revision"], package["packageVersion"], len(members), digest.hexdigest())
+              archive = output / (package["packageId"] + "-" + package["packageVersion"] + ".zip")
+              expected = {"build.json", *((plugin / k).relative_to(output).as_posix() for k in members)}
+              with zipfile.ZipFile(archive) as bundle:
+                  if sorted(bundle.namelist()) != sorted(expected) or any(
+                          bundle.read(k) != (output / k).read_bytes() for k in expected):
+                      raise SystemExit("Antigravity release archive differs from the staged files")
+              print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())
       - name: Check shared Skill sources against the Codex package
         run: python -B scripts/build_claude_plugin.py --check-codex-skills
       - name: Check declared case gaps before the full suite
