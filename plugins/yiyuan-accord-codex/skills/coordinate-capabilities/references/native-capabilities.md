@@ -62,6 +62,10 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   full source in the model request and its effect on the work. A tool receipt
   can contain more text than the model receives. If the source, enabled state
   or delegation is uncertain, use an available permitted method.
+  A hash mismatch calls for review. A user refusal still applies across routes.
+  Recheck the source and policy. If the delegation covers the replacement and
+  no refusal applies, pin both current hashes and continue without asking again.
+  An exact-version grant covers only that version.
 
 - To apply the reviewed original in the current task, set
   `skillRequest.useInCurrentTask` on `search_skill_catalog`. The same workspace,

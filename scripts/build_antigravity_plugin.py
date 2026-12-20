@@ -77,11 +77,15 @@ Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default`
 neither model visibility nor rule loading. Verify active source per entry without installing,
 assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
 settings; fall back to available tools or report the gap.
+Bind the actual selection using a verified active path or equivalent per-invocation evidence.
+A name or static listing alone cannot distinguish same-name sources.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
-With `antigravity.autoAcceptOnChat` enabled, sending a new or queued message accepts pending
-background edits. Where other edits await review, verify that asking leaves them pending.
-Hold any uncertain route, including an in-turn control. Leave settings alone.
+With `antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending
+background edits but leave the active inline diff open. Separately, the next chat message
+clears queued code comments. For pending edits or comments, check both effects before asking.
+Hold any uncertain route, including an in-turn control. Name known affected files and
+advise reviewing pending work before messaging. Do not solicit a risky reply or change settings.
 Check actual tool results even when `agy -p` exits successfully. ACP grants cover tool calls.
 Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
 official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
@@ -154,12 +158,13 @@ permissions and behavior in fresh sessions on each affected entry.
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord — Antigravity
 
 - **Lightweight & one-shot delivery:** {ANTIGRAVITY_DELIVERY_RULE}
-- **Skills:** Verify the active source. Match host-listed enabled paths to these plugin-relative files.
+- Verify the active source. Map enabled paths (plugin-relative).
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle, cache/catalog changes, or host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
   - Interruption, `CHECKPOINT`, server restart, or unknown effects: `skills/maintain-task-continuity/SKILL.md`
-  - Coordination/capability/subagent: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
-- **Host boundaries:** Allow host-expanded `/<name>`; never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills; leave unlisted unknown (no extra search); honor bans/exclusions; keep `config.json` user-owned; verify state, not exit codes.
+  - Capabilities/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
+- Hold prompts risking pending edits or queued comments.
+- Allow host-expanded `/<name>`; never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills; leave unlisted unprobed and unknown; honor bans/exclusions; keep `config.json` user-owned; verify state, not exit codes.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 

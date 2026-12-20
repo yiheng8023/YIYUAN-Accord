@@ -18,7 +18,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import accord_skill_sources
+from scripts import accord_skill_sources as shared
 from scripts import build_antigravity_plugin as builder
 
 
@@ -38,19 +38,15 @@ def parse_frontmatter(text):
     match = re.match(r"\A---\n(.+?)\n---\n", normalized, re.DOTALL)
     if not match:
         return None
-    fields = {}
-    for line in match.group(1).splitlines():
-        if ": " in line:
-            key, val = line.split(": ", 1)
-            fields[key.strip()] = val.strip()
-    return fields
+    pairs = (line.split(": ", 1) for line in match[1].splitlines() if ": " in line)
+    return {k.strip(): v.strip() for k, v in pairs}
 
 
 DSH_EXAMPLE = "research/reviews/2026-11-19-multi-host-adapter-boundaries.md"
 
 
 def assemble_dsh(root):
-    guide = (builder.ROOT / DSH_EXAMPLE).read_text(encoding="utf-8")
+    guide = (builder.ROOT / DSH_EXAMPLE).read_text("utf-8")
     sample = guide.split("$accordSkillAssembly = @'\n")[1].split("\n'@")[0]
     # macOS can locate the temporary root under the /var alias.
     skills = root.resolve(strict=True) / ".dsh/skills"
@@ -62,10 +58,12 @@ def assemble_dsh(root):
 class AntigravityAdapterTests(unittest.TestCase):
     BUILD_MODES = (("plugin-dir", builder.build_plugin_dir), ("build", builder.build))
 
+    def require(self, text, *phrases):
+        for phrase in phrases:
+            self.assertIn(phrase, text)
+
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="accord-antigravity-")
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="accord-antigravity-")))
         self.build_root = self.root / "build"
         self.package = builder.build(self.build_root)
 
@@ -92,17 +90,19 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_preview_skills_keep_host_fallback_and_handoff(self):
         from scripts.build_claude_plugin import build
         dsh = assemble_dsh(self.root)
-        source = (builder.ROOT / builder.ENTRY_SOURCE).read_text(encoding="utf-8")
+        source = (builder.ROOT / builder.ENTRY_SOURCE).read_text("utf-8")
         action = source.split("<!-- accord:action -->\n", 1)[1].split("\n<!-- /accord -->", 1)[0]
-        self.assertNotIn(action, (self.package / builder.ENTRY_RULE).read_text(encoding="utf-8"))
+        self.assertNotIn(action, (self.package / builder.ENTRY_RULE).read_text("utf-8"))
         for root in (self.package / "skills", build(self.root / "market") / "skills", dsh):
             with self.subTest(root=root):
                 entry = root / builder.ENTRY
-                text = (entry / "SKILL.md").read_text(encoding="utf-8")
+                text = (entry / "SKILL.md").read_text("utf-8")
                 self.assertEqual(1, text.count(action))
-                self.assertIn("Reuse the [canonical English guidance](references/meta-guidance.md)", text)
-                self.assertIn("Otherwise read it before applying these duties.", text)
-                self.assertIn("Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.", text)
+                self.require(
+                    text, "Hold prompts risking other work.", "confirmation risks",
+                    "Reuse the [canonical English guidance](references/meta-guidance.md)",
+                    "Otherwise read it before applying these duties.",
+                    "Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.")
                 for name in ("meta-guidance.md", "meta-guidance.zh-CN.md"):
                     self.assertEqual(1, text.count(f"](references/{name})"))
                     reference = (entry / "references" / name).read_bytes()
@@ -113,14 +113,15 @@ class AntigravityAdapterTests(unittest.TestCase):
                                           r"(?:inspect|manage)_task_state|read_task_input|\$name")
                 skill = root / "coordinate-capabilities"
                 rules = " ".join((skill / "SKILL.md").read_text("utf-8").split())
-                self.assertIn("User-only Skills require the user's own selection for each new invocation.", rules)
-                self.assertIn("Tool approval cannot select a Skill.", rules)
-                self.assertIn("Allow refusal per item.", rules)
-                self.assertIn("Hold prompts that could accept other edits.", rules)
+                self.require(
+                    rules,
+                    "User-only Skills require the user's own selection for each new invocation.",
+                    "Tool approval cannot select a Skill.", "Allow refusal per item.",
+                    "Hold prompts that could accept other edits.", "Reuse valid authority without asking again.",
+                    "prompt side effects")
                 native = skill / "references/native-capabilities.md"
-                content = " ".join(native.read_text(encoding="utf-8").split())
-                self.assertIn("## Transfer responsibility", content)
-                self.assertIn("fall back to", content)
+                content = " ".join(native.read_text("utf-8").split())
+                self.require(content, "## Transfer responsibility", "fall back to")
 
     def test_all_packaged_skills_have_valid_frontmatter_closed_links_and_host_isolation(self):
         for skill in EXPECTED_SKILLS:
@@ -136,10 +137,10 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertIn("current Accord entry", text)
                 self.assertIn("active package path and manifest version", text)
             if skill == "manage-plugin-lifecycle":
-                self.assertIn("only the identified installation", text)
-                self.assertIn("transition rules", text)
-                self.assertIn("Setup can proceed without a prior installation of Accord.", text)
-                self.assertIn("agy plugin validate <path> --strict --json", text)
+                self.require(
+                    text, "only the identified installation", "transition rules",
+                    "Setup can proceed without a prior installation of Accord.",
+                    "agy plugin validate <path> --strict --json")
             for f in (*BAD, "<!-- accord:", "<!-- /accord", "{{setup_mechanism}}"):
                 self.assertNotIn(f, text)
             for target in re.findall(r"\]\(([^)#\s]+)(?:#[^)\s]*)?\)", text):
@@ -161,10 +162,13 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "disabled items", pw, "resource ownership",
                 "current binary limit, leave `disable-model-invocation: true` Skills to the user",
                 "Distinguish real selection from prose quotes/explanations",
-                "same-name built-ins from Skills",
+                "same-name built-ins from Skills", "`disable-slash-command: true` blocks the slash route",
+                "`antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending background edits",
+                "next chat message clears queued code comments", "Hold any uncertain route, including an in-turn control.",
+                "Check actual tool results even when `agy -p` exits successfully.",
                 "chained leading commands by active-entry reception and effects, not syntax order",
                 "`@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without auto-sending",
-                "When a capability is missing,",
+                "When a capability is missing,", "verified active path or equivalent per-invocation evidence",
                 "`agy plugin list` covers global installs only, and menu visibility proves neither model visibility nor rule loading",
                 "Verify active source per entry without installing, assuming fixed precedence across entries"),
                 ("(`Default`,", "IDE ACP", "always overrides global")),
@@ -217,6 +221,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         for duty in (
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
+            "hold prompts risking pending edits or queued comments", "source changes/confirmation",
             "enabled paths", "plugin-relative", "verify the active source",
             "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
@@ -227,7 +232,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             self.assertNotIn(f, text)
 
     def test_complete_package_is_staged_before_single_exclusive_publication(self):
-        rename = accord_skill_sources._rename_new_directory
+        rename = shared._rename_new_directory
         for mode, build in self.BUILD_MODES:
             with self.subTest(mode=mode):
                 target_root = self.root / f"exclusive-{mode}"
@@ -239,7 +244,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                     if mode == "build":
                         self.assertTrue((staged / "build.json").is_file())
                     return rename(staged, destination)
-                with patch.object(accord_skill_sources, "_rename_new_directory", side_effect=inspect) as publish:
+                with patch.object(shared, "_rename_new_directory", side_effect=inspect) as publish:
                     build(target_root)
                 publish.assert_called_once()
 
@@ -270,7 +275,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                     self.assertFalse(destination.exists())
                     raise OSError("simulated publication failure")
 
-                with patch.object(accord_skill_sources, "_rename_new_directory", fail_publish):
+                with patch.object(shared, "_rename_new_directory", fail_publish):
                     with self.assertRaisesRegex(OSError, "simulated publication failure"):
                         build(target_root)
                 self.assertFalse(target_root.exists())
@@ -278,7 +283,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertTrue((rebuilt / "plugin.json").is_file())
 
     def test_publication_preserves_concurrent_destination_file_and_directory(self):
-        rename = accord_skill_sources._rename_new_directory
+        rename = shared._rename_new_directory
         for mode, build in self.BUILD_MODES:
             for directory in (False, True):
                 with self.subTest(mode=mode, directory=directory):
@@ -292,7 +297,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                             destination.write_bytes(b"independent contents")
                         return rename(staged, destination)
 
-                    with patch.object(accord_skill_sources, "_rename_new_directory", publish):
+                    with patch.object(shared, "_rename_new_directory", publish):
                         with self.assertRaises(FileExistsError):
                             build(target_root)
 
@@ -318,7 +323,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         for mode, build in self.BUILD_MODES:
             with self.subTest(mode=mode):
                 target_root = self.root / f"completed-{mode}"
-                with patch.object(accord_skill_sources, "_staging_directory", self._fail_cleanup):
+                with patch.object(shared, "_staging_directory", self._fail_cleanup):
                     with self.assertRaisesRegex(OSError, "Package published"):
                         build(target_root)
                 pkg = target_root if mode == "plugin-dir" else target_root / "plugins" / builder.PACKAGE
@@ -332,14 +337,14 @@ class AntigravityAdapterTests(unittest.TestCase):
             (
                 "projection",
                 "Projection",
-                lambda p: accord_skill_sources.write_new_projection(p, b"# ok\n") or p,
+                lambda p: shared.write_new_projection(p, b"# ok\n") or p,
                 lambda p: p.read_bytes() == b"# ok\n",
             ),
         )
         for name, kind, run_op, check_ok in ops:
             with self.subTest(case="access-fail", op=name):
                 dest = self.root / f"acc-{name}"
-                with patch.object(accord_skill_sources, "_finalize_windows_access", side_effect=OSError("acc")):
+                with patch.object(shared, "_finalize_windows_access", side_effect=OSError("acc")):
                     with self.assertRaises(OSError) as err:
                         run_op(dest)
                 msg = str(err.exception)
@@ -350,8 +355,8 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.assertFalse(list(self.root.glob(".accord-*")))
 
         dest = self.root / "both-fail"
-        with patch.object(accord_skill_sources, "_finalize_windows_access", side_effect=OSError("acc")), \
-             patch.object(accord_skill_sources, "_staging_directory", self._fail_cleanup), \
+        with patch.object(shared, "_finalize_windows_access", side_effect=OSError("acc")), \
+             patch.object(shared, "_staging_directory", self._fail_cleanup), \
              self.assertRaises(OSError) as err:
             builder.build_plugin_dir(dest)
         self.assertIn("destination permissions unknown", str(err.exception))
@@ -359,11 +364,11 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertTrue((dest / "plugin.json").is_file())
 
         with patch.object(shutil, "rmtree", side_effect=PermissionError("locked")), \
-             self.assertRaises(PermissionError), accord_skill_sources._staging_directory(self.root, ".accord-perm-"):
+             self.assertRaises(PermissionError), shared._staging_directory(self.root, ".accord-perm-"):
             pass
 
         if sys.platform == "win32":
-            rep, ren, seen = self.root / "id-swap", accord_skill_sources._rename_new_directory, {}
+            rep, ren, seen = self.root / "id-swap", shared._rename_new_directory, {}
 
             def swap(staged, out):
                 ren(staged, out)
@@ -373,17 +378,17 @@ class AntigravityAdapterTests(unittest.TestCase):
                 out.rename(self.root / "aside")
                 alt.rename(out)
 
-            with patch.object(accord_skill_sources, "_rename_new_directory", swap), \
+            with patch.object(shared, "_rename_new_directory", swap), \
                  self.assertRaisesRegex(OSError, "destination permissions unknown"):
                 builder.build_plugin_dir(rep)
             self.assertEqual(self._dacl(rep), seen["sddl"])
 
     @staticmethod
     def _dacl_info(path):
-        k32, _, _ = accord_skill_sources._win32_apis()
-        handle = accord_skill_sources._open_win32_handle(path, 0x00020080)
+        k32, _, _ = shared._win32_apis()
+        handle = shared._open_win32_handle(path, 0x00020080)
         try:
-            return accord_skill_sources._handle_dacl_info(handle, path)
+            return shared._handle_dacl_info(handle, path)
         finally:
             k32.CloseHandle(handle)
 
@@ -393,7 +398,7 @@ class AntigravityAdapterTests(unittest.TestCase):
 
     @staticmethod
     def _set_dacl(path, sddl_text):
-        k32, adv, _ = accord_skill_sources._win32_apis()
+        k32, adv, _ = shared._win32_apis()
         pv, vp, bl = ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, wintypes.BOOL
         adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, pv, vp]
         adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = bl
@@ -435,7 +440,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             if ";LS)" not in ps or "NP;" not in ps:
                 self.fail("Environment does not persist NTFS DACLs (e.g., AppContainer sandbox); run outside sandbox.")
 
-            o_ren, o_pren = accord_skill_sources._rename_new_directory, Path.rename
+            o_ren, o_pren = shared._rename_new_directory, Path.rename
 
             def run_with_staging_checks(dir_fn, bld_fn, proj_path):
                 checks = []
@@ -446,14 +451,14 @@ class AntigravityAdapterTests(unittest.TestCase):
                         checks.append((self._dacl(s.parent), self._dacl(s), self._dacl(f)))
                     return (o_pren if is_file else o_ren)(s, dst)
 
-                with patch.object(accord_skill_sources, "_rename_new_directory", rec), \
+                with patch.object(shared, "_rename_new_directory", rec), \
                      patch.object(Path, "rename", lambda s, dst: rec(s, dst, True)):
                     pdir = dir_fn()
                     bdir = bld_fn() if bld_fn else None
-                    accord_skill_sources.write_new_projection(proj_path, b"# s\n")
+                    shared.write_new_projection(proj_path, b"# s\n")
                 return checks, pdir, bdir
 
-            _, adv, _ = accord_skill_sources._win32_apis()
+            _, adv, _ = shared._win32_apis()
             orig_set = adv.SetNamedSecurityInfoW
             lock_checked = []
 
@@ -511,7 +516,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                     pkg = cd / "pkg"
                     proj = cd / "proj.md"
                     chks, _, _ = run_with_staging_checks(
-                        lambda: accord_skill_sources.write_new_package_directory(pkg, {"sub/f.txt": b"x"}) or pkg,
+                        lambda: shared.write_new_package_directory(pkg, {"sub/f.txt": b"x"}) or pkg,
                         None,
                         proj,
                     )
@@ -532,18 +537,18 @@ class AntigravityAdapterTests(unittest.TestCase):
             sib.mkdir()
             sib_f = sib / "f.txt"
             sib_f.write_bytes(b"s")
-            modes, o_ren, o_lnk = [], accord_skill_sources._rename_new_directory, os.link
+            modes, o_ren, o_lnk = [], shared._rename_new_directory, os.link
 
             def chk(s, d, lnk=False):
                 modes.append(stat.S_IMODE(Path(s).parent.stat().st_mode) & 0o777)
                 return (o_lnk if lnk else o_ren)(s, d)
 
-            with patch.object(accord_skill_sources, "_rename_new_directory", chk), \
+            with patch.object(shared, "_rename_new_directory", chk), \
                  patch.object(os, "link", lambda s, d: chk(s, d, True)):
                 pdir = builder.build_plugin_dir(parent / "pub-dir")
                 bdir = builder.build(parent / "pub-bld").parents[1]
                 proj = parent / "proj.md"
-                accord_skill_sources.write_new_projection(proj, b"# s\n")
+                shared.write_new_projection(proj, b"# s\n")
 
             self.assertEqual(modes, [0o700, 0o700, 0o700])
             for pub in (pdir, bdir):
@@ -557,7 +562,7 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_null_default_dacl_rejected_before_publication(self):
         if sys.platform != "win32":
             return
-        _, adv, _ = accord_skill_sources._win32_apis()
+        _, adv, _ = shared._win32_apis()
         vp, dw, bl = ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL
         adv.InitializeSecurityDescriptor.argtypes = [vp, dw]
         adv.InitializeSecurityDescriptor.restype = bl
@@ -566,7 +571,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         null_sd = ctypes.create_string_buffer(64)
         self.assertTrue(adv.InitializeSecurityDescriptor(null_sd, 1))
         self.assertTrue(adv.SetSecurityDescriptorDacl(null_sd, True, None, False))
-        self.assertEqual(accord_skill_sources._dacl_apply_spec(null_sd), ("null", None))
+        self.assertEqual(shared._dacl_apply_spec(null_sd), ("null", None))
 
         parent = self.root / "null-dacl-parent"
         parent.mkdir()
@@ -644,8 +649,8 @@ class AntigravityAdapterTests(unittest.TestCase):
         old_cwd = os.getcwd()
         os.chdir(rel_dir)
         try:
-            accord_skill_sources.write_new_projection(Path("rel-proj.md"), b"# rel\n")
-            accord_skill_sources.write_new_package_directory(Path("rel-pkg"), {"a.txt": b"x"})
+            shared.write_new_projection(Path("rel-proj.md"), b"# rel\n")
+            shared.write_new_package_directory(Path("rel-pkg"), {"a.txt": b"x"})
             self.assertEqual((rel_dir / "rel-proj.md").read_bytes(), b"# rel\n")
             self.assertEqual((rel_dir / "rel-pkg" / "a.txt").read_bytes(), b"x")
             if sys.platform == "win32":
@@ -653,23 +658,23 @@ class AntigravityAdapterTests(unittest.TestCase):
                 ref.write_bytes(b"# rel\n")
                 norm = lambda s: s.replace("D:AI(", "D:(")
                 self.assertEqual(norm(self._dacl(rel_dir / "rel-proj.md")), norm(self._dacl(ref)))
-                orig_open = accord_skill_sources._open_win32_handle
-                with patch.object(accord_skill_sources, "_open_win32_handle", wraps=orig_open) as spy:
-                    self.assertTrue(accord_skill_sources._volume_has_persistent_acls(Path(".")))
+                orig_open = shared._open_win32_handle
+                with patch.object(shared, "_open_win32_handle", wraps=orig_open) as spy:
+                    self.assertTrue(shared._volume_has_persistent_acls(Path(".")))
                 self.assertEqual(spy.call_count, 1)
                 called_path = spy.call_args.args[0]
                 self.assertTrue(called_path.is_absolute())
                 self.assertTrue(os.path.samefile(called_path, rel_dir))
-                self.assertEqual(spy.call_args.args[1:], (accord_skill_sources._FILE_READ_ATTRIBUTES,))
+                self.assertEqual(spy.call_args.args[1:], (shared._FILE_READ_ATTRIBUTES,))
                 self.assertEqual(spy.call_args.kwargs, {"no_reparse": False})
 
-                k32, adv, _ = accord_skill_sources._win32_apis()
+                k32, adv, _ = shared._win32_apis()
                 with patch.object(k32, "GetVolumeInformationByHandleW", return_value=1), \
-                     patch.object(accord_skill_sources, "_staging_directory", wraps=accord_skill_sources._staging_directory) as stg, \
+                     patch.object(shared, "_staging_directory", wraps=shared._staging_directory) as stg, \
                      patch.object(adv, "SetNamedSecurityInfoW") as set_acl:
-                    self.assertFalse(accord_skill_sources._volume_has_persistent_acls(Path(".")))
-                    for fn in (lambda: accord_skill_sources.write_new_projection(Path("no-acl.md"), b"# fat\n"),
-                               lambda: accord_skill_sources.write_new_package_directory(Path("no-acl-pkg"), {"a.txt": b"x"})):
+                    self.assertFalse(shared._volume_has_persistent_acls(Path(".")))
+                    for fn in (lambda: shared.write_new_projection(Path("no-acl.md"), b"# fat\n"),
+                               lambda: shared.write_new_package_directory(Path("no-acl-pkg"), {"a.txt": b"x"})):
                         with self.assertRaises(OSError) as err:
                             fn()
                         self.assertEqual(err.exception.errno, errno.ENOTSUP)
@@ -687,9 +692,7 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         from scripts.run_antigravity_review import review
 
         self.review = review
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.folder = self.root / "docs" / "receipts"
         self.folder.mkdir(parents=True)
         (self.folder / "nested").mkdir()

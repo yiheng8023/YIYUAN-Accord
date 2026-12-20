@@ -1,6 +1,6 @@
 ---
 name: coordinate-capabilities
-description: Choose and coordinate capabilities for the task. Use for native subagent delegation and its model, effort and context choices, or a material gap, domain uncertainty or plausible benefit from host or external capabilities. Adequate simple work stays local.
+description: Coordinate capabilities for native subagent delegation (model, effort and context), source or policy changes, confirmation risks, gaps, domain uncertainty or likely gains from host or external capabilities. Keep simple work local.
 ---
 
 # Select and coordinate capabilities
@@ -20,28 +20,29 @@ received, used and produced.
 Search enabled metadata by task and author terms. If wording differs,
 compare descriptions by meaning. Fall back to visible enabled options.
 Reuse host inventory and valid checks. Honor bans, exclusions and disabled
-items. Where a Skill requires explicit selection by default, reuse valid
-task delegation only while user, host and author allow it. Recheck cached
-choices on source or policy changes. Withdrawal stops only dependent work.
+items. When explicit selection is the default, reuse task delegation only
+while user, host and author allow it. After source or policy changes, recheck
+both yourself. Reuse valid authority without asking again. Withdrawal stops
+only dependent work.
 
 User-only Skills require the user's own selection for each new invocation.
 Use the required host entry. Delegation cannot substitute.
 Continue the same invocation without asking again.
-Recheck affected choices yourself. Reuse valid authority. Choose a permitted
-route without extra effects. Ask only for a missing decision. Prefer native
-controls showing source, capability and effects. Allow refusal per item.
+Choose a permitted route without extra effects. Ask only for a missing
+decision. Check the [native interface](references/native-capabilities.md)
+for inventory, input preparation, prompt side effects or missing receipts.
+Prefer native controls showing source, capability and effects. Allow refusal per item.
 Hold prompts that could accept other edits. Never bundle other actions.
 Silence or automation cannot prove consent. Honor refusals across routes
 until the user explicitly revises the decision.
-Tool approval cannot select a Skill. Check the grant's target and lifetime.
+Tool approval cannot select a Skill. Check the grant's target, version and lifetime.
 Verify authority for each effect.
 
 Distinguish installation, enablement, discovery, matching, selection, use
 and results. Read, wrap or dispatch reviewed originals only as authorized.
 Attach native Skill input where supported. Verify recipient control,
 source, adoption and effects. Record the request, delegation and who chose.
-Use the [native interface](references/native-capabilities.md) for inventory,
-input preparation or missing receipts. Report gaps or use permitted alternatives.
+Report gaps or use permitted alternatives.
 
 Compare sources, scope, owners and effects across names. Reuse compatible
 guidance, preserving distinct duties and independent checks. Resolve conflicts

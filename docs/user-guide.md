@@ -10,7 +10,7 @@
 
 Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **ChatGPT/Codex 适配**。3.3.21 的发行范围包括下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。仓库另提供 Claude Code 与 Antigravity 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。下方命令安装 ChatGPT/Codex 插件。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**试用 Antigravity 预览版。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。若有其他编辑待审，agent 应暂停这种确认方式。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
+**试用 Antigravity 预览版。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。下一条聊天消息还会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
 
 **找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.21 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
 
@@ -74,7 +74,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。正式分发为 **C
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-**什么时候需要我来选？** [3.3.22 开发版指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受这次决定以外的修改，agent 应先停下这条确认路径。
+**什么时候需要我来选？** [3.3.22 开发版指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受其他修改或清空待发批注，agent 应先说明已知影响，暂停这种确认方式。独立且已获准的工作仍可继续。
 
 维护项目时直接说明需要修复的现象。你、宿主和作者都允许时，agent 可根据诊断、写作或审阅的需要，代选通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
 
@@ -188,7 +188,7 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 Accord's general design is separate from vendor-specific adapters. The public distribution provides a **ChatGPT/Codex adaptation**. The 3.3.21 release covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. The repository also provides adapter previews for Claude Code and Antigravity, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. The commands below install the ChatGPT/Codex plugin. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**Trying the Antigravity preview?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. If this would accept other edits, the agent should pause that confirmation route. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
+**Trying the Antigravity preview?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The next chat message also clears queued code comments. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
 
 **No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.21, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
 
@@ -259,7 +259,9 @@ only the granted scope. If only you can start a workflow, the agent should
 explain its source and effects and wait for you to select it in the app.
 Continuing that invocation across turns needs no new selection. You should
 be able to decline each choice separately. If replying could also accept
-edits outside your choice, the agent should pause that confirmation route.
+other edits or clear queued comments, the agent should explain the known
+effects and pause that confirmation route. Independent work you already
+authorized can continue.
 
 For project maintenance, describe the problem you want fixed. When you,
 the host and the author allow it, the agent can select workflows usually

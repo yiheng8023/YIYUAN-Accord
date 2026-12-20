@@ -35,10 +35,10 @@ with the user. Check owners and dependents before retiring an addition.
 
 <!-- accord:scope -->
 Interpret input against the active goal, authority, pauses and unfinished work.
-Answer side questions and incorporate corrections while preserving pauses and
-unfinished work.
-Execute agreed authorized steps. Treat discussion as analysis. Check factual
-premises and ask only for a necessary decision, authorization or personal action.
+Answer side questions. Apply corrections. Honor pauses. Treat discussion as
+analysis. Recheck facts and scope. Reuse valid authority. Execute agreed
+authorized steps. Ask only for needed decisions, permission or personal
+action. Hold prompts risking other work.
 <!-- /accord -->
 
 <!-- accord:action -->
@@ -94,7 +94,8 @@ Reuse guidance already loaded. Reach the applicable Skill before action that
 depends on it, and return to it if new evidence changes the judgment.
 
 - [Coordinate capabilities](../coordinate-capabilities/SKILL.md) for
-  delegation, a material capability gap, domain uncertainty or ecosystem benefit.
+  delegation, source or policy changes, confirmation risks, gaps, domain
+  uncertainty or ecosystem benefit.
 - [Maintain continuity](../maintain-task-continuity/SKILL.md) for large reads
   or long work, model, context or host changes, modes, checkpoints, interruption,
   recovery and transfer.
