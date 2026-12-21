@@ -2,11 +2,26 @@
 
 本记录是[持续对照与真实观察](../../docs/operations/PLAN-v3.3.md#持续对照与真实观察)的现有入口，按2026-11-13共识随相关事实维护。记录方式统一，历史结果仍绑定原版本和条件；具体配对完成不结束持续核查职责。当前工作与下一步统一见[计划当前入口](../../docs/operations/PLAN-v3.3.md#current-work)，不将下方旧案改签为新版本效果。
 
-[3.3.22 续作](#persistent-reader-3322) · [资源回收](#resources-3322) · [Skill 选择](#invocation-3322) · [显式代选](#selection-3322) · [Pi 启停](#pi-pairs-3322) · [ACP 对照](#acp-pairs-3322)
+[3.3.23 同轮证据](#persistent-reader-3323) · [3.3.22 续作](#persistent-reader-3322) · [资源回收](#resources-3322) · [Skill 选择](#invocation-3322) · [显式代选](#selection-3322) · [Pi 启停](#pi-pairs-3322) · [ACP 对照](#acp-pairs-3322)
 
 2026-10-29初版。本文、[六份合成任务材料](../../evals/comparisons/accord-toggle-v1.json)、[文件检查工具](../../scripts/grade_accord_comparison.py)及其[校准反例](../../tests/product/test_accord_comparison.py)共同构成开发期初版，用来校准任务、判分和记录方式。初版建立时尚未执行真实双组运行；随后已完成[2026-10-30首轮有限试行](#2026-10-30-首轮有限试行)。**两对小样本不支持普遍产品增益结论**。工程与产品主线见[当前计划](../../docs/operations/PLAN-v3.3.md#后续候选适配与对照展示)。
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
+
+<a id="persistent-reader-3323"></a>
+
+## 同一条输入多一个字节，会改变接续结果吗？（2026-12-21）
+
+在 Windows 上以同一套合成会话比较 [3.3.22 的读取器](https://github.com/yiheng8023/YIYUAN-Accord/tree/cb5322a91a59c8b170cb063596a17f546c2f6f25) 与 3.3.23 开发提交 `c93dd1a1`。从已核锚点计算保留长度。对照只改变末段之前的填充量，保留开场通知和同轮状态记录。少一个字节、恰好 32 MiB 与多一个字节覆盖两条读取路径。另有暂停、带批注、没有通知及通知不完整等变体。
+
+| 组别 | 旧路径出现的差异 | 修订后 |
+| --- | --- | --- |
+| 边界附近 11 例 | 4 例完整输入被搁置，1 例不完整通知被接受 | 9 例有效输入可识别，2 例不完整仍待核 |
+| 另 13 例 | 6 例完整输入被搁置，1 例不完整通知被接受 | 9 例有效输入可识别，4 例不完整、缺失或重复仍待核 |
+
+各例均保持原活动或暂停状态与修订号。修订复用已读内容，未扩大读取上限。若可用片段有缺口，仍可保留未知。回归见 [LongCapturedMediaTests](../../tests/product/test_task_checkpoint.py)。这里比较输入识别，不能推导出真实对话已恢复、用户已授权或启用插件普遍更好。
+
+另一次 Antigravity 1.6.1 非交互评审中，父任务报告成功并说明已经分派。两个实际接收者读取了材料，随后均被取消，未交回结论。该次仅证明分派和接收。复核必须查实际结果，不能依据进程退出码或委派回执认定完成。
 
 <a id="priority-and-limits-3322"></a>
 
