@@ -155,7 +155,7 @@ Accord works without either of these tools. Try them if you want more workflows 
 - **Reproducing a problem?** Compare the version and conditions in the trial records. An observation from one app helps. For example, after an update, an existing chat might show the old version while a new one loads the update. Remove private details before sharing.
 - **Improving an integration?** See [what the adapters share and what each host handles](docs/architecture.md#future-host-adaptation-isolation-and-reuse). Observations, documentation fixes and code are welcome.
 
-[User guide](docs/user-guide.md#english-user-guide) · [Current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321) · [History](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide.md#english-user-guide) · [Current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3323) · [History](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
 
 ## Vision and collaboration
 

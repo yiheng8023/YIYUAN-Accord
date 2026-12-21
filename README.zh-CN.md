@@ -155,7 +155,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 - **想复现一个问题**，请对照实测记录中的版本和条件。只用过一个应用也能帮忙。比如，更新后原对话仍显示旧版本，新对话却已生效。分享时请隐去私人信息。
 - **想改进适配**，先看[哪些职责共用，哪些由宿主实现](docs/architecture.md#future-host-adaptation-isolation-and-reuse)。欢迎提交观察、文档修订或代码。
 
-[用户指南](docs/user-guide.md#中文使用指南) · [当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md#outcomes-3321) · [历史记录](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
+[用户指南](docs/user-guide.md#中文使用指南) · [当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md#checks-3323) · [历史记录](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
 
 ## 愿景与共创
 
