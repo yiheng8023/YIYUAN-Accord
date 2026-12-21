@@ -858,10 +858,11 @@ function checkpointExtension(input, request, state, basis, entries) {
       new Set(entries.map(item => item.epoch)).size !== entries.length) return null;
   const prefixInputs = boundary < 0 ? null : entries.slice(0, boundary + 1).filter(item =>
     item.source !== 'retained-native-replay' && !item.nativeEvidence?.recordSha256).length;
-  // An ordinary next turn can arrive before the final message of this
-  // turn was bound. The reader must locate every such message before closure.
-  const supplements = exactPrevious &&
-    (previousTurn === basis.source.turnId || state.originWindow?.seal && state.originWindow.hookEpoch === hookEpoch)
+  // An exact checkpoint Hook can follow several roots while the replay
+  // origin stays put. The reader must still match each supplement to that
+  // Hook's turn after the cursor and before its verified closure.
+  const supplements = exactPrevious && (hookEpoch === proof.epoch || previousTurn === basis.source.turnId ||
+    state.originWindow?.seal && state.originWindow.hookEpoch === hookEpoch)
     ? suffix.findIndex(item => item.turnId !== previousTurn) : 0;
   const roots = suffix.slice(supplements);
   if (supplements < 0 || roots.some(item => item.turnId === previousTurn)) return null;

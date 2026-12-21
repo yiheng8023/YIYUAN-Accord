@@ -130,6 +130,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 | Codex CLI 0.171.0 能回复，但工具报 `Code Mode` 的 `host executable was not found` | 让 agent 或安装执行者核对实际使用的 Codex 包是否包含同版本的 Code Mode 宿主组件。Ubuntu 首用中改用同版本官方完整包后，同一任务成功读取了文件。[首用实测](operations/PLAN-v3.3.md#r180-work) |
 | Skill 可见，协调或恢复未发生 | 当前 Hook 是否启用、定义是否获信任、宿主是否能运行 Node、实际事件回执与 MCP 连接。 |
 | 显示旧版本或更新后无变化 | agent 核对安装来源、安装包和原聊天当前应答的进程版本。 |
+| 停用后，旧聊天里仍出现先前的指导 | 保留原聊天和待办。让 agent 分开查当前启用项和历史文字。需要比较时，用没有旧历史的新会话只读核验。先前的暂停与拒绝继续有效。 |
 | 升级后旧聊天还能回复，agent 却打不开原来的工作流 | 先让 agent 在原聊天核对实际加载的版本，从当前目录查找工作流。3.3.21 也能用桌面自带的 Codex 内核查询。若工作流已停用或卸载，agent 可以用现有工具继续不受影响的工作。若所需 Hook 仍待审，由你决定是否允许。 |
 | 只读聊天查找工作流时提示需要批准 | 宿主可能要求批准兼具查询和启动任务能力的工具。agent 可以先核对本聊天已有的工作流，用已获准的工具继续。如果目标确实还需要权限，由 agent 说明具体用途。 |
 | 输入或身份恢复被拒绝 | 保留真实输入、回执和原失败，由受支持状态读取核对；不要手工改写会话身份或恢复记录。 |
@@ -350,6 +351,7 @@ When changing a fixed source revision, if the host reports an existing different
 | Codex CLI 0.171.0 replies, but a tool reports `Code Mode` and `host executable was not found` | Have the agent or installer check whether the active Codex package includes the matching Code Mode host. In the Ubuntu first-use check, the official full package of the same version let the same task read the file. [First-use observation](operations/PLAN-v3.3.md#r180-work) |
 | Skill visible but coordination or recovery absent | Hook enablement and trust of the current definition, host access to Node, actual event receipts and MCP connection. |
 | Old version shown or update has no effect | The agent checks the installation source, package and version of the process answering in the original chat. |
+| Earlier guidance still appears in a chat after you disable it | Keep the original chat and its open work. Have the agent check active sources separately from conversation history. If needed, compare in a fresh, read-only chat. Previous holds and refusals still apply. |
 | The chat still replies after an update, but the agent cannot open a workflow at its old path | Ask the agent to check the version loaded in that chat and look up the workflow in the current catalog. Version 3.3.21 can also use the Codex executable supplied by the desktop app for this lookup. If the workflow was disabled or removed, the agent can continue unaffected work with the available tools. You decide whether to approve any required Hook still awaiting review. |
 | A read-only chat asks for permission to look up a workflow | The host can require approval for a lookup tool that can also start tasks. The agent checks the workflows available in this chat and continues with the tools it can use. It explains any additional access the task actually needs. |
 | Input or identity recovery rejected | Preserve actual input, receipts and original failure; use supported inspection rather than rewriting identity or recovery records. |

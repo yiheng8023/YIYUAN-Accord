@@ -18,11 +18,15 @@
 
 YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初步想法，也可以先告诉你平时用的 agent。Accord 帮它选用合适的工具、跟进未完成的工作，和你一起核对结果。
 
-[开始使用](#开始使用) · [支持哪些应用](#我的-agent-能用-accord-吗) · [反馈问题](SUPPORT.md#先说明你需要什么) · [参与共建](#进一步了解与参与)
+[试一试](#开始使用) · [应用与预览](#我的-agent-能用-accord-吗) · [如何配合](#如何工作) · [实测与不足](#普通任务的对照结果) · [参与共建](#进一步了解与参与) · [反馈问题](SUPPORT.md#先说明你需要什么)
 
 ## 开始使用
 
-“我想在小区办个读书会，还不知道从哪开始。” 你可以直接这样告诉 agent。它可以先拟一条消息，问问邻居有没有兴趣。你可以说“再随意些”或“我想办的是亲子读书会”。发不发、发给谁，由你决定。
+你说“我想在小区办个读书会，帮我写条邀请。”又补了一句“改成亲子场，先别发。”
+
+你可以先拿到一份草稿。“有没有邻居想带孩子一起读本书？有兴趣的话，咱们商量个时间吧！”
+
+写邀请是 agent 本来就能做的事。Accord 帮它跟上你的更正，改好邀请，也记得**发送仍然暂停**。发不发、发给谁，由你决定。
 
 **想试试 Accord？** 在平时用的应用里问 agent 就行。
 
@@ -30,19 +34,19 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
 
-请先检查 [3.3.23 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)。发布前请沿用 [3.3.22 的两个插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)。
+请在[发行列表](https://github.com/yiheng8023/YIYUAN-Accord/releases)确认版本。下方 3.3.23 的安装说明在该版发布后适用。此前请用 [3.3.22 的两个插件及对应说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.zh-CN.md#我的-agent-能用-accord-吗)。
 
 ## 我的 agent 能用 Accord 吗？
 
-源码预览供开发者试用。实测记录只说明当时验证过的版本和使用条件。
+ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发者试用。每份实测记录都注明了当时的版本和条件。
 
-| 图&NoBreak;标 | 你使用的应用 | 现在能做什么 |
-| :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **插件 · 3.3.23**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
-| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **插件 · 3.3.23**。[从发行附件安装](#install-antigravity) · [桌面、CLI、VS Code 与独立 ACP 实测范围](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
+| 你使用的应用 | 可用方式与实测范围 |
+| --- | --- |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> **ChatGPT / Codex** | **发行插件**。[请 agent 安装并核验](#install-codex) · [桌面端、CLI、IDE 和 Remote 的使用条件](docs/user-guide.md#当前入口与运行条件) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> **Claude Code** | **源码预览**。[开发者本地构建（英文）](docs/architecture.md#local-claude-code-candidate) · [CLI 启动与恢复](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [早期 Windows 桌面启动记录](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> **Pi** | **源码预览**。请 agent [从源码生成试用文件，或核对已有文件](docs/architecture.md#local-pi-extension)（英文说明）。先查有无已加载的副本，再按需试用一个会话。[Skill 发现与调用](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [会话复验](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) **DeepSeek Harness** | **宿主观察**。暂无正式适配包。[Windows 无头模式试用条件](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [同一任务的两组结果](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> **Google Antigravity** | **发行插件**。[从发行附件安装](#install-antigravity) · [桌面、CLI、VS Code 与独立 ACP 实测范围](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
 
 <a id="install-antigravity"></a>
 
@@ -92,24 +96,23 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 ## 如何工作
 
-以写一张首用排障卡为例，看看你、Accord 和宿主怎么配合。
+读书会的例子里，同一句话包含两个决定。改稿可以继续，发送要等你改变决定。
 
 ```mermaid
-flowchart TD
-    U["你提出目标<br/>一张首用排障卡"] --> A["agent 按 Accord 指引<br/>理清要求，选用工具"]
-    A -- 条件齐备 --> H["agent 用宿主工具<br/>查资料，写卡片"]
-    H --> V["agent 核对卡片<br/>步骤和出处"]
-    V -- 符合要求 --> R["你收到卡片<br/>附出处和适用范围"]
-    V -- 需要调整 --> A
-    A -. 有需要时 .-> Q["你做决定或授权"]
-    Q -. 收到决定 .-> A
+flowchart TB
+    U(["改成亲子场，先别发"]) --> D["改邀请草稿"]
+    U -.-> H["暂停发送"]
+    D --> V["核对是否适合亲子参加"]
+    V -->|还要改| D
+    V -->|符合要求| R(["把草稿交给你"])
+    H -.-> W["保留决定，等你另行确认"]
 ```
 
-agent 可以直接用应用已有的能力。Accord 帮它判断什么时候需要借助其他工具、如何配合、怎样核对结果。需要连接新服务时，agent 应先说明授权后能做什么，由你决定。[各方如何配合](docs/architecture.md#design-to-host)
+**换到需要查证的任务。** 比如你要一张给新用户的排障卡。agent 用应用里的工具读说明、写卡片。Accord 帮它区分插件是否安装、启用、获得必要信任，以及当前会话是否真的加载。若版本变了，就复核受影响的步骤。需要你信任某个 Hook 时，agent 可以先整理其他步骤，把决定留给你。[看两组卡片的实测结果](#普通任务的对照结果)
 
-Accord 的设计独立于具体厂商和模型，通过各宿主自己的适配方式工作。你可以用自然语言查看结果和依据。在支持的宿主中，agent 还能读取结构化的目标、输入和未完事项，接续工作。
+**继续上次的工作。** 在支持的宿主中，agent 能核对已保存的目标、输入和未完事项。若中断前已经请求发送，却查不到结果，先查原来的发送记录。仅凭没有回执，不能再发一次。[各方如何配合](docs/architecture.md#design-to-host) 各宿主用自己的方式接入，Accord 的协作原则不依赖某一家厂商或某个模型。
 
-3.3.20 加入人与 agent 都能查询的关系图。在 Codex 执行任务时，可查受保护输入变化后哪些交付需要复核。维护 Accord 时，可沿设计职责查找相关宿主能力和证据。[图查询及其依据](docs/architecture.md#querying-the-local-views)
+**查一处变化的影响。** 在支持的 Codex 任务中，可以问“原文变了，哪些交付要重查？”维护者也能从同一项设计职责查到受影响的能力、案例和来源。两种查询各用自己的依据。[关系图与 JSON 查询](docs/architecture.md#querying-the-local-views) · [验收标准](docs/operations/ACCEPTANCE-v3.3.md#checks-3323)
 
 在 Codex 中，你可以让 agent 为任务选择已启用的 Skill。通常需要点名的 Skill，只有宿主和作者都允许代选时才包含在内。agent 会核对原文及其对交付的实际帮助。在 Antigravity 中，限用户调用的 Skill 需要你通过宿主亲自选择。其他宿主按各自的调用规则处理。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 

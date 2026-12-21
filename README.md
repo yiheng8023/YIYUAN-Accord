@@ -18,11 +18,15 @@
 
 YIYUAN Accord is an open-source system for working with AI agents. You can start with a rough idea and the agent you already use. Accord helps the agent choose tools, keep track of unfinished work and check the result with you.
 
-[Get started](#get-started) · [Supported apps and previews](#where-can-i-use-accord) · [Report a problem](SUPPORT.md#start-with-what-you-need) · [Contribute](#learn-more-and-participate)
+[Try it](#get-started) · [Apps and previews](#where-can-i-use-accord) · [How it works](#how-it-works) · [Results and limitations](#ordinary-use-evaluation) · [Contribute](#learn-more-and-participate) · [Report a problem](SUPPORT.md#start-with-what-you-need)
 
 ## Get started
 
-“I’d love to start a neighborhood book club. Where do I begin?” Your agent can draft a short message to see who’s interested. You can say “Make it more casual” or “I had a parent–child book club in mind.” You decide whether to send it and who gets it.
+“Help me invite the neighbors to a book club.” Then you add, “Make it for parents and kids. Don’t send it yet.”
+
+You get a draft. “Would you and your kids like to read a book together? If you’re interested, let’s pick a time.”
+
+Your agent can already write an invitation. Accord helps it keep track of both instructions so it revises the draft and **leaves it unsent**. You decide whether to send it and who gets it.
 
 **Want to try Accord?** Ask the agent in the app you already use.
 
@@ -30,19 +34,19 @@ YIYUAN Accord is an open-source system for working with AI agents. You can start
 
 Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
 
-Check the [3.3.23 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23) first. Until it is available, use the [3.3.22 plugins](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22).
+Check the [release list](https://github.com/yiheng8023/YIYUAN-Accord/releases) first. The 3.3.23 installation instructions below apply once that release is available. Until then, use the [3.3.22 plugins and instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.md#where-can-i-use-accord).
 
 ## Where can I use Accord?
 
-The source previews are for developers. Each report describes the versions and conditions tested. Most reports are in Chinese.
+ChatGPT/Codex and Google Antigravity have released plugins. Source previews are for developers. Each report covers the versions and conditions tested. Most reports are in Chinese.
 
-| Icon | Your application | What you can do today |
-| :---: | --- | --- |
-| <img src="https://openai.com/favicon.svg" width="24" alt=""> | **ChatGPT / Codex** | **Plugin · 3.3.23.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
-| <img src="https://claude.com/icon.svg" width="24" alt=""> | **Claude Code** | **Source preview.** [Local build for developers](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
-| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> | **Pi** | **Source preview.** Ask your agent to [prepare a trial file from source or check one you have](docs/architecture.md#local-pi-extension). Have it check for an active copy before loading the extension for one session. [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
-| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) | **DeepSeek Harness** | **Host observations.** No released adapter. [Windows headless trial requirements](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [Paired task results](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
-| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> | **Google Antigravity** | **Plugin · 3.3.23.** [Install from the release asset](#install-antigravity) · [Desktop, CLI, VS Code and independent ACP observations](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
+| Your application | Availability and tested scope |
+| --- | --- |
+| <img src="https://openai.com/favicon.svg" width="24" alt=""> **ChatGPT / Codex** | **Release plugin.** [Ask your agent to install and verify it](#install-codex) · [Desktop, CLI, IDE and Remote requirements](docs/user-guide.md#current-entries-and-runtime) |
+| <img src="https://claude.com/icon.svg" width="24" alt=""> **Claude Code** | **Source preview.** [Local build for developers](docs/architecture.md#local-claude-code-candidate) · [CLI startup and resume](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r208-host-preview) · [Earlier Windows desktop startup test](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#claude-windows-startup-r131) |
+| <img src="https://pi.dev/logo-auto.svg" width="24" alt=""> **Pi** | **Source preview.** Ask your agent to [prepare a trial file from source or check one you have](docs/architecture.md#local-pi-extension). Have it check for an active copy before loading the extension for one session. [Skill discovery](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#pi-native-skill-entry) · [Session checks](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck) |
+| ![](https://www.google.com/s2/favicons?domain=www.deepseek.com&sz=24) **DeepSeek Harness** | **Host observations.** No released adapter. [Windows headless trial requirements](research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r229-deepseek-first-use) · [Paired task results](research/evaluations/accord-toggle-v1.md#r233-dsh-toggle-pair) |
+| <img src="https://antigravity.google/assets/image/antigravity-logo.png" width="24" alt=""> **Google Antigravity** | **Release plugin.** [Install from the release asset](#install-antigravity) · [Desktop, CLI, VS Code and independent ACP observations](research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) |
 
 <a id="install-antigravity"></a>
 
@@ -92,24 +96,23 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
 
 ## How it works
 
-Here is how the roles fit together when you ask for a quick-start troubleshooting card.
+In the book club example, the agent can revise the draft while your decision to hold off on sending stays in effect.
 
 ```mermaid
-flowchart TD
-    U["You ask for a result<br/>A quick-start card"] --> A["The agent follows<br/>Accord’s guidance<br/>to choose tools"]
-    A -- Ready --> H["The agent drafts<br/>with host tools"]
-    H --> V["The agent checks<br/>Steps and sources"]
-    V -- Meets the goal --> R["You get the card<br/>Sources and scope"]
-    V -- Needs revision --> A
-    A -. As needed .-> Q["You decide<br/>or grant permission"]
-    Q -. Decision received .-> A
+flowchart TB
+    U(["Include kids. Don’t send yet."]) --> D["Revise the invitation"]
+    U -.-> H["Hold off on sending"]
+    D --> V["Check it welcomes families"]
+    V -->|Needs work| D
+    V -->|Ready| R(["Give you the draft"])
+    H -.-> W["Wait for your decision"]
 ```
 
-Accord helps the agent decide when another tool would help, how to combine it with what the app already does and how to check the result. The agent can use its own tools directly. If a new connection needs your permission, the agent should explain what it would let the app do. [How the pieces fit together](docs/architecture.md#design-to-host)
+**When the task needs evidence.** Say you want a troubleshooting card for new users. The agent uses the app’s tools to read the instructions and draft the card. Accord helps it check installation, enablement, required trust and loading in the current chat separately. If the version changes, it revisits the affected steps. If a Hook needs your trust, the agent can prepare the other steps and leave that decision to you. [Compare two real attempts](#ordinary-use-evaluation)
 
-Accord’s design is independent of any one vendor or model. Each host has its own integration requirements. You can review the result and its evidence in plain language. Where the host supports it, agents can also read structured goals, inputs and unfinished work to pick up a task.
+**Picking up interrupted work.** Where the host supports it, the agent can check saved goals, inputs and open questions. If a request to send something was already in progress, it checks the original record. A missing receipt alone cannot justify sending it again. [How the pieces fit together](docs/architecture.md#design-to-host) Each host has its own integration. Accord’s design is independent of any one vendor or model.
 
-Version 3.3.20 introduced a relation graph for people and agents. In a Codex task, it traces protected inputs to the outputs that need review after a change. During maintenance, it links design responsibilities to host capabilities and evidence. [Graph queries and sources](docs/architecture.md#querying-the-local-views)
+**Tracing a change.** In a supported Codex task, ask “Which deliverables need another look after this source changed?” Maintainers can trace a design responsibility to related capabilities, cases and sources. Each query uses evidence specific to its scope. [Relation graph and JSON queries](docs/architecture.md#querying-the-local-views) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3323)
 
 In Codex, you can ask the agent to choose an enabled Skill for the task. This can include a Skill that usually needs to be named when the host and its author permit delegation. The agent checks the original instructions and how they helped with the result. In Antigravity, select a user-only Skill yourself through the host. Other hosts follow their own invocation rules. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [Further reading](docs/user-guide.md#principles-and-further-reading)
 
@@ -125,12 +128,12 @@ In Codex, you can ask the agent to choose an enabled Skill for the task. This ca
 
 In one Codex CLI 0.170 comparison, each configuration delivered a usable troubleshooting card without human intervention. The Accord card grouped installation, enablement, trust and loading checks. This run took 10.7 seconds longer and used 8,149 more tokens with Accord enabled.
 
-| Configuration | Delivery time | Cumulative tokens, including cached input |
+| Setup | Time | Total tokens |
 | --- | ---: | ---: |
 | Host only | 33.1 s | 174,296 |
 | Accord 3.3.17 | 43.8 s | 182,445 |
 
-The evaluation keeps the two outputs and the conditions of this run together. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
+Totals include cached input. You can compare both outputs under the same test conditions. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 In a separate Windows CLI review of bilingual release notes, the enabled r195 run inherited a flag that called for rechecking earlier workspace input. It timed out at 105.3 seconds without delivering. The next run, with Accord disabled for that process, delivered in 43.5 seconds. [Review outputs and starting conditions](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
 

@@ -5548,6 +5548,220 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_ordinary_turn_requires_the_paired_persistent_deadline(self):
         self.check_persistent_deadline(True, short=True)
 
+    def test_skill_directory_belongs_to_the_opening_turn_in_both_readers(self):
+        transcript, old, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        turn, text = 'next', 'Read the correction.'
+        ctx = dict(rows[2]['payload'], collaboration_mode=settings['collaboration_mode'])
+        rows[2]['payload'] = ctx
+        start = self.ordinary_root_boundary(old, turn, settings, 1)
+        end = [rollout_record('turn_context', dict(ctx, turn_id=turn, root_turn_id=turn)), rollout_text_message(text)]
+        notice = self.native_message(turn, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
+        delta = rollout_record('world_state', {'full': False, 'state': {'host_skills': {'entries': {}}}})
+        self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=rows[0]['timestamp']) for i, r in enumerate(rows)])
+        self.assert_bound(self.receipt_epoch(), 0, **dict(output_contract('Check', 'Read'), canContinue=True))
+        call = self.direct_state_caller(timeout=30)
+        self.turn_metadata['turn_id'] = turn
+        stale = self.native_message(old, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
+        changed = dict(end[0], payload=dict(end[0]['payload'], approval_policy='on-request'))
+        for long in (False, True):
+            if long:
+                append_assistant_padding(transcript, 135)
+            offset = transcript.stat().st_size
+            for opening, frames, valid in ((start, [notice, delta], True), (start, [delta], True),
+                                           (start, [notice], False), (start, [delta, delta], False),
+                                           (start[::2], [notice, delta], False), (start, [stale], False),
+                                           (start[:1] + [notice] + start[1:], [], False),
+                                           (start[::2], [notice], False), (start, [], True), (start, None, False)):
+                with self.subTest(long=long, settings=len(opening), stale=frames == [stale],
+                                  frames=[r['type'] for r in frames] if frames is not None else 'changed permission'):
+                    self.append_numbered([*opening, *frames, *end] if frames is not None else
+                                         [*opening, changed, *end[1:]])
+                    if not long and opening is start and frames == [notice, delta]:
+                        self.submit_native_prompt(text, transcript, self.turn_metadata)
+                        before = self.state_snapshot()
+                    proof = self.input_snapshot(call)['nativeInputEvidence']
+                    self.assertEqual(proof['state'], 'observed' if valid else 'unknown', proof['reason'])
+                    if valid:
+                        self.assertEqual([r['turnId'] for r in proof['records']], [old, turn])
+                        self.assertEqual([r['turnId'] for r in proof['controls'] if r.get('section') == 'host_skills'],
+                                         [turn] if frames else [])
+                self._truncate_at(transcript, offset)
+        self.assert_unchanged(before)
+
+    def test_persistent_update_after_an_adjacent_root_needs_rebuild_and_real_input(self):
+        transcript, old, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        settings['reasoning_effort'] = settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        thread = self.turn_metadata['thread_id']
+        applied = applied_settings(thread, settings)
+        rows[1:2] = [applied, started_root(old, 'composer', 1)]
+        ctx = rows[3]['payload']
+        ctx.pop('collaboration_mode')
+        ctx['effort'] = 'persistent'
+        rows.append(self.workspace_state())
+        permissions = rows[-1]['payload']['state']['permissions']
+        self.write_rollout(transcript, [dict(row, timestamp=rows[0]['timestamp'], ordinal=i)
+                                        for i, row in enumerate(rows)])
+        self.next_ordinal = len(rows)
+        contract = output_contract('Keep', 'Verify', unresolved=['Existing unknown'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
+        self.append_numbered([rollout_item('message', role='assistant', content='x' * 262144)] * 129)
+        call = self.direct_state_caller(timeout=30)
+        prior, resumed = 'adjacent', 'after-update'
+
+        def inspect():
+            return self.input_snapshot(call)['nativeInputEvidence']
+
+        def human(turn, text):
+            message = self.native_message(turn, text, 'user.text', {'provenance': {'type': 'user'}})
+            done = completed_user_input(thread, turn, 'ui-' + turn, text, 1, 2)
+            reply = self.submit_turn(turn, text, [message, done])
+            self.append_numbered([self.native_message(turn, hook_context(reply),
+                                                       'hooks.additional_context', hook_input_provenance())])
+
+        def delta(**state):
+            return rollout_record('world_state', {'full': False, 'state': state})
+
+        self.append_numbered([*self.ordinary_root_boundary(old, prior, settings, 2),
+                              rollout_record('turn_context', dict(ctx, turn_id=prior, root_turn_id=prior))])
+        human(prior, 'Review the previous result.')
+        self.append_numbered([rollout_item('function_call', name='write', call_id='pending', arguments='{}',
+                                          internal_chat_message_metadata_passthrough={'turn_id': prior})])
+        offset = transcript.stat().st_size
+        start = started_root(resumed, 'app_update_resume', 4)
+        context = dict(ctx, turn_id=resumed, root_turn_id=resumed)
+        notice = self.native_message(resumed,
+            "<app_update_resume>The app restarted for an update and interrupted the previous turn. "
+            "Continue the user's unfinished task from where it stopped. Check what interrupted actions already did "
+            "before retrying them.</app_update_resume>", 'additional_content.app_update_resume', host_input_provenance())
+        notice['payload']['id'] = 'msg_review'
+        self.append_numbered([applied, start,
+            self.native_message(resumed, 'Sessions', 'exec.command_sessions', host_input_provenance()),
+            self.native_message(resumed, 'Removed', 'tools.removed_definition', host_input_provenance()),
+            self.deferred_tools(resumed), self.deadline_pair(resumed)[0],
+            delta(environments={'subagents': ''}, tools={'a': None}, top_level_tools={'local': {'inspect': None}},
+                  persistent_turn_budget={'instructions': 'a'*40, 'deadline': 'c'*40}),
+            rollout_record('turn_context', context),
+            *[self.native_message(resumed, note, 'hooks.additional_context', hook_input_provenance())
+              for note in ['Accord task entry: current coordination Skill body supplied by the native Hook.',
+                           'Accord: stored task evidence needs recovery reconciliation. '
+                           'Read checkpoint status and inspect current user/host authority, prior effects and writer ownership. '
+                           'A new native user input enters normally; check previous effects.']],
+            notice, delta(additional_context={'app_update_resume': ['d'*40, 'msg_review']}),
+            rollout_item('function_call_output', call_id='pending', output='late',
+                         internal_chat_message_metadata_passthrough={'turn_id': resumed})])
+        rebuilt = self.rebuild_rows(context, applied, start)
+        rebuilt[1]['payload']['state']['permissions'] = permissions
+        self.append_numbered(rebuilt)
+        human(resumed, 'Check without retrying.')
+        saved = self.state_snapshot()
+        proof = inspect()
+        self.assertEqual(proof['state'], 'observed', proof.get('reason'))
+        self.assertEqual([r['turnId'] for r in proof['records']], [old, prior, resumed])
+        self.assert_complete_inputs(proof)
+        review, = [c for c in proof['controls'] if c.get('type') == 'host-interruption']
+        self.assertEqual((review['previousTurnId'], review['turnId'], review['businessEffects']),
+                         (prior, resumed, 'unverified'))
+        self.assertEqual([c['id'] for c in review['unansweredCalls']], ['pending'])
+        original = self._read_tail(transcript, offset)
+        for index, key, value in [(0, 'thread_id', 'other'), (2, 'role', 'user'), (6, 'state', {'tools': {}}),
+                                  (7, 'approval_policy', 'other'), (8, 'role', 'user'),
+                                  (10, 'content', [{'type': 'input_text', 'text': 'Retry.'}]),
+                                  (11, 'state', {'additional_context': {'app_update_resume': ['d'*40, 'msg_other']}}),
+                                  (14, 'state', {'permissions': {}}), (-2, 'turn_id', prior), (-1, 'role', 'user')]:
+            with self.subTest(index=index):
+                tail = [json.loads(line) for line in original.splitlines()]
+                tail[index]['payload'][key] = value
+                self._replace_rows(transcript, offset, tail)
+                self.assertEqual(inspect()['state'], 'unknown')
+        for dropped in [slice(-1, None), slice(-3, None), slice(13, 19)]:
+            with self.subTest(dropped=dropped):
+                tail = [json.loads(line) for line in original.splitlines()]
+                del tail[dropped]
+                for i, row in enumerate(tail, tail[0]['ordinal']):
+                    row['ordinal'] = i
+                self._replace_rows(transcript, offset, tail)
+                self.assertEqual(inspect()['state'], 'unknown')
+        self._replace_tail(transcript, offset, original)
+        self.assert_unchanged(saved)
+        result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=2, **contract)
+        self.assertFalse(result['isError'], self._sc(result).get('reason'))
+        state = self.read_checkpoint()
+        self.assertEqual((state['mode'], state['unresolved'][:-1]), ('paused', contract['unresolved']))
+        self.assertIn(str(review['lastCall']['requestOffset']), state['unresolved'][-1])
+        self.assert_complete_inputs(inspect())
+        follow = transcript.stat().st_size
+        self.append_numbered([self.workspace_state()])
+        human(resumed, 'Keep waiting for confirmation.')
+        tail = self._read_tail(transcript, follow)
+        for change in ('missing', 'changed', 'prefix', 'old-hook', 'no-hook', 'no-completion'):
+            with self.subTest(follow=change):
+                rows = [json.loads(line) for line in tail.splitlines()]
+                if change == 'missing':
+                    del rows[0]['payload']['state']['permissions']
+                elif change == 'changed':
+                    rows[0]['payload']['state']['permissions']['instructions'] = 'Changed'
+                elif change == 'prefix':
+                    rows[0]['payload'] = delta(permissions={'approved_command_prefixes': [['new']]})['payload']
+                elif change == 'old-hook':
+                    rows[-1]['payload'] = json.loads(original.splitlines()[-1])['payload']
+                elif change == 'no-hook':
+                    rows.pop()
+                else:
+                    rows.pop(-2)
+                    rows[-1]['ordinal'] -= 1
+                self._replace_rows(transcript, follow, rows)
+                self.assertEqual(inspect()['state'], 'unknown')
+        self._replace_tail(transcript, follow, tail)
+        self.assert_complete_inputs(inspect())
+        self.assertEqual(self.read_checkpoint(), state)
+        contract['unresolved'] = state['unresolved']
+        snapshot, ordinal = self.state_snapshot(), self.next_ordinal
+        later = 'ordinary-after-update'
+        for bind_first in (False, True):
+            with self.subTest(bind_first=bind_first):
+                revision = 3
+                if bind_first:
+                    result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                                  expectedRevision=revision, **contract)
+                    self.assert_mcp_success(result)
+                    self.assert_paused(self.read_checkpoint(), state)
+                    revision += 1
+                self.append_numbered([*self.ordinary_root_boundary(resumed, later, settings, 7),
+                                      rollout_record('turn_context', dict(ctx, turn_id=later, root_turn_id=later))])
+                human(later, 'Check the remaining work.')
+                if not bind_first:
+                    combined = self._read_tail(transcript, follow)
+                    for i in (1, 2, 3):
+                        rows = [json.loads(line) for line in combined.splitlines()]
+                        del rows[i]
+                        for k, row in enumerate(rows, rows[0]['ordinal']):
+                            row['ordinal'] = k
+                        self._replace_rows(transcript, follow, rows)
+                        self.assertEqual(inspect()['state'], 'unknown', i)
+                    rows = [json.loads(line) for line in combined.splitlines()]
+                    self.assertEqual(rows[4]['payload']['type'], 'task_complete')
+                    closed = datetime.fromisoformat(rows[4]['timestamp'])
+                    rows[3]['timestamp'] = (closed + timedelta(milliseconds=1)).isoformat()
+                    self._replace_rows(transcript, follow, rows)
+                    self.assertEqual(inspect()['state'], 'unknown', 'receipt later than closure')
+                    self._replace_tail(transcript, follow, combined)
+                proof = inspect()
+                self.assert_complete_inputs(proof)
+                self.assertEqual([r['turnId'] for r in proof['records']][-3:], [resumed, resumed, later])
+                result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                              expectedRevision=revision, **contract)
+                self.assert_mcp_success(result)
+                self.assert_paused(self.read_checkpoint(), state)
+                self.assert_complete_inputs(inspect())
+                if not bind_first:
+                    self._replace_tail(transcript, follow, tail)
+                    self.assertEqual(set(snapshot), set(self.state_snapshot()))
+                    for name, data in snapshot.items():
+                        (self.state / name).write_bytes(data)
+                    self.turn_metadata['turn_id'], self.next_ordinal = resumed, ordinal
+
     def check_persistent_deadline(self, split, short=False):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()

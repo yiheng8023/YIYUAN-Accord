@@ -40,17 +40,19 @@ Distinguish installation, enablement, discovery, matching, selection, use
 and results. Read, wrap or dispatch reviewed originals only as authorized.
 Attach native Skill input where supported. Verify recipient control,
 source, adoption and effects. Record the request, delegation and who chose.
-Report gaps or use permitted alternatives.
+When blocked, try a permitted alternative or use available tools to
+establish or repair a prerequisite within scope. Finish the original task.
+Check the outcome and recovery path. If reuse matters, test fresh input.
 
 Compare sources, scope, owners and effects across names. Reuse compatible
 guidance, preserving distinct duties and independent checks. Resolve conflicts
 by host priority and user choice. A Hook marks a lifecycle point. Verify who
 acted and how.
 
-Run independent work in parallel when helpful. If steps wait on each other,
-find the missing prerequisite. Hold retries, conflicts and dependent work
-until pending effects are known. A missing file cannot rule out a pending
-write. Withdrawal alone cannot authorize rollback.
+Parallelize independent work when useful. Trace blocked dependencies.
+Hold retries, conflicts and dependent work until effects are known.
+An absent file cannot exclude a pending write. Withdrawal alone cannot
+authorize rollback.
 
 Compare maintained external options for gaps, uncertainty, domain changes
 or likely gains even if native tools suffice. Check capability, evidence, fit,
@@ -156,11 +158,11 @@ user choices.
 
 ## Compose temporarily for the task
 
-Use supported host interfaces to assemble the currently needed capabilities.
-Bind each participant's role, inputs/outputs, dependencies, authority, state,
-resource ownership and exit or recovery condition. Components need composable
-interfaces, not a separate self-installer each. Validate compatibility and the
-combined result; rearrange, replace or detach participants when evidence changes.
+Compose as needed through supported host interfaces. Bind each role,
+inputs, outputs, dependencies, authority, state, resource ownership and exit or
+recovery condition. Avoid separate installers per component. Check compatibility
+and the combined result. Trace changes through affected dependencies.
+Adjust or detach participants as evidence changes.
 Release task-local routes, bindings and exposure when their purpose ends, while
 preserving the user's installed choices and any unfinished recovery responsibility.
 A temporary composition is not permanent activation or permission for new setup.

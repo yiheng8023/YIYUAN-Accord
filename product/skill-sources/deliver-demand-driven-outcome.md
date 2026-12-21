@@ -41,14 +41,15 @@ Ask only for missing decisions, permission or personal action. Hold prompts risk
 <!-- /accord -->
 
 <!-- accord:action -->
-Handle simple work directly. Reuse host tools within scope and isolation.
-For gaps or likely gains compare tools, Skills, MCP and allowed web sources.
-Check partial or empty results. Give each delegate a question. Choose and
-verify role, history, model and effort as supported. Keep one writer.
-Check results. Combine intent, host signals and upstream evidence. Recheck
-affected choices, permissions, resources and combined effects on change.
-Continue independent work. On startup failure use an authorized alternative
-or wait for change. Respect user limits on trust, data, cost and effects.
+Do simple work directly. Reuse host tools within scope and isolation.
+For gaps or gains compare tools, Skills, MCP and allowed web sources.
+Check partial or empty results. Give each delegate a question. Set and
+verify role, history, model and effort as supported. Check results.
+Keep one writer. Combine intent, host signals and upstream evidence.
+On change, revisit affected choices, permissions, resources and combined
+effects. Continue independent work. If blocked, try an authorized
+alternative or meet prerequisites within scope. Resume when ready.
+Respect user limits on trust, data, cost and effects.
 
 At milestones compare commitments, progress and actual delivery. Fix reporting
 gaps without replay. Finish authorized omissions. Keep cancellations closed

@@ -1070,7 +1070,7 @@ function pairedContext(p, settings, mode) {
 
 function checkpointRootContext(edge, line, binding, previous) {
   const original = line.payload;
-  const paired = (edge.trigger === RESUME_TRIGGER || edge.attribution?.turn_trigger === 'composer') && previous?.effort === 'persistent' &&
+  const paired = (edge.receiptedUpdate || edge.trigger === RESUME_TRIGGER || edge.attribution?.turn_trigger === 'composer') && previous?.effort === 'persistent' &&
     !Object.hasOwn(previous, 'collaboration_mode') && previous.model === edge.candidateModel;
   if (paired) line = {...line, payload: pairedContext(line.payload, edge.settings, edge.mode)};
   const strictPermissions = paired || edge.multipleRoots || edge.catalogOrdinal != null || edge.updated;
@@ -1099,8 +1099,10 @@ function prefixToolDelta(line) {
 // An ordinary root may refresh its deadline and Skills in one directory
 // or two adjacent pairs. A mode change needs its own matching announcement.
 function pendingRootNotice(edge) {
-  return edge?.refresh || edge?.budget || edge?.modeNotice ||
-    edge?.settings?.reasoning_effort === 'persistent' && edge.skillNotice;
+  // A catalogue can open any turn. Keep its owner until the context matches,
+  // even if the host sent only a directory delta and no deadline.
+  return edge?.catalogOrdinal != null || edge?.directory || edge?.refresh ||
+    edge?.currentDate || edge?.commandSessions;
 }
 
 function nextPersistentNotice(edge, line, previous, at) {
@@ -1265,38 +1267,53 @@ const UPDATE_NOTICE = 'additional_content.' + UPDATE_TRIGGER;
 const UPDATE_TEXT = "<app_update_resume>Codex Desktop restarted for an update and interrupted the previous turn. Continue the user's unfinished task from where it stopped.</app_update_resume>";
 const UPDATE_REVIEW_TEXT = "<app_update_resume>The app restarted for an update and interrupted the previous turn. Continue the user's unfinished task from where it stopped. Check what interrupted actions already did before retrying them.</app_update_resume>";
 
-// Desktop can resume a persistent turn with no human message or Hook. Require
-// the entire producer sequence. A prefix directory never supplies authority.
+// Validate the exact producer order for each Desktop transition. A prefix
+// directory cannot grant permission. A Hook here cannot replace a receipt.
+const RESTART_FRAMES = ['tools.removed_definition', 'combined', 'persistent_mode.turn_budget',
+  'directory', 'context', UPDATE_NOTICE, 'link'];
+const ABRUPT_FRAMES = ['combined', 'persistent_mode.turn_budget', 'directory', 'context'];
+const UPDATE_WITH_INPUT = ['exec.command_sessions', 'tools.removed_definition', 'tools.deferred_namespaces',
+  'persistent_mode.turn_budget', 'directory', 'context', 'hooks.additional_context',
+  'hooks.additional_context', UPDATE_NOTICE, 'link'];
+
 function desktopRestartFrame(update, line, binding, previous) {
   const p = line.payload, state = p?.state;
   const notice = (...kinds) => hostInstructionMessage(line, update.turnId, kinds, true);
   const delta = line.type === 'world_state' && producerKeys(line, ['ordinal','timestamp','type','payload']) &&
     producerKeys(p, ['full', 'state']) && p.full === false;
-  switch (line.ordinal - update.startOrdinal + (update.abrupt ? 1 : 0)) {
-    case 1: return notice('tools.removed_definition');
-    case 2: return notice(update.abrupt ? 'exec.command_sessions' : 'host_skills.instructions',
+  const sequence = update.receiptedUpdate ? UPDATE_WITH_INPUT : update.abrupt ? ABRUPT_FRAMES : RESTART_FRAMES;
+  const frame = sequence[line.ordinal - update.startOrdinal - 1];
+  switch (frame) {
+    case 'hooks.additional_context': return notice(frame) && isValidNonReceiptHostHook(line, update.turnId, binding.sessionId);
+    case 'combined': return notice(update.abrupt ? 'exec.command_sessions' : 'host_skills.instructions',
       'permissions.approved_command_prefix_saved', 'tools.deferred_namespaces');
-    case 3: return notice('persistent_mode.turn_budget');
-    case 4: {
-      if (!delta || !producerKeys(state, ['environments', 'permissions', 'persistent_turn_budget', 'tools',
-          ...update.abrupt ? [] : ['host_skills', 'top_level_tools']])) return false;
+    case 'directory': {
+      const extra = update.receiptedUpdate ? ['top_level_tools'] :
+        update.abrupt ? ['permissions'] : ['permissions', 'host_skills', 'top_level_tools'];
+      if (!delta || !producerKeys(state, ['environments', 'persistent_turn_budget', 'tools', ...extra])) return false;
       const {permissions, persistent_turn_budget: budget, ...catalog} = state;
       const split = state => ({...line, payload: {full: false, state}});
-      return producerKeys(budget, ['instructions','deadline']) && instructionDigest(budget.instructions) &&
-        instructionDigest(budget.deadline) && producerKeys(catalog.environments, ['subagents']) &&
-        typeof catalog.environments.subagents === 'string' && approvedPrefixDirectoryDelta(split({permissions})) &&
-        directoryDelta(split(catalog), false, true);
+      if (!producerKeys(budget, ['instructions','deadline']) || !instructionDigest(budget.instructions) ||
+          !instructionDigest(budget.deadline) || !producerKeys(catalog.environments, ['subagents']) ||
+          typeof catalog.environments.subagents !== 'string') return false;
+      if (update.receiptedUpdate) {
+        const entries = (map, valid) => map && typeof map === 'object' && !Array.isArray(map) &&
+          Object.keys(map).length > 0 && Object.entries(map).every(([key, value]) => text(key) && valid(value));
+        const removals = map => entries(map, value => value === null);
+        return removals(catalog.tools) && entries(catalog.top_level_tools, removals);
+      }
+      return approvedPrefixDirectoryDelta(split({permissions})) && directoryDelta(split(catalog), false, true);
     }
-    case 5:
+    case 'context':
       return line.type === 'turn_context' && checkpointRootContext({...update, ...previous}, line, binding, update.previousContext);
-    case 6:
+    case UPDATE_NOTICE:
       return notice(UPDATE_NOTICE) && p.id.startsWith('msg_') && p.content[0].text === UPDATE_REVIEW_TEXT;
-    case 7: {
+    case 'link': {
       const link = state?.additional_context?.[UPDATE_TRIGGER];
       return delta && producerKeys(state, ['additional_context']) && producerKeys(state.additional_context, [UPDATE_TRIGGER]) &&
         Array.isArray(link) && link.length === 2 && instructionDigest(link[0]) && link[1] === update.noticeId;
     }
-    default: return false;
+    default: return frame !== undefined && notice(frame);
   }
 }
 
@@ -1315,7 +1332,7 @@ function updateFrame(update, line, binding) {
   if (!at || at < update.at || line.ordinal !== update.ordinal + 1 || line.ordinal - update.startOrdinal > 16) return false;
   const previous = {ordinal: update.ordinal, at: update.at};
   update.at = at; update.ordinal = line.ordinal;
-  if (update.receiptAbsent || update.abrupt) return desktopRestartFrame(update, line, binding, previous);
+  if (update.receiptAbsent || update.abrupt || update.receiptedUpdate) return desktopRestartFrame(update, line, binding, previous);
   if (update.context) {
     if (kind === UPDATE_NOTICE && hostInstructionMessage(line, update.turnId, [kind], true) &&
         p.content[0].text === UPDATE_TEXT) { update.notice = true; return true; }
@@ -2764,6 +2781,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
               recentReceiptMarker(unsealedTriplet.binding, unsealedTriplet.receipt), sourceRef)) {
             if (restartWitness) return empty('native-input-update-unproven');
             unsealedUnpaired = true;
+          } else if (restartWitness && supplementAt) {
+            // Closure must follow the whole receipt, including the Hook.
+            supplementAt = rolloutUtcTime(line.timestamp);
           }
           unsealedTriplet = null;
         }
@@ -3220,7 +3240,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         update.receiptAbsent = true;
       }
     }
-    if ((update?.receiptAbsent || update?.abrupt) && line.type !== 'turn_context') {
+    if (update?.canLinkReceipt && line.ordinal === update.startOrdinal + 1 &&
+        attrs?.content_item_kinds?.[0] === 'exec.command_sessions') update.receiptedUpdate = true;
+    if ((update?.receiptAbsent || update?.abrupt || update?.receiptedUpdate && !update.notice) && line.type !== 'turn_context') {
       if (gap || !updateFrame(update, line, binding)) return empty('native-input-update-unproven');
       signals.push([row.offset, digest]);
       if (payload.state?.permissions) {
@@ -3228,10 +3250,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         update.permissionDirectory = {turnId: update.turnId, type: 'world_state', section: 'permissions',
           sourceRef: location, recordOffset: row.offset, recordSha256: digest, controlDisposition: APPROVED_PREFIX_REVIEW};
         controls.push(update.permissionDirectory);
-      } else if (update.complete && line.type === 'response_item') {
+      } else if (update.receiptedUpdate && update.noticeId) {
+        update.notice = true;
+      } else if (update.complete && attrs?.content_item_kinds?.[0] === UPDATE_NOTICE) {
         update.noticeId = payload.id;
         update.noticeRef = location; update.noticeHash = digest;
-      } else if (update.complete) {
+      } else if (update.complete && !update.receiptedUpdate) {
         controls.push(interruptionRecord(update, location, row.offset, digest));
         restarted = turn;
         update = null;
@@ -3418,6 +3442,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         adoptedHadWork: Boolean(interrupted?.adoptedHadWork || adoptedHadWork || interrupted?.businessEffects === 'unverified' || lastCall || unanswered.size),
         adoptedTermination: interrupted?.termination ?? null,
         adoptedAmbiguous: adoptedAmbiguousCalls};
+      // Across adjacent roots, a persistent desktop update may leave permissions
+      // unchanged. Require the actual next receipt and its full rebuild. On
+      // reread the retained cursor authenticates the same sequence of bytes.
+      update.canLinkReceipt = trigger === UPDATE_TRIGGER && !restarted && !restartConflict && !interrupted &&
+        !scan.adoptedReceipts && (sealed || freshRoot && extension.multipleRoots) && turn !== binding.turnId &&
+        applied.at >= hookAt && applied.at >= activeContextAt && next?.turnId === payload.turn_id &&
+        permissionsHash && !permissionsChanged && settings.reasoning_effort === 'persistent' &&
+        pairedView?.turn_id === turn && lastPersistentModel({context: pairedView}) === model;
       if (interrupted) {
         Object.assign(update, {noticeRef: interrupted.noticeRef, noticeHash: interrupted.noticeHash,
           businessEffects: interrupted.businessEffects, abortRef: interrupted.abortRef, abortHash: interrupted.abortHash});
@@ -3478,11 +3510,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         line.type === 'compacted' && !rootEdge?.turnId)) return empty('native-input-current-turn-conflict');
     const ordinaryRoot = freshRoot && !verifyingUpdate && !preparingUpdate;
     if (segment && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
-    if (segment || ordinaryRoot && (rebuild || rootEdge?.complete && line.type === 'compacted' ||
+    const updateRebuild = update?.receiptedUpdate && update.notice && rebuilding;
+    if (updateRebuild || segment || ordinaryRoot && (rebuild || rootEdge?.complete && line.type === 'compacted' ||
         !rootEdge?.complete && rootEdge?.usageHash)) {
       const context = rebuild?.step === 2;
-      rebuild = nextCheckpointRebuild(rebuild, line, binding, rootEdge, permissionsHash, previousContext);
+      rebuild = nextCheckpointRebuild(rebuild, line, binding, updateRebuild ? update : rootEdge, permissionsHash, previousContext);
       if (rebuild === false) return empty('native-input-current-turn-conflict');
+      if (!rebuild && updateRebuild) update.rebuilt = true;
       if (context && inRestart && !rootEdge.abrupt && hookAt === null && stream?.restartRoot && hooks[inputIndex]?.turnId === turn &&
           !unanswered.size && !ambiguousCalls && !unresolvedBoundary) {
         const next = {...binding, turnId: turn, model}, promptSha256 = hooks[inputIndex].promptSha256;
@@ -3497,7 +3531,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         if (checkedGrowth) stream.extendRange(row.endOffset);
         if (!freshRoot) rootEdge = null;
       }
-      if (context && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
+      if (context && !updateRebuild && !rootEdge.complete) rootEdge = {...rootEdge, complete: true, context: payload};
     } else if (ordinaryRoot && (!rootEdge?.complete ||
         (extension.multipleRoots || rootEdge.turnId === sealedPreviousTurn || rootEdge.turnId === restarted) && event === 'task_complete')) {
       const previous = rootEdge?.closedTurn ?? sealedPreviousTurn;
@@ -3580,6 +3614,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         if (!composerBoundary && (pendingRootNotice(prior) || prior.currentDate || checkUnsealed && !sealed && (prior.turnId || event === 'task_started'))) {
           return empty('native-input-control-unrecognized');
         }
+        if (prior.turnId && line.type === 'turn_context' && prior.settings &&
+            !checkpointPermissionsMatch(payload, prior.settings)) return empty('native-input-context-conflict');
         if (composerBoundary?.complete) { authorizedNewTurn = composerBoundary.turnId; composerBoundary = null; }
       }
     } else if (event === 'task_complete' && payload.turn_id === turn) {
@@ -3620,10 +3656,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     // Mid-turn and restart notices were consumed above. A claimed opening
     // notice must have matched this root, even if its directory never arrives.
-    if (line.type === 'response_item' && Array.isArray(attrs?.content_item_kinds) &&
-        attrs.content_item_kinds.includes('persistent_mode.turn_budget') &&
-        (freshRoot ? rootEdge : composerBoundary)?.budget !== line) {
-      return empty('native-input-control-unrecognized');
+    if (line.type === 'response_item' && Array.isArray(attrs?.content_item_kinds)) {
+      const opening = freshRoot ? rootEdge : composerBoundary;
+      if (attrs.content_item_kinds.includes('persistent_mode.turn_budget') && opening?.budget !== line ||
+          attrs.content_item_kinds.includes('host_skills.instructions') && turn && lastComposerClosure === turn &&
+          !adoptedHostFrameTurn && (!opening?.turnId || opening.ordinal !== line.ordinal ||
+            attrs.turn_id !== opening.turnId)) return empty('native-input-control-unrecognized');
     }
     // A previously verified same-root date message must reproduce its signal
     // on the next read, before the new context becomes the active turn.
@@ -3715,9 +3753,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       previousContext = payload;
       model = payload.model; contextAt = Date.parse(line.timestamp);
       const root = taskStart?.payload;
+      const pairedTrigger = (update?.receiptedUpdate && update.turnId === turn || restarted === turn) &&
+        [RESUME_TRIGGER, UPDATE_TRIGGER].includes(root?.turn_attribution?.turn_trigger)
+        ? root.turn_attribution.turn_trigger : 'composer';
       pairedView = (stream?.rootStart || header?.length) && root?.turn_id === turn &&
-        ordinaryRootStart(root, binding, {mode: latestSettings?.collaboration_mode?.mode},
-          restarted === turn && root.turn_attribution?.turn_trigger === RESUME_TRIGGER ? RESUME_TRIGGER : 'composer')
+        ordinaryRootStart(root, binding, {mode: latestSettings?.collaboration_mode?.mode}, pairedTrigger)
         ? pairedContext(payload, latestSettings, root.collaboration_mode_kind) : null;
       turnMode = executionIdsMatch(payload, binding.sessionId, turn, turn) ? (pairedView ?? payload).collaboration_mode?.mode : null;
       activeContextAt = rolloutUtcTime(line.timestamp);
@@ -3785,8 +3825,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       signals.push([row.offset, digest]);
       const sections = Object.keys(payload.state);
       const section = sections.length === 1 ? sections[0] : 'directories';
-      const directoryTurn = paired ? edge.turnId : turn;
-      controls.push({turnId: adoptedHostFrameTurn ?? directoryTurn,
+      // A proved capacity retry consumes its own pre-context directory.
+      const retryTurn = edge?.overloaded && edge.ordinal === line.ordinal && edge.turnId;
+      const owner = adoptedHostFrameTurn || (paired && edge.turnId) || retryTurn;
+      if (!owner && turn && lastComposerClosure === turn) return empty('native-input-control-unrecognized');
+      controls.push({turnId: owner || turn,
         ...(prefixUpdate ? {permissionDirectoryDisposition: APPROVED_PREFIX_REVIEW} : {}),
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
           permissions: APPROVED_PREFIX_REVIEW,
@@ -3846,7 +3889,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
-      if (checkRestart && !hostContext) {
+      if ((checkRestart || update?.receiptedUpdate) && !hostContext) {
+        if (update?.receiptedUpdate && !update.rebuilt) return empty('native-input-update-unproven');
         if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes && !restartPrefixes.abrupt || rebuild || gap ||
             rolloutUtcTime(line.timestamp) < activeContextAt) return empty('native-input-update-unproven');
         unsealedTriplet = {rows: [row], receipt: expected, binding: {...binding, turnId: turn, model}, restart: true};
@@ -3931,6 +3975,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             hadWork: update.adoptedHadWork,
           });
         }
+        // Keep validating this root after its first input, including reads
+        // past the new seal. The completion and Hook still have to match.
+        if (update.receiptedUpdate) restarted = turn;
         update = null;
       }
       if (hookMatched) {
