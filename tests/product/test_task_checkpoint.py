@@ -5548,6 +5548,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_ordinary_turn_requires_the_paired_persistent_deadline(self):
         self.check_persistent_deadline(True, short=True)
 
+    @staticmethod
+    def additional_tool_directory():
+        # This host item has producer metadata but no turn_id or content_item_kinds.
+        grammar = dict(type='custom', name='edit', description='Edit', format=dict(type='grammar', syntax='lark', definition='start: "edit"'))
+        return rollout_item('additional_tools', role='developer', id='catalog',
+                             tools=[dict(type='namespace', name='editor', description='Editor', tools=[grammar])])
+
     def test_skill_directory_belongs_to_the_opening_turn_in_both_readers(self):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5559,59 +5566,110 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         notice = self.native_message(turn, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
         delta = rollout_record('world_state', {'full': False, 'state': {'host_skills': {'entries': {}}}})
         self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=rows[0]['timestamp']) for i, r in enumerate(rows)])
-        self.assert_bound(self.receipt_epoch(), 0, **dict(output_contract('Check', 'Read'), canContinue=True))
+        contract = output_contract('Review only', 'Check the writer and target', unresolved=['Earlier write in flight'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Do not send again')
         call = self.direct_state_caller(timeout=30)
         self.turn_metadata['turn_id'] = turn
         stale = self.native_message(old, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
 
-        def malformed(message):
+        def malformed(message, kinds):
             broken = deepcopy(message)
             attrs = broken['payload']['internal_chat_message_metadata_passthrough']
-            attrs['content_item_kinds'] = {'0': attrs['content_item_kinds'][0]}
+            if kinds is None:
+                del attrs['content_item_kinds']
+            else:
+                attrs['content_item_kinds'] = kinds
             return broken
 
         budget = self.native_message(turn, 'Limit', 'persistent_mode.turn_budget', host_input_provenance())
         combined = deepcopy(notice)
-        tools = self.deferred_tools(turn)['payload']
+        deferred = self.deferred_tools(turn)
+        stale_tool = self.deferred_tools(old)
+        extra = dict(self.additional_tool_directory(),
+                     metadata=dict(client_authored=False, history_sequence=1, sampled_through_sequence=1))
+        tool_state = rollout_record('world_state', {'full': False, 'state': {'tools': {}}})
+        patch = self.native_message(turn, 'Patch', 'tools.incremental_update', host_input_provenance())
+        tools = deferred['payload']
         combined['payload']['content'].extend(tools['content'])
         meta = 'internal_chat_message_metadata_passthrough'
         for field in ('content_item_kinds', 'content_item_metadata'):
             combined['payload'][meta][field].extend(tools[meta][field])
         both = deepcopy(delta)
         both['payload']['state']['tools'] = {}
+
+        def invalid_declarations(message):
+            value = message['payload'][meta]['content_item_kinds'][0]
+            for kinds in ({'0': value}, [[value]], [None], [], [{'0': value}], [' '], [value, None], [value, value]):
+                yield start, [malformed(message, kinds)], False
+
         changed = dict(end[0], payload=dict(end[0]['payload'], approval_policy='on-request'))
+        # The same evidence must give the same decision across the size boundary.
+        # Keep causal order and control ownership. Ignore physical offsets and padding.
+        def decision(proof):
+            # An unknown short read can omit the flag. Neither reader may grant release.
+            if 'sourceReleaseAllowed' in proof:
+                self.assertIs(proof['sourceReleaseAllowed'], False)
+            return (proof['state'], proof.get('currentTurnId'), proof.get('latestInputReconciled'),
+                    proof.get('latestNativeInputsComplete'),
+                    [(r['turnId'], r['promptSha256'], r['hookMatched']) for r in proof.get('records', [])],
+                    [(c['turnId'], c['section'], c['controlDisposition']) for c in proof.get('controls', [])])
+
+        baseline = {}
         for long in (False, True):
             if long:
                 append_assistant_padding(transcript, 135)
             offset = transcript.stat().st_size
-            for opening, frames, valid in ((start, [notice, delta], True), (start, [delta], True),
-                                           (start, [notice], False), (start, [delta, delta], False),
-                                           (start, [notice, notice, delta], False),
-                                           (start, [combined, both], True), (start, [combined, delta], False),
-                                           (start, [combined, notice, both], False),
-                                           (start, [notice, combined, both], False),
-                                           (start, [malformed(notice)], False), (start, [malformed(budget)], False),
-                                           (start[1:], [notice, delta], False), (start[1:], [delta], False),
-                                           (start[1:], [stale], False),
-                                           (start[::2], [notice, delta], False), (start, [stale], False),
-                                           (start[:1] + [notice] + start[1:], [], False),
-                                           (start[::2], [notice], False), (start, [], True), (start, None, False)):
-                with self.subTest(long=long, settings=len(opening), stale=frames == [stale],
-                                  frames=[r['type'] for r in frames] if frames is not None else 'changed permission'):
+            cases = ((start, [notice, delta], True), (start, [delta], True),
+                     (start, [deferred, tool_state], True),
+                     (start, [patch, deferred, tool_state], True),
+                     (start, [extra, tool_state], True), (start, [extra, deferred, tool_state], True),
+                     (start, [extra], False), (start, [extra, delta], False),
+                     (start[1:], [extra], False), (start[::2], [extra], False),
+                     (start[:1] + [extra] + start[1:], [], False),
+                     ([extra] + start, [], True),
+                     (start[1:], [patch], False),
+                     (start, [deferred], False), (start, [stale_tool], False),
+                     (start[1:], [deferred], False), (start[1:], [deferred, tool_state], False),
+                     (start, [deferred, delta], False),
+                     (start, [malformed(combined, [None, 'tools.deferred_namespaces'])], False),
+                     (start, [notice], False), (start, [delta, delta], False),
+                     (start, [notice, notice, delta], False),
+                     (start, [combined, both], True), (start, [combined, delta], False),
+                     (start, [combined, notice, both], False),
+                     (start, [notice, combined, both], False),
+                     *invalid_declarations(notice), *invalid_declarations(budget),
+                     (start, [malformed(notice, None)], False),
+                     (start, [malformed(notice, ['current_time.reminder'])], False),
+                     (start[1:], [notice, delta], False), (start[1:], [delta], False),
+                     (start[1:], [stale], False),
+                     (start[::2], [notice, delta], False), (start, [stale], False),
+                     (start[:1] + [notice] + start[1:], [], False),
+                     (start[::2], [notice], False), (start, [], True), (start, None, False))
+            for case, (opening, frames, valid) in enumerate(cases):
+                with self.subTest(case=case, long=long, settings=len(opening), stale=frames in ([stale], [stale_tool]),
+                                  frames=[r['payload'].get(meta, {}).get('content_item_kinds', r['payload'].get('type', r['type']))
+                                          for r in frames] if frames is not None else 'changed permission'):
                     self.append_numbered([*opening, *frames, *end] if frames is not None else
                                          [*opening, changed, *end[1:]])
                     if not long and opening is start and frames == [notice, delta]:
                         self.submit_native_prompt(text, transcript, self.turn_metadata)
                         before = self.state_snapshot()
                     proof = self.input_snapshot(call)['nativeInputEvidence']
+                    if long:
+                        self.assertEqual(decision(proof), baseline[case])
+                    else:
+                        baseline[case] = decision(proof)
                     self.assertEqual(proof['state'], 'observed' if valid else 'unknown', proof['reason'])
                     if valid:
+                        self.assertIs(proof['sourceReleaseAllowed'], False)
+                        self.assertIs(proof['latestNativeInputsComplete'], True)
+                        self.assertEqual(proof['pendingInputs'], [])
                         self.assertEqual([r['turnId'] for r in proof['records']], [old, turn])
                         self.assertEqual([r['turnId'] for r in proof['controls']
-                                          if r.get('section') in ('host_skills', 'directories')],
+                                          if r.get('section') in ('host_skills', 'tools', 'directories')],
                                          [turn] if frames else [])
                 self._truncate_at(transcript, offset)
-        self.assert_unchanged(before)
+            self.assert_unchanged(before)
 
     def test_persistent_update_after_an_adjacent_root_needs_rebuild_and_real_input(self):
         transcript, old, _, settings = self.reviewed_origin()
@@ -7168,9 +7226,7 @@ fs.readSync = function(fd, data, pos, count, offset) {
         day = '2026-12-06'
         date = self.environment_context_payload(t_media)
         date['content'][0]['text'] = f'<environment_context><current_date>{day}</current_date></environment_context>'
-        grammar = dict(type='custom', name='edit', description='Edit', format=dict(type='grammar', syntax='lark', definition='start: "edit"'))
-        tools = rollout_item('additional_tools', role='developer', id='catalog',
-                             tools=[dict(type='namespace', name='editor', description='Editor', tools=[grammar])])
+        tools = self.additional_tool_directory()
         delta = rr('world_state', dict(full=False, state=dict(tools={}, environments=dict(current_date=day))))
         submit(t_media, p_cur['content'][0]['text'], [*boundary_rows(t_text, t_media, used_settings=sol_settings, completed_at=13),
             dict(tools, metadata=producer), dict(rr('response_item', date), metadata=producer), catalog(t_media), delta, ctx(t_media, sol_settings),

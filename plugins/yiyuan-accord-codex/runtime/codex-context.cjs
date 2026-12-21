@@ -1357,6 +1357,8 @@ function updateFrame(update, line, binding) {
   return toolDirectoryFrame(line, update.turnId);
 }
 
+const TOOL_DIRECTORY_KINDS = new Set(['tools.incremental_update', 'tools.removed_definition', 'tools.deferred_namespaces']);
+
 function toolDirectoryFrame(line, turnId, retry = false) {
   const p = line.payload, kind = p?.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
   if (p?.type === 'additional_tools') {
@@ -1371,7 +1373,7 @@ function toolDirectoryFrame(line, turnId, retry = false) {
           producerKeys(tool.format, ['type','syntax','definition']) && tool.format.type === 'grammar' &&
           boundedText(tool.name, 200) && text(tool.description) && text(tool.format.syntax) && text(tool.format.definition)));
   }
-  return ['tools.incremental_update', 'tools.removed_definition', 'tools.deferred_namespaces'].includes(kind) &&
+  return TOOL_DIRECTORY_KINDS.has(kind) &&
     (hostInstructionMessage(line, turnId, [kind], true) ||
       kind !== 'tools.deferred_namespaces' && (hostInstructionMessage(line, turnId, [kind], false) ||
        preContextDeveloperMessage(line, turnId, retry)));
@@ -3664,9 +3666,22 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     // A sealed restart replays updateFrame without a fresh root. Use its checked
     // owner for both the notices and the directory, just as on the first read.
     const opening = verifyingUpdate ? update : freshRoot ? rootEdge : composerBoundary;
-    if (line.type === 'response_item' && Array.isArray(attrs?.content_item_kinds)) {
-      if (attrs.content_item_kinds.includes('persistent_mode.turn_budget') && opening?.budget !== line ||
-          attrs.content_item_kinds.includes('host_skills.instructions') && betweenTurns &&
+    const declared = attrs?.content_item_kinds;
+    // Standalone tool items have no turn_id. Only the verified opening can own them.
+    if (betweenTurns && line.type === 'response_item' && payload?.type === 'additional_tools' &&
+        !adoptedHostFrameTurn && (!opening?.turnId || opening.ordinal !== line.ordinal ||
+          !toolDirectoryFrame(line, opening.turnId))) return empty('native-input-control-unrecognized');
+    if (betweenTurns && line.type === 'response_item' && payload?.role === 'developer' && payload.content?.length) {
+      // Invalid opening parts cannot erase a pending notice. An empty message
+      // or an untyped ordinary message by itself does not claim a directory.
+      const origins = attrs?.content_item_metadata;
+      if (declared && (declared.length !== payload.content.length || declared.some(k => !text(k) || !k.trim())) ||
+          Array.isArray(origins) && origins.some((o, i) => o?.provenance?.type === 'skills' &&
+            declared?.[i] !== 'host_skills.instructions')) return empty('native-input-control-unrecognized');
+    }
+    if (line.type === 'response_item' && Array.isArray(declared)) {
+      if (declared.includes('persistent_mode.turn_budget') && opening?.budget !== line ||
+          betweenTurns && declared.some(k => k === 'host_skills.instructions' || TOOL_DIRECTORY_KINDS.has(k)) &&
           !adoptedHostFrameTurn && (!opening?.turnId || opening.ordinal !== line.ordinal ||
             attrs.turn_id !== opening.turnId)) return empty('native-input-control-unrecognized');
     }
