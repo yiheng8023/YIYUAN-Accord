@@ -989,6 +989,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def historical_mapping_fixture(self):
         contract = deepcopy(self.contract)
         policy = self.isolate_codex_history(contract)
+        # Use the original single-host mapping generation for these synthetic cases.
+        contract['cycle']['targetVersion'] = contract['authority']['conditionalRelease']['target'] = '3.3.0'
         entry_cases = {case['id']: case for case in policy['cases']
                        if {'entryDispositions', 'selectedModes'} & case['conditions'].keys()}
         historical = self.historical_contract()['acceptance']['admission']['cases']

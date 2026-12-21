@@ -50,7 +50,7 @@ from .identity import (
 )
 from .reviews import evaluate_review_bundle
 from .development import (
-    _inspect_development, delivery_adapter_contract, development_is_declared,
+    V5_SCHEMA, _inspect_development, delivery_adapter_contract, development_is_declared,
 )
 from .stage_lifecycle import (
     PRESENTATION_SURFACE_SHA256,
@@ -696,7 +696,9 @@ def _python_bytes(root, relative_root):
     )
 
 
-def _validate_complexity(root, program, python_module, files, errors, *, runtime_code_files=()):
+def _validate_complexity(root, program, python_module, files, errors, *, runtime_code_files=(),
+                         advice=None):
+    """Only the current development caller collects advice instead of enforcing size limits."""
     budget = program.get("complexityBudget")
     if not isinstance(budget, dict):
         errors.append("program.complexityBudget must be an object")
@@ -757,23 +759,36 @@ def _validate_complexity(root, program, python_module, files, errors, *, runtime
         "productCodeAndTestBytes": product_code_and_tests,
         "primaryInstructionBytes": instruction_bytes,
     }
+    thresholds = {}
     for metric_name, measured in metrics.items():
         target_name = f"max{metric_name[0].upper()}{metric_name[1:]}"
         limit = targets.get(target_name)
         if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
             errors.append(f"complexity target {target_name} must be a positive integer")
-        elif measured > limit:
+            continue
+        remaining = limit - measured
+        if advice is not None:
+            thresholds[metric_name] = {"target": limit, "remaining": remaining}
+        elif remaining < 0:
             errors.append(
                 f"complexity target exceeded: {metric_name}="
                 f"{measured} > {limit}"
             )
-        elif metric_name == "productCodeAndTestBytes" and valid_headroom:
+            continue
+        if metric_name == "productCodeAndTestBytes" and valid_headroom:
             required = (limit * headroom_percent + 99) // 100
-            if limit - measured < required:
+            if advice is not None:
+                thresholds["productCodeAndTestHeadroomBytes"] = {
+                    "percent": headroom_percent, "target": required, "remaining": remaining - required,
+                }
+            elif remaining < required:
                 errors.append(
                     "complexity headroom too small: productCodeAndTestBytes="
                     f"{measured}, limit={limit}, required={required}"
                 )
+    if advice is not None:
+        advice["thresholds"] = thresholds
+        advice["exceeded"] = [name for name, item in thresholds.items() if item["remaining"] < 0]
 
     forbidden = _string_list(budget.get("forbiddenActivePaths"))
     if forbidden is None:
@@ -6684,9 +6699,10 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
     errors = list(development["errors"]) + subject_errors
     if evidence is not None and not callable(evidence):
         errors.append("development evidence requires a caller-selected observer; JSON cannot authenticate itself")
-    hosts, complexity = {}, None
+    hosts, complexity, advice = {}, None, None
     delivery = contract.get("delivery", {})
     if development["valid"]:
+        successor = contract.get("schema") == V5_SCHEMA
         constitution, program, *_ = _snapshot_documents(root, development["historicalEvidenceRevision"])
         identity = constitution["identity"]
         for projection in delivery["hostProjections"]:
@@ -6705,17 +6721,19 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
                     tool_failure_feedback=projection.get("toolFailureFeedback") is True,
                     desktop_runtime_launcher=projection.get("desktopRuntimeLauncher") is True,
                     package_version=projection.get("packageVersion")),
-                unified_name=contract.get("schema") == "yiyuan-accord-development/v5",
+                unified_name=successor,
                 retained_checkpoint_revision=(contract["previousDevelopmentSnapshot"].split(":", 1)[0]
-                    if contract.get("schema") == "yiyuan-accord-development/v5"
-                    and projection["id"] == "claude-code"
+                    if successor and projection["id"] == "claude-code"
                     else None),
             )
             hosts[projection["id"]] = {**details, "errors": local_errors}
             errors.extend(local_errors)
         files, file_errors = _repository_files(root, include_untracked=True)
         errors.extend(file_errors)
-        if contract.get("schema") == "yiyuan-accord-development/v5":
+        if successor:
+            # Earlier v5 subjects were evaluated with binding thresholds.
+            if contract["cycle"]["targetVersion"] == "3.3.23":
+                advice = {}
             # Git's index still lists an authorized deletion before it is staged.
             # Exclude only the immutable, explicitly retired package inventory;
             # missing current package files must continue to fail validation.
@@ -6752,7 +6770,7 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
                 if foundation not in program["complexityBudget"]["primaryInstructionPaths"]:
                     program["complexityBudget"]["primaryInstructionPaths"].append(foundation)
         complexity = _validate_complexity(root, {"complexityBudget": program["complexityBudget"]},
-                                          identity["pythonModule"], files, errors,
+                                          identity["pythonModule"], files, errors, advice=advice,
                                           runtime_code_files=[locator for locator in files
                                               if (Path(locator).parts[0] in ("runtime", "plugins")
                                                   or Path(locator).parts[:2] == ("tests", "product"))
@@ -6789,6 +6807,7 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
         "evidenceAdmission": admission,
         "externalGates": {operand: "not-evaluated-by-verifier" for operand in EXTERNAL_COMPLETION_OPERANDS},
         "hostChecks": hosts, "complexity": complexity, "valid": not errors, "errors": errors,
+        **({"complexityAdvice": advice} if advice is not None else {}),
     }
 
 

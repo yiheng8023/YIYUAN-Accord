@@ -95,6 +95,11 @@ work and request only the necessary user action. Repeated unchanged installation
 or waits do not resolve stale exposure. Successful installation, discovery or a
 restart alone does not prove that all components adopted the change.
 Reconcile changed guidance, already accepted pending work, pauses and state compatibility after
-the switch. Preserve a recoverable source until the successor works. If the entry
-itself is unavailable, its own Hook cannot certify or initiate recovery; use the
-previously retained host control or other authorized recovery actor.
+the switch. Keep a recovery source until the successor works. If the entry
+itself is unavailable, its own Hook cannot certify or initiate recovery. Use the
+retained host control or another authorized recovery actor.
+
+Separate personal preferences and safeguards from replaceable transition duties.
+Retire a duty only within explicit authority after verifying its replacement
+without the old rule. Preserve the rest. On upgrade or rollback, check which
+source now acts, that each duty still works and that retired copies stay retired.

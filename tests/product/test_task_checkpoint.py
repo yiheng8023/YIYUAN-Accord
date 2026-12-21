@@ -5082,7 +5082,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(control['section'], 'persistent_turn_budget')
         self.assertIn('messageSha256', control)
         self.assertFalse(ev['sourceReleaseAllowed'])
+        self.assertIn(b'["persistent_mode.turn_budget"]', message)
         for bad in (directory, message, raw + raw, raw.replace(b'c'*40, b'bad'), raw.replace(b'01:02:03', b'25:02:03'),
+                    message.replace(b'["persistent_mode.turn_budget"]', b'{"0": "persistent_mode.turn_budget"}'),
                     raw.replace(b'"ordinal": 200', b'"ordinal": 9007199254740991')
                        .replace(b'"ordinal": 201', b'"ordinal": 9007199254740992'),
                     raw.replace(b'"deadline":', b'"instructions": "extra", "deadline":'),
@@ -5543,7 +5545,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     def test_retained_persistent_root_with_split_mode_and_bundled_directory(self):
         self.check_persistent_deadline(True)
 
-    def check_persistent_deadline(self, split):
+    def test_ordinary_turn_requires_the_paired_persistent_deadline(self):
+        self.check_persistent_deadline(True, short=True)
+
+    def check_persistent_deadline(self, split, short=False):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
         settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
@@ -5553,11 +5558,14 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         turn, text = 'new-root', 'Check the result.'
         boundary = self.ordinary_root_boundary(old, turn, applied, 1)
         refresh = self.native_message(turn, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
-        budget = self.native_message(turn, 'Updated', 'persistent_mode.turn_budget', host_input_provenance())
+
+        def notice(root):
+            return self.native_message(root, 'Updated', 'persistent_mode.turn_budget', host_input_provenance())
 
         def directory(**values):
             return rollout_record('world_state', {'full': False, 'state': values})
 
+        budget = notice(turn)
         skills = {'entries': {}}
         deadline = {'instructions': 'a' * 40, 'deadline': 'b' * 40}
         delta = directory(host_skills=skills, persistent_turn_budget=deadline)
@@ -5567,7 +5575,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         if split:
             ctx.pop('collaboration_mode')
             rows[1:2] = [applied_settings(self.turn_metadata['thread_id'], applied), started_root(old, 'composer', 1),
-                         self.native_message(old, 'Updated', 'persistent_mode.turn_budget', host_input_provenance()), budget_dir]
+                         notice(old), budget_dir]
             rows = [dict(row, ordinal=i, timestamp=rows[0]['timestamp']) for i, row in enumerate(rows)]
             bundle = deepcopy(refresh)
             p = bundle['payload']
@@ -5583,13 +5591,14 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         def rebuild(context, start):
             self.append_numbered(self.rebuild_rows(context, boundary[1], start))
 
-        if split:
+        if split and not short:
             for _ in range(3):
                 rebuild(ctx, rows[2])
         contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
         self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
         call = self.direct_state_caller(timeout=25)
-        append_assistant_padding(transcript, 135)
+        if not short:
+            append_assistant_padding(transcript, 135)
         start = transcript.stat().st_size
         self.append_numbered([*boundary, *changes,
             rollout_record('turn_context', dict(ctx, turn_id=turn, root_turn_id=turn)), rollout_text_message(text)])
@@ -5617,7 +5626,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assertEqual(original.count(key), 1)
                 self._replace_tail(transcript, start, original.replace(key, b'?' + key[1:]))
                 failed = self.input_snapshot(call)
-                self.assertEqual(failed['nativeInputEvidence']['reason'], 'native-input-current-turn-conflict')
+                if short:
+                    self.assertEqual(failed['nativeInputEvidence']['state'], 'unknown')
+                else:
+                    self.assertEqual(failed['nativeInputEvidence']['reason'], 'native-input-current-turn-conflict')
                 self.assert_unchanged(before)
         stamp = datetime.now(timezone.utc).isoformat()
         model = self.native_message(turn, '<model_instructions>Updated</model_instructions>', 'model.instructions',
@@ -5635,8 +5647,17 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                      ([bundle, combined], False), ([bundle, budget, sessions(None)], True),
                      ([bundle, budget, sessions({'permission': True})], False)]
         for frames, valid in (
-            *extra,
+            ([], True),
             ([budget, budget_dir], True),
+            ([budget], False),
+            ([budget_dir], False),
+            ([notice(old)], False),
+            ([notice(old), budget_dir], False),
+            ([dict(budget, metadata={})], False),
+            ([budget, budget, budget_dir], False),
+            ([budget, budget_dir, budget], False),
+            (self.deadline_pair(turn), False),
+            *extra,
             ([refresh, skill_dir, budget, budget_dir], True),
             ([budget, budget_dir, refresh, skill_dir], True),
             ([model, refresh, budget, full], True),
@@ -5650,12 +5671,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             raw = b''.join(json.dumps(dict(row, timestamp=stamp, ordinal=i)).encode() + b'\n'
                            for i, row in enumerate(changed, encoded[0]['ordinal']))
             self._replace_tail(transcript, start, raw)
-            view = self.input_snapshot(call)
-            proof = view['nativeInputEvidence']
-            self.assertEqual(bool(proof.get('latestNativeInputsComplete')), valid, (list(frames[-1]['payload']['state']), proof['reason']))
+            proof = self.input_snapshot(call)['nativeInputEvidence']
+            self.assertEqual(proof['state'], 'observed' if valid else 'unknown', proof['reason'])
+            self.assertEqual(bool(proof.get('latestNativeInputsComplete')), valid)
+            if valid:
+                self.assertEqual([r['turnId'] for r in proof['records']], [old, turn])
+                if frames:
+                    self.assertEqual(proof['controls'][-1]['turnId'], turn)
+            if short and frames == [budget, budget_dir]:
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence'], proof)
+                self._replace_tail(transcript, start, raw[:raw.index(b'"persistent_turn_budget"')])
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
         self.assert_unchanged(before)
         self._replace_tail(transcript, start, original)
-        if split:
+        if split and not short:
             rebuild(encoded[-2]['payload'], boundary[-1])
             self.append_numbered(self.deadline_pair(turn))
             self.append_context_usage(888)
@@ -5663,7 +5692,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assert_mcp_success(result)
         self.assertEqual(self.read_checkpoint()['mode'], 'paused')
         self.assertIn('Unknown effect', self.read_checkpoint()['unresolved'])
-        if split:
+        if split and not short:
             proof = self.read_checkpoint()['nativeInputOriginProof']
             self.assertEqual(proof['inputBasis']['source']['turnId'], turn)
             status = self._sc(call('inspect_task_state', includeNativeInputs=True, includeContext=True))

@@ -6,9 +6,41 @@
 source assumptions, duties, quality floors and non-linear procedures; its linked
 acceptance view defines the criteria. [product/development.json](../product/development.json)
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
-distinguishes the two 3.3.22 delivery packages from previews and observations.
+distinguishes the two delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
-[Qualification](operations/ACCEPTANCE-v3.3.md#r315-3322) applies separately to each host.
+[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3323) applies separately to each host.
+
+<a id="duty-boundaries"></a>
+
+### Shared decisions and host evidence
+
+```mermaid
+flowchart LR
+    Goal["User goal, limits and outstanding work"] --> Shared["Check dependencies, choices and effects"]
+    Native["Host catalog, policies and events"] --> Adapter["Bind the active entry and source"]
+    Adapter --> Shared
+    Shared -->|Permitted| Run["Use the supported route"]
+    Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
+    Shared -->|Denied or unresolved| Hold["Hold the affected action"]
+    Ask -->|Specific decision| Adapter
+    Run --> Check["Check recipient and target"]
+    Check -->|Changed result| Shared
+    Hold -->|New evidence or revised authority| Adapter
+```
+
+One input can start several paths. A mention may identify a file, address a
+recipient or select a rule. Use the host's actual events to tell them apart.
+The shared layer checks intent, authority and delivery. An adapter knows
+which native control can select a Skill, whether another message could accept
+pending edits and where to look for the result. Keep personal preferences
+outside both. Reuse native confirmations that leave unrelated work untouched.
+A grant covers only its stated action.
+
+When support changes, compare the same task with and without the extra
+guidance. Retire duplicate steps after verifying the native replacement.
+If an entry loses a capability, stop the affected route. If it gains one,
+verify the effective version, permission and outcome before relying on it.
+See [correction and retry](operations/PLAN-v3.3.md#correction-3323).
 
 <a id="design-to-host"></a>
 
@@ -75,7 +107,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Work Local remains outside the 3.3.22 release scope. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.23 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
@@ -250,8 +282,8 @@ session's engine, effective configuration, Hook behavior and observed result.
 ### Build the Antigravity delivery package
 
 Use a clean Git checkout of the revision under review. Check the version in
-`product/development.json` before building. 3.3.22 requires both Codex and Antigravity.
-Check the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)
+`product/development.json` before building. 3.3.23 requires both Codex and Antigravity.
+Check the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)
 for publication status, the archive digest and the tested scope.
 
 From the repository root, choose a new output directory. In a POSIX shell

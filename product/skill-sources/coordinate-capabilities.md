@@ -10,33 +10,31 @@ already available, first read the [brief entry](../deliver-demand-driven-outcome
 Read other specialist Skills only for a concrete dependency; invoking this
 Skill grants no new work or permission.
 
-Combine intent, host signals, policy and upstream results. A turn may need
-no extra action, one or several, together or over time. Events can meet
-conditions but cannot grant permission. Keep host order. By entry, position
-and target, distinguish references, directed messages, method choices and
-direct actions. Even quoted commands may expand. Check what each recipient
-received, used and produced.
+Combine intent, policy, host events and upstream results. In host order,
+distinguish mentions, messages, method choices, effects and UI controls
+by entry, position and target. A single input may trigger several now or
+later. Even quoted commands may expand. Check each recipient's actual
+input, use and result. Events alone grant no permission.
 
-Search enabled metadata by task and author terms. If wording differs,
-compare descriptions by meaning. Fall back to visible enabled options.
-Reuse host inventory and valid checks. Honor bans, exclusions and disabled
-items. When explicit selection is the default, reuse task delegation only
-while user, host and author allow it. After source or policy changes, recheck
-both yourself. Reuse valid authority without asking again. Withdrawal stops
-only dependent work.
+Search enabled host metadata by task, author terms and meaning. Respect
+bans, exclusions and disabled items. Delegate selection of default-explicit
+capabilities only as user, host and author allow. Check combined effects,
+including new recipients, data and costs. Recheck changed sources and policy.
+Reuse valid authority without asking again. Withdrawal stops only dependent work.
+If a specific entry matters, prepare input and leave personal controls to the user.
 
 User-only Skills require the user's own selection for each new invocation.
 Use the required host entry. Delegation cannot substitute.
 Continue the same invocation without asking again.
-Choose a permitted route without extra effects. Ask only for a missing
-decision. Check the [native interface](references/native-capabilities.md)
-for inventory, input preparation, prompt side effects or missing receipts.
-Prefer native controls showing source, capability and effects. Allow refusal per item.
-Hold prompts that could accept other edits. Never bundle other actions.
-Silence or automation cannot prove consent. Honor refusals across routes
-until the user explicitly revises the decision.
-Tool approval cannot select a Skill. Check the grant's target, version and lifetime.
-Verify authority for each effect.
+Check the [native interface](references/native-capabilities.md) for inventory,
+input preparation, prompt side effects or missing receipts.
+Ask only for missing decisions. Prefer native controls showing source, gain,
+data, cost and effects. Offer task-only choices. Allow refusal per item.
+Keep enablement separate. Hold prompts that could accept other edits.
+Silence or automation cannot prove consent. A declined method leaves other
+authorized means open. Honor a refused effect across routes until the user
+revises it. Tool approval cannot select a Skill. Check each grant's target,
+version, lifetime and effects.
 
 Distinguish installation, enablement, discovery, matching, selection, use
 and results. Read, wrap or dispatch reviewed originals only as authorized.
@@ -54,11 +52,11 @@ find the missing prerequisite. Hold retries, conflicts and dependent work
 until pending effects are known. A missing file cannot rule out a pending
 write. Withdrawal alone cannot authorize rollback.
 
-Compare maintained external options for a
-material gap, uncertainty, domain shift or plausible net benefit, even if native
-can finish. Check actual capability, evidence, fit, upkeep, licensing, authority,
-and total adoption/use/recovery/exit cost. Search beyond installed tools when that
-can change the choice; stop uninformative search. Compose or build when justified.
+Compare maintained external options for gaps, uncertainty, domain changes
+or likely gains even if native tools suffice. Check capability, evidence, fit,
+licensing, authority and adoption, upkeep, use, recovery and exit costs.
+Search beyond installed tools while it can change the choice. Prefer an
+occasional manual step over costly or unreliable automation.
 Domain correctness may require authoritative data, specialist tools or review.
 
 Skill results exclude native tools, MCP and web sources. Check relevant

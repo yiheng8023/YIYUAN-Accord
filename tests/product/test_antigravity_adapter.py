@@ -120,7 +120,10 @@ class AntigravityAdapterTests(unittest.TestCase):
                     "User-only Skills require the user's own selection for each new invocation.",
                     "Tool approval cannot select a Skill.", "Allow refusal per item.",
                     "Hold prompts that could accept other edits.", "Reuse valid authority without asking again.",
-                    "prompt side effects")
+                    "prompt side effects", "default-explicit capabilities",
+                    "Check combined effects, including new recipients, data and costs.",
+                    "Keep enablement separate.", "Honor a refused effect across routes",
+                    "Withdrawal stops only dependent work.", "leave personal controls to the user.")
                 native = skill / "references/native-capabilities.md"
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
@@ -141,6 +144,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             if skill == "manage-plugin-lifecycle":
                 self.require(
                     text, "only the identified installation", "transition rules",
+                    "without the old rule", "On upgrade or rollback",
                     "Setup can proceed without a prior installation of Accord.",
                     "agy plugin validate <path> --strict --json")
             for f in (*BAD, "<!-- accord:", "<!-- /accord", "{{setup_mechanism}}"):
@@ -157,11 +161,13 @@ class AntigravityAdapterTests(unittest.TestCase):
                "workspace copy", "uninstall", "agy plugin list")
         for p, must, bans in (
             (builder.CONTINUITY_SKILL, ("server restart", "Class B", "in-flight", "may still be active", "writer termination",
+                "conversation without a workspace", "active copy of any same-name plugin", "prior refusals",
                 "A lost connection does not establish whether an operation stopped or succeeded.", pw, "editors using",
                 "resource boundaries", "window-hosted extension service"), ("proof of execution cessation", "VS Code ACP")),
             (f"skills/{builder.SKILLS[0]}/references/native-capabilities.md", ("before releasing responsibility", f"exposes. {DELIVERY}\n",
                 "`Request Review`, `Auto`, `Turbo`", "`accept-edits`", "literal `/<name>`", "establish expansion",
-                "disabled items", pw, "resource ownership",
+                "disabled items", pw, "resource ownership", "enabled catalog as the index",
+                "If both invocation routes are closed, leave the Skill unused.",
                 "current binary limit, leave `disable-model-invocation: true` Skills to the user",
                 "Distinguish real selection from prose quotes/explanations",
                 "same-name built-ins from Skills", "The same expansion can follow personal or delegated input",

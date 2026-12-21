@@ -92,7 +92,9 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
 
-**什么时候需要我来选？** [3.3.22 指引](operations/PLAN-v3.3.md#entry-path-3322)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许读文件只管这次许可覆盖的访问。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受其他修改或清空待发批注，agent 应先说明已知影响，暂停这种确认方式。独立且已获准的工作仍可继续。
+**什么时候需要我来选？** [选择与授权](operations/ACCEPTANCE-v3.3.md#entry-choice-3323)要求先用已有授权。例如，你已委托核对四份报表，拒绝发送后，独立核对仍可继续。允许本机读取和导出空模板，仍须另核原文能否交给外部校对。某个工作流若只允许本人启动，agent 应说明来源和影响，等你在应用里选择。同一次调用跨轮继续，无须重选。遇到几项决定，你可以分别拒绝。若回复可能顺带接受其他修改或清空待发批注，agent 应先说明已知影响，暂停这种确认方式。独立且已获准的工作仍可继续。
+
+例如，核账与检查异常两个技能都能帮上忙。若需要你决定，agent 应说清每项多做什么、用哪些数据和额外代价。你可以只选一项，也可以都不用，改用已获准的普通办法。这次选择不改变长期设置。若拒绝读取账本，换工具也不能读。
 
 维护项目时直接说明需要修复的现象。你、宿主和作者都允许时，agent 可根据诊断、写作或审阅的需要，代选通常要点名的工作流。若两种修复思路需要同一段历史作起点，且分别验证有助于选择，agent 可在已有授权内使用宿主分支，把核实的发现带回主线。简单工作在原聊天直接完成。遇到工具缺口或反复绕行时，应主动比较可用方案。
 
@@ -289,16 +291,24 @@ For example, you want to try an extension and keep your settings. The agent shou
 
 Sometimes the agent can find a workflow in the catalog but cannot read its instructions in the current session. It should tell you what it could verify and finish the work it can with the available material. If the missing instructions affect your result, it can ask you to supply them or decide whether to grant access.
 
-**When do I need to choose?** The [3.3.22 guidance](operations/PLAN-v3.3.md#entry-path-3322)
+**When do I need to choose?** The [selection guidance](operations/ACCEPTANCE-v3.3.md#entry-choice-3323)
 calls for reusing valid approvals. If you asked for four reports to be checked
-and declined to send them, independent checks can continue. File access covers
-only the granted scope. If only you can start a workflow, the agent should
+and declined to send them, independent checks can continue. Reading files locally
+and exporting a blank form need not cover sharing the originals with an outside
+reviewer. The agent checks that separately. If only you can start a workflow, the agent should
 explain its source and effects and wait for you to select it in the app.
 Continuing that invocation across turns needs no new selection. You should
 be able to decline each choice separately. If replying could also accept
 other edits or clear queued comments, the agent should explain the known
 effects and pause that confirmation route. Independent work you already
 authorized can continue.
+
+For example, one Skill can reconcile a ledger and another can check
+anomalies. If your choice is needed, the agent should explain what each
+adds, which data it uses and what it costs. You can choose either, both
+or neither for this task without changing future settings. Declining
+a Skill still leaves other authorized methods open. If you decline access
+to the ledger, that decision applies to every method.
 
 For project maintenance, describe the problem you want fixed. When you,
 the host and the author allow it, the agent can select workflows usually

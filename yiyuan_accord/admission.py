@@ -26,6 +26,7 @@ from .reviews import evaluate_review_bundle, review_policy_errors
 SCHEMA = "yiyuan-accord-evidence-admission/v3"
 IMPACT_SCHEMA = "yiyuan-accord-evidence-admission/v4"
 CURRENT_SCHEMA = "yiyuan-accord-evidence-admission/v5"
+DUAL_HOST_TARGETS = ("3.3.22", "3.3.23")
 _LIMIT = 1_000_000
 # The full v5 case set composes multiple individually bounded sources.
 # Legacy envelopes and every individual item retain the original limit.
@@ -533,6 +534,15 @@ def _entry_selection(policy, entries, mode_catalog=None):
                               for key, values in modes.items()}, "pendingModes": pending_modes}
 
 
+def required_v33_hosts(cycle, status):
+    """Only the early 3.3.22 draft could select one package during the transition."""
+    target = cycle.get("targetVersion")
+    single_draft = (target == "3.3.22" and status == "in-development"
+                    and cycle.get("versionState") == "development-target-not-published"
+                    and cycle.get("existingHosts") == ["codex"])
+    return ["codex", "antigravity"] if target in DUAL_HOST_TARGETS and not single_draft else ["codex"]
+
+
 def admission_contract_errors(contract):
     """Check declarations, not empirical adequacy of oracles or coverage claims."""
     policy = contract.get("acceptance", {}).get("admission")
@@ -583,8 +593,9 @@ def admission_contract_errors(contract):
             cycle = contract.get("cycle", {})
             if not isinstance(cycle, dict):
                 return ["invalid development cycle"]
-            if cycle.get("targetVersion") == "3.3.22":
-                if (len(hosts) != len(projections) or hosts != set(policy["requiredHosts"])
+            if cycle.get("targetVersion") in DUAL_HOST_TARGETS:
+                if (hosts != set(required_v33_hosts(cycle, contract.get("status")))
+                        or len(hosts) != len(projections) or hosts != set(policy["requiredHosts"])
                         or not _refs(cycle["existingHosts"], hosts) or len(cycle["existingHosts"]) != len(hosts)
                         or not hosts.isdisjoint(cycle["qualificationHosts"]) or len(entries) != len(
                             contract["capabilityMap"]["entrySurfaces"]["rows"])):
@@ -677,7 +688,7 @@ def admission_contract_errors(contract):
         try:
             if current:
                 _entry_selection(policy, entries, contract["capabilityMap"]["entrySurfaces"].get("modeCatalog"))
-                if cycle.get("targetVersion") == "3.3.22":
+                if cycle.get("targetVersion") in DUAL_HOST_TARGETS:
                     for row in projections:
                         if builder := package_builder(projection_package(row)):
                             builder.validate_admission(policy, entries)

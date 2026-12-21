@@ -28,7 +28,7 @@ from yiyuan_accord.development import (
 ROOT = Path(__file__).resolve().parents[2]
 V4_REVISION = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88"
 # Selected patches from PLAN r101 through r237, including frozen baselines.
-SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 23))
+SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 24))
 
 
 def historical_development():
@@ -349,7 +349,8 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(foundation('3.3.21-dev.1+fixture'), final)
         current = foundation('3.3.21-dev.2+fixture')
         self.assertEqual(current, foundation('3.3.21'))
-        self.assertEqual(current, foundation('3.3.22-dev.1'))
+        for version in ('3.3.22-dev.1', '3.3.23-dev.1', '3.3.23'):
+            self.assertEqual(current, foundation(version))
         self.assertNotIn('originalSource', current)
         self.assertEqual((current['sourceLanguage'], current['translationLanguage']), ('en', 'zh-CN'))
         self.assertEqual(final['sourceSha256'], 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
@@ -807,17 +808,20 @@ class DevelopmentContractTests(ContractTestCase):
             stage["qualityAxes"].remove("maintainability-and-resource-cost")
         self.assertTrue(self.errors(altered))
 
-    def test_current_instruction_budget_is_explicit_not_inherited_from_history(self):
-        altered = deepcopy(self.contract)
-        budget = altered["changeBoundary"]["complexityBudget"]
-        budget["maxPrimaryInstructionBytes"] = 28000
-        self.assertEqual(self.errors(altered), [])
-        for value in (None, True, 0, -1, "28000"):
-            with self.subTest(value=value):
-                budget["maxPrimaryInstructionBytes"] = value
-                self.assertTrue(self.errors(altered))
-        del budget["maxPrimaryInstructionBytes"]
-        self.assertTrue(self.errors(altered))
+    def test_complexity_targets_remain_explicit_positive_integers(self):
+        current = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
+        fields = ("maxTrackedFiles", "maxProductCodeAndTestBytes", "maxPrimaryInstructionBytes")
+        for source, field in product((self.contract, current), fields):
+            altered = deepcopy(source)
+            budget = altered["changeBoundary"]["complexityBudget"]
+            budget[field] = 28000
+            self.assertEqual(self.errors(altered), [])
+            for value in (None, True, 0, -1, "28000"):
+                with self.subTest(schema=source["schema"], field=field, value=value):
+                    budget[field] = value
+                    self.assertTrue(self.errors(altered))
+            del budget[field]
+            self.assertTrue(self.errors(altered))
 
     def test_old_development_schema_cannot_claim_the_new_mapping_contract(self):
         altered = deepcopy(self.contract)
@@ -1700,10 +1704,21 @@ class SuccessorDevelopmentTests(ContractTestCase):
         super().setUp()
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
 
-    def test_both_packages_required_at_freeze(self):
-        self._check_release_projection(self.contract, frozen=True)
-        self.isolate_codex(self.contract)
-        self.assertIn("delivery hosts must match the authorized version scope", self.errors(self.contract))
+    def test_only_early_3322_development_allowed_one_package(self):
+        for target, frozen in product(('3.3.22', '3.3.23'), (False, True)):
+            with self.subTest(target=target, frozen=frozen):
+                candidate = deepcopy(self.contract)
+                candidate['cycle']['targetVersion'] = candidate['authority']['conditionalRelease']['target'] = target
+                self._check_release_projection(candidate, frozen=frozen)
+                self.isolate_codex(candidate)
+                errors = self.errors(candidate)
+                direct = admission.admission_contract_errors(candidate)
+                if target == '3.3.22' and not frozen:
+                    self.assertEqual(errors, [])
+                    self.assertEqual(direct, [])
+                else:
+                    self.assertIn('delivery hosts must match the authorized version scope', errors)
+                    self.assertTrue(direct, 'direct admission must require both packages')
 
     @staticmethod
     def isolate_codex(contract):
@@ -1846,9 +1861,9 @@ class SuccessorDevelopmentTests(ContractTestCase):
             with self.subTest(target=target, frozen=frozen):
                 candidate = deepcopy(self.contract)
                 candidate['cycle']['targetVersion'] = target
-                if target != '3.3.22':
+                if target not in ('3.3.22', '3.3.23'):
                     self.isolate_codex(candidate)
-                if target not in ('3.3.21', '3.3.22'):
+                if target not in ('3.3.21', '3.3.22', '3.3.23'):
                     candidate['cycle'].pop('qualificationHosts')
                     candidate['cycle']['additionalHostAdaptation'] = 'deferred'
                     scope = candidate['authority']['scope']
@@ -2542,14 +2557,48 @@ class DevelopmentDeliveryTests(unittest.TestCase):
             self.assertTrue(host["staticReady"])
             self.assertEqual(host["behaviorEvidenceState"], "unverified")
 
-    def test_current_admission_enforces_the_declared_instruction_budget(self):
+    def test_current_complexity_overruns_are_one_advisory_not_an_admission_gate(self):
         declaration = deepcopy(self.contract)
-        declaration["changeBoundary"]["complexityBudget"]["maxPrimaryInstructionBytes"] = 1
+        declaration["changeBoundary"]["complexityBudget"].update(
+            maxTrackedFiles=1, maxProductCodeAndTestBytes=1, maxPrimaryInstructionBytes=1)
         with self.changed(DEVELOPMENT_FILE, json.dumps(declaration).encode()):
             report = self.report()
-        self.assertFalse(report["valid"])
-        self.assertTrue(any("primaryInstructionBytes=" in error for error in report["errors"]))
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertTrue(report["contractValid"])
         self.assertFalse(report["repositoryCandidateReady"])
+        advice = report["complexityAdvice"]
+        metrics = report["complexity"]
+        self.assertEqual(set(metrics), {"trackedFiles", "productCodeAndTestBytes", "primaryInstructionBytes"})
+        for name, measured in metrics.items():
+            self.assertGreater(measured, 1)
+            self.assertEqual(advice["thresholds"][name], {"target": 1, "remaining": 1 - measured})
+        self.assertEqual(advice["thresholds"]["productCodeAndTestHeadroomBytes"],
+                         {"percent": 5, "target": 1, "remaining": -metrics["productCodeAndTestBytes"]})
+        self.assertCountEqual(advice["exceeded"], [*metrics, "productCodeAndTestHeadroomBytes"])
+
+    def test_previous_v5_generation_keeps_binding_thresholds(self):
+        # Isolate the generation switch after contract validation. The files
+        # and measurement stay identical to the current working copy.
+        from yiyuan_accord import control
+        development, contract = control._inspect_development(self.root)
+        self.assertTrue(development['valid'], development['errors'])
+        contract["cycle"]["targetVersion"] = "3.3.22"
+        development["complexityBudget"]["maxPrimaryInstructionBytes"] = 1
+        with patch.object(control, "_inspect_development", return_value=(development, contract)):
+            report = self.report()
+        self.assertNotIn("complexityAdvice", report)
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("primaryInstructionBytes=" in e for e in report["errors"]))
+
+    def test_complexity_advice_cannot_excuse_a_missing_instruction_source(self):
+        declaration = deepcopy(self.contract)
+        declaration["changeBoundary"]["complexityBudget"]["maxPrimaryInstructionBytes"] = 1
+        with self.changed(DEVELOPMENT_FILE, json.dumps(declaration).encode()), self.changed("AGENTS.md", None):
+            report = self.report()
+        self.assertFalse(report["valid"])
+        self.assertFalse(report["contractValid"])
+        self.assertTrue(any("missing repository file AGENTS.md" in e for e in report["errors"]), report["errors"])
+        self.assertIn("primaryInstructionBytes", report["complexityAdvice"]["exceeded"])
 
     def test_default_meta_foundation_is_bound_and_counted_as_primary_exposure(self):
         projection = self.contract['delivery']['hostProjections'][0]
@@ -2586,15 +2635,31 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         self.assertEqual(report['complexity']['primaryInstructionBytes']-baseline_cost, 5871)
 
     def test_current_cost_includes_runtime_copies_and_node_test_fixtures(self):
-        report = self.report()
         python_bytes = sum(p.stat().st_size for folder in ("yiyuan_accord", "tests/product")
                            for p in (self.root / folder).rglob("*.py"))
         runtime_bytes = sum(p.stat().st_size for folder in ("runtime", "plugins", "tests/product")
                             for p in (self.root / folder).rglob("*")
                             if p.suffix in (".js", ".mjs", ".cjs") and p.is_file())
         self.assertGreater(runtime_bytes, 0)
-        self.assertEqual(report["complexity"]["productCodeAndTestBytes"], python_bytes + runtime_bytes)
-        self.assertFalse(report["repositoryCandidateReady"])
+        cost = python_bytes + runtime_bytes
+        # A target of 20n - 1 reserves n bytes at 5%. Pad this fixture to its exact boundary.
+        n = cost // 19 + 1
+        declaration = deepcopy(self.contract)
+        declaration["changeBoundary"]["complexityBudget"].update(
+            maxProductCodeAndTestBytes=20 * n - 1, maxTrackedFiles=10_000, maxPrimaryInstructionBytes=1_000_000)
+        fixture = "tests/product/test_development.py"
+        at_target = (self.root / fixture).read_bytes() + b"\n" * (19 * n - 1 - cost)
+        reserve = "productCodeAndTestHeadroomBytes"
+        with self.changed(DEVELOPMENT_FILE, json.dumps(declaration).encode()):
+            for extra in (0, 1):
+                with self.subTest(extra=extra), self.changed(fixture, at_target + b"\n" * extra):
+                    report = self.report()
+                    self.assertTrue(report["valid"], report["errors"])
+                    self.assertFalse(report["repositoryCandidateReady"])
+                    self.assertEqual(report["complexity"]["productCodeAndTestBytes"], 19 * n - 1 + extra)
+                    advice = report["complexityAdvice"]
+                    self.assertEqual(advice["thresholds"][reserve], {"percent": 5, "target": n, "remaining": -extra})
+                    self.assertEqual(advice["exceeded"], [reserve] if extra else [])
 
     def historical_source(self):
         program = json.loads((self.root / "product/program.json").read_text(encoding="utf-8"))

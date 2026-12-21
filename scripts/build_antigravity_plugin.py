@@ -62,6 +62,17 @@ NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
 Use native tools, `.agents/plugins/`, `.agents/skills/`, built-in subagents (`research`, `browser`),
 `invoke_subagent`, `run_workflow`, `search_marketplace`, and Orchestrator/Executor when authorized.
 
+Use the current entry's enabled catalog as the index. Match the needed effect to
+descriptions, available inputs and prior results. Check the source and invocation
+flags for each match. Keep simple work direct. Load only the necessary eligible
+instructions. Avoid duplicate indexes. Leave third-party Skills intact.
+
+Use an available index for code lookup. For independent checks, route a bounded
+question to a suitable reviewer or test agent. Use workflows for real fan-out
+when useful. Recheck access before browser, history or scheduled work. Where only
+the result matters, use allowed native tools. For a required personal mode,
+prepare the work and name the one remaining control. Verify what actually ran.
+
 Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
 Only the user's explicit `/<name>` can start one. A form or tool grant cannot replace it.
 `disable-slash-command: true` blocks the slash route but can leave automatic use available.
@@ -73,6 +84,8 @@ Verify chained leading commands by active-entry reception and effects, not synta
 `@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without
 auto-sending. Never auto-invoke or read hidden `disable-model-invocation: true` bodies; leave unlisted
 skills unknown without widening search, and honor disabled items, author bans, and user exclusions.
+If both invocation routes are closed, leave the Skill unused. Recheck the active list
+after a reload or scope change. A remembered match cannot override current policy.
 Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default` merged into
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
 `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted folders, and
@@ -114,6 +127,9 @@ Use Antigravity's native conversation, `CHECKPOINT` compaction boundaries, and w
 state for the same task. Match the active workspace, rules, and permission boundaries before
 reusing earlier findings. Preserve the current goal, user instructions, pauses, verified
 results, and unresolved effects.
+When moving from a conversation without a workspace into a project, check the project,
+branch, active copy of any same-name plugin, permissions and current writer before
+writing. Preserve local changes and prior refusals.
 
 Treat `CHECKPOINT` compaction boundaries, background items remaining `RUNNING` in
 transcripts, or missing completion receipts as ambiguous rather than proof that the original

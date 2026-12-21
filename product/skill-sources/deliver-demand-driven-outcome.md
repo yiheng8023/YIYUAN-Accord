@@ -35,27 +35,25 @@ with the user. Check owners and dependents before retiring an addition.
 
 <!-- accord:scope -->
 Interpret input against the active goal, authority, pauses and unfinished work.
-Answer side questions. Apply corrections. Honor pauses. Treat discussion as
-analysis. Recheck facts and scope. Reuse valid authority. Execute agreed
-authorized steps. Ask only for needed decisions, permission or personal
-action. Hold prompts risking other work.
+Answer questions. Apply corrections. Honor pauses. Discussion alone grants
+no action. Check facts and scope. Act on agreements within valid authority.
+Ask only for missing decisions, permission or personal action. Hold prompts risking other work.
 <!-- /accord -->
 
 <!-- accord:action -->
-Handle simple work directly. Reuse host capabilities. Share only within
-scope and isolation limits. For gaps or likely gains, compare native tools,
-Skills, MCP and permitted web sources. Check what partial or empty results cover.
-Set and verify each delegate's role, history, model and effort. Consider
-an authorized fork for shared history. Assign each branch a question.
-Keep one writer and verify results.
+Handle simple work directly. Reuse host tools within scope and isolation.
+For gaps or likely gains compare tools, Skills, MCP and allowed web sources.
+Check partial or empty results. Give each delegate a question. Choose and
+verify role, history, model and effort as supported. Keep one writer.
+Check results. Combine intent, host signals and upstream evidence. Recheck
+affected choices, permissions, resources and combined effects on change.
+Continue independent work. On startup failure use an authorized alternative
+or wait for change. Respect user limits on trust, data, cost and effects.
 
-Combine intent, host signals and results. Check individual and combined
-effects. On change, revisit affected choices, permissions and shared
-resources. Continue independent work. Check blockers and unmet needs.
-If startup fails, use another authorized route or wait for a change.
-Retry transient failures when safe. Before retrying a write, verify its
-outcome with the executor and target. Report verified results and gaps.
-Respect user choices on trust, data, cost and effects.
+At milestones compare commitments, progress and actual delivery. Fix reporting
+gaps without replay. Finish authorized omissions. Keep cancellations closed
+and refusals blocked. Before retrying a write, check executor and target.
+Hold repeats while effects are unknown. Report verified results and gaps.
 <!-- /accord -->
 
 Read the source fields and dependencies the decision needs. Read whole sources

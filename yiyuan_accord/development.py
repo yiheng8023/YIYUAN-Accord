@@ -17,7 +17,8 @@ from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_
                        external_product_references_errors)
 from .guardrails import check_generated_projection, projection_package
 from .obligation_evidence import supplement_basis
-from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
+from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
+                        _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY)
@@ -26,10 +27,9 @@ from .admission import (CURRENT_SCHEMA, _git, _integration_blockers, _PROJECTION
 DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
-# Reviewed source-contract generations through the 3.3.22 development target.
-# This finite set describes compatibility, not release authority or readiness.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(23))
-_QUALIFICATION_TARGETS = ("3.3.21", "3.3.22")
+# Reviewed formats only. Release authority and readiness are separate checks.
+_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(24))
+_QUALIFICATION_TARGETS = ("3.3.21", *DUAL_HOST_TARGETS)
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"
                 for name in ("BASELINE", "PLAN", "PROCEDURE", "ACCEPTANCE")}
@@ -452,24 +452,23 @@ def development_contract_errors(contract, golden_task_ids):
             and _RELEASE_CONDITIONS.keys() <= set(release["conditions"]),
             "conditional publication authority is not present readiness")
     cycle = section("cycle", ("id", "scopeRule", "sourceDecision"))
-    require(isinstance(release, dict) and release.get("target") == cycle.get("targetVersion"),
+    target = cycle.get("targetVersion")
+    require(isinstance(release, dict) and release.get("target") == target,
             "conditional release target must match the authorized development cycle")
-    require(isinstance(cycle.get("targetVersion"), str)
-            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", cycle["targetVersion"]) is not None
+    require(isinstance(target, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", target) is not None
             and cycle.get("versionState") in ("development-target-not-published",
                                               "final-candidate-not-publication-proof"),
             "a declared version is not publication evidence")
-    qualifying = successor and cycle.get("targetVersion") in _QUALIFICATION_TARGETS
+    qualifying = successor and target in _QUALIFICATION_TARGETS
     additional = {}
     selected_hosts = cycle.get("existingHosts")
-    if (successor and cycle.get("targetVersion") == "3.3.22"
-            and (contract.get("status") == "candidate-frozen"
-                 or _strings(selected_hosts) and "antigravity" in selected_hosts)):
+    existing = required_v33_hosts(cycle, contract.get("status")) if successor else ["codex", "claude-code"]
+    if "antigravity" in existing:
         additional["antigravity"] = {"antigravity.google", "www.antigravity.google"}
-    existing = ["codex", *additional] if successor else ["codex", "claude-code"]
     if successor:
         granted.add("selected-host-qualification" if qualifying else "conditional-v3.3-release")
-        require(cycle.get("targetVersion") in _V33_REVIEWED_TARGETS
+        require(target in _V33_REVIEWED_TARGETS
                 and (contract.get("status") != "candidate-frozen"
                      or isinstance(release, dict)
                      and release.get("decision") == "user-authorized-after-acceptance"),
@@ -479,8 +478,8 @@ def development_contract_errors(contract, golden_task_ids):
         candidates = cycle.get("futureAdaptationCandidates", [])
         candidate_errors = external_product_references_errors(candidates)
         require(not candidate_errors, "future adaptation candidates must have bounded source references")
-        unversioned_future = (cycle.get("targetVersion") in _V33_REVIEWED_TARGETS
-                              and cycle["targetVersion"] not in ("3.3.0", "3.3.1", "3.3.2", "3.3.3"))
+        unversioned_future = (target in _V33_REVIEWED_TARGETS
+                              and target not in ("3.3.0", "3.3.1", "3.3.2", "3.3.3"))
         require(not candidates and "futureAdaptationVersion" not in cycle
                 or cycle.get("futureAdaptationVersion") == ("undecided" if unversioned_future else "3.4"),
                 "future candidates must retain their version-bound planning status, not current delivery")
@@ -519,7 +518,6 @@ def development_contract_errors(contract, golden_task_ids):
             "delivery hosts must match the authorized version scope")
     delivery = section("delivery", ("rule",))
     version = delivery.get("version")
-    target = cycle.get("targetVersion")
     # Older projections predate the separate reference for public installations.
     if ("publicInstallationSource" in delivery
             or target in _V33_REVIEWED_TARGETS and int(target.rsplit(".", 1)[1]) >= 20):

@@ -1098,6 +1098,11 @@ function prefixToolDelta(line) {
 // next expected Hook. Neither a context nor a receipt alone proves the edge.
 // An ordinary root may refresh its deadline and Skills in one directory
 // or two adjacent pairs. A mode change needs its own matching announcement.
+function pendingRootNotice(edge) {
+  return edge?.refresh || edge?.budget || edge?.modeNotice ||
+    edge?.settings?.reasoning_effort === 'persistent' && edge.skillNotice;
+}
+
 function nextPersistentNotice(edge, line, previous, at) {
   if (!edge?.turnId || edge.direct || edge.usageHash || edge.currentDate || edge.commandSessions ||
       edge.fromModel !== edge.candidateModel || edge.settings?.reasoning_effort !== 'persistent') return null;
@@ -2693,7 +2698,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     // A second close or another control cannot discard a partially matched pair.
     const pending = freshRoot ? rootEdge : composerBoundary;
     if ((pending?.queued || pending?.refresh || pending?.prefixNotice) && !pending.complete) {
-      const refreshSkills = freshRoot && pending.refresh && !pending.directory &&
+      const refreshSkills = pending.refresh && !pending.directory &&
         pending.settings?.reasoning_effort === 'persistent' && hostInstructionMessage(line, pending.turnId, ['host_skills.instructions'], true);
       const expected = pending.queued && !pending.skills || refreshSkills ? 'response_item' :
         pending.directory ? 'turn_context' : 'world_state';
@@ -2790,7 +2795,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const origin = matchOrigin?.(row, line);
     // A later turn can include a previously reconciled human record.
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
-    const pairedStart = !stream && scan.permissionBaseline && header?.length && !start &&
+    const pairedStart = !stream && header?.length && !start &&
       payload?.effort === 'persistent' && !Object.hasOwn(payload, 'collaboration_mode');
     if ((stream || pairedStart) && index === start && !prior) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
@@ -3561,7 +3566,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       composerBoundary = {...prior, at, ordinal: line.ordinal, turnId: payload.turn_id,
         direct: true, queued: true, multipleRoots: true, candidateModel: model};
     } else if (!freshRoot && composerBoundary && composerBoundary.candidateModel === model &&
-        event !== 'task_complete' &&
+        (event !== 'task_complete' || pendingRootNotice(composerBoundary)) &&
         (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
       // Retained roots also need to reproduce their original date and directory signals.
       const prior = composerBoundary;
@@ -3570,9 +3575,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       } else {
         composerBoundary = nextCheckpointRoot(prior, line, event, binding, turn, model, turnMode, prior.closedTurn,
           {turnId: hooks[inputIndex]?.turnId}, true, lastComposerClosure, seenTurnContexts, previousContext, true);
-        // Only follow the new pair on ordinary reads. Other preambles use the normal input path.
-        if (!sealed && !ancestor && prior.turnId && !prior.refresh && !composerBoundary?.refresh) composerBoundary = null;
-        if (!composerBoundary && (prior.refresh || prior.currentDate || checkUnsealed && !sealed && (prior.turnId || event === 'task_started'))) {
+        // Follow a recognized notice through its directory and matching context.
+        if (!sealed && !ancestor && prior.turnId && !pendingRootNotice(composerBoundary)) composerBoundary = null;
+        if (!composerBoundary && (pendingRootNotice(prior) || prior.currentDate || checkUnsealed && !sealed && (prior.turnId || event === 'task_started'))) {
           return empty('native-input-control-unrecognized');
         }
         if (composerBoundary?.complete) { authorizedNewTurn = composerBoundary.turnId; composerBoundary = null; }
@@ -3612,6 +3617,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             line.type === 'turn_context' || prevBoundary.turnId)) {
         return empty('native-input-control-unrecognized');
       }
+    }
+    // Mid-turn and restart notices were consumed above. A claimed opening
+    // notice must have matched this root, even if its directory never arrives.
+    if (line.type === 'response_item' && Array.isArray(attrs?.content_item_kinds) &&
+        attrs.content_item_kinds.includes('persistent_mode.turn_budget') &&
+        (freshRoot ? rootEdge : composerBoundary)?.budget !== line) {
+      return empty('native-input-control-unrecognized');
     }
     // A previously verified same-root date message must reproduce its signal
     // on the next read, before the new context becomes the active turn.
@@ -3703,7 +3715,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       previousContext = payload;
       model = payload.model; contextAt = Date.parse(line.timestamp);
       const root = taskStart?.payload;
-      pairedView = (stream?.rootStart || scan.permissionBaseline && header?.length) && root?.turn_id === turn &&
+      pairedView = (stream?.rootStart || header?.length) && root?.turn_id === turn &&
         ordinaryRootStart(root, binding, {mode: latestSettings?.collaboration_mode?.mode},
           restarted === turn && root.turn_attribution?.turn_trigger === RESUME_TRIGGER ? RESUME_TRIGGER : 'composer')
         ? pairedContext(payload, latestSettings, root.collaboration_mode_kind) : null;
@@ -3773,7 +3785,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       signals.push([row.offset, digest]);
       const sections = Object.keys(payload.state);
       const section = sections.length === 1 ? sections[0] : 'directories';
-      const directoryTurn = (freshRoot || refresh || prefixUpdate) && edge?.directory && !edge.complete ? edge.turnId : turn;
+      const directoryTurn = paired ? edge.turnId : turn;
       controls.push({turnId: adoptedHostFrameTurn ?? directoryTurn,
         ...(prefixUpdate ? {permissionDirectoryDisposition: APPROVED_PREFIX_REVIEW} : {}),
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
@@ -4046,7 +4058,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   }
   if (guidance) return empty('native-input-control-unrecognized');
   if (rebuild || crossExtension && !rootEdge?.complete) return empty('native-input-current-turn-conflict');
-  if (composerBoundary?.changed || composerBoundary?.currentDate || composerBoundary?.updated || composerBoundary?.refresh) {
+  if (composerBoundary?.changed || composerBoundary?.currentDate || composerBoundary?.updated || pendingRootNotice(composerBoundary)) {
     return empty('native-input-control-unrecognized');
   }
   if (matchOrigin) return empty('native-input-origin-unavailable');
@@ -7029,9 +7041,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (snapshot && options.pageSnapshot) snapshot.sourceRef = rolloutRef;
   if (!sourceUnchanged()) return empty('transcript-path-changed-after-read');
   let beforeOrigin = [];
-  if (retainedOrigin && readHeader) {
-    // The input proof starts at the anchor. Keep the contiguous prefix for
-    // same-turn compaction events and the records immediately before a window.
+  if (retainedOrigin && (readHeader || tailOffset <= head.length)) {
+    // Reuse a contiguous prefix already read for split mode or compaction.
+    // The input proof itself still starts at the anchor.
     tailOffset += lookbehind;
     const prior = tailOffset <= head.length ? head.subarray(0, tailOffset) : tail.subarray(0, lookbehind);
     tail = tail.subarray(lookbehind);
