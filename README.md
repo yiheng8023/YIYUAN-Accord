@@ -96,7 +96,7 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
 
 ## How it works
 
-In the book club example, the agent can revise the draft while your decision to hold off on sending stays in effect.
+The agent revises the invitation until it works for families and shows it only to you. You decide later whether to send it to the neighbors.
 
 ```mermaid
 flowchart TB
@@ -104,7 +104,7 @@ flowchart TB
     U -.-> H["Hold off on sending"]
     D --> V["Check it welcomes families"]
     V -->|Needs work| D
-    V -->|Ready| R(["Give you the draft"])
+    V -->|Ready| R(["Show the draft only to you"])
     H -.-> W["Wait for your decision"]
 ```
 

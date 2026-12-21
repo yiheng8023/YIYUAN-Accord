@@ -57,6 +57,10 @@ ANTIGRAVITY_DELIVERY_RULE = (
     "launch-only asks."
 )
 
+SOURCE_CHECK = """Do not read or edit `~/.gemini/config/config.json`. For plugin identity, use the active
+rule or Skill path and its root `plugin.json`. If the host does not identify the active copy,
+report the gap. Check actual use separately."""
+
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
 
 Use native tools, `.agents/plugins/`, `.agents/skills/`, built-in subagents (`research`, `browser`),
@@ -88,8 +92,9 @@ If both invocation routes are closed, leave the Skill unused. Recheck the active
 after a reload or scope change. A remembered match cannot override current policy.
 Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default` merged into
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
-`request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`), trusted folders, and
-`~/.gemini/config/config.json` user-owned. When a capability is missing, check `.agents/skills/`,
+`request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`) and folder trust with the user.
+{SOURCE_CHECK}
+When a capability is missing, check `.agents/skills/`,
 `.agents/plugins/`, `~/.gemini/config/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
 `search_marketplace`; `agy plugin list` covers global installs only, and menu visibility proves
 neither model visibility nor rule loading. Verify active source per entry without installing,
@@ -154,7 +159,8 @@ adoption, approval, sandbox, recovery, and owned process/resource boundaries on 
 
 """
 
-PLUGIN_SCOPE = """Use `agy plugin list` to check global installs. Check the workspace copy separately.
+PLUGIN_SCOPE = f"""{SOURCE_CHECK}
+Use `agy plugin list` to check global installs. Check the workspace copy separately.
 Before you disable by name, check for same-name copies. Stop if the scope is unclear or exceeds the request.
 Use documented arguments. In agy 1.6.1, `plugin uninstall` treats `--help` as a plugin name.
 After a global uninstall, check whether a workspace copy still loads in a fresh session."""
@@ -170,7 +176,7 @@ install exists. Use `~/.gemini/config/plugins/` or Marketplace within user autho
 
 Validate with `agy plugin validate <path> --strict --json`. Use the Desktop Plugins or
 Customizations view to locate the installation. Check the active path and its root `plugin.json`
-for the Accord version. Keep `~/.gemini/config/config.json` user-owned.
+for the Accord version.
 On a Windows file lock, stop and verify the old copy. Have the user save work and close the
 owning app or editor normally before replacement, rollback or removal. Preserve shared services.
 
@@ -182,13 +188,13 @@ permissions and behavior in fresh sessions on each affected entry.
 ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
 
 - {ANTIGRAVITY_DELIVERY_RULE}
-- Verify the active source and enabled paths (plugin-relative). Accord version via root `plugin.json` only.
+- Verify the active source and enabled paths (plugin-relative). Accord version via root `plugin.json` only. Never access host `config.json`.
   - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
   - Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments.
-- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Users own `config.json`. Verify actual effects.
+- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Check effects.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 

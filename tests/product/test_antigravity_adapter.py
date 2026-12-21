@@ -187,6 +187,9 @@ class AntigravityAdapterTests(unittest.TestCase):
         ):
             t = (self.package / p).read_text("utf-8")
             n = " ".join(t.split())
+            if p != builder.CONTINUITY_SKILL:
+                self.assertIn("Do not read or edit `~/.gemini/config/config.json`", n)
+                self.assertIn("report the gap", n)
             for s in must:
                 self.assertIn(s, t if "\n" in s else n)
             for b in bans:
@@ -233,6 +236,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",
             "enabled paths", "plugin-relative", "verify the active source",
+            "never access host `config.json`",
             "expansion proves neither sender nor consent", "accord version via root `plugin.json` only",
             "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
