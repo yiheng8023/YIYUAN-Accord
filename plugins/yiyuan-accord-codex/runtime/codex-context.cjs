@@ -1173,7 +1173,7 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     hostInstructionMessage(line, edge.turnId, ['permissions.approved_command_prefix_saved', 'tools.deferred_namespaces'], true);
   const catalog = directoryOpen && (refresh ? ['model'] : prefixNotice || toolDirectoryFrame(line, edge.turnId) ? ['tools'] :
     hostInstructionMessage(line, edge.turnId, ['host_skills.instructions'], true) ? ['host_skills'] :
-    multipleRoots && hostInstructionMessage(line, edge.turnId, ['host_skills.instructions','tools.deferred_namespaces'], true)
+    hostInstructionMessage(line, edge.turnId, ['host_skills.instructions','tools.deferred_namespaces'], true)
       && ['host_skills','tools']);
   const kinds = line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
   const persistent = nextPersistentNotice(edge, line, previousContext, at);
@@ -1236,6 +1236,8 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
   if (date) return {...edge, ordinal: line.ordinal, at, currentDate: date, dateOrdinal: line.ordinal};
   if (commandSessions) return {...edge, commandSessions: true, ordinal: line.ordinal, at};
   if (catalog) {
+    // Several tool patches can share a directory. One Skills entry covers one notice.
+    if (catalog.includes('host_skills') && edge.catalogs?.includes('host_skills')) return false;
     const first = edge.catalogOrdinal ?? line.ordinal, settings = edge.settings;
     return line.ordinal - first < 16 && composerCollaborationMatches(settings?.collaboration_mode, edge.mode, settings?.model) &&
       checkpointPermissionsMatch(previousContext, settings, 'settings') &&
@@ -2732,6 +2734,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const kind = user && payload.internal_chat_message_metadata_passthrough?.content_item_kinds?.[0];
     const workspaceRefresh = kind === 'agents_md.instructions';
     const attrs = payload?.internal_chat_message_metadata_passthrough;
+    if (attrs && Object.hasOwn(attrs, 'content_item_kinds') && !Array.isArray(attrs.content_item_kinds)) {
+      return empty('native-input-control-unrecognized');
+    }
     const sealed = row.offset < scan.retainedCursor?.endOffset;
     // Moving the checkpoint past task_started retains the restart identity.
     // The seal covers only the old prefix. Later records still need witnesses.
@@ -3654,12 +3659,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         return empty('native-input-control-unrecognized');
       }
     }
-    // Mid-turn and restart notices were consumed above. A claimed opening
-    // notice must have matched this root, even if its directory never arrives.
+    // The prior context cannot own a new start's controls, even if its closing record is missing.
+    const betweenTurns = turn && (lastComposerClosure === turn || taskStart && taskStart.payload.turn_id !== turn);
+    // A sealed restart replays updateFrame without a fresh root. Use its checked
+    // owner for both the notices and the directory, just as on the first read.
+    const opening = verifyingUpdate ? update : freshRoot ? rootEdge : composerBoundary;
     if (line.type === 'response_item' && Array.isArray(attrs?.content_item_kinds)) {
-      const opening = freshRoot ? rootEdge : composerBoundary;
       if (attrs.content_item_kinds.includes('persistent_mode.turn_budget') && opening?.budget !== line ||
-          attrs.content_item_kinds.includes('host_skills.instructions') && turn && lastComposerClosure === turn &&
+          attrs.content_item_kinds.includes('host_skills.instructions') && betweenTurns &&
           !adoptedHostFrameTurn && (!opening?.turnId || opening.ordinal !== line.ordinal ||
             attrs.turn_id !== opening.turnId)) return empty('native-input-control-unrecognized');
     }
@@ -3788,7 +3795,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         continue;
       }
       const approvedPrefixes = approvedPrefixDirectoryDelta(line);
-      const edge = freshRoot ? rootEdge : composerBoundary;
+      const edge = opening;
       const refresh = edge?.refresh && edge.directory && !edge.complete;
       const paired = edge?.directory && !edge.complete && edge.ordinal === line.ordinal;
       const prefixUpdate = paired && edge.prefixNotice;
@@ -3828,7 +3835,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       // A proved capacity retry consumes its own pre-context directory.
       const retryTurn = edge?.overloaded && edge.ordinal === line.ordinal && edge.turnId;
       const owner = adoptedHostFrameTurn || (paired && edge.turnId) || retryTurn;
-      if (!owner && turn && lastComposerClosure === turn) return empty('native-input-control-unrecognized');
+      if (!owner && betweenTurns) return empty('native-input-control-unrecognized');
       controls.push({turnId: owner || turn,
         ...(prefixUpdate ? {permissionDirectoryDisposition: APPROVED_PREFIX_REVIEW} : {}),
         sourceRef: location, recordOffset: row.offset, recordSha256: digest, type: 'world_state', section, controlDisposition: {
@@ -6053,9 +6060,9 @@ async function parentWindow(snapshot, base, scan, prior) {
           const stop = row.offset - from + row.bytes.length;
           const after = stop + (bytes[stop] === 13 ? 2 : 1);
           if (from + after < sealed.endOffset) continue;
-          if (line.payload.type === 'turn_aborted' && rows.length > 1 &&
-              parseRow(rows.at(-2))?.payload?.internal_chat_message_metadata_passthrough
-                ?.content_item_kinds?.includes('generic.turn_aborted')) {
+          const kinds = line.payload.type === 'turn_aborted' && rows.length > 1 &&
+            parseRow(rows.at(-2))?.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+          if (Array.isArray(kinds) && kinds.includes('generic.turn_aborted')) {
             abortCut = {cut: after, count: rows.length};
           } else { cut = after; count = rows.length; }
         }

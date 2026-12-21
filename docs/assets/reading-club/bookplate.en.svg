@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="book-title book-desc" viewBox="0 0 320 387" width="320" height="387" lang="en" font-family="'Segoe UI', Arial, 'Helvetica Neue', 'Liberation Sans', sans-serif" font-weight="600" text-anchor="middle" fill="#163d40">
+  <title id="book-title">Book club invitation. Include kids. Don’t send yet.</title>
+  <desc id="book-desc">Revise the invitation and check that it welcomes families. If it needs work, revise it again. When ready, show the draft only to you. Hold off on sending until you decide.</desc>
+  <rect width="320" height="387" fill="#fff8e7"/>
+  <path d="M14 7H306q0 7 7 7V373q-7 0 -7 7H14q0 -7 -7 -7V14q7 0 7 -7Z" stroke="#163d40" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g transform="translate(10 10) scale(0.65)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#163d40"/>
+  </g>
+  <g transform="translate(10 377) scale(0.65)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#163d40"/>
+  </g>
+  <g transform="translate(310 10) scale(0.65)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#163d40"/>
+  </g>
+  <g transform="translate(310 377) scale(0.65)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#163d40"/>
+  </g>
+  <g transform="translate(127.36 20) scale(0.68)">
+    <g stroke-linecap="round" stroke-linejoin="round" stroke="#163d40" stroke-width="1.6" fill="#fff8e7">
+      <path d="M12 36Q12 27 24 24L40 24Q51 26 55 36M51 38Q53 28 61 28L73 28Q84 30 85 37" fill="#163d40"/>
+      <path d="M19 12Q15 1 32 2Q43 2 45 13L43 18L47 22L43 23Q42 29 36 28L34 32L23 28L23 23Q16 21 19 12Z"/>
+      <path d="M23 23Q11 20 15 10Q16 1 29 1Q41 -1 45 10Q38 13 31 9Q30 15 25 17Q20 12 20 18Q21 21 24 20Z" fill="#163d40"/>
+      <path d="M18 13Q19 5 28 5M22 11Q24 7 29 7M17 17Q16 14 18 10" stroke="#fff8e7" stroke-width="1"/>
+      <path d="M35 16L39 17M40 24L42 24M31 28L26 33M39 31L36 35"/>
+      <path d="M55 20Q54 11 66 10Q80 11 77 21L75 27L72 30L73 34L61 35L61 31Q56 31 55 27L52 26L55 23Z"/>
+      <path d="M55 20Q52 12 63 9Q76 5 79 16Q80 21 76 26L73 24Q75 20 71 20L69 23L66 17L62 20L61 16Z" fill="#163d40"/>
+      <path d="M61 13Q66 10 72 13M71 15L75 17" stroke="#fff8e7" stroke-width="1"/>
+      <path d="M58 23L61 22M58 28H60M22 33L24 28M77 31L79 34"/>
+      <path d="M9 34Q28 31 48 43Q66 32 87 34L81 46Q63 46 48 53Q31 46 15 46Z" fill="#163d40"/>
+      <path d="M14 28Q32 27 48 39Q64 27 82 28L78 41Q62 41 48 50Q34 41 18 41Z"/>
+      <path d="M48 39V50M20 32Q35 33 44 40M21 36Q33 37 42 42M75 32Q61 33 52 40M74 36Q62 37 54 42" stroke-width="1.15"/>
+      <path d="M12 37Q16 32 20 38L19 43Q15 45 12 41ZM84 37Q80 32 76 38L77 43Q81 45 84 41Z"/>
+      <path d="M5 25L2 23M6 19L6 15M90 25L94 22M89 19L90 15" stroke="#a83125"/>
+    </g>
+  </g>
+  <text x="81" y="41.455" font-size="13.5" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700">Book club</text>
+  <text x="239" y="41.455" font-size="13.5" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700">Invitation</text>
+  <path d="M16 37H32M304 37H288" stroke="#8c682f" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g transform="translate(35 37) scale(0.83)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#8c682f"/>
+  </g>
+  <g transform="translate(285 37) scale(0.83)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#8c682f"/>
+  </g>
+  <g data-node="U">
+    <text x="88" y="88" font-size="16" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700">Include kids.</text>
+    <text x="227" y="88" font-size="16" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700" fill="#a83125">Don’t send yet.</text>
+  </g>
+  <path d="M16 97H107.5M131.5 97H247M269 97H304" stroke="#163d40" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g data-edge="U-D" data-type="solid">
+    <path d="M119.5 98V134" stroke="#163d40" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path transform="translate(119.5 134) rotate(90)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#163d40"/>
+  </g>
+  <g data-edge="U-H" data-type="dotted">
+    <path d="M258 98V119" stroke="#a83125" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="1.5 5"/>
+    <path transform="translate(258 119) rotate(90)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#a83125"/>
+  </g>
+  <path d="M212 123h92V367L258 349L212 367Z" fill="#a83125"/>
+  <path d="M217 128H299V359L258 343L217 359Z" stroke="#fff7df" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="3 3" opacity=".74"/>
+  <g data-node="H">
+    <g transform="translate(233.7 144) scale(0.9)">
+      <g stroke="#fff7df" stroke-width="2.2" fill="none" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M4 12L39 6L44 34L9 40ZM4 12L25 23L39 6M9 40L20 21M44 34L30 19"/>
+        <circle cx="25" cy="23" r="4" fill="#a83125"/>
+        <path d="M45 5L48 1M48 10L53 9M41 1L41 0"/>
+      </g>
+    </g>
+    <text x="258" y="203" font-size="15" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700" fill="#fff7df">Sending</text>
+    <text x="258" y="223.45" font-size="15" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700" fill="#fff7df">on hold</text>
+  </g>
+  <g data-edge="H-W" data-type="dotted">
+    <path d="M258 235V277.9" stroke="#fff7df" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="1.5 5"/>
+    <path transform="translate(258 277.9) rotate(90)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#fff7df"/>
+  </g>
+  <g data-node="W">
+    <text x="258" y="299" font-size="13.1" fill="#fff7df">Await your</text>
+    <text x="258" y="320" font-size="13.1" fill="#fff7df">decision</text>
+  </g>
+  <path d="M48 173H203" stroke="#b3b899" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M48 254H203" stroke="#b3b899" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M48 342H203" stroke="#b3b899" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g data-node="D">
+    <g transform="translate(48 145) scale(0.54545)">
+      <g stroke="#163d40" fill="none" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M4 31H30M7 24L8 18L24 2Q26 0 29 3Q32 6 30 8L14 24L7 26ZM8 18L14 24M22 5L28 11M10 21L8 25L12 24M12 21L25 8"/>
+        <path d="M4 31Q2 30 4 28"/>
+      </g>
+    </g>
+    <text x="134.5" y="159.005" font-size="14.3">Revise the invite</text>
+  </g>
+  <g data-node="V">
+    <g transform="translate(48 226) scale(0.54545)">
+      <g stroke="#163d40" fill="none" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round">
+        <circle cx="13.5" cy="13.5" r="10.5"/>
+        <path d="M20 22L28.5 30Q31 31 31 28L23 20M8 14L12 18L19 10M6 10Q7 7 11 6"/>
+      </g>
+    </g>
+    <text x="134.5" y="240.005" font-size="14.3">Kids welcome?</text>
+  </g>
+  <g data-node="R">
+    <g transform="translate(48 309) scale(0.54545)">
+      <g stroke="#163d40" fill="none" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M8 2H23L30 9V27H8ZM23 2V9H30M13 14H24M13 18H24M13 22H20M4 7V31H25"/>
+      </g>
+    </g>
+    <text x="134.5" y="313" font-size="14.5" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700">Show the draft</text>
+    <text x="134.5" y="333" font-size="14.5" font-family="Georgia, 'Times New Roman', 'Liberation Serif', serif" font-weight="700">only to you</text>
+  </g>
+  <g data-edge="D-V" data-type="solid">
+    <path d="M117.5 177V216" stroke="#163d40" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path transform="translate(117.5 216) rotate(90)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#163d40"/>
+  </g>
+  <g data-edge="V-R" data-type="solid">
+    <path d="M117.5 258V290" stroke="#163d40" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path transform="translate(117.5 290) rotate(90)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#163d40"/>
+    <text x="145.5" y="282.5" font-size="12.8">Ready</text>
+  </g>
+  <g data-edge="V-D" data-type="solid">
+    <path d="M42 235H33q-6 0 -6 -6V217.5M27 171.5V160q0 -6 6 -6H42" stroke="#163d40" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path transform="translate(42 154)" d="M-8 -5L1 0L-8 5L-5.6 0Z" fill="#163d40"/>
+    <text x="31.5" y="190.5" font-size="12">Needs</text>
+    <text x="31.5" y="209" font-size="12">work</text>
+  </g>
+  <g transform="translate(119.5 356) scale(1.15)">
+    <path d="M0 -5Q1 -1 4 0Q1 1 0 5Q-1 1 -4 0Q-1 -1 0 -5Z" fill="#8c682f"/>
+  </g>
+  <path d="M81.5 356h27M130.5 356h27" stroke="#8c682f" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

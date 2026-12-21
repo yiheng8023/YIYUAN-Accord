@@ -24,9 +24,15 @@ YIYUAN Accord is an open-source system for working with AI agents. You can start
 
 “Help me invite the neighbors to a book club.” Then you add, “Make it for parents and kids. Don’t send it yet.”
 
-You get a draft. “Would you and your kids like to read a book together? If you’re interested, let’s pick a time.”
+Here’s one possible draft.
 
-Your agent can already write an invitation. Accord helps it keep track of both instructions so it revises the draft and **leaves it unsent**. You decide whether to send it and who gets it.
+> Would you and your kids like to read a book together? Bring a book your kids love and let’s pick a time!
+
+**Keep editing. Hold off on sending.** Accord helps your agent track both parts of your request. The agent checks that the invitation welcomes families, revises it if needed and shows the draft only to you. You decide whether to send it and who gets it.
+
+<p align="center">
+  <img src="docs/assets/reading-club/bookplate.en.svg" width="400" alt="Check the invitation welcomes families. Revise it if needed and show the draft only to you. Keep sending on hold until you decide.">
+</p>
 
 **Want to try Accord?** Ask the agent in the app you already use.
 
@@ -34,7 +40,7 @@ Your agent can already write an invitation. Accord helps it keep track of both i
 
 Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
 
-Check the [release list](https://github.com/yiheng8023/YIYUAN-Accord/releases) first. The 3.3.23 installation instructions below apply once that release is available. Until then, use the [3.3.22 plugins and instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.md#where-can-i-use-accord).
+Check the [release list](https://github.com/yiheng8023/YIYUAN-Accord/releases) first. The steps below are for 3.3.23. If that version is not yet available, use the [3.3.22 plugins and instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.md#where-can-i-use-accord).
 
 ## Where can I use Accord?
 
@@ -56,7 +62,7 @@ Download `yiyuan-accord-antigravity-3.3.23.zip` from the [3.3.23 release](https:
 
 Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, verify the active path and version `3.3.23` in that folder’s `plugin.json`. Then review a draft and report issues without changing the original.
+> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.23` in its `plugin.json`. Leave personal host settings unread. Tell me if you can’t identify the active copy. Also review a draft and report issues without changing the original.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -96,18 +102,6 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
 
 ## How it works
 
-The agent revises the invitation until it works for families and shows it only to you. You decide later whether to send it to the neighbors.
-
-```mermaid
-flowchart TB
-    U(["Include kids. Don’t send yet."]) --> D["Revise the invitation"]
-    U -.-> H["Hold off on sending"]
-    D --> V["Check it welcomes families"]
-    V -->|Needs work| D
-    V -->|Ready| R(["Show the draft only to you"])
-    H -.-> W["Wait for your decision"]
-```
-
 **When the task needs evidence.** Say you want a troubleshooting card for new users. The agent uses the app’s tools to read the instructions and draft the card. Accord helps it check installation, enablement, required trust and loading in the current chat separately. If the version changes, it revisits the affected steps. If a Hook needs your trust, the agent can prepare the other steps and leave that decision to you. [Compare two real attempts](#ordinary-use-evaluation)
 
 **Picking up interrupted work.** Where the host supports it, the agent can check saved goals, inputs and open questions. If a request to send something was already in progress, it checks the original record. A missing receipt alone cannot justify sending it again. [How the pieces fit together](docs/architecture.md#design-to-host) Each host has its own integration. Accord’s design is independent of any one vendor or model.
@@ -136,6 +130,8 @@ In one Codex CLI 0.170 comparison, each configuration delivered a usable trouble
 Totals include cached input. You can compare both outputs under the same test conditions. [Results and test conditions](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 In a separate Windows CLI review of bilingual release notes, the enabled r195 run inherited a flag that called for rechecking earlier workspace input. It timed out at 105.3 seconds without delivering. The next run, with Accord disabled for that process, delivered in 43.5 seconds. [Review outputs and starting conditions](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
+**We also use Accord to develop Accord.** Before one release, progress updates omitted work for about 13 hours. A user flagged the gap. We found no missing deliverables. In two short comparisons, both setups distinguished a change in priority from a cancellation. Using Accord cost more tokens in both runs. Whether Accord can catch omissions in long tasks before a user intervenes remains open. [What happened and what we tested](research/evaluations/accord-toggle-v1.md#priority-and-limits-3322)
 
 ## Before you use it
 

@@ -48,7 +48,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
    - **仅此项目**。将插件目录放在该项目的 `.agents/plugins/yiyuan-accord-antigravity/`。
    - **跨项目共享**。用 `agy plugin install "<插件目录>"` 安装到用户范围。没有 CLI 时，可按[宿主说明](https://antigravity.google/docs/plugins/)将插件目录放入上述用户目录。
    - **更新或迁移**。更新时沿用原范围。手动替换前，先把已确认的旧副本移出搜索目录。若已获准切换范围，先确认旧副本不再加载。
-5. **在使用的入口验证。** 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。新开会话，核实生效路径和该目录 `plugin.json` 的版本号 `3.3.23`。再让 agent 做一件能查验的小事，对照原件、回复和文件。只有菜单或任务结果，仍无法确认使用了哪份插件。桌面、交互 CLI、非交互 CLI、官方 VS Code 扩展与独立 `agy acp` 客户端按实际使用分别核实。官方扩展按窗口管理服务。使用 `agy -p` 时还要查工具结果。
+5. **在使用的入口验证。** 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。新开会话，从生效的规则或技能路径定位插件根目录，核实其中 `plugin.json` 的版本号 `3.3.23`。不读取宿主个人配置。宿主未指明生效副本时，保留这一项待核。再让 agent 做一件能查验的小事，对照原件、回复和文件。只有菜单或任务结果，仍无法确认使用了哪份插件。桌面、交互 CLI、非交互 CLI、官方 VS Code 扩展与独立 `agy acp` 客户端按实际使用分别核实。官方扩展按窗口管理服务。使用 `agy -p` 时还要查工具结果。
 6. **恢复或移除。** 若需恢复，用备份在原范围重装，恢复原启用状态。停用或移除前，先核对其他项目和入口的依赖，再用[宿主插件管理](https://antigravity.google/docs/plugins/)处理指定副本。在 `agy` 1.6.1 中，`plugin uninstall` 会把 `--help` 当作插件名。用新会话复查设置和实际效果。卸载用户副本后，检查项目副本是否仍在加载。确认过渡规则的职责已由正式包接管后，再单独决定是否移除这些规则。
 
 比较[各入口的已知限制](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)或[从同一提交重建附件](architecture.md#build-the-antigravity-delivery-package)。
@@ -170,6 +170,7 @@ Accord 的目标是让 agent 按实际任务研究可行性，发现宿主设置
 | 3.3.20 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20)。ChatGPT/Codex 插件增加 Skill 目录检索、任务关系查询和长输入复核。 |
 | 3.3.21 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21)。ChatGPT/Codex 插件增强重启后输入、权限与检查点的核对。Antigravity 当时仍为预览。 |
 | 3.3.22 | [正式发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22)。ChatGPT/Codex 与 Google Antigravity 分别提供正式插件。各入口独立核对启用、使用与接续。 |
+| 3.3.23 | 以[发行记录](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)为准。ChatGPT/Codex 核实开场通知归属和更新后的接续。Google Antigravity 通过生效来源核实插件副本。两者均按授权区分可继续和应暂停的工作。 |
 
 原始失败、版本、环境和条件保持原身份；后续文档不移动发行标签，也不把旧通过直接当作新版本通过。CLI、SDK、桌面、IDE、Work 与 Remote 之间，在核对适用性和差异后复用共同机制证据。官方通用描述与具体版本实测不一致时，分别保留并核清适用范围，不以任一方直接覆盖另一方。
 
@@ -249,7 +250,7 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
    - **One project.** Put the folder at `.agents/plugins/yiyuan-accord-antigravity/` in that project.
    - **Across projects.** Run `agy plugin install "<folder>"` or, without the CLI, place the plugin folder in the [user directory](https://antigravity.google/docs/plugins/) above.
    - **Updates and moves.** Update within the original scope. Before manual replacement, move the identified old copy outside discovery folders. For an authorized scope change, first confirm the old copy no longer loads.
-5. **Verify each entry you use.** Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. Start a new session and identify the active path. Check for version `3.3.23` in that folder’s `plugin.json`. Then ask the agent to do a small task and compare the inputs, reply and actual files. A menu listing or successful task alone cannot identify the active copy. Check Desktop, interactive CLI, non-interactive CLI, the official VS Code extension and independent `agy acp` clients separately where applicable. The official extension manages its own service per window. With `agy -p`, also check actual tool results.
+5. **Verify each entry you use.** Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. In a fresh session, follow the active rule or Skill path to the plugin root. Check for version `3.3.23` in its `plugin.json`. Do not read personal host settings. If the host does not identify the active copy, report that gap. Then ask the agent to do a small task and compare the inputs, reply and actual files. A menu listing or successful task alone cannot identify the active copy. Check Desktop, interactive CLI, non-interactive CLI, the official VS Code extension and independent `agy acp` clients separately where applicable. The official extension manages its own service per window. With `agy -p`, also check actual tool results.
 6. **Restore or remove.** To restore, reinstall the backup in the original scope and return it to its previous enabled state. Before disabling or removing a copy with the [host’s plugin manager](https://antigravity.google/docs/plugins/), check other projects and entries that depend on it. In `agy` 1.6.1, `plugin uninstall` treats `--help` as a plugin name. Verify settings and behavior in a fresh session. After a user uninstall, check whether a project copy still loads. Confirm that the release covers each transition rule’s duties before separately deciding whether to remove that rule.
 
 See [known entry limits](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) or [rebuild the archive from the same commit](architecture.md#build-the-antigravity-delivery-package).
@@ -391,6 +392,7 @@ The table links to the original records or closeout for each version. See the [p
 | 3.3.20 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.20). The ChatGPT/Codex plugin adds Skill catalog search, task graph queries and review of long inputs. |
 | 3.3.21 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.21). The ChatGPT/Codex plugin rechecks inputs, permissions and checkpoints after restarts. Antigravity was still a preview. |
 | 3.3.22 | [Release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.22). Separate plugins for ChatGPT/Codex and Google Antigravity. Enablement, use and continuity were checked by entry. |
+| 3.3.23 | Check [release availability](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23). ChatGPT/Codex checks which turn owns an opening notice and how work resumes after updates. Google Antigravity uses the active source to identify the plugin. Both distinguish work that may continue from actions on hold. |
 
 Original failures, versions, environments and conditions retain their identities. Later documentation does not move release tags or validate changed versions through an old PASS. Reuse common-mechanism evidence across CLI, SDK, desktop, IDE, Work or Remote after checking applicability and differences. When general upstream descriptions and specific build observations differ, preserve both and resolve their scope rather than treating either as an automatic override.
 

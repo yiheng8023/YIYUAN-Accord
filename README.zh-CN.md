@@ -24,9 +24,15 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 你说“我想在小区办个读书会，帮我写条邀请。”又补了一句“改成亲子场，先别发。”
 
-你可以先拿到一份草稿。“有没有邻居想带孩子一起读本书？有兴趣的话，咱们商量个时间吧！”
+你拿到的草稿可以是这样。
 
-写邀请是 agent 本来就能做的事。Accord 帮它跟上你的更正，改好邀请，也记得**发送仍然暂停**。发不发、发给谁，由你决定。
+> 有没有邻居想和孩子一起读本书？欢迎带上孩子最喜欢的那本，咱们一起挑个时间吧！
+
+**改稿继续，发送暂停。** Accord 帮 agent 跟上你的更正，核对邀请是否适合亲子参加，不合适就再改。草稿只交给你看。发不发、发给谁，由你决定。
+
+<p align="center">
+  <img src="docs/assets/reading-club/bookplate.zh-CN.svg" width="400" alt="读书会改成亲子场。核对邀请，不合适就再改，合适只把草稿交给你。发送暂停，等你另行确认。">
+</p>
 
 **想试试 Accord？** 在平时用的应用里问 agent 就行。
 
@@ -34,7 +40,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
 
-请在[发行列表](https://github.com/yiheng8023/YIYUAN-Accord/releases)确认版本。下方 3.3.23 的安装说明在该版发布后适用。此前请用 [3.3.22 的两个插件及对应说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.zh-CN.md#我的-agent-能用-accord-吗)。
+请先在[发行列表](https://github.com/yiheng8023/YIYUAN-Accord/releases)确认版本。下方步骤适用于 3.3.23。若该版本尚未发布，请用 [3.3.22 的两个插件及对应说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.zh-CN.md#我的-agent-能用-accord-吗)。
 
 ## 我的 agent 能用 Accord 吗？
 
@@ -56,7 +62,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。用新会话核对生效路径和该目录 `plugin.json` 的版本号 `3.3.23`，再审阅一份草稿，列出问题，保留原文。
+> 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.23`。不读宿主个人配置。无法确认生效副本时请说明。另请审阅一份草稿，列出问题，保留原文。
 
 [选择项目或用户安装、验证与恢复](docs/user-guide.md#ag-install-zh) · [从指定提交重建（英文）](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -96,18 +102,6 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 ## 如何工作
 
-读书会的例子里，草稿要改到适合亲子参加，只交给你看。是否发给邻居，由你另行决定。
-
-```mermaid
-flowchart TB
-    U(["改成亲子场，先别发"]) --> D["改邀请草稿"]
-    U -.-> H["暂停发送"]
-    D --> V["核对是否适合亲子参加"]
-    V -->|还要改| D
-    V -->|符合要求| R(["只把草稿交给你"])
-    H -.-> W["保留决定，等你另行确认"]
-```
-
 **换到需要查证的任务。** 比如你要一张给新用户的排障卡。agent 用应用里的工具读说明、写卡片。Accord 帮它区分插件是否安装、启用、获得必要信任，以及当前会话是否真的加载。若版本变了，就复核受影响的步骤。需要你信任某个 Hook 时，agent 可以先整理其他步骤，把决定留给你。[看两组卡片的实测结果](#普通任务的对照结果)
 
 **继续上次的工作。** 在支持的宿主中，agent 能核对已保存的目标、输入和未完事项。若中断前已经请求发送，却查不到结果，先查原来的发送记录。仅凭没有回执，不能再发一次。[各方如何配合](docs/architecture.md#design-to-host) 各宿主用自己的方式接入，Accord 的协作原则不依赖某一家厂商或某个模型。
@@ -136,6 +130,8 @@ flowchart TB
 对照记录保留了两份成品和这次运行的条件。[查看两组结果和受测条件](research/evaluations/accord-toggle-v1.md#first-use-card-comparison-0170)
 
 另一次 Windows CLI 双语发版文案审阅中，启用 r195 的会话继承了要求重核早先工作区输入的标记，105.3 秒后超时，未能交稿。随后在进程内停用 Accord 的一组用 43.5 秒交稿。[两组交付与起始条件](research/evaluations/accord-toggle-v1.md#r195-cli-release-copy)
+
+**我们也用 Accord 开发 Accord。** 一次发版前，进度表有约 13 小时没列全在做的事。用户提醒后，我们核对了交付物，没发现必交项缺失。后来用两组短任务对照，启用和停用都能分清“先做别的”和“取消这项”，启用时用量更高。长任务中能否在用户提醒前发现遗漏，仍待验证。[现场记录和对照](research/evaluations/accord-toggle-v1.md#priority-and-limits-3322)
 
 ## 使用前需要知道
 

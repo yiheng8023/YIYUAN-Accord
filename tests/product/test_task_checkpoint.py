@@ -5563,6 +5563,22 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         call = self.direct_state_caller(timeout=30)
         self.turn_metadata['turn_id'] = turn
         stale = self.native_message(old, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
+
+        def malformed(message):
+            broken = deepcopy(message)
+            attrs = broken['payload']['internal_chat_message_metadata_passthrough']
+            attrs['content_item_kinds'] = {'0': attrs['content_item_kinds'][0]}
+            return broken
+
+        budget = self.native_message(turn, 'Limit', 'persistent_mode.turn_budget', host_input_provenance())
+        combined = deepcopy(notice)
+        tools = self.deferred_tools(turn)['payload']
+        combined['payload']['content'].extend(tools['content'])
+        meta = 'internal_chat_message_metadata_passthrough'
+        for field in ('content_item_kinds', 'content_item_metadata'):
+            combined['payload'][meta][field].extend(tools[meta][field])
+        both = deepcopy(delta)
+        both['payload']['state']['tools'] = {}
         changed = dict(end[0], payload=dict(end[0]['payload'], approval_policy='on-request'))
         for long in (False, True):
             if long:
@@ -5570,6 +5586,13 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             offset = transcript.stat().st_size
             for opening, frames, valid in ((start, [notice, delta], True), (start, [delta], True),
                                            (start, [notice], False), (start, [delta, delta], False),
+                                           (start, [notice, notice, delta], False),
+                                           (start, [combined, both], True), (start, [combined, delta], False),
+                                           (start, [combined, notice, both], False),
+                                           (start, [notice, combined, both], False),
+                                           (start, [malformed(notice)], False), (start, [malformed(budget)], False),
+                                           (start[1:], [notice, delta], False), (start[1:], [delta], False),
+                                           (start[1:], [stale], False),
                                            (start[::2], [notice, delta], False), (start, [stale], False),
                                            (start[:1] + [notice] + start[1:], [], False),
                                            (start[::2], [notice], False), (start, [], True), (start, None, False)):
@@ -5584,7 +5607,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                     self.assertEqual(proof['state'], 'observed' if valid else 'unknown', proof['reason'])
                     if valid:
                         self.assertEqual([r['turnId'] for r in proof['records']], [old, turn])
-                        self.assertEqual([r['turnId'] for r in proof['controls'] if r.get('section') == 'host_skills'],
+                        self.assertEqual([r['turnId'] for r in proof['controls']
+                                          if r.get('section') in ('host_skills', 'directories')],
                                          [turn] if frames else [])
                 self._truncate_at(transcript, offset)
         self.assert_unchanged(before)
@@ -5872,6 +5896,8 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             ([budget, budget_dir, budget], False),
             (self.deadline_pair(turn), False),
             *extra,
+            ([refresh, refresh, skill_dir], False),
+            ([refresh, refresh, budget, delta], False),
             ([refresh, skill_dir, budget, budget_dir], True),
             ([budget, budget_dir, refresh, skill_dir], True),
             ([model, refresh, budget, full], True),
@@ -6261,9 +6287,15 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual((interruption['previousTurnId'], interruption['turnId']), (turn, new))
         state = self.read_checkpoint()
         self.assertEqual((state['revision'], state['mode'], state['unresolved']), (5, 'paused', sealed['unresolved']))
-        self.assert_complete_inputs(evidence())
+
+        def check_owner():
+            snapshot = evidence()
+            self.assert_complete_inputs(snapshot)
+            self.assertIn(new, [c['turnId'] for c in snapshot['controls'] if c.get('section') == 'tools'])
+
+        check_owner()
         append_assistant_padding(transcript, 135)
-        self.assert_complete_inputs(evidence())
+        check_owner()
 
     test_over_budget_origin_can_renew_sealed_prefix_then_bind = attachment_case('renew-origin')
     test_reviewed_image_keeps_the_renewed_origin_for_binding = attachment_case('renew-image')
