@@ -914,6 +914,38 @@ function ordinaryRootStart(payload, binding, prior, trigger) {
     rootAttribution(payload.turn_attribution, payload.turn_id, trigger);
 }
 
+function goalOpening(p, turn, root) {
+  const a = p.turn_attribution, next = p.turn_id;
+  const child = p.root_turn_id === root && a?.root_turn_id === root && a?.parent_turn_id === turn;
+  const newRoot = p.root_turn_id === next && a?.root_turn_id === next && a?.parent_turn_id === null;
+  if (!(child || newRoot) || a.turn_id !== next || a.turn_trigger !== 'goal' ||
+      a.initiating_agent_path !== null) return null;
+  return {turn: next, root: newRoot ? next : root, attribution: a, newRoot};
+}
+
+// A late Hook can arrive during a Goal or a retry. Check the same owners
+// as their execution readers before considering a context-only transcript.
+function hookOpeningMatches(edge, context, binding, prior) {
+  const turn = context.turn_id, {start, end, root} = edge;
+  const trigger = start?.turn_attribution?.turn_trigger;
+  const nextRoot = start?.root_turn_id ?? turn;
+  if (edge.invalid || !executionIdsMatch(context, binding.sessionId, turn, nextRoot) ||
+      end && !executionIdsMatch(end, binding.sessionId, prior.turn_id, root) ||
+      start && (!executionIdsMatch(start, binding.sessionId, turn, nextRoot) || start.turn_id !== turn)) return false;
+  if (trigger === 'goal') return end?.turn_id === prior.turn_id && end.root_turn_id === root &&
+    end.error == null && Boolean(goalOpening(start, prior.turn_id, root));
+  if (trigger === RESUME_TRIGGER || CAPACITY_RETRY_TRIGGERS.has(trigger)) {
+    return provedCapacityFailure(end, binding, prior.turn_id) && start.root_turn_id === turn &&
+      rootAttribution(start.turn_attribution, turn, trigger);
+  }
+  // Legacy records can omit an opening. Never fall back to that format
+  // for a partially recorded modern transition.
+  if (edge.settings || end && (Object.hasOwn(end, 'completed_at') || end.error != null)) return false;
+  return !start || !Object.hasOwn(start, 'started_at') && !Object.hasOwn(start, 'collaboration_mode_kind') &&
+    start.root_turn_id === turn && ['composer', 'send_user_message_async_question'].includes(trigger) &&
+    rootAttribution(start.turn_attribution, turn, trigger);
+}
+
 function composerSettingsIdentity({reasoning_effort, collaboration_mode, ...settings}) {
   if (!collaboration_mode?.settings) return {...settings, collaboration_mode};
   const {reasoning_effort: nested, ...modeSettings} = collaboration_mode.settings;
@@ -964,7 +996,7 @@ function composerModelBoundary(prior, line, event, binding, turn, model, mode, s
       ['error', 'last_agent_message', 'started_at', 'duration_ms', 'time_to_first_token_ms', 'thread_id', 'session_id']) &&
       executionIdsMatch(p, binding.sessionId, turn, turn) && p.error == null && integer(p.completed_at) &&
       boundedText(model, 200) && text(mode)
-      ? {ordinal: line.ordinal, at, closedTurn: turn, fromModel: model, mode} : null;
+      ? {ordinal: line.ordinal, at, closedTurn: turn, completedAt: p.completed_at, fromModel: model, mode} : null;
   }
   if (!prior || !at || at < prior.at || !integer(line.ordinal) || line.ordinal !== prior.ordinal + 1) return null;
   const next = {...prior, ordinal: line.ordinal, at};
@@ -1214,8 +1246,6 @@ function nextCheckpointRoot(edge, line, event, binding, turn, model, mode, previ
     const next = composerModelBoundary(edge, line, event, binding, turn, model, mode,
       !multipleRoots || edge?.candidateModel === model);
     if (!next || next.turnId && next.turnId !== suffix.turnId) return false;
-    // The turn ends in Unix seconds. Its record and the command report can arrive later.
-    if (event === 'task_complete') next.completedAt = line.payload.completed_at;
     if (event === 'task_started') next.attribution = line.payload.turn_attribution;
     return {...next, multipleRoots};
   }
@@ -2049,15 +2079,12 @@ function goalChain(rows, binding, host, sourceRef, scan, accepted = null) {
       continue;
     }
     if (line.type === 'event_msg' && p?.type === 'task_started') {
-      const a = p.turn_attribution, next = p.turn_id;
-      const child = p.root_turn_id === root && a?.root_turn_id === root && a?.parent_turn_id === turn;
-      const newRoot = p.root_turn_id === next && a?.root_turn_id === next && a?.parent_turn_id === null;
+      const next = p.turn_id;
       if (completed === null || pending || !boundedText(next, 200) || visited.has(next) ||
-          !(child || newRoot) || a?.turn_id !== next ||
-          a.turn_trigger !== 'goal' || a.initiating_agent_path !== null ||
           !integer(at) || at < completed || ++edges > 64) return reject();
-      pending = {turn: next, root: newRoot ? next : root, attribution: a, newRoot};
-      rootEdge ||= newRoot; visited.add(next); completed = null; boundary = at; edgeOffset = row.offset;
+      pending = goalOpening(p, turn, root);
+      if (!pending) return reject();
+      rootEdge ||= pending.newRoot; visited.add(next); completed = null; boundary = at; edgeOffset = row.offset;
       continue;
     }
     // A scoped control neither satisfies Goal steering nor creates/reuses a
@@ -2567,6 +2594,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const sameTurnFrom = ancestor ? null : extension ? extension.cursor.endOffset : stream ? Math.max(scan.retainedCursor.endOffset, scan.checkpointCursor?.endOffset ?? 0,
     recovered?.cursor.endOffset ?? 0) : null;
   let selectedPart = null, matchOrigin = null, taskStart = null;
+  // Adopted pages validate every opening before scanning their inputs.
+  const checkHookEdges = !scan.adoptedReceipts;
+  let hookEdge = {}, hookConflict = false;
   let startOffset = null, activeRootOffset = null, lastCall = null, update = null, applied = null, latestSettings = null;
   let interrupted = null, activity = null;
   const unanswered = new Map();
@@ -2865,6 +2895,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     }
     const snapshotAt = checkUnsealed && !sealed && composerBoundary?.candidateModel === model &&
       composerSnapshotAt(composerBoundary, line, binding);
+    if (checkHookEdges && !freshRoot && previousContext) {
+      if (event === 'task_complete') {
+        const root = previousContext.root_turn_id ??
+          (taskStart?.payload.turn_id === turn ? taskStart.payload.root_turn_id : turn);
+        hookEdge = {end: payload, root, invalid: Boolean(hookEdge.end || hookEdge.start)};
+      } else if (event === 'thread_settings_applied') {
+        hookEdge.settings = true;
+      } else if (event === 'task_started') {
+        hookEdge.invalid ||= Boolean(hookEdge.start);
+        hookEdge.start = payload;
+      }
+    }
     if (event === 'task_started') {
       if (scan.adoptedResumeStarts?.has(payload.turn_id)) {
         composerBoundary = null;
@@ -3555,6 +3597,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       return empty('native-input-current-turn-conflict');
     }
     if ((verifyRestartPermissions || restarted || checkedGrowth || rootEdge?.direct || rootEdge?.catalogOrdinal != null || extension?.multipleRoots) && permissionsChanged) return empty('native-input-current-turn-conflict');
+    const afterCompletion = composerBoundary && !composerBoundary.turnId && !composerBoundary.settings &&
+      (event === 'task_started' && trigger === null || checkHookEdges && event === 'item_completed');
     if (composerBoundary?.usageHash) {
       const context = rebuild?.step === 2;
       rebuild = nextCheckpointRebuild(rebuild, line, binding, composerBoundary, permissionsHash, previousContext);
@@ -3606,18 +3650,16 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       composerBoundary = {...prior, at, ordinal: line.ordinal, turnId: payload.turn_id,
         direct: true, queued: true, multipleRoots: true, candidateModel: model};
-    } else if (!freshRoot && composerBoundary && composerBoundary.candidateModel === model &&
+    } else if (!freshRoot && composerBoundary && (afterCompletion || composerBoundary.candidateModel === model &&
         (event !== 'task_complete' || pendingRootNotice(composerBoundary)) &&
-        (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger))) {
+        (composerBoundary.turnId || event === 'task_started' && !CAPACITY_RETRY_TRIGGERS.has(trigger)))) {
       // Retained roots also need to reproduce their original date and directory signals.
       const prior = composerBoundary;
       if (snapshotAt) {
         composerBoundary = {...prior, ordinal: line.ordinal, at: snapshotAt};
       } else {
         composerBoundary = nextCheckpointRoot(prior, line, event, binding, turn, model, turnMode, prior.closedTurn,
-          {turnId: hooks[inputIndex]?.turnId}, true, lastComposerClosure, seenTurnContexts, previousContext, true);
-        // Follow a recognized notice through its directory and matching context.
-        if (!sealed && !ancestor && prior.turnId && !pendingRootNotice(composerBoundary)) composerBoundary = null;
+          {turnId: hooks[inputIndex]?.turnId}, true, lastComposerClosure, seenTurnContexts, previousContext, true, expectedStartedAt());
         if (!composerBoundary && (pendingRootNotice(prior) || prior.currentDate || checkUnsealed && !sealed && (prior.turnId || event === 'task_started'))) {
           return empty('native-input-control-unrecognized');
         }
@@ -3723,6 +3765,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             !integer(Date.parse(line.timestamp)) || Date.parse(line.timestamp) < pendingResume.at) {
           return empty('native-input-control-needs-reconciliation');
         }
+        // The interrupt, resume receipt, start and matching context already
+        // establish this transition. A later reply needs no capacity failure.
+        if (checkHookEdges) authorizedNewTurn = expected.turnId;
         resumeIndex++; pendingResume = null;
       }
       if (!ancestor && scan.adoptedReceipts && !sealed && previousContext &&
@@ -3737,6 +3782,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         adoptedTurnStartOffset = taskStart?.payload?.turn_id === payload.turn_id ? startOffset : row.offset;
       }
       if (payload.turn_id !== turn) {
+        // Pending inputs still go through their own reconciliation. Apply this
+        // decision only to the turn of an actual Hook match below.
+        hookConflict = checkHookEdges && !freshRoot && previousContext && update?.turnId !== payload.turn_id &&
+          chain?.turnId !== payload.turn_id && restarted !== payload.turn_id &&
+          authorizedNewTurn !== payload.turn_id &&
+          !hookOpeningMatches(hookEdge, payload, binding, previousContext);
+        hookEdge = {};
         if (checkUnsealed && !sealed && !pendingResume && update?.turnId !== payload.turn_id &&
             chain?.turnId !== payload.turn_id && authorizedNewTurn !== payload.turn_id) {
           return empty('native-input-control-unrecognized');
@@ -3926,11 +3978,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         supplementAt = at;
         supplements.add(row.offset);
       }
-      if ((freshRoot || refreshed || checkUnsealed && !sealed) && hookMatch) {
+      // The same text can recur in adjacent turns, including an ordinary short scan.
+      if (hookMatch || sourceMatch && sourced[sourceIndex].hookMatched) {
+        if (hookConflict) return empty('native-input-control-unrecognized');
         const root = freshRoot ? turn : previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
         if (!hookTurnMatches || !inputOwnerMatches(line, binding.sessionId, turn, root) ||
             refreshed && !declaredUserPartsMatch(payload)) {
-          return empty('native-captured-input-prefix-mismatch');
+          return empty(scan.adoptedReceipts && !ancestor ?
+            'native-adopted-successor-inputs-incomplete' : 'native-captured-input-prefix-mismatch');
         }
       }
       if (hookMatch && seal && (inputIndex <= sealedThrough) !== (row.offset < seal.cursor.endOffset)) {

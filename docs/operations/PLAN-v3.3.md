@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r325 · 2026-12-21。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r326 · 2026-12-21。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,7 +8,9 @@
 
 **用户调整了一件事，原先答应的其他事还要办。** 从[上版双包](#release-3.3.22)接续。按[共议](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)和维护者决定，以实际影响安排工作。验收、独立审查与 Antigravity 共审通过后，经 PR 集成、发布、按原范围安装并核回。个人信任和权限由本人决定。启停对照继续，传播后置。
 
-**r325 双包候选。** [首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。本轮核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
+**r326 双包候选。** 相同的话可能出现在不同回合。即使没有工具通知，保存更正前也要核实用户输入、开场记录和实际回合能否对应。用只差一个字节的[成对记录](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)对照保存和回读，再接一轮，核对更正、暂停和未决事项。另查旧格式、自动推进时的插话、中断恢复和迟到的命令报告。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
+
+[首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。
 
 [本版验收](ACCEPTANCE-v3.3.md#checks-3323) · [已有的保存与交权条件](#decisions-3322) · [资源到期](#reclaim-3322) · [跨宿主分层](../architecture.md#duty-boundaries) · [历次对照](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3323)
 

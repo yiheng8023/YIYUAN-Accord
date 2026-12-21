@@ -29,7 +29,8 @@ if str(_MCP_FIXTURE_ROOT) not in sys.path:
 from tests.product.test_native_state_mcp import (
     assert_fields, NativeStateMcpFixture, StoredTaskStateFixture, read_fixture_json, receipt_sibling, source_part, write_fixture_json,
     append_assistant_padding, completed_user_input, output_contract, write_failure_marker, rollout_event, rollout_item, rollout_record,
-    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, applied_settings, started_root, task_started,
+    hook_input_provenance, host_input_provenance, input_text, rollout_text_message, typed_user_text,
+    applied_settings, started_root, task_started,
 )
 
 
@@ -5219,11 +5220,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             if later and prior == restart:
                 stamp = datetime.now(timezone.utc)
                 ms = (at + 1) * 1000
-                report = rollout_event('item_completed', thread_id=self.turn_metadata['thread_id'],
-                    turn_id=prior, started_at_ms=ms-1, completed_at_ms=ms,
-                    item=dict(type='CommandExecution', id='exec-id', process_id='7', command=['test'],
-                        cwd='file:///other', parsed_cmd=[], source='unified_exec_startup', status='completed',
-                        aggregated_output='not an instruction', exit_code=0, duration=dict(secs=0, nanos=1000000)))
+                report = self.command_report(prior, ms)
                 edge[0]['timestamp'] = stamp.isoformat()
                 edge.insert(1, report)
             if follow == 'resume':
@@ -5555,6 +5552,119 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         return rollout_item('additional_tools', role='developer', id='catalog',
                              tools=[dict(type='namespace', name='editor', description='Editor', tools=[grammar])])
 
+    def command_report(self, prior, ms):
+        return rollout_event('item_completed', thread_id=self.turn_metadata['thread_id'],
+            turn_id=prior, started_at_ms=ms-1, completed_at_ms=ms,
+            item=dict(type='CommandExecution', id='exec-id', process_id='7', command=['test'],
+                cwd='file:///other', parsed_cmd=[], source='unified_exec_startup', status='completed',
+                aggregated_output='not an instruction', exit_code=0, duration=dict(secs=0, nanos=1000000)))
+
+    def test_hook_after_confirmed_resume_keeps_the_existing_pause(self):
+        contract = output_contract('Review only', 'Keep waiting', unresolved=['Earlier write unresolved'])
+
+        def prepare(case):
+            case.assert_bound_and_paused(case.receipt_epoch(), contract, reason='Do not retry')
+
+        _, transcript = self._resume_control_resumed(before=prepare)
+        prior = self.read_checkpoint()
+        text = 'Correct the amount in the draft. Keep delivery on hold.'
+        meta = self.turn_metadata
+        self.append_timed_rows([typed_user_text(meta['turn_id'], 'reply', text)])
+        self.submit_native_prompt(text, transcript, meta, session=meta['session_id'])
+        current, proof = self.preview_with_evidence()
+        self.assert_complete_inputs(proof)
+        self.assertEqual([row['turnId'] for row in proof['records']], ['current-turn', meta['turn_id']])
+        self.assert_mcp_success(self.bind_checkpoint(current['epoch'], prior['revision'], **contract))
+        self.assert_paused(self.read_checkpoint(), prior)
+        self.assert_complete_inputs(self.input_evidence())
+
+    def test_hook_after_a_late_command_report_keeps_the_previous_owner(self):
+        transcript, old, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=rows[0]['timestamp']) for i, r in enumerate(rows)])
+        contract = output_contract('Review only', 'Keep waiting', unresolved=['Earlier write unresolved'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Do not retry')
+        call = self.direct_state_caller(timeout=30)
+        before = self.read_checkpoint()
+        prior = old
+        for turn, at in (('middle', 1), ('next', 4)):
+            opening = self.ordinary_root_boundary(prior, turn, settings, at)
+            if prior != old:
+                opening.insert(1, self.command_report(prior, 5000))
+            context = rollout_record('turn_context', dict(rows[2]['payload'], turn_id=turn, root_turn_id=turn))
+            self.turn_metadata['turn_id'] = turn
+            self.append_numbered([*opening, context, typed_user_text(turn, turn + '-item', turn)])
+            self.submit_native_prompt(turn, transcript, self.turn_metadata)
+            prior = turn
+        proof = self.input_snapshot(call)['nativeInputEvidence']
+        self.assert_complete_inputs(proof)
+        self.assertEqual([r['turnId'] for r in proof['records']], [old, 'middle', 'next'])
+        self.assertEqual(self.read_checkpoint(), before)
+
+    def test_binding_checks_the_actual_owner_even_when_prompt_text_matches(self):
+        transcript, old, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=rows[0]['timestamp']) for i, r in enumerate(rows)])
+        contract = output_contract('Review only', 'Check the earlier job', unresolved=['Prior write unresolved'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Do not retry')
+        prior = self.read_checkpoint()
+        call = self.direct_state_caller(timeout=30)
+        turn, text = 'next', 'Keep the pause.'
+        start = self.ordinary_root_boundary(old, turn, settings, 1)
+        tools = [dict(self.additional_tool_directory(),
+                      metadata=dict(client_authored=False, history_sequence=1, sampled_through_sequence=1)),
+                 rollout_record('world_state', {'full': False, 'state': {'tools': {}}})]
+        context = rollout_record('turn_context', dict(rows[2]['payload'], turn_id=turn, root_turn_id=turn))
+        self.turn_metadata['turn_id'] = turn
+        offset = transcript.stat().st_size
+        self.append_numbered([*start, *tools, context, typed_user_text(old, 'item', text)])
+        self.submit_native_prompt(text, transcript, self.turn_metadata)
+        before = self.state_snapshot()
+
+        def bind():
+            return call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                        expectedRevision=prior['revision'], **contract)
+
+        self.assertTrue(bind()['isError'])
+        self.assert_unchanged(before)
+        message = typed_user_text(turn, 'item', text)
+        wrong_end = dict(start[0], payload=dict(start[0]['payload'], turn_id='foreign'))
+        missing_trigger = started_root(turn, 'composer', 2)
+        del missing_trigger['payload']['turn_attribution']['turn_trigger']
+        legacy = task_started(turn, turn, 'composer')
+        closed = rollout_event('task_complete', turn_id=old, root_turn_id=old, error=None)
+        for problem, edge, changes in (
+                ('unknown trigger', [*start[:-1], started_root(turn, 'unknown', 2)], {}),
+                ('no opening', start[:-1], {}),
+                ('no opening, other policy', start[:-1], dict(approval_policy='on-request')),
+                ('incomplete opening', [*start[:-1], legacy], {}),
+                ('foreign legacy start', [closed, task_started('other', 'other', 'composer')], {}),
+                ('foreign legacy end', [rollout_event('task_complete', turn_id='other', root_turn_id=old), legacy], {}),
+                ('unknown legacy trigger', [closed, task_started(turn, turn, 'other')], {}),
+                ('foreign legacy root', [closed, task_started(turn, old, 'composer')], {}),
+                ('foreign start', [*start[:-1], started_root('other', 'composer', 2)], {}),
+                ('foreign direct start', [start[0], started_root('other', None, 2)], {}),
+                ('unattributed start', [*start[:-1], missing_trigger], {}),
+                ('foreign session', start, dict(thread_id='foreign')),
+                ('foreign root', start, dict(root_turn_id=old)),
+                ('missing end', start[1:], {}),
+                ('wrong end', [wrong_end, *start[1:]], {}),
+                ('mismatched policy', start, dict(approval_policy='on-request')),
+                ('no end, other policy', start[1:], dict(approval_policy='on-request'))):
+            with self.subTest(problem):
+                self._truncate_at(transcript, offset)
+                changed = dict(context, payload=dict(context['payload'], **changes))
+                self.append_numbered([*edge, changed, message])
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                self.assertTrue(bind()['isError'])
+                self.assert_unchanged(before)
+        self._truncate_at(transcript, offset)
+        self.append_numbered([*start, *tools, context, typed_user_text(turn, 'item', text)])
+        self.assert_mcp_success(bind())
+        self.assert_paused(self.read_checkpoint(), prior)
+        current = self.input_snapshot(call)['nativeInputEvidence']['records'][-1]
+        self.assertEqual((current['turnId'], current['sourceContextId'], current['hookMatched']), (turn, turn, True))
+
     def test_skill_directory_belongs_to_the_opening_turn_in_both_readers(self):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5620,6 +5730,9 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 append_assistant_padding(transcript, 135)
             offset = transcript.stat().st_size
             cases = ((start, [notice, delta], True), (start, [delta], True),
+                     (start, [], True), (start[1:], [], False),
+                     (self.ordinary_root_boundary(old, turn, settings, 1, direct=True), [], True),
+                     (start[1:], None, False),
                      (start, [deferred, tool_state], True),
                      (start, [patch, deferred, tool_state], True),
                      (start, [extra, tool_state], True), (start, [extra, deferred, tool_state], True),
