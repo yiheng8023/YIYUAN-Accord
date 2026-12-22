@@ -103,6 +103,20 @@ Antigravity 提议把更正换成只更新产物摘要，并且不再追加任�
 
 另存[Ubuntu 生命周期失败](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51040656794/job/157587680514)。关闭标准输入后进程按时退出，但状态目录非空。当时没有记录目录内还剩什么。[退出检查](../../tests/product/test_native_state_mcp.py)会在关闭前后比较原收据，并分别统计其他收据和其余条目。仍要求正常退出并清空该目录。主动退订的对照另计。
 
+<a id="initial-directory-3323"></a>
+
+### 两代 Codex 的首轮目录和临时收据
+
+[第九轮的 Ubuntu](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51054385012/job/157634382584)和[同一提交的 macOS](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51054385012/job/157634383000)都在关闭标准输入后正常退出。两个状态目录各剩一份收据，与关闭前完全相同。两次都通过了先行的 MCP 对照。仅凭这些现象无法判断退出通知是否送达。
+
+在本机 Ubuntu 上，使用相同的 Codex CLI 0.156.0 二进制、Node 24.24.0 和固定本地应答复现。保留这一次的原始记录和收据，分别交给三个版本读取。第七轮两次核对都通过，第八、九轮均在首轮开场处报出 `native-input-control-unrecognized`。这条路径在进入清理之前就会停下。第七轮曾漏查冲突，不能直接回退。
+
+0.156.0 在这次开场中只声明内容类型，完整目录另存技能正文和权限摘要。按宿主的[技能正文](https://github.com/openai/codex/blob/rust-v0.156.0/codex-rs/ext/skills/src/world_state.rs#L101-L149)、[空前缀策略](https://github.com/openai/codex/blob/rust-v0.156.0/codex-rs/core/src/context/world_state/permissions.rs#L46-L65)和[片段格式](https://github.com/openai/codex/blob/rust-v0.156.0/codex-rs/core/src/context/world_state/mod.rs#L267-L281)核对两部分，再核对环境、模型和归属。新实现对同一原件两次核对通过。另起进程，保留自然退出条件，收据已清空，未调用真实模型。
+
+另在 Windows 上用独立 CLI 0.179.0 运行相同的隔离场景，也复现了收据残留。它保留[正文式目录](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/ext/skills/src/world_state.rs)，同时提供逐项来源。按这一版的实际声明核对技能、权限和环境，不允许混用两代格式。修正后，两代宿主的失败原件都能连续核对两次。两个新进程各收到三次固定应答，正常退出后状态目录都为空。没有更改用户的信任或权限。
+
+[配对检查](../../tests/product/test_task_checkpoint.py)还要覆盖反方向。把环境说明改标成用户消息，或在中间加一条输入，曾使倒序核对提前结束。现在先从文件开头辨认这组旧记录，再检查整组内容与次序。对已保存并增长到常规读取范围以外的样本，保持字节位置不动，只改一个字母，重读应拒绝。另核协作模式同时缺失、模型声明冲突、来源被替换，以及回合编号错误时又出现其他输入。结论限于已核实的首轮格式，不能外推到其他版本、非空批准前缀或所有退出路径。
+
 <a id="opening-rebuild-3323"></a>
 
 #### 同一句更正，什么时候应当保留旧记录？（2026-12-22）

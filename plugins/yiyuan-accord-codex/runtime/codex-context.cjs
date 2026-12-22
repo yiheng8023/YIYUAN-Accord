@@ -935,12 +935,105 @@ function goalOpening(p, turn, root) {
   return {turn: next, root: newRoot ? next : root, attribution: a, newRoot};
 }
 
+// The recorded Codex policy fragment omits approved prefixes.
+// Match its world-state fragment format only when that list is empty.
+function basePolicyMatches(policy, body) {
+  if (!producerKeys(policy, ['instructions', 'approved_command_prefixes']) ||
+      !Array.isArray(policy.approved_command_prefixes) || policy.approved_command_prefixes.length ||
+      !body.startsWith('<permissions instructions>') || !body.endsWith('</permissions instructions>')) return false;
+  const digest = crypto.createHash('sha1').update('codex-world-state-fragment-v1\0');
+  for (const value of ['developer', body]) {
+    const bytes = Buffer.from(value.replaceAll('\r\n', '\n'));
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    digest.update(length).update(bytes);
+  }
+  return digest.digest('hex') === policy.instructions;
+}
+
+function initialEnvironmentMatches(snapshot, ctx, message) {
+  const local = snapshot?.environments?.local;
+  if (local?.status !== 'available' || !text(local.cwd) || !samePath(local.cwd, ctx.cwd) ||
+      ctx.current_date !== undefined && snapshot.current_date !== ctx.current_date ||
+      ctx.timezone !== undefined && snapshot.timezone !== ctx.timezone ||
+      ![local.shell, snapshot.current_date, snapshot.timezone, snapshot.filesystem].every(text)) return false;
+  return message === [
+    '<environment_context>', '  <cwd>' + local.cwd + '</cwd>', '  <shell>' + local.shell + '</shell>',
+    '  <current_date>' + snapshot.current_date + '</current_date>', '  <timezone>' + snapshot.timezone + '</timezone>',
+    '  ' + snapshot.filesystem, '</environment_context>'
+  ].join('\n');
+}
+
+// An unexpected user message can terminate the backwards scan before it
+// reaches the Skill notice. Recognize the opening from the source side too.
+function startsWithBodyDirectory(rows, end) {
+  if (end < 2 || rows[0].offset !== 0) return false;
+  // The start can itself name the wrong turn. Check it as evidence, never
+  // as the selector. A prior context puts its opening outside this turn.
+  let found = false;
+  for (let i = 1; i < end; i++) {
+    const line = parseRow(rows[i]), p = line?.payload;
+    if (line?.type === 'turn_context') return false;
+    if (line?.type === 'world_state' && Object.hasOwn(p?.state?.host_skills ?? {}, 'includeInstructions')) found = true;
+    const kinds = p?.internal_chat_message_metadata_passthrough?.content_item_kinds;
+    if (line?.type === 'response_item' && !Object.hasOwn(line, 'metadata') && Array.isArray(kinds) &&
+        kinds.includes('host_skills.instructions')) found = true;
+  }
+  return found;
+}
+
+// A body directory can accompany either generation of attribution.
+// Check the entire opening at the start of the file before accepting it.
+function initialBodyDirectory(rows, end, sessionId, turnId, context) {
+  if (end !== 5 || rows[0].offset !== 0 || context.ordinal !== end) return false;
+  const [header, start, notice, env, world] = rows.slice(0, end).map(parseRow);
+  const meta = header?.payload, task = start?.payload, ctx = context.payload;
+  if (header?.type !== 'session_meta' || header.ordinal !== 0 || !text(meta?.cli_version) ||
+      meta.id !== sessionId || meta.session_id !== sessionId || !executionIdsMatch(meta, sessionId, turnId, turnId) ||
+      !text(meta.cwd) || !text(ctx.cwd) || !samePath(meta.cwd, ctx.cwd) ||
+      start?.type !== 'event_msg' || task?.type !== 'task_started' || start.ordinal !== 1 ||
+      task.turn_id !== turnId || task.root_turn_id !== turnId || !boundedText(task.collaboration_mode_kind, 100) ||
+      ctx.turn_id !== turnId || ctx.root_turn_id !== turnId || !integer(task.started_at) ||
+      !rolloutUtcTime(header.timestamp) || rolloutUtcTime(header.timestamp) > rolloutUtcTime(start.timestamp) ||
+      world?.type !== 'world_state' || !producerKeys(world.payload, ['full', 'state']) || world.payload.full !== true) return false;
+  const legacy = meta.cli_version === '0.156.0';
+  if (legacy ? task.turn_attribution !== undefined || !text(ctx.current_date) || !text(ctx.timezone)
+      : !rootAttribution(task.turn_attribution, turnId, null)) return false;
+  if ((legacy || ctx.collaboration_mode !== undefined) &&
+      !composerCollaborationMatches(ctx.collaboration_mode, task.collaboration_mode_kind, ctx.model)) return false;
+  const parts = (row, role, kinds) => {
+    if (!row) return false;
+    if (!legacy) return hostInstructionMessage(row, turnId, kinds, true, false, true);
+    const p = row?.payload, a = p?.internal_chat_message_metadata_passthrough;
+    return producerKeys(row, ['timestamp', 'ordinal', 'type', 'payload']) && row.type === 'response_item' &&
+      producerKeys(p, ['type', 'id', 'role', 'content', 'internal_chat_message_metadata_passthrough']) &&
+      p.type === 'message' && p.role === role && boundedText(p.id, 200) &&
+      producerKeys(a, ['turn_id', 'create_time', 'content_item_kinds']) && a.turn_id === turnId &&
+      Number.isFinite(a.create_time) && a.create_time > 0 && canonical(a.content_item_kinds) === canonical(kinds) &&
+      Array.isArray(p.content) && p.content.length === kinds.length && p.content.every(item =>
+        producerKeys(item, ['type', 'text']) && item.type === 'input_text' && text(item.text));
+  };
+  if (!parts(notice, 'developer', ['host_skills.instructions', 'permissions.instructions']) ||
+      !parts(env, 'user', ['environments.environment_context'])) return false;
+  const state = world.payload.state, skills = state?.host_skills;
+  const [catalog, policy] = notice.payload.content;
+  return producerKeys(skills, ['body', 'includeInstructions']) && skills.includeInstructions === true &&
+    text(ctx.model) &&
+    state.model === ctx.model && state.collaboration_mode?.model === ctx.model &&
+    state.collaboration_mode.mode === task.collaboration_mode_kind &&
+    text(skills.body) && catalog.text === '<skills_instructions>' + skills.body + '</skills_instructions>' &&
+    basePolicyMatches(state.permissions, policy.text) &&
+    initialEnvironmentMatches(state.environments, ctx, env.payload.content[0].text);
+}
+
 // The receipt cursor starts at the first context. Check the opening
 // visible in this window without requiring a missing historical start.
 function visibleHookOpening(rows, end, {sessionId, turnId}, context) {
   let root = null, declaredRoot = null, directory = null, skills = false, start = null;
   let next = context, settings = null, permissions;
   const conflict = {conflict: true};
+  const bodyPair = startsWithBodyDirectory(rows, end);
+  if (bodyPair && !initialBodyDirectory(rows, end, sessionId, turnId, context)) return conflict;
   for (let i = end - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
     const meta = p?.internal_chat_message_metadata_passthrough, kinds = meta?.content_item_kinds;
@@ -1021,6 +1114,10 @@ function visibleHookOpening(rows, end, {sessionId, turnId}, context) {
     const skill = kinds?.includes('host_skills.instructions');
     const tools = p.type === 'additional_tools' || kinds?.some(k => TOOL_DIRECTORY_KINDS.has(k));
     if (!skill && !tools) continue;
+    if (bodyPair && i === 2) {
+      skills = true;
+      continue;
+    }
     if (start || !directory || skill && (skills || kinds.indexOf('host_skills.instructions') !==
           kinds.lastIndexOf('host_skills.instructions') || !openingSection(directory, 'host_skills')) ||
         tools && !openingSection(directory, 'tools') ||

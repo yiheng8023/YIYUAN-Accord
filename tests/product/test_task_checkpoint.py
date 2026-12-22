@@ -5632,6 +5632,183 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 reply = dict(rows[3], payload=dict(rows[3]['payload'], root_turn_id=owner))
                 check([rows[0], first, repeat, reply, *rows[4:]], owner == 'parent')
 
+    def body_directory_origin(self):
+        transcript, turn, model, _ = self.reviewed_origin()
+        _, (meta, _, context, user, usage) = self.read_current_rollout()
+        meta['payload'].update(cli_version='0.156.0')
+        context['payload'].update(current_date='2026-12-22', timezone='UTC')
+        start = rollout_event('task_started', turn_id=turn, root_turn_id=turn,
+                              collaboration_mode_kind='default', started_at=1)
+        body = '\n## Skills\n核对原件\n'
+        permission = '<permissions instructions>\r\n只读\r\n</permissions instructions>'
+        key = 'internal_chat_message_metadata_passthrough'
+
+        def message(role, kinds, *parts):
+            return rollout_item('message', role=role, id=role, content=list(map(input_text, parts)),
+                                **{key: dict(turn_id=turn, create_time=1, content_item_kinds=kinds)})
+
+        notice = message('developer', ['host_skills.instructions', 'permissions.instructions'],
+                         '<skills_instructions>' + body + '</skills_instructions>', permission)
+        env = message('user', ['environments.environment_context'],
+                      f'<environment_context>\n  <cwd>{self.work}</cwd>\n  <shell>bash</shell>\n'
+                      '  <current_date>2026-12-22</current_date>\n  <timezone>UTC</timezone>\n'
+                      '  <filesystem/>\n</environment_context>')
+        world = rollout_record('world_state', dict(full=True, state={
+            'model': model, 'collaboration_mode': {'model': model, 'mode': 'default'},
+            'environments': {'environments': {'local': {'cwd': str(self.work), 'shell': 'bash', 'status': 'available'}},
+                             'current_date': '2026-12-22', 'timezone': 'UTC', 'filesystem': '<filesystem/>'},
+            'host_skills': {'body': body, 'includeInstructions': True},
+            # Codex world-state fragment for the LF form of the permission message above.
+            'permissions': {'instructions': 'd8910828aceccfe7164df436cc0b815305de0778',
+                            'approved_command_prefixes': []}}))
+        return transcript, [dict(r, ordinal=i, timestamp=meta['timestamp']) for i, r in enumerate(
+            [meta, start, notice, env, world, context, user, usage])]
+
+    def test_first_paired_skill_and_permission_notice_without_part_metadata(self):
+        transcript, base = self.body_directory_origin()
+        turn = self.turn_metadata['turn_id']
+        session = self.turn_metadata['session_id']
+        call = self.direct_state_caller()
+        before = self.state_snapshot()
+        key = 'internal_chat_message_metadata_passthrough'
+
+        changes = (
+            (0, 'payload.cli_version', '0.179.0'),
+            (0, 'payload.session_id', 'foreign'),
+            (1, 'payload.turn_id', 'other'),
+            (2, 'metadata', None),
+            (2, f'payload.{key}.content_item_metadata', []),
+            (2, f'payload.{key}.content_item_kinds', ['permissions.instructions', 'host_skills.instructions']),
+            (2, 'payload.content.1.text', base[2]['payload']['content'][1]['text'].replace('只读', '读写')),
+            (2, 'payload.content.0.type', 'output_text'),
+            (2, 'payload.role', 'user'),
+            (2, f'payload.{key}.content_item_kinds', ['user.text', 'user.text']),
+            (3, f'payload.{key}.content_item_kinds', ['user.text']),
+            (3, f'payload.{key}.turn_id', 'foreign'),
+            (3, 'payload.content.0.text', 'An ordinary user message.'),
+            (4, 'payload.full', False),
+            (4, 'payload.state.environments.environments.local.cwd', str(self.root)),
+            (4, 'payload.state.host_skills.body', base[4]['payload']['state']['host_skills']['body'] + ' '),
+            (4, 'payload.state.host_skills.includeInstructions', False),
+            (4, 'payload.state.host_skills.entries', {}),
+            (4, 'payload.state.permissions.approved_command_prefixes', ['other']),
+            (4, 'payload.state.permissions.instructions', '0' * 40),
+            (5, 'payload.root_turn_id', 'other'),
+            (5, 'payload.collaboration_mode.settings.model', 'other'),
+        )
+        for index, field, value in changes:
+            with self.subTest(row=index, field=field):
+                rows = deepcopy(base)
+                item = rows[index]
+                *path, name = field.split('.')
+                for part in path:
+                    item = item[int(part) if isinstance(item, list) else part]
+                item[name] = value
+                self.write_rollout(transcript, rows)
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                self.event('SessionEnd', session=session)
+                self.assert_unchanged(before)
+
+        # An unrelated start must not hide an intervening user message.
+        for start_turn in (turn, 'foreign'):
+            for position in (2, 3, 4, 5):
+                with self.subTest(start=start_turn, extra_user=position):
+                    rows = deepcopy(base)
+                    rows[1]['payload']['turn_id'] = start_turn
+                    if position == 3:
+                        rows[3]['payload'][key]['content_item_kinds'] = ['user.text']
+                    else:
+                        rows.insert(position, rows[6])
+                    self.write_rollout(transcript, [dict(r, ordinal=i) for i, r in enumerate(rows)])
+                    self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                    self.event('SessionEnd', session=session)
+                    self.assert_unchanged(before)
+
+        for index, extra in ((0, base[0]), (2, base[2]), (3, base[6])):
+            with self.subTest(insertion=index):
+                rows = list(base)
+                rows.insert(index, extra)
+                self.write_rollout(transcript, [dict(r, ordinal=i) for i, r in enumerate(rows)])
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                self.event('SessionEnd', session=session)
+                self.assert_unchanged(before)
+
+        self.write_rollout(transcript, base)
+        proof = self.input_snapshot(call)['nativeInputEvidence']
+        self.assertEqual(proof['state'], 'observed')
+        self.assertTrue(proof['latestNativeInputsComplete'] and proof['latestInputReconciled'])
+        receipt, _ = self.raw_receipt()
+        self.assertEqual(self.event('SessionEnd', session=session), {})
+        self.assertFalse(receipt.exists())
+
+    def test_legacy_directory_rechecked_after_saving_and_long_growth(self):
+        transcript, rows = self.body_directory_origin()
+        self.write_rollout(transcript, rows)
+        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
+        before = self.state_snapshot()
+        call = self.direct_state_caller(timeout=25)
+        append_assistant_padding(transcript, 135)
+        self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+        self.assert_unchanged(before)
+        size = transcript.stat().st_size
+        skills = rows[4]['payload']['state']['host_skills']
+        skills['body'] = skills['body'].replace('Skills', 'SkilLs')
+        self.write_rollout(transcript, rows)
+        append_assistant_padding(transcript, 135)
+        self.assertEqual(transcript.stat().st_size, size)
+        self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+        self.assert_unchanged(before)
+
+    def test_first_body_directory_with_part_metadata_requires_both_producers(self):
+        transcript, base = self.body_directory_origin()
+        meta, start, notice, env, _, context, *_ = base
+        turn = self.turn_metadata['turn_id']
+        meta['payload']['cli_version'] = '0.179.0'
+        start['payload']['turn_attribution'] = task_started(turn, turn, None)['payload']['turn_attribution']
+        for name in ('current_date', 'timezone', 'collaboration_mode'):
+            del context['payload'][name]
+        key = 'internal_chat_message_metadata_passthrough'
+        for sequence, record in enumerate((notice, env), 1):
+            record['metadata'] = dict(client_authored=False, history_sequence=sequence, sampled_through_sequence=0)
+            parts = [host_input_provenance()]
+            if record is notice:
+                parts.insert(0, {'provenance': {'type': 'skills'}})
+            record['payload'][key]['content_item_metadata'] = parts
+
+        before, call = self.state_snapshot(), self.direct_state_caller()
+        for index in (2, 3):
+            for case in ('absent', 'user', 'wrong source', 'incomplete'):
+                with self.subTest(row=index, case=case):
+                    rows = deepcopy(base)
+                    row = rows[index]
+                    if case == 'absent':
+                        del row['metadata']
+                    elif case == 'user':
+                        row['metadata']['client_authored'] = True
+                    elif case == 'wrong source':
+                        row['payload'][key]['content_item_metadata'][0] = hook_input_provenance()
+                    else:
+                        del row['payload'][key]['content_item_metadata']
+                    self.write_rollout(transcript, rows)
+                    self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                    self.assert_unchanged(before)
+
+        for mode in (None, ''):
+            rows = deepcopy(base)
+            rows[1]['payload']['collaboration_mode_kind'] = mode
+            rows[4]['payload']['state']['collaboration_mode']['mode'] = mode
+            self.write_rollout(transcript, rows)
+            self.event('SessionEnd', session=self.turn_metadata['session_id'])
+            self.assert_unchanged(before)
+            self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+
+        self.write_rollout(transcript, base)
+        self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+        receipt, _ = self.raw_receipt()
+        self.event('SessionEnd', session=self.turn_metadata['session_id'])
+        self.assertFalse(receipt.exists())
+
     def test_hook_checks_the_opening_and_the_end_of_its_turn_before_saving(self):
         transcript, turn, _, _ = self.reviewed_origin()
         _, (meta, start, context, user, usage) = self.read_current_rollout()
