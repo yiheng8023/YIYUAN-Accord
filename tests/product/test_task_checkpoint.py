@@ -5760,7 +5760,7 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
         self.assert_unchanged(before)
 
-    def test_first_body_directory_with_part_metadata_requires_both_producers(self):
+    def attributed_body_directory(self):
         transcript, base = self.body_directory_origin()
         meta, start, notice, env, _, context, *_ = base
         turn = self.turn_metadata['turn_id']
@@ -5775,7 +5775,11 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             if record is notice:
                 parts.insert(0, {'provenance': {'type': 'skills'}})
             record['payload'][key]['content_item_metadata'] = parts
+        return transcript, base
 
+    def test_first_body_directory_with_part_metadata_requires_both_producers(self):
+        transcript, base = self.attributed_body_directory()
+        key = 'internal_chat_message_metadata_passthrough'
         before, call = self.state_snapshot(), self.direct_state_caller()
         for index in (2, 3):
             for case in ('absent', 'user', 'wrong source', 'incomplete'):
@@ -5808,6 +5812,45 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         receipt, _ = self.raw_receipt()
         self.event('SessionEnd', session=self.turn_metadata['session_id'])
         self.assertFalse(receipt.exists())
+
+    def _check_saved_directory(self, transcript, rows, size):
+        notice = rows[2]['payload']['content'][0]
+        skills = rows[4]['payload']['state']['host_skills']
+        large = skills['body'] + 'x' * size
+        notice['text'] = notice['text'].replace(skills['body'], large)
+        skills['body'] = large
+        self.write_rollout(transcript, rows)
+        original = transcript.read_bytes()
+        self.assertGreater(original.index(b'"turn_context"'), 65536)
+        contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
+        before = self.state_snapshot()
+        cursor = self.read_checkpoint()['nativeInputOriginProof']['cursor']
+        self.assertEqual(cursor['anchorOffset'], 0)
+        self.assertEqual(cursor['prefixSha256'], hashlib.sha256(original).hexdigest())
+        call = self.direct_state_caller(timeout=25)
+        first, last = original.index(b'Skills'), original.rindex(b'Skills')
+        self.assertLess(first, last)
+        for growth in (0, 135):
+            for change in ((), (first,), (last,), (first, last)):
+                with self.subTest(changed=change, growth=growth):
+                    data = bytearray(original)
+                    for pos in change:
+                        data[pos:pos + 6] = b'SkilLs'
+                    transcript.write_bytes(data)
+                    append_assistant_padding(transcript, growth)
+                    evidence = self.input_snapshot(call)['nativeInputEvidence']
+                    if change:
+                        self.assertEqual(evidence['state'], 'unknown')
+                    else:
+                        self.assert_complete_inputs(evidence)
+                    self.assert_unchanged(before)
+
+    def test_saved_directory_covers_both_originals_beyond_the_header(self):
+        self._check_saved_directory(*self.body_directory_origin(), 36 * 1024)
+
+    def test_saved_directory_spans_the_first_tail_chunk(self):
+        self._check_saved_directory(*self.attributed_body_directory(), 600 * 1024)
 
     def test_hook_checks_the_opening_and_the_end_of_its_turn_before_saving(self):
         transcript, turn, _, _ = self.reviewed_origin()

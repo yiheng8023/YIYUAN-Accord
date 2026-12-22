@@ -966,12 +966,12 @@ function initialEnvironmentMatches(snapshot, ctx, message) {
 
 // An unexpected user message can terminate the backwards scan before it
 // reaches the Skill notice. Recognize the opening from the source side too.
-function startsWithBodyDirectory(rows, end) {
-  if (end < 2 || rows[0].offset !== 0) return false;
+function startsWithBodyDirectory(rows, end, partial = false) {
+  if (!partial && (end < 2 || rows[0].offset !== 0)) return false;
   // The start can itself name the wrong turn. Check it as evidence, never
   // as the selector. A prior context puts its opening outside this turn.
-  let found = false;
-  for (let i = 1; i < end; i++) {
+  let found = partial && parseRow(rows[end])?.ordinal === BODY_CONTEXT_INDEX;
+  for (let i = partial ? 0 : 1; i < end; i++) {
     const line = parseRow(rows[i]), p = line?.payload;
     if (line?.type === 'turn_context') return false;
     if (line?.type === 'world_state' && Object.hasOwn(p?.state?.host_skills ?? {}, 'includeInstructions')) found = true;
@@ -982,10 +982,20 @@ function startsWithBodyDirectory(rows, end) {
   return found;
 }
 
+const BODY_CONTEXT_INDEX = 5;
+
+// At the edge of the first tail chunk, even the whole notification
+// may be missing. Seek the session start within the original read cap.
+// A prior context separates later turns from this initial opening.
+function needsFirstOpening(rows, start) {
+  return start >= 0 && start < MAX_OPENING_ROWS && rows[0].offset !== 0 &&
+    startsWithBodyDirectory(rows, start, true);
+}
+
 // A body directory can accompany either generation of attribution.
 // Check the entire opening at the start of the file before accepting it.
 function initialBodyDirectory(rows, end, sessionId, turnId, context) {
-  if (end !== 5 || rows[0].offset !== 0 || context.ordinal !== end) return false;
+  if (end !== BODY_CONTEXT_INDEX || rows[0].offset !== 0 || context.ordinal !== end) return false;
   const [header, start, notice, env, world] = rows.slice(0, end).map(parseRow);
   const meta = header?.payload, task = start?.payload, ctx = context.payload;
   if (header?.type !== 'session_meta' || header.ordinal !== 0 || !text(meta?.cli_version) ||
@@ -2812,8 +2822,15 @@ function scanNativeInputs(...args) {
 function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef, stream, header) {
   const start = stream ? 0 : Number.isSafeInteger(scan.adoptedStartIndex) ? scan.adoptedStartIndex :
     retryOrigin(rows, binding, scan.anchorHash, scan.retainedCursor);
-  if (start < 0) return empty('native-input-origin-unavailable');
-  const anchorOffset = stream ? tailOffset : rows[start].offset;
+  if (start < 0 || !stream && !scan.adoptedReceipts && !scan.retainedCursor && needsFirstOpening(rows, start)) {
+    return empty('native-input-origin-unavailable');
+  }
+  // The two copies of the initial Skill directory can span the header.
+  // Cover their original bytes with the same prefix as the input. A later
+  // context or a pre-existing context cursor keeps its own starting point.
+  const withDirectory = !stream && !scan.adoptedReceipts && start === BODY_CONTEXT_INDEX &&
+    startsWithBodyDirectory(rows, start);
+  const anchorOffset = stream || withDirectory ? tailOffset : rows[start].offset;
   const reviewed = new Map((scan.coverage ?? []).filter(item => item.recordOffset >= anchorOffset && item.parts?.length > 1)
     .map(item => [item.recordOffset, item]));
   let turn = binding.turnId, model = null, originModel = null, inputIndex = 0;
@@ -2855,7 +2872,9 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let openingWitness = null, compactedAt = null, restoredAt = null;
   let hookRebuild = null, hookPermissions, hookSettings;
   let openingStart = null, canReopen = true;
-  if (stream?.openingRows) header = stream.openingRows();
+  const fromHeader = stream && tailOffset === 0;
+  if (fromHeader) header = [];
+  else if (stream?.openingRows) header = stream.openingRows();
   let hookEdge = {}, hookConflict = false, hookRoot = null, matchedConflict = false;
   let startOffset = null, activeRootOffset = null, lastCall = null, update = null, applied = null, latestSettings = null;
   let interrupted = null, activity = null;
@@ -2973,6 +2992,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   for (const row of stream ? stream.rows() : rows) {
     if (scan.yieldEvery && ++processed % scan.yieldEvery === 0) yield;
     if (row === null) { yield; continue; } // Yield to native cancellation between bounded reads.
+    // These records have already entered the streaming digest. Keep them
+    // for the same opening check without interpreting them as user input.
+    if (fromHeader && header.length < BODY_CONTEXT_INDEX) {
+      header.push(row);
+      continue;
+    }
     if (++index < start) continue;
     if (stream && (index + (prior?.rowsCount ?? 0) >= MAX_ADOPTED_PAGE_ROWS ||
         signals.length + (prior?.signalCount ?? 0) > MAX_INPUT_SIGNALS ||
@@ -7532,8 +7557,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         if (offset === 0 || bytes.length === MAX_TAIL_BYTES) return true;
         const rows = completeLines(bytes, offset, offset > 0);
         // Context after reconciliation also verifies the original input prefix.
-        const boundary = requiredScan ? retryOrigin(rows, binding, requiredScan.anchorHash) >= 0
-          : retry ? retryOrigin(rows, binding, options.retryInputSha256) >= 0
+        if (requiredScan) {
+          const start = retryOrigin(rows, binding, requiredScan.anchorHash);
+          return start >= 0 && !needsFirstOpening(rows, start) || null;
+        }
+        const boundary = retry ? retryOrigin(rows, binding, options.retryInputSha256) >= 0
           : contextTailReady(rows, execution);
         return boundary || null;
       });
