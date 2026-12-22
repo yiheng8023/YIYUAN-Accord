@@ -25,6 +25,9 @@ flowchart LR
     Ask -->|Specific decision| Adapter
     Run --> Check["Check recipient and target"]
     Check -->|Changed result| Shared
+    Check -->|Conflicting evidence| Review["Identify the affected assumption"]
+    Review -->|Verified change| Shared
+    Review -->|Unresolved impact| Hold
     Hold -->|New evidence or revised authority| Adapter
 ```
 
@@ -1288,6 +1291,20 @@ actual readers. Account for lookup time, context, manual synchronization,
 refresh, fault recovery and upkeep before retiring a repeated view. Keep
 decisions, rationale and the evidence behind them at their owning sources.
 
+For the [3.3.23 review](operations/PLAN-v3.3.md#design-3323), start from
+the changed decision or file. Separate declared relationships from leads
+such as two duties tested together. A missing link leaves the impact unknown.
+Check the owning source before extending the review or reusing a result.
+These distinctions guide readers of existing views and require no new edge
+types or background index.
+
+If one result cites several sources, isolate the premise that failed before
+changing a lesson. A wrong column mapping can invalidate the count while the
+source rows remain correct. Keep unresolved attribution visible. Neither
+recency nor repeated success can alter a refusal, pause or authorization.
+Use the [original cases and counterexamples](operations/ACCEPTANCE-v3.3.md#design-checks-3323)
+to check whether a change reduces omissions without delaying independent work.
+
 ##### Development and application graph boundaries
 
 Keep the meaning of nodes, typed relationships and provenance portable.
@@ -1570,6 +1587,15 @@ its meaning. Treat notification and completion events as prompts to reconcile
 the actual effect. Duplicate or out-of-order replies keep their original
 identity and revision. If the effect is unknown, inspect the target before
 retrying, compensating or releasing its resources.
+
+For corrections across conversations, compare the subject, source revision
+and effective scope. An authorized read-only task view can locate relevant
+evidence. Resolve conflicts and verify writes against the owning source and
+current target. Identify the sole writer and the project root or unique ID
+when a workspace exists. Without one, check the task origin and what the
+recipient actually received. A file may change on disk while review is
+pending. Keep delivery, persistence and user acceptance separate. A simple
+request with no relevant change needs no extra reconciliation pass.
 
 Synchronize at dependent decisions. Confirm each action's necessary conditions
 when it proceeds. A transfer of write responsibility checks the current sole
