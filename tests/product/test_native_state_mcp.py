@@ -743,6 +743,8 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
     def fresh_origin_rollout(self):
         if self.state.exists():
             shutil.rmtree(self.state)
+        # The previous variant may have ended on its retry turn.
+        self.turn_metadata['turn_id'] = 'current-turn'
         self.native_context()
         transcript = self.rollout_path()
         return self.turn_metadata, transcript, self.read_rollout(transcript)
@@ -4017,6 +4019,16 @@ process.stdout.write(JSON.stringify({result,changed}));
                     self.assertEqual(preview['nativeInputEvidence']['state'], 'unknown')
                     self.assert_files(before)
 
+    def test_retry_must_not_reopen_the_captured_turn(self):
+        meta, _, _ = self.fresh_origin_rollout()
+        original = self.native_input_preview()
+        self.automatic_capacity_retry(meta['turn_id'])
+        before = self.files()
+        self.assertEqual(self.input_evidence()['state'], 'unknown')
+        result = self.bind_output(original['epoch'], result='Hold', next_action='Wait')
+        self.assertTrue(result['isError'])
+        self.assert_files(before)
+
     def test_native_origin_skips_usage_without_hiding_input_or_control(self):
         for kind in ('count', 'usage', 'both', 'foreign-count', 'foreign-usage', 'human', 'interrupt'):
             with self.subTest(kind=kind):
@@ -4683,7 +4695,11 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             if rebuilt:
                 _, rebuild_bytes = self.append_desktop_rebuild(context, records[-1])
             if pending == 'paired': self.append_context_usage(4700, typed(4700))
-            if pending == 'first': self.append_rollout(transcript, context)
+            if pending == 'first':
+                # Reset the usage sample only at a recorded rebuild. A bare
+                # context after a matched input cannot re-open its turn.
+                self.append_rollout(transcript, rollout_record('compacted', {'kind': 'fixture'}))
+                self.append_rollout(transcript, context)
             if pending: typed(4800)
             short_source = transcript.read_bytes()
             roomy = inspect()
@@ -4710,6 +4726,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 assess(basis, 'preserve-recovery', 'input-verification-window-full')
                 transcript.write_bytes(short_source)
                 if pending == 'first':
+                    self.append_rollout(transcript, rollout_record('compacted', {'kind': 'fixture'}))
                     self.append_rollout(transcript, context)
                     self.append_context_usage(4700, typed(4700, context['timestamp']))
                 fill_to(128 * 1024)

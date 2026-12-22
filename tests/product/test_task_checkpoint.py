@@ -5632,6 +5632,123 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 reply = dict(rows[3], payload=dict(rows[3]['payload'], root_turn_id=owner))
                 check([rows[0], first, repeat, reply, *rows[4:]], owner == 'parent')
 
+    def test_hook_checks_the_opening_and_the_end_of_its_turn_before_saving(self):
+        transcript, turn, _, _ = self.reviewed_origin()
+        _, (meta, start, context, user, usage) = self.read_current_rollout()
+        call = self.direct_state_caller()
+        before = self.state_snapshot()
+        contract = output_contract('Check the note', 'Wait for confirmation', unresolved=['Earlier write'])
+        directory = [self.deferred_tools(turn), rollout_record('world_state', {'full': False, 'state': {'tools': {}}})]
+        skills = self.native_message(turn, 'Updated', 'host_skills.instructions', {'provenance': {'type': 'skills'}})
+        dev = self.native_message(turn, 'Guidance', 'generic.developer_instructions',
+                                  {'provenance': {'type': 'developer_instructions', 'from_additional_requirements': False}})
+        for part in (skills, directory[0]):
+            dev['payload']['content'].extend(part['payload']['content'])
+            meta_key = 'internal_chat_message_metadata_passthrough'
+            for key in ('content_item_kinds', 'content_item_metadata'):
+                dev['payload'][meta_key][key].extend(part['payload'][meta_key][key])
+        closed = rollout_event('task_complete', turn_id=turn, root_turn_id=turn)
+        reopened = task_started('later', 'later', 'composer')
+        wrong_mode = dict(start, payload=dict(start['payload'], collaboration_mode_kind='plan'))
+        both = rollout_record('world_state', {'full': False, 'state': {'tools': {}, 'host_skills': {'version': 1}}})
+        bad_root = dict(directory[1], payload=dict(directory[1]['payload'], root_turn_id='other'))
+        wrong = dict(start, payload=dict(start['payload'], thread_id='foreign'))
+        changed = dict(context, payload=dict(context['payload'], disabled_plugin_ids=['other']))
+        foreign = dict(context, payload=dict(context['payload'], session_id='foreign'))
+
+        def bind():
+            return call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=0, **contract)
+
+        def write(opening, tail, owner=turn):
+            ctx = dict(context, payload=dict(context['payload'], root_turn_id=owner))
+            msg = dict(user, payload=dict(user['payload'], root_turn_id=owner))
+            rows = [meta, *opening, ctx, msg, usage, *tail]
+            self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=meta['timestamp']) for i, r in enumerate(rows)])
+
+        for label, opening, tail in (
+                ('foreign start', [wrong, *directory], []),
+                ('different turn', [task_started('other', 'other', 'composer'), *directory], []),
+                ('two starts', [wrong, start, *directory], []),
+                ('wrong owner', [start, self.deferred_tools('other'), directory[1]], []),
+                ('wrong root', [start, bad_root], []),
+                ('missing directory', [start, skills], []),
+                ('missing section', [start, skills, *directory], []),
+                ('mode without settings', [wrong_mode], []),
+                ('mixed missing section', [start, dev, directory[1]], []),
+                ('bad section', [start, skills, rollout_record('world_state', {'full': False, 'state': {'host_skills': 'stale'}})], []),
+                ('foreign settings at EOF', [start], [applied_settings('other', {})]),
+                ('foreign later start', [start], [closed, dict(reopened, payload=dict(reopened['payload'], session_id='other'))]),
+                ('duplicate close', [start], [closed, closed]),
+                ('start then close', [start], [reopened, closed]),
+                ('unverified rebuild', [start], [rollout_record('compacted', {}), rollout_record('world_state', {'full': True}), context]),
+                ('two notices', [start, skills, skills, both], []),
+                ('foreign final', [start], [foreign]), ('corrected', [start], [foreign, context]),
+                ('changed back', [start], [changed, context]), ('reopened', [start], [wrong]),
+                ('unproved repeat', [start], [context]),
+                ('foreign close', [start], [rollout_event('task_complete', turn_id=turn, root_turn_id='other')])):
+            with self.subTest(case=label):
+                write(opening, tail)
+                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
+                self.assertTrue(bind()['isError'])
+                self.assert_unchanged(before)
+
+        # Agreement between a composer and its message cannot establish a different root.
+        for root in ('other', ''):
+            write([task_started(turn, root, 'composer')], [], root)
+            self.assertTrue(bind()['isError'])
+            self.assert_unchanged(before)
+        for trigger in ('app_tool_create_thread', 'app_tool_send_message', 'goal'):
+            write([task_started(turn, 'parent', trigger, parent='parent'), *directory], [], 'parent')
+            self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'observed')
+            if trigger != 'goal':
+                write([task_started(turn, 'parent', trigger, parent='other')], [], 'parent')
+                self.assertTrue(bind()['isError'])
+                self.assert_unchanged(before)
+        write([start, dev, dict(both, payload=dict(both['payload'], full=True))], [])
+        self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'observed')
+        write([start, skills, directory[0], both, context], [])
+        self.assert_mcp_success(bind())
+        self.assertIs(self.input_snapshot(call)['nativeInputEvidence']['latestInputReconciled'], True)
+
+    def test_first_hook_checks_settings_start_and_order_as_one_opening(self):
+        transcript, turn, _, settings = self.reviewed_origin()
+        _, (meta, _, context, user, usage) = self.read_current_rollout()
+        applied = applied_settings(self.turn_metadata['thread_id'], settings)
+        start = started_root(turn, 'composer', 1)
+        call = self.direct_state_caller()
+        before = self.state_snapshot()
+        contract = output_contract('Observe', 'Keep waiting', unresolved=['Earlier write'])
+
+        def check(opening, valid=False, **override):
+            records = [meta, *opening, context, user, usage]
+            records = [dict(r, ordinal=i, timestamp=meta['timestamp']) for i, r in enumerate(records)]
+            records[-3].update(override)
+            self.write_rollout(transcript, records)
+            self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'],
+                             'observed' if valid else 'unknown')
+            if not valid:
+                self.assertTrue(call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                                     expectedRevision=0, **contract)['isError'])
+            self.assert_unchanged(before)
+
+        for k, value in (('approval_policy', 'on-request'), ('approvals_reviewer', 'auto'),
+                         ('model', 'other'), ('cwd', str(self.root)), ('sandbox_policy', {'type': 'other'})):
+            with self.subTest(setting=k):
+                other = applied_settings(self.turn_metadata['thread_id'], dict(settings, **{k: value}))
+                check([other, start])
+        for name, opening, override in (
+                ('no start', [applied], {}), ('reversed', [start, applied], {}),
+                ('foreign', [applied_settings('other', settings), start], {}),
+                ('gap', [applied, start], {'ordinal': 30}),
+                ('backwards', [applied, start], {'timestamp': '2019-01-01T00:00:00Z'})):
+            with self.subTest(name=name):
+                check(opening, **override)
+        earlier = rollout_record('token_usage_record', {'turn_id': 'older'})
+        superseded = applied_settings(self.turn_metadata['thread_id'], dict(settings, model='earlier'))
+        for opening in ([], [start], [applied, start], [earlier, start], [superseded, applied, start]):
+            with self.subTest(records=len(opening)):
+                check(opening, True)
+
     def test_binding_checks_the_actual_owner_even_when_prompt_text_matches(self):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5869,7 +5986,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             for suffix, valid in (([end[0], bad_source], False), ([end[0], foreign, *end], False),
                                   ([end[0], disabled, *end], False),
                                   ([end[0], changed, *end], False), ([end[0], *end], True),
-                                  ([end[0], omitted, end[1]], True)):
+                                  ([end[0], omitted, end[1]], True),
+                                  ([*end, foreign], False), ([*end, foreign, end[0]], False),
+                                  ([*end, changed, end[0]], False), ([*end, end[0]], False),
+                                  ([*end, omitted], False)):
                 with self.subTest(long=long, repeat=suffix[1]['payload']):
                     self.append_numbered([*start, *suffix])
                     proof = self.input_snapshot(call)['nativeInputEvidence']
@@ -5877,8 +5997,84 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                     if valid:
                         self.assertIs(proof['records'][-1]['hookMatched'], True)
                         self.assertIs(proof['latestNativeInputsComplete'], True)
+                    else:
+                        revision = self.read_checkpoint()['revision']
+                        result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                                      expectedRevision=revision, **contract)
+                        self.assertTrue(result['isError'])
+                        self.assert_unchanged(before)
                 self._truncate_at(transcript, offset)
             self.assert_unchanged(before)
+
+    def test_first_opening_can_supply_permissions_for_a_later_rebuild(self):
+        transcript, turn, _, settings = self.reviewed_origin()
+        _, (meta, _, context, user, usage) = self.read_current_rollout()
+        applied = applied_settings(self.turn_metadata['thread_id'], settings)
+        start = started_root(turn, 'composer', 1)
+        rebuilt = self.rebuild_rows(context['payload'], applied, start)
+        initial = [meta, applied, start, rebuilt[1], context, user, usage]
+        call, before = self.direct_state_caller(), self.state_snapshot()
+        for changed in (True, False):
+            opening = deepcopy(initial)
+            if changed:
+                opening[3]['payload']['state']['permissions']['instructions'] = 'other permissions'
+            self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=meta['timestamp'])
+                                            for i, r in enumerate(opening)])
+            self.next_ordinal = len(opening)
+            self.append_numbered(rebuilt)
+            proof = self.input_snapshot(call)['nativeInputEvidence']
+            self.assertEqual(proof['state'], 'unknown' if changed else 'observed', proof['reason'])
+            result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=0,
+                          **output_contract('Check the note', 'Keep waiting'))
+            if changed:
+                self.assertTrue(result['isError'])
+                self.assert_unchanged(before)
+            else:
+                self.assert_mcp_success(result)
+
+    def test_hook_rebuild_checks_the_previous_permissions_and_closing_event(self):
+        from copy import deepcopy
+        transcript, old, _, settings = self.reviewed_origin()
+        permissions = {'instructions': 'fixture permissions', 'approved_command_prefixes': []}
+        self.append_numbered([rollout_record('world_state', {'full': True, 'state': {'permissions': permissions}})])
+        contract = output_contract('Review only', 'Check the writer and target', unresolved=['Earlier write in flight'])
+        self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Do not send again')
+        call = self.direct_state_caller(timeout=30)
+        turn, text = 'next', 'Read the correction.'
+        boundary = self.ordinary_root_boundary(old, turn, settings, 1)
+        context = dict(settings, turn_id=turn, root_turn_id=turn)
+        self.submit_turn(turn, text, [*boundary, rollout_record('turn_context', context), rollout_text_message(text)])
+        revision, saved = self.read_checkpoint()['revision'], self.state_snapshot()
+        offset, first = transcript.stat().st_size, self.next_ordinal
+        rebuild = self.rebuild_rows(context, boundary[1], boundary[-1])
+        changed = deepcopy(rebuild)
+        changed[1]['payload']['state']['permissions']['instructions'] = 'different permissions'
+        settings_delta = deepcopy(rebuild)
+        settings_delta[3]['payload']['thread_settings']['approval_policy'] = 'on-request'
+        delta = rollout_record('world_state', {'full': False, 'state': {'permissions': {}}})
+        for case, records in (
+                ('permissions', changed), ('policy', settings_delta),
+                ('preceding snapshot', [changed[1], *changed]),
+                ('changed then restored', [changed[1], rebuild[1], *rebuild]),
+                ('preceding delta', [dict(delta, timestamp=rebuild[0]['timestamp']), *rebuild]),
+                ('settings changed back', [settings_delta[3], rebuild[3], *rebuild]),
+                ('preceding settings', [settings_delta[3], *settings_delta]),
+                ('missing settings', rebuild[:3] + rebuild[4:]), ('incomplete', rebuild[:-1]),
+                ('complete', rebuild)):
+            with self.subTest(case=case):
+                self._truncate_at(transcript, offset)
+                self.next_ordinal = first
+                self.append_numbered(records)
+                proof = self.input_snapshot(call)['nativeInputEvidence']
+                self.assertEqual(proof['state'], 'observed' if records is rebuild else 'unknown', proof['reason'])
+                result = call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                              expectedRevision=revision, **contract)
+                if records is rebuild:
+                    self.assert_mcp_success(result)
+                    self.assertEqual(self.read_checkpoint()['revision'], revision + 1)
+                else:
+                    self.assertTrue(result['isError'])
+                    self.assert_unchanged(saved)
 
     def test_persistent_update_after_an_adjacent_root_needs_rebuild_and_real_input(self):
         transcript, old, _, settings = self.reviewed_origin()
