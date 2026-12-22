@@ -1084,6 +1084,13 @@ function checkpointPermissionsMatch(context, settings, required) {
       required !== 'context' && (required !== 'settings' || key === 'sandbox_policy'));
 }
 
+// A restatement can omit an owner ID. The caller checks each declared
+// ID against the opening, independently of the settings comparison.
+function sameTurnSettings(previous, current) {
+  const body = ({thread_id, session_id, root_turn_id, ...rest}) => rest;
+  return canonical(body(previous)) === canonical(body(current));
+}
+
 function sameCheckpointSettings(previous, current) {
   if (!checkpointPermissionsMatch(previous, current, 'context')) return false;
   const settings = ({turn_id, root_turn_id, ...rest}) => rest;
@@ -1957,21 +1964,24 @@ function executionIdsMatch(payload, session, turn, root) {
 function inputOwnerMatches(line, session, turn, root = turn) {
   const p = line.payload, meta = p.internal_chat_message_metadata_passthrough;
   const retained = line.metadata?.retained_source;
-  return executionIdsMatch(p, session, turn, root) && (!meta || executionIdsMatch(meta, session, turn, root)) &&
+  const owned = item => item && executionIdsMatch(item, session, turn, root);
+  return owned(p) && (!meta || owned(meta)) &&
+    (p.role !== 'user' || declaredUserPartsMatch(p, owned)) &&
     (retained == null || retained.id?.turn_id === turn && retained.id.role === p.role &&
-      boundedText(p.id, 200) && retained.id.message_id === p.id);
+      boundedText(p.id, 200) && retained.id.message_id === p.id && owned(retained) && owned(retained.id));
 }
 
 // A Hook can match plain text without part metadata. Any supplied attribution
 // must still describe this input, including inputs split into multiple parts.
-function declaredUserPartsMatch(payload) {
+function declaredUserPartsMatch(payload, owned) {
   const {content, internal_chat_message_metadata_passthrough: meta} = payload;
-  if (!meta) return true;
-  const {content_item_kinds: kinds, content_item_metadata: origins} = meta;
-  return (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
-      kinds.every((kind, i) => kind === ({input_image: 'user.image', input_text: 'user.text'})[content[i]?.type])) &&
+  const {content_item_kinds: kinds, content_item_metadata: origins} = meta ?? {};
+  return Array.isArray(content) && content.every(owned) &&
+    (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
+      kinds.every((kind, i) => kind === 'user.text' && content[i]?.type === 'input_text' ||
+        kind === 'user.image' && content[i]?.type === 'input_image')) &&
     (origins === undefined || Array.isArray(origins) && origins.length === content.length &&
-      origins.every(item => item?.provenance?.type === 'user'));
+      origins.every(item => item?.provenance?.type === 'user' && owned(item) && owned(item.provenance)));
 }
 
 function nativeExecutionRecord(line, binding, turn, root, model, attribution, human, anchor) {
@@ -2564,7 +2574,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let turn = binding.turnId, model = null, originModel = null, inputIndex = 0;
   const signals = [], fullOffsets = new Set(), pendingInputs = [], records = [], enrichments = [], controls = [];
   let contextAt = null, activeContextAt = null, hookAt = null, controlAt = null;
-  let refreshed = false, turnOrdinal = -1;
+  let refreshed = false, turnOrdinal = -1, contextIndex = -2;
   const hooks = scan.captured.filter(item => !item.recordSha256);
   const sourced = scan.captured.filter(item => item.recordSha256);
   const matchedSources = new Set();
@@ -2596,7 +2606,19 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let selectedPart = null, matchOrigin = null, taskStart = null;
   // Adopted pages validate every opening before scanning their inputs.
   const checkHookEdges = !scan.adoptedReceipts;
-  let hookEdge = {}, hookConflict = false;
+  let hookEdge = {}, hookConflict = false, hookRoot = null;
+  // A retained window can start at the context. If an opening is still
+  // adjacent, its explicit owner must agree even on the first Hook match.
+  if (checkHookEdges && !stream && start > 0) {
+    const before = parseRow(rows[start - 1]);
+    if (before?.type === 'event_msg' && before.payload?.type === 'task_started') {
+      const opening = before.payload, attr = opening.turn_attribution;
+      hookRoot = opening.root_turn_id ?? turn;
+      hookConflict = !executionIdsMatch(opening, binding.sessionId, turn, hookRoot) ||
+        attr != null && (!executionIdsMatch(attr, binding.sessionId, turn, hookRoot) ||
+          attr.turn_trigger === 'composer' && (attr.initiating_agent_path != null || attr.parent_turn_id != null));
+    }
+  }
   let startOffset = null, activeRootOffset = null, lastCall = null, update = null, applied = null, latestSettings = null;
   let interrupted = null, activity = null;
   const unanswered = new Map();
@@ -2897,8 +2919,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       composerSnapshotAt(composerBoundary, line, binding);
     if (checkHookEdges && !freshRoot && previousContext) {
       if (event === 'task_complete') {
-        const root = previousContext.root_turn_id ??
-          (taskStart?.payload.turn_id === turn ? taskStart.payload.root_turn_id : turn);
+        const root = hookRoot ?? previousContext.root_turn_id ?? turn;
+        hookConflict ||= !executionIdsMatch(payload, binding.sessionId, turn, root);
         hookEdge = {end: payload, root, invalid: Boolean(hookEdge.end || hookEdge.start)};
       } else if (event === 'thread_settings_applied') {
         hookEdge.settings = true;
@@ -3079,6 +3101,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
               p.collaboration_mode.settings?.model !== p.model || !checkpointPermissionsMatch(previousContext, p, 'context') ||
               !checkpointPermissionsMatch(p, s, 'settings')) return fail();
           turn = chain.turnId; model = p.model; previousContext = p; seenTurnContexts.add(turn);
+          hookRoot = turn;
           activeRootOffset = chain.startOffset; lastCall = null; unanswered.clear(); ambiguousCalls = false;
           contextAt = Date.parse(line.timestamp); activeContextAt = at; chain.phase = 'work';
         } else if (!toolDirectoryFrame(line, chain.turnId) && !directoryDelta(line) && composerModelDelta(line) !== s.model &&
@@ -3589,8 +3612,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       rootEdge = nextCheckpointRoot(rootEdge?.complete ? null : rootEdge, line, event, binding, turn, model, turnMode,
         closed, next, prefixTurnMatched, lastComposerClosure, seenTurnContexts, previousContext, extension.multipleRoots, expectedStartedAt());
       if (rootEdge === false) return empty('native-input-current-turn-conflict');
-    } else if (ordinaryRoot && line.type === 'turn_context') return empty('native-input-current-turn-conflict');
-    else if (ordinaryRoot && extension.multipleRoots && event === 'thread_settings_applied' &&
+    } else if (ordinaryRoot && line.type === 'turn_context') {
+      // An immediate restatement carries no new authority. Keep the first
+      // opening as the reference even when a later copy omits an optional ID.
+      const at = rolloutUtcTime(line.timestamp);
+      if (!checkHookEdges || contextIndex + 1 !== index || gap || !activeContextAt || !at || at < activeContextAt ||
+          !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
+          rootEdge.turnId !== turn || !rootEdge.context || payload?.turn_id !== turn ||
+          !executionIdsMatch(payload, binding.sessionId, turn, turn) ||
+          !sameTurnSettings(rootEdge.context, payload)) {
+        return empty('native-input-current-turn-conflict');
+      }
+    } else if (ordinaryRoot && extension.multipleRoots && event === 'thread_settings_applied' &&
         (!rootEdge.settings || !nativeExecutionRecord(line, binding, turn, turn, model) ||
           !consistentComposerEffort(payload.thread_settings) ||
           canonical(composerSettingsIdentity(payload.thread_settings)) !== canonical(composerSettingsIdentity(rootEdge.settings)))) {
@@ -3759,6 +3792,22 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           !samePath(payload.cwd, binding.cwd) || index === start && binding.model && payload.model !== binding.model) {
         return empty('native-input-context-conflict');
       }
+      // A child can retain its parent's root. Omitting it on a repeat cannot
+      // reset the owner. Pending inputs stay visible for reconciliation.
+      if (checkHookEdges && !freshRoot) {
+        const repeated = previousContext && payload.turn_id === turn;
+        if (!repeated) {
+          const opening = taskStart?.payload;
+          hookRoot = (index === start ? hookRoot : null) ??
+            (opening?.turn_id === payload.turn_id ? opening.root_turn_id : null) ??
+            payload.root_turn_id ?? payload.turn_id;
+        }
+        const at = repeated && rolloutUtcTime(line.timestamp);
+        hookConflict ||= !executionIdsMatch(payload, binding.sessionId, payload.turn_id, hookRoot) ||
+          repeated && (!sameTurnSettings(previousContext, payload) ||
+            activeContextAt && (!at || at < activeContextAt) ||
+            contextIndex + 1 === index && gap && (precedingStamp || line.ordinal !== undefined));
+      }
       if (pendingResume) {
         const expected = resumes[resumeIndex];
         if (!pendingResume.started || payload.turn_id !== expected.turnId || payload.model !== expected.model ||
@@ -3784,7 +3833,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       if (payload.turn_id !== turn) {
         // Pending inputs still go through their own reconciliation. Apply this
         // decision only to the turn of an actual Hook match below.
-        hookConflict = checkHookEdges && !freshRoot && previousContext && update?.turnId !== payload.turn_id &&
+        // Another context alone cannot discharge a conflicting opening.
+        hookConflict ||= checkHookEdges && !freshRoot && previousContext && update?.turnId !== payload.turn_id &&
           chain?.turnId !== payload.turn_id && restarted !== payload.turn_id &&
           authorizedNewTurn !== payload.turn_id &&
           !hookOpeningMatches(hookEdge, payload, binding, previousContext);
@@ -3825,6 +3875,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         }
       }
       previousContext = payload;
+      contextIndex = index;
       model = payload.model; contextAt = Date.parse(line.timestamp);
       const root = taskStart?.payload;
       const pairedTrigger = (update?.receiptedUpdate && update.turnId === turn || restarted === turn) &&
@@ -3973,7 +4024,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         const at = rolloutUtcTime(line.timestamp), preceding = rolloutUtcTime(precedingStamp);
         if (!at || !preceding || at < preceding || supplementAt && at < supplementAt || gap || lastComposerClosure === turn ||
             turn !== sealedPreviousTurn || metadata?.turn_id !== turn ||
-            !metadata.content_item_kinds || !metadata.content_item_metadata || !declaredUserPartsMatch(payload) ||
+            !metadata.content_item_kinds || !metadata.content_item_metadata ||
             !inputOwnerMatches(line, binding.sessionId, turn)) return empty('native-input-current-turn-conflict');
         supplementAt = at;
         supplements.add(row.offset);
@@ -3981,9 +4032,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       // The same text can recur in adjacent turns, including an ordinary short scan.
       if (hookMatch || sourceMatch && sourced[sourceIndex].hookMatched) {
         if (hookConflict) return empty('native-input-control-unrecognized');
-        const root = freshRoot ? turn : previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
-        if (!hookTurnMatches || !inputOwnerMatches(line, binding.sessionId, turn, root) ||
-            refreshed && !declaredUserPartsMatch(payload)) {
+        const root = freshRoot ? turn : hookRoot ?? previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
+        if (!hookTurnMatches || !inputOwnerMatches(line, binding.sessionId, turn, root)) {
           return empty(scan.adoptedReceipts && !ancestor ?
             'native-adopted-successor-inputs-incomplete' : 'native-captured-input-prefix-mismatch');
         }

@@ -5601,6 +5601,37 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertEqual([r['turnId'] for r in proof['records']], [old, 'middle', 'next'])
         self.assertEqual(self.read_checkpoint(), before)
 
+    def test_visible_start_and_child_root_survive_context_repeats(self):
+        transcript, turn, _, _ = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        call = self.direct_state_caller(timeout=30)
+        before = self.state_snapshot()
+
+        def check(records, valid=False):
+            self.write_rollout(transcript, records)
+            proof = self.input_snapshot(call)['nativeInputEvidence']
+            self.assertEqual(proof['state'], 'observed' if valid else 'unknown')
+            self.assert_unchanged(before)
+
+        for field in ('thread_id', 'turn_id', 'root_turn_id', 'initiating_agent_path', 'attributed_turn'):
+            with self.subTest(field=field):
+                changed = deepcopy(rows)
+                start = changed[1]['payload']
+                if field in ('initiating_agent_path', 'attributed_turn'):
+                    start['turn_attribution']['turn_id' if field == 'attributed_turn' else field] = 'foreign'
+                else:
+                    start[field] = 'foreign'
+                check(changed)
+
+        # The retained prefix can begin on a child after its opening has left the window.
+        first = dict(rows[2], payload=dict(rows[2]['payload'], root_turn_id='parent'))
+        repeat = deepcopy(first)
+        del repeat['payload']['root_turn_id']
+        for owner in (turn, 'parent'):
+            with self.subTest(owner=owner):
+                reply = dict(rows[3], payload=dict(rows[3]['payload'], root_turn_id=owner))
+                check([rows[0], first, repeat, reply, *rows[4:]], owner == 'parent')
+
     def test_binding_checks_the_actual_owner_even_when_prompt_text_matches(self):
         transcript, old, _, settings = self.reviewed_origin()
         _, rows = self.read_current_rollout()
@@ -5628,6 +5659,20 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assertTrue(bind()['isError'])
         self.assert_unchanged(before)
         message = typed_user_text(turn, 'item', text)
+        def changed_context(**fields):
+            return dict(context, payload={**context['payload'], **fields})
+
+        def check(frames, valid=False):
+            self._truncate_at(transcript, offset)
+            self.append_numbered(frames)
+            proof = self.input_snapshot(call)['nativeInputEvidence']
+            self.assertEqual(proof['state'], 'observed' if valid else 'unknown')
+            if valid:
+                self.assertIs(proof['records'][-1]['hookMatched'], True)
+            else:
+                self.assertTrue(bind()['isError'])
+            self.assert_unchanged(before)
+
         wrong_end = dict(start[0], payload=dict(start[0]['payload'], turn_id='foreign'))
         missing_trigger = started_root(turn, 'composer', 2)
         del missing_trigger['payload']['turn_attribution']['turn_trigger']
@@ -5649,15 +5694,48 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 ('foreign root', start, dict(root_turn_id=old)),
                 ('missing end', start[1:], {}),
                 ('wrong end', [wrong_end, *start[1:]], {}),
+                ('earlier foreign end', [wrong_end, *start], {}),
                 ('mismatched policy', start, dict(approval_policy='on-request')),
                 ('no end, other policy', start[1:], dict(approval_policy='on-request'))):
             with self.subTest(problem):
-                self._truncate_at(transcript, offset)
-                changed = dict(context, payload=dict(context['payload'], **changes))
-                self.append_numbered([*edge, changed, message])
-                self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'unknown')
-                self.assertTrue(bind()['isError'])
-                self.assert_unchanged(before)
+                check([*edge, changed_context(**changes), message])
+        # A repeat may confirm the opening but cannot replace its owner.
+        same = changed_context(thread_id=self.turn_metadata['thread_id'])
+        for frames, valid in (
+                ([context, context], True), ([same, context], True),
+                ([context, changed_context(thread_id='foreign')], False),
+                ([context, changed_context(session_id='foreign'), context], False),
+                ([context, changed_context(root_turn_id=old)], False),
+                ([context, changed_context(approval_policy='on-request')], False),
+                ([context, changed_context(disabled_plugin_ids=['other']), context], False),
+                ([context, changed_context(source='another'), context], False),
+                ([context, dict(context, timestamp='2020-01-01T00:00:00Z')], False),
+                ([context, changed_context(model='different'), context], False),
+                ([changed_context(turn_id='stray', root_turn_id='stray'), context], False),
+                ([changed_context(turn_id='stray', root_turn_id='stray', thread_id='foreign'), context], False)):
+            with self.subTest(contexts=[r['payload'] for r in frames]):
+                check([*start, *frames, message], valid)
+        for thread in ('foreign', self.turn_metadata['thread_id']):
+            with self.subTest(retained_thread=thread):
+                identity = dict(turn_id=turn, thread_id=thread, message_id='item', role='user')
+                retained = dict(message, metadata={'retained_source': {'id': identity}})
+                check([*start, context, retained], thread != 'foreign')
+        # Text alone can match a Hook. Check each supplied declaration independently.
+        for fields, valid in (
+                ({}, True), (dict(content_item_kinds=['user.text']), True),
+                (dict(content_item_metadata=[{'provenance': {'type': 'user'}}]), True),
+                (dict(content_item_metadata=[dict(provenance={'type': 'user'}, turn_id=turn)]), True),
+                (dict(content_item_metadata=[dict(provenance={'type': 'user'}, turn_id=old)]), False),
+                (dict(content_item_metadata=[dict(provenance={'type': 'user', 'thread_id': 'foreign'})]), False),
+                (dict(content_item_kinds=['user.text'],
+                      content_item_metadata=[{'provenance': {'type': 'skills'}}]), False),
+                *((dict(content_item_kinds=k), False) for k in (
+                    None, ['user.image'], [None], [], ['user.text', 'user.text'])),
+                *((dict(content_item_metadata=m), False) for m in (None, [], [{}]))):
+            with self.subTest(fields=fields):
+                reply = rollout_text_message(text, id='item',
+                    internal_chat_message_metadata_passthrough=dict(turn_id=turn, **fields))
+                check([*start, context, reply], valid)
         self._truncate_at(transcript, offset)
         self.append_numbered([*start, *tools, context, typed_user_text(turn, 'item', text)])
         self.assert_mcp_success(bind())
@@ -5781,6 +5859,24 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                         self.assertEqual([r['turnId'] for r in proof['controls']
                                           if r.get('section') in ('host_skills', 'tools', 'directories')],
                                          [turn] if frames else [])
+                self._truncate_at(transcript, offset)
+            bad_source = typed_user_text(turn, 'item', text)
+            bad_source['payload'][meta]['content_item_metadata'] = [{'provenance': {'type': 'skills'}}]
+            foreign = dict(end[0], payload=dict(end[0]['payload'], thread_id='foreign'))
+            disabled = dict(end[0], payload=dict(end[0]['payload'], disabled_plugin_ids=['other']))
+            omitted = deepcopy(end[0])
+            del omitted['payload']['root_turn_id']
+            for suffix, valid in (([end[0], bad_source], False), ([end[0], foreign, *end], False),
+                                  ([end[0], disabled, *end], False),
+                                  ([end[0], changed, *end], False), ([end[0], *end], True),
+                                  ([end[0], omitted, end[1]], True)):
+                with self.subTest(long=long, repeat=suffix[1]['payload']):
+                    self.append_numbered([*start, *suffix])
+                    proof = self.input_snapshot(call)['nativeInputEvidence']
+                    self.assertEqual(proof['state'], 'observed' if valid else 'unknown', proof['reason'])
+                    if valid:
+                        self.assertIs(proof['records'][-1]['hookMatched'], True)
+                        self.assertIs(proof['latestNativeInputsComplete'], True)
                 self._truncate_at(transcript, offset)
             self.assert_unchanged(before)
 

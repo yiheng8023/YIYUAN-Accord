@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r326 · 2026-12-21。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r327 · 2026-12-22。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,9 +8,9 @@
 
 **用户调整了一件事，原先答应的其他事还要办。** 从[上版双包](#release-3.3.22)接续。按[共议](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)和维护者决定，以实际影响安排工作。验收、独立审查与 Antigravity 共审通过后，经 PR 集成、发布、按原范围安装并核回。个人信任和权限由本人决定。启停对照继续，传播后置。
 
-**r326 双包候选。** 相同的话可能出现在不同回合。即使没有工具通知，保存更正前也要核实用户输入、开场记录和实际回合能否对应。用只差一个字节的[成对记录](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)对照保存和回读，再接一轮，核对更正、暂停和未决事项。另查旧格式、自动推进时的插话、中断恢复和迟到的命令报告。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
+**r327 双包候选。** 保存更正前要核实每段输入属于谁、来自哪一轮。即使正文相同，也不能忽略[来源冲突](../../research/evaluations/accord-toggle-v1.md#ownership-3323)。同一轮多次出现上下文，后来一条正确记录不能消除先前的矛盾。用只差一个字节的[成对记录](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)对照保存和回读，再接一轮，核对更正、暂停和未决事项。另查旧格式、自动推进时的插话、中断恢复和迟到的命令报告。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
 
-[首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。
+[首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。[第六轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/c257cda09dfeb9e3011eb97075e8f18cb62970de)发现常规读取时可能漏掉输入分项和重复上下文中的冲突。本轮补查这两类情况，并保留旧格式、子轮和待核输入。
 
 [本版验收](ACCEPTANCE-v3.3.md#checks-3323) · [已有的保存与交权条件](#decisions-3322) · [资源到期](#reclaim-3322) · [跨宿主分层](../architecture.md#duty-boundaries) · [历次对照](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3323)
 
@@ -74,7 +74,7 @@ Codex 负责共享层、总协调、独立复核和集成。Antigravity 承担�
 
 沿用原计量。文件数、产品代码与测试字节、主指导字节和 5% 预留改为**弹性提示**。保留原数字、与上版及集成后总量的差异，按一次检查合并提示。越线本身不拦 CI、不加审批、不逐版自动抬线。实际容量、输入完整性、授权与必要验收照旧。启动、请求用量、耗时和返工单独观察。若自动化比偶尔手动更贵或容易误触，就缩小或放弃该做法。
 
-从 3.3.22 到[第六轮候选](https://github.com/yiheng8023/YIYUAN-Accord/commit/4427949eddb7b50438f2b0a924e498770fabfca4)，新增中英文读书会示意图各一份，跟踪文件从 256 增至 258 个。代码与测试从 6,253,127 增至 6,297,959 字节，增加 44,832 字节，主要用于接续和反例检查。距 6,582,272 字节的参考值还剩 284,313 字节，比建议的 5% 预留少 44,801 字节。主指导从 20,798 增至 20,808 字节。可在对应提交用 `python -m yiyuan_accord verify --json` 复核 `complexity`。会话耗时和用户负担另计。
+从 3.3.22 到 r327 候选，新增中英文读书会示意图各一份，跟踪文件从 256 增至 258 个。代码与测试从 6,253,127 增至 6,307,327 字节，增加 54,200 字节，其中本轮核实输入归属及相关测试增加 9,368 字节。距 6,582,272 字节的参考值还剩 274,945 字节，比建议的 5% 预留少 54,169 字节。主指导从 20,798 增至 20,808 字节。可在对应提交用 `python -m yiyuan_accord verify --json` 复核 `complexity`，另见[第六轮计量](https://github.com/yiheng8023/YIYUAN-Accord/blob/c257cda09dfeb9e3011eb97075e8f18cb62970de/docs/operations/PLAN-v3.3.md#L77)。会话耗时和用户负担另计。
 
 宿主能力变化时按[选择与退出条件](ACCEPTANCE-v3.3.md#entry-choice-3323)复验。原生能力已足够就撤掉冗余。限制放宽后先验证再扩大覆盖，收紧时保留仍可行的独立工作。过渡方案按职责验证替代，保留第三方原件和个人选择。配置维护与实际退役由相应项目独立处理。沿用 F01–F08、[八项结果](ACCEPTANCE-v3.3.md#outcomes-3321)和仍适用的[宿主责任](#host-work-3321)。#44 四组反例保留，#13 单独探索。两包同一冻结提交核对资格、托管检查、独审与共审。处理发现后复核受影响证据。发布后核标签、分发原件、真实加载、回退和资源归还。
 

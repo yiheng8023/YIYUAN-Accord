@@ -7768,6 +7768,9 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 transcript, rows = self.read_current_rollout()
                 old_turn, old_model = self.turn_metadata['turn_id'], self.turn_metadata['model']
                 new_turn, new_model = 'composer-followup', 'switched-native-model'
+                if change == 'old-context-root':
+                    # Bind a real child first. Its later close claims a different root.
+                    rows[1]['payload'] = task_started(old_turn, 'foreign-root', 'goal', parent='foreign-root')['payload']
                 if change == 'reused-earlier-turn':
                     new_turn, old_turn = old_turn, 'intervening-root'
                 for index, row in enumerate(rows):
