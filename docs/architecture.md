@@ -499,7 +499,10 @@ An idle source can still accept a write. Check the old writer's actual scope
 and the receiver's acceptance before treating a handoff as complete. Scope
 also matters after a restart. Reopening stored history in a new process can
 resume the same conversation, while a different conversation in the same
-folder may have received none of the work.
+folder may have received none of the work. If the user returns to an earlier
+linked conversation to amend one item, reconcile that amendment with work
+completed in the intervening conversation. Check what the recipient actually
+received. Leave unrelated histories outside the task.
 Where a host replaces the active session, keep the source session locator and
 check which session is active after a failed transfer. A veto can leave the
 source active. A later failure can leave the successor active even after it

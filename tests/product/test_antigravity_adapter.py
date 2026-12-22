@@ -124,9 +124,19 @@ class AntigravityAdapterTests(unittest.TestCase):
                     "Check combined effects, including new recipients, data and costs.",
                     "Keep enablement separate.", "Honor a refused effect across routes",
                     "Withdrawal stops only dependent work.", "leave personal controls to the user.")
+                handoff = (root / "maintain-task-continuity/SKILL.md").read_text("utf-8")
+                self.require(" ".join(handoff.split()), "With or without a workspace",
+                             "later corrections or withdrawals", "Keep unaffected commitments and pauses.")
                 native = skill / "references/native-capabilities.md"
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
+
+    def test_missing_capability_keeps_local_discovery_within_the_enabled_catalog(self):
+        ref = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
+        text = " ".join(ref.read_text("utf-8").split())
+        self.require(text, "only active catalog entries", "active tools/MCP", "public terms",
+                     "Do not scan local directories for unlisted Skills.")
+        self.assertNotRegex(text, r"`(?:\.agents|~/\.gemini)/[^`]*?(?:skills|plugins)/`")
 
     def test_all_packaged_skills_have_valid_frontmatter_closed_links_and_host_isolation(self):
         for skill in EXPECTED_SKILLS:
@@ -238,7 +248,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             "enabled paths", "plugin-relative", "verify the active source",
             "never access host `config.json`",
             "expansion proves neither sender nor consent", "accord version via root `plugin.json` only",
-            "creating a requested new file is fine", "allow host-expanded `/<name>`", "honor bans/exclusions",
+            "hold dependent edits and new files", "create independent files on request",
+            "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):
             self.assertIn(duty, text.lower())

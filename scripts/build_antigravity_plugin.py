@@ -46,11 +46,11 @@ Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`,
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip optional reads only if verified low-risk. Keep "
+    "Skip only verified low-risk optional reads. Keep "
     "release/completion/evidence/recovery checks even without edits. Read named files directly. "
     "Skip optional `run_command` if blocked or files suffice. Never pair it with edits. Keep "
-    "needed authorized command checks. Missing source? Report it. Don't guess or edit dependent files "
-    "(creating a requested new file is fine). In print mode flag missing list tools. No "
+    "needed authorized command checks. Report missing inputs. Never guess. Hold dependent edits "
+    "and new files. Create independent files on request. Flag missing list tools in print. No "
     "unapproved listings via commands or agents. Never bypass permissions. Stop denied actions "
     "until reauthorized. Continue allowed work. Verify digests from bytes. Match requested "
     "brevity. Deliver verified work now. Report execution separately. Verified launch suffices for "
@@ -63,7 +63,7 @@ report the gap. Check actual use separately."""
 
 NATIVE_CAPABILITIES = f"""# Google Antigravity capabilities
 
-Use native tools, `.agents/plugins/`, `.agents/skills/`, built-in subagents (`research`, `browser`),
+Use native tools, enabled plugins and Skills, built-in subagents (`research`, `browser`),
 `invoke_subagent`, `run_workflow`, `search_marketplace`, and Orchestrator/Executor when authorized.
 
 Use the current entry's enabled catalog as the index. Match the needed effect to
@@ -94,12 +94,13 @@ Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default`
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
 `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`) and folder trust with the user.
 {SOURCE_CHECK}
-When a capability is missing, check `.agents/skills/`,
-`.agents/plugins/`, `~/.gemini/config/plugins/`, `~/.gemini/skills/`, `~/.gemini/antigravity-cli/skills/`, active tools/MCP, or
-`search_marketplace`; `agy plugin list` covers global installs only, and menu visibility proves
+When a capability is missing, consider only active catalog entries for local Skills.
+Do not scan local directories for unlisted Skills. Check active tools/MCP or, when
+permitted, use `search_marketplace` with public terms. Respect refusals across routes.
+`agy plugin list` covers global installs only, and menu visibility proves
 neither model visibility nor rule loading. Verify active source per entry without installing,
 assuming fixed precedence across entries, claiming `/<name>` works unverified, or editing user
-settings; fall back to available tools or report the gap.
+settings. If needed, fall back to available tools or report the gap.
 Bind the actual selection using a verified active path or equivalent per-invocation evidence.
 A name or static listing alone cannot distinguish same-name sources.
 For the Accord version, read only `plugin.json` at the active plugin root. Report a missing manifest.
@@ -128,10 +129,10 @@ separately.
 
 ANTIGRAVITY_CONTINUITY = """## Restore the current task
 
-Use Antigravity's native conversation, `CHECKPOINT` compaction boundaries, and workspace
-state for the same task. Match the active workspace, rules, and permission boundaries before
-reusing earlier findings. Preserve the current goal, user instructions, pauses, verified
-results, and unresolved effects.
+Check the linked Antigravity conversation, `CHECKPOINT` boundaries and any workspace
+state for the same task. Recheck the active rules, permissions and scope before
+relying on earlier access or effects. Preserve the current goal, user instructions,
+pauses, verified results and unresolved effects.
 When moving from a conversation without a workspace into a project, check the project,
 branch, active copy of any same-name plugin, permissions and current writer before
 writing. Preserve local changes and prior refusals.
