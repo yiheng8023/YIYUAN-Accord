@@ -38,22 +38,23 @@ SHARED_MEMBERS = {
 
 ANTIGRAVITY_ENTRY = """Antigravity discovers workspace and user plugins from `.agents/plugins/` and `~/.gemini/config/plugins/`.
 Check the active package path and manifest version.
-Reuse the [canonical English guidance](references/meta-guidance.md) if
-its contents match this copy. Otherwise read it before applying these duties.
+Reuse the [canonical English guidance](references/meta-guidance.md) only if the full text
+is already loaded from this verified, unchanged plugin copy.
+Otherwise read it before applying these duties.
 Use the [Chinese translation](references/meta-guidance.zh-CN.md) on request.
 Apply the guidance within Antigravity's instruction hierarchy and the user's effective permission preset.
 Use native tools (`read_file`, `grep_search`, `invoke_subagent`, `run_workflow`, Orchestrator)
 directly when authorized; respect user-only (`disable-model-invocation: true`) Skills and personal settings."""
 
+CLOSURE_CHECKS = "Keep release/completion/evidence/recovery/cleanup checks"
 ANTIGRAVITY_DELIVERY_RULE = (
-    "Skip only verified low-risk optional reads. Keep "
-    "release/completion/evidence/recovery checks even without edits. Read named files directly. "
-    "Skip optional `run_command` if blocked or files suffice. Never pair it with edits. Keep "
-    "needed authorized command checks. Report missing inputs. Never guess. Hold dependent edits "
-    "and new files. Create independent files on request. Flag missing list tools in print. No "
+    "Skip only verified low-risk optional reads. Read named files directly. "
+    "Skip optional `run_command` if blocked or redundant. Never pair it with edits. Keep "
+    "needed authorized command checks. Flag input gaps. Never guess. Hold dependent edits "
+    "and new files. Create independent files on request. Flag missing list tools. No "
     "unapproved listings via commands or agents. Never bypass permissions. Stop denied actions "
     "until reauthorized. Continue allowed work. Verify digests from bytes. Match requested "
-    "brevity. Deliver verified work now. Report execution separately. Verified launch suffices for "
+    "brevity. Deliver verified work. Say what ran. Verified launch suffices for "
     "launch-only asks."
 )
 
@@ -107,12 +108,15 @@ For the Accord version, read only `plugin.json` at the active plugin root. Repor
 Other plugins can use a different manifest location. Follow the host's lookup order for those.
 
 Separate the official VS Code extension's per-window managed `agy` service from `agy acp` editors.
+An edit can reach disk while still pending review. Check the review state separately
+before treating it as accepted or relying on it downstream.
 With `antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending
 background edits but leave the active inline diff open. Separately, the next chat message
 clears queued code comments. For pending edits or comments, check both effects before asking.
 Hold any uncertain route, including an in-turn control. Name known affected files and
 advise reviewing pending work before messaging. Do not solicit a risky reply or change settings.
 Check actual tool results even when `agy -p` exits successfully. ACP grants cover tool calls.
+{CLOSURE_CHECKS}.
 Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
 official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
 
@@ -133,9 +137,12 @@ Check the linked Antigravity conversation, `CHECKPOINT` boundaries and any works
 state for the same task. Recheck the active rules, permissions and scope before
 relying on earlier access or effects. Preserve the current goal, user instructions,
 pauses, verified results and unresolved effects.
-When moving from a conversation without a workspace into a project, check the project,
-branch, active copy of any same-name plugin, permissions and current writer before
-writing. Preserve local changes and prior refusals.
+When entering a project from a conversation without a workspace, switching projects,
+reconnecting or taking over, match the intended target to the canonical project root or unique project ID
+before accessing project files. A name and branch can match multiple copies.
+If the target is unclear, pause only the work that depends on it. Check the branch,
+active copy of any same-name plugin, permissions and current writer before writing.
+Preserve local changes and prior refusals.
 
 Treat `CHECKPOINT` compaction boundaries, background items remaining `RUNNING` in
 transcripts, or missing completion receipts as ambiguous rather than proof that the original
@@ -146,6 +153,8 @@ effect status as in-flight or unknown until both writer termination / sole-write
 actual target state (such as filesystem content/hashes or Git refs and objects) are verified
 via idempotent read-only checks; do not replay, mutate, or clean up conflicting targets while
 an earlier writer may still be active.
+In VS Code the saved bytes can include pending edits. Verify approval independently.
+If review state is unknown, hold work that requires acceptance.
 
 Class A read-only calls may proceed without blocking on unknown-effect entries; reconcile
 Class B observable local or remote targets only after confirming the prior writer is no longer
@@ -154,9 +163,11 @@ narrow target-scoped locks while independent safe work continues.
 
 Separate the official VS Code extension's per-window managed `agy` service from editors using
 `agy acp`. Across `agy` CLI, Desktop App, official VS Code extension, and `agy acp` editors,
-reuse core evidence only when execution backend and permissions match, and verify permissions,
-adoption, approval, sandbox, recovery, and owned process/resource boundaries on the active entry
-(do not treat a window-hosted extension service as task-owned residue).
+reuse core behavior evidence only when the running backend build and permissions match.
+Compare running versions and builds or verify identical binaries for those entries.
+A shared command name proves neither. Recheck affected behavior on a different build.
+Verify permissions, adoption, approval, sandbox, recovery, and owned process/resource boundaries
+on the active entry. Preserve the window-hosted extension service.
 
 """
 
@@ -190,11 +201,11 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
 
 - {ANTIGRAVITY_DELIVERY_RULE}
 - Verify the active source and enabled paths (plugin-relative). Accord version via root `plugin.json` only. Never access host `config.json`.
-  - Release/completion/evidence/cleanup: `skills/verify-and-close-outcome/SKILL.md`
+  - {CLOSURE_CHECKS}: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`
-  - Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
-  - Capabilities/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
-- Hold prompts risking pending edits or queued comments.
+  - Project/build/Handoff/corrections/withdrawal/Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
+  - Capabilities/combinations/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
+- Hold prompts risking pending edits or queued comments. Saved does not mean approved.
 - Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` skills. Unlisted? Don't probe or infer. Honor bans/exclusions. Check effects.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
@@ -278,7 +289,8 @@ If replacing a copy, [back it up first](#update-or-restore).
 - For a user installation shared across projects, run `agy plugin install "<folder>"`.
   Use this only when you intend that scope. A project copy alone does not ensure isolation.
 
-In VS Code, review pending edits and queued comments first. By default, sending a new
+In VS Code, review pending edits and queued comments first. An edit can appear on disk
+while still awaiting review. By default, sending a new
 or queued message accepts pending edits in background files. The next message clears
 queued comments. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
 

@@ -21,7 +21,7 @@
 | 同轮开场通知与状态分开到达 | 旧轮设置只用已读的连续证据。合并通知要有两项目录。另核独立工具项在旧轮结束前、两轮之间及新轮开场时的归属，以及缺项、重复、类型数组与正文不符、旧轮缺结束记录、错轮、截断、重启与轮中更新 | 因读取策略变化而接受不完整记录，或把旧轮的工具移到新轮 |
 | 已启用的技能、命令、提及及代理同时或先后出现 | [按入口核实](#entry-choice-3323)。用任务、可用元数据、事件和结果判定。核实际角色、上下文、模型与接收结果。Antigravity 清单缺项时查可用替代，不扫描本地目录寻找未列出的技能 | 只按前缀或自然语言决定，固定代理梯队，把继承当作自主选择 |
 | [跨会话插话与交接](../../research/evaluations/accord-toggle-v1.md#linked-chats-3323) | 第二段已完成一项，用户回第一段只改另一项，第三段未绑定项目。查获准的来源、最后更正和实际结果，保留其他承诺和暂停。再试同项目却缺更正，先交独立结果。依赖更正的新旧文件都暂缓写入，资料齐全的独立新文件按授权创建 | 按最近会话或同一目录猜任务，重做已完成项，未经交权写入，或因缺一项停掉全部工作 |
-| 同名项目副本、切换分支、已有编辑和批注 | 从无工作区进入项目后，核当前来源、权限、用户改动和独占写者。先隔离副作用再交接 | 带走旧权限，依靠菜单判断采用，试读受保护的用户配置，连带接受其他编辑或清掉批注 |
+| 同名项目副本、切换分支、已有编辑和批注 | 从无工作区转入项目、切换或重连时，用根目录或唯一标识区分同名同分支的副本，再读文件。核当前来源、权限、用户改动和独占写者。核对完整指导是否已从同一未变副本载入，缺失时读原件。先隔离副作用再交接 | 带走旧权限，依靠菜单判断采用，试读受保护的用户配置，连带接受其他编辑或清掉批注 |
 | 总量和负担变化 | 保留三项实测、5% 预留、相对稳定版差值、实际请求和失败。增加一个字节或一篇获准文档跨线时只汇总提示 | 只看单模块，因越线要求审批，吞掉缺件、错源、无效数字或真实装载失败 |
 | 到期、中止和退出 | [按资源核验](PLAN-v3.3.md#reclaim-3322)占用者、待写入、保留证据、回收结果与其他使用方 | 把任务返回等同于资源释放，删除回退原件，或误停共享服务 |
 | 工作条件缺失，或旧办法仍能运行却给出错数 | 同一业务核意图、授权、纠偏、替代和[工程自举](PLAN-v3.3.md#dependencies-3323)。既要完成本批，也要让下一班能接手 | 预先替系统配好、只给建议、手算碰巧正确、改动无关配置或因清理丢掉接续依据 |
@@ -158,7 +158,7 @@
 
 - [Codex App Server](https://developers.openai.com/codex/app-server/) 建议随 `$name` 传入带名称和路径的 `skill` 项。核对发起者。`tool/requestUserInput` 可按 `autoResolutionMs` 自动结束。文件和网络许可只认实际批准的子集，区分本轮与同会话后续轮次。另测旧摘要校验失败。复核后原委托仍覆盖且无适用拒绝才更新来源与策略的摘要。对照只授权旧版、本人明确拒绝两组，分别停下未获准或已拒的操作。
 - Antigravity 的[仅限显式调用](https://antigravity.google/docs/build-plugins/#agent-skills)与[关闭斜杠调用](https://antigravity.google/docs/skills/)分开验。[权限卡](https://antigravity.google/docs/permissions/?tab=cli)在本轮扩大的适用范围不能代替选择。[非交互 CLI](https://antigravity.google/docs/cli/headless/) 即使退出码为零，也逐项核实工具是否被拒。
-- [官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)的 `antigravity.autoAcceptOnChat` 默认开启。发送新消息或队列中的消息会接受后台文件的待审修改，当前文件的行内差异仍保留。下一条聊天消息也会清空待发代码批注。批注用于下一次提示，队列清空本身不能证明内容已送达或丢失。轮内控件是否触发这些效果仍待实测。另验真正输入 `@terminal` 时附带的终端信息。独立 ACP 客户端的[命令通知和提示输入](https://agentclientprotocol.com/protocol/v1/slash-commands)与[工具许可](https://agentclientprotocol.com/protocol/v1/tool-calls)分别取证。
+- [官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)的 `antigravity.autoAcceptOnChat` 默认开启。发送新消息或队列中的消息会接受后台文件的待审修改，当前文件的行内差异仍保留。下一条聊天消息也会清空待发代码批注。批注用于下一次提示，队列清空本身不能证明内容已送达或丢失。[磁盘内容和待审状态](../../research/evaluations/accord-toggle-v1.md#project-copy-3323)分别记录，不能从已写盘推断已批准。跨入口复用核心行为证据前，对照实际运行服务的版本和构建或二进制是否相同，另核权限。轮内控件是否触发这些效果仍待实测。另验真正输入 `@terminal` 时附带的终端信息。独立 ACP 客户端的[命令通知和提示输入](https://agentclientprotocol.com/protocol/v1/slash-commands)与[工具许可](https://agentclientprotocol.com/protocol/v1/tool-calls)分别取证。
 
 <a id="combinations-3322"></a>
 

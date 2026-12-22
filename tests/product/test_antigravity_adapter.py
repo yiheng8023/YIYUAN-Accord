@@ -131,6 +131,26 @@ class AntigravityAdapterTests(unittest.TestCase):
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
 
+    def test_reuse_requires_verified_project_build_and_guidance(self):
+        def body(path):
+            return " ".join((self.package / path).read_text("utf-8").split())
+
+        self.require(body(builder.ENTRY_RULE), "Project/build/Handoff/corrections/withdrawal",
+                     "Capabilities/combinations", "Saved does not mean approved.",
+                     "Keep release/completion/evidence/recovery/cleanup checks")
+        self.require(body(builder.CONTINUITY_SKILL),
+                     "match the intended target to the canonical project root or unique project ID",
+                     "before accessing project files", "A name and branch can match multiple copies.",
+                     "running backend build and permissions match", "verify identical binaries",
+                     "Verify approval independently.", "hold work that requires acceptance.",
+                     "Recheck affected behavior on a different build.")
+        self.require(body("skills/deliver-demand-driven-outcome/SKILL.md"),
+                     "only if the full text is already loaded from this verified, unchanged plugin copy.",
+                     "Otherwise read it before applying these duties.")
+        self.require(body("skills/coordinate-capabilities/references/native-capabilities.md"),
+                     "An edit can reach disk while still pending review.",
+                     "Check the review state separately before treating it as accepted")
+
     def test_missing_capability_keeps_local_discovery_within_the_enabled_catalog(self):
         ref = self.package / "skills/coordinate-capabilities/references/native-capabilities.md"
         text = " ".join(ref.read_text("utf-8").split())
