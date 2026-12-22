@@ -413,6 +413,42 @@ class NativeIntegrationFinishTests(unittest.TestCase):
         self.assertEqual(self.saved_pass_observations, [])
         return saved
 
+    def test_scoped_eof_distinguishes_receipt_retirement_from_an_empty_directory(self):
+        from scripts import observe_codex_lifecycle as host
+        fixture = mock.Mock(wraps=host, save=self.save, _remove_owned_tree=self.remove)
+        self.manifest['ownedRoots'] = {'workspace': str(self.root/'workspace')}
+        state = self.root/'state'
+        receipt = state/host._state_input_key(self.manifest, 'fixture')
+        receipt.write_bytes(b'original')
+        self.result.update(threadId='fixture', scopedEof={'receiptSha256': self.sha(receipt)})
+        before = _observe_scoped_eof(self.result, self.root, fixture, self.manifest, 'before')
+        self.assertEqual((before['receipt'], before['entries']), ('same', 1))
+
+        def finish():
+            _finish_native_integration(self.result, self.root, fixture, self.manifest, self.original, scoped_hook=True)
+
+        other, extra = state/'other.input.json', state/'temporary'
+        other.touch()
+        extra.touch()
+        for expected in ('same', 'changed', 'absent'):
+            if expected == 'changed':
+                receipt.write_bytes(b'replaced')
+            if expected == 'absent':
+                receipt.unlink()
+            with self.assertRaisesRegex(RuntimeError, 'empty scoped state'):
+                finish()
+            saved = self.saved()
+            sample = saved['scopedEof']['after']
+            self.assertEqual((sample['receipt'], sample['otherReceipts'], sample['nonReceipts']), (expected, 1, 1))
+            self.assertIn('sessionEndRetirement', saved['remainingResponsibilities'])
+            self.assertFalse(self.saved_pass_observations)
+        other.unlink()
+        extra.unlink()
+        self.result = {k: self.result[k] for k in ('threadId', 'scopedEof', 'resources', 'providerRequests')}
+        finish()
+        self.assertTrue(self.saved()['scopedReceiptRetired'])
+        self.assertEqual(self.saved_pass_observations, [True])
+
     def test_final_source_failure_preserves_original_and_all_cleanup_responsibilities(self):
         self.source.write_bytes(b'changed after body checks\n')
         with self.assertRaises(RuntimeError) as raised:
@@ -9177,6 +9213,27 @@ def _finalize_native_integration(result, app, fixture, root, host, *, body_faile
                            ', '.join(item['stage'] for item in cleanup_failures))
 
 
+def _observe_scoped_eof(result, root, host, manifest, phase):
+    """Record only the fixture's receipt identity and counts around stdio EOF."""
+    trace = result['scopedEof']
+    key = host._state_input_key(manifest, result['threadId'])
+    sample = trace[phase] = {'at': time.monotonic(), 'receipt': 'unknown', 'entries': None}
+    try:
+        state = host._ordinary_dir(root/'state')
+        names = [p.name for p in state.iterdir()]
+        receipts = sum(name.endswith('.input.json') for name in names)
+        sample.update(entries=len(names), otherReceipts=receipts - int(key in names),
+                      nonReceipts=len(names) - receipts)
+        if key not in names:
+            sample['receipt'] = 'absent'
+        else:
+            digest = hashlib.sha256(host.read_regular(state/key)).hexdigest()
+            sample['receipt'] = 'same' if digest == trace['receiptSha256'] else 'changed'
+    except (OSError, ValueError) as error:
+        sample['observationError'] = type(error).__name__
+    return sample
+
+
 def _finish_native_integration(result, root, host, manifest, original, *, scoped_hook=False):
     """Save a terminal verdict only after the existing postchecks and owned cleanup."""
     names = ('home', 'workspace', 'state', 'temp', 'marketplace')
@@ -9186,8 +9243,9 @@ def _finish_native_integration(result, root, host, manifest, original, *, scoped
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     try:
         if scoped_hook:
-            if list((root/'state').iterdir()):
-                raise RuntimeError('native SessionEnd did not retire the scoped receipt')
+            after = _observe_scoped_eof(result, root, host, manifest, 'after')
+            if after['entries'] != 0:
+                raise RuntimeError('empty scoped state directory not established after EOF')
             result['scopedReceiptRetired'] = True
         progress['stage'] = 'final-source-check'
         if any(sha(ROOT/name) != digest for name, digest in manifest['sources'].items()):
@@ -9398,7 +9456,8 @@ def native_integration(codex, evidence, *, preapprove_owned_manage_tool=False, s
         if scoped_hook:
             receipts = list((root/'state').glob('*.input.json'))
             if len(receipts) != 1: raise RuntimeError('one real scoped Hook receipt required')
-            receipt = json.loads(receipts[0].read_text(encoding='utf-8'))
+            receipt_bytes = host.read_regular(receipts[0])
+            receipt = json.loads(receipt_bytes.decode('utf-8'))
             snapshot = value['checkpoint'].get('snapshot', {})
             _, captured = native_tool_result(manage_call)
             transcript = Path(receipt['nativeContextSource']['transcriptPath'])
@@ -9461,6 +9520,10 @@ def native_integration(codex, evidence, *, preapprove_owned_manage_tool=False, s
             claimLimit='Native plugin MCP registration and declared host-approval boundary. A denied/rejected write request is neither business success nor a completed state change; no real model judgment, GUI adoption or handoff dispatch. Process-scoped fixture preapproval, when selected, is not a user permission or product default.')
         if scoped_hook:
             result['nativeInputCall'] = result.pop('nativeManageCall')
+            result['scopedEof'] = {'receiptSha256': hashlib.sha256(receipt_bytes).hexdigest()}
+            before = _observe_scoped_eof(result, root, host, manifest, 'before')
+            if before['receipt'] != 'same':
+                raise RuntimeError('original scoped receipt not established before EOF')
             result['claimLimit'] = 'Native Hook input and context read through the installed MCP environment whitelist; isolated profile, three fixed local provider replies, zero real model calls. No business delivery, GUI adoption or full acceptance claim.'
         result['claimLimit'] += ' Default curated startup uses the declared local empty Git fixture; public-network startup and upstream background-task shutdown are not qualified by this result.'
     except BaseException as error:

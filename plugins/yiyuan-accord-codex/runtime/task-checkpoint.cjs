@@ -1006,10 +1006,16 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const adjacent = execution && extension?.previousTurn &&
     (!extension.multipleRoots && extension.previousTurn === basis.source.turnId ||
       window?.seal && window.hookEpoch === extension.hookEpoch);
+  // A long opening can keep the replay origin behind the last sealed Hook.
+  // Locate the next ordinary root for promotion without extending the read budget.
+  const retainedRoot = !adjacent && execution && originState && !window && !review && !pending &&
+    extension?.previousTurn && extension.hookEpoch === selectedProof.epoch &&
+    extension.prefixInputs > 0 && !extension.multipleRoots && !extension.supplements;
+  const adjacentRoot = adjacent || retainedRoot;
   const nextBasis = next && next.source.turnId !== basis.source.turnId && next.anchorEpoch === epoch &&
     sameTranscript(next.source.transcriptPath, basis.source.transcriptPath) &&
-    (adjacent || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
-    ? adjacent ? currentRootInputBasis(input) : next : null;
+    (adjacentRoot || entries.find(item => item.turnId === next.source.turnId)?.epoch === epoch)
+    ? adjacentRoot ? currentRootInputBasis(input) : next : null;
   // The first short seal stays fixed across in-turn replies. The most recent
   // proof still locates the Hook split and must pass a separate byte check.
   const sameTurn = advance && extension && extension.prefixInputs !== null &&
@@ -1030,6 +1036,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     readPart, nextBasis, bindAppendRetry,
     permissionBaseline: originState?.originPermissions?.digest ?? null,
     restartSha256: originState?.originPermissions?.restartSha256 ?? null,
+    rotationCursor: retainedRoot && nextBasis ? extension.cursor : null,
     verifiedSpan: span && (window?.seal?.cursor ?? span),
     growthSeal: span ? window?.seal ?? (sameTurn ? {epoch: extension.hookEpoch, cursor: span} : null) : null,
     ...(pending ? {renewedSourceSize: pending.observedSize} : {})});
@@ -1992,7 +1999,8 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   if (request.op === 'bind') {
     const reviewed = boundOrigin && !request.inputRevisions?.length;
     const outputs = request.outputs;
-    if (reviewed && prior.mode === 'active' && prior.canContinue && beyondRetainedRange?.(boundOrigin.cursor) &&
+    if (reviewed && prior.mode === 'active' && prior.canContinue &&
+        beyondRetainedRange?.(boundOrigin.cursor, boundOrigin.cursor.endOffset, prior.originPermissions?.digest) &&
         text(request.revisionReason) && request.revisionReason.length <= 2048 &&
         Array.isArray(outputs) && outputs.length === prior.outputs.length) {
       refresh = outputs.some((o, i) => o?.sha256 !== prior.outputs[i].sha256) && outputs.every((o, i) => {
@@ -2294,10 +2302,13 @@ function operate(request, inspectionOptions) {
       const {state, observation} = prepareBinding(request, where, prior, currentInput);
       noteNewControls(observation, prior, nativeEvidence);
       return inputLocked(where, () => {
-        const bound = {...state, ...originProofForCommit(currentInput, request, nativeCursor, prior, where.root,
-          nativeEvidence?.rotatedBasis)};
         const next = nativeEvidence?.nextOrigin;
-        publishCheckpoint(where.state, next ? {...bound, nextNativeInputOrigin: next} : bound,
+        const fields = next?.permissionBaseline
+          ? originProofForCommit(currentInput, request, next.cursor, prior, where.root, next.inputBasis, next)
+          : originProofForCommit(currentInput, request, nativeCursor, prior, where.root, nativeEvidence?.rotatedBasis);
+        const bound = {...state, ...fields};
+        if (next && !next.permissionBaseline) bound.nextNativeInputOrigin = next;
+        publishCheckpoint(where.state, bound,
           () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent));
         return afterBinding(where, observation);
       });

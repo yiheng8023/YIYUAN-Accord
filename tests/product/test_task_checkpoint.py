@@ -5710,6 +5710,45 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assert_mcp_success(bind())
         self.assertIs(self.input_snapshot(call)['nativeInputEvidence']['latestInputReconciled'], True)
 
+    def test_first_hook_checks_goal_parent_against_visible_predecessor(self):
+        for child, parent, agent, valid in (
+                (False, None, None, True), (False, 'foreign', None, False), (False, None, 'agent', False),
+                (True, 'previous', None, True), (True, 'root', None, False), (True, 'foreign', None, False)):
+            with self.subTest(child=child, parent=parent, agent=agent):
+                self.assertTrue(self.doCleanups())
+                self.setUp()
+                transcript, turn, _, _ = self.reviewed_origin()
+                _, (meta, _, context, user, usage) = self.read_current_rollout()
+                root = 'root' if child else turn
+                context['payload']['root_turn_id'] = user['payload']['root_turn_id'] = root
+                rows = [meta]
+                if child:
+                    # A second Goal inherits the root, but its parent is the preceding child.
+                    rows.extend([task_started(root, root, 'composer'),
+                                 rollout_record('turn_context', dict(context['payload'], turn_id=root)),
+                                 rollout_event('task_complete', turn_id=root, root_turn_id=root, error=None),
+                                 task_started('previous', root, 'goal', parent=root),
+                                 rollout_record('turn_context', dict(context['payload'], turn_id='previous')),
+                                 self.goal_context_record(turn='previous'),
+                                 rollout_event('task_complete', turn_id='previous', root_turn_id=root, error=None)])
+                start = task_started(turn, root, 'goal', parent=parent)
+                start['payload']['turn_attribution']['initiating_agent_path'] = agent
+                rows.extend([start, context, user, usage])
+                self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=meta['timestamp'])
+                                                for i, r in enumerate(rows)])
+                call = self.direct_state_caller()
+                before = self.state_snapshot()
+                state = self.input_snapshot(call)['nativeInputEvidence']['state']
+                reply = call('manage_task_state', action='bind', epoch=self.receipt_epoch(), expectedRevision=0,
+                             **output_contract('Check the note', 'Wait for confirmation'))
+                after = self.input_snapshot(call)['nativeInputEvidence']
+                expected = 'observed' if valid else 'unknown'
+                self.assertEqual((state, reply['isError'], after['state'], self.state_snapshot() != before),
+                                 (expected, not valid, expected, valid))
+                if valid:
+                    self.assertIs(after['latestInputReconciled'], True)
+                    self.assertEqual(self.read_checkpoint()['revision'], 1)
+
     def test_first_hook_checks_settings_start_and_order_as_one_opening(self):
         transcript, turn, _, settings = self.reviewed_origin()
         _, (meta, _, context, user, usage) = self.read_current_rollout()
@@ -6031,6 +6070,131 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 self.assert_unchanged(before)
             else:
                 self.assert_mcp_success(result)
+
+    def _check_full_replay_window(self, call, transcript, padding, rebuilt):
+        # Measure from the promoted context, far beyond the session header.
+        proof = self.read_checkpoint()['nativeInputOriginProof']
+        self.assertEqual(proof['inputBasis']['source']['turnId'], 'middle')
+        anchor = proof['cursor']['anchorOffset']
+        self.assertGreater(anchor, 65536)
+        self.append_numbered([padding] * 127)
+        final_row = dict(padding, ordinal=self.next_ordinal, timestamp=rebuilt[-1]['timestamp'])
+        self.next_ordinal += 1
+        line = json.dumps(final_row).encode() + b'\n'
+        trim = transcript.stat().st_size + len(line) - anchor - 32 * 1024 * 1024
+        self.assertTrue(0 < trim < 262144)
+        with transcript.open('ab') as stream:
+            stream.write(line.replace(b'x' * trim, b'', 1))
+        self.assertEqual(transcript.stat().st_size - anchor, 32 * 1024 * 1024)
+        self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+
+    def _check_digest_refresh(self, bind, report, contract):
+        # No new turn or extra transcript byte separates preservation and refresh.
+        report.write_bytes(b'reviewed')
+        output = dict(contract['outputs'][0], sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+        revised = dict(contract, outputs=[output], revisionReason='Checked the revised report.')
+        for revision, attempt in [(2, revised), (3, dict(revised, outputs=[dict(output, sha256='0' * 64)]))]:
+            saved = self.state_snapshot()
+            refused = bind(revision, attempt)
+            self.assertEqual(self._sc(refused)['reason'], 'long-recovery-disposition-required')
+            self.assert_unchanged(saved)
+            if revision == 2:
+                self.assertFalse(bind(2, contract)['isError'])
+        refreshed = bind(3, revised)
+        self.assertFalse(refreshed['isError'], self._sc(refreshed).get('reason'))
+        self.assertEqual(self.read_checkpoint()['outputs'], [output])
+
+    def test_short_checkpoint_keeps_rebuild_evidence_for_the_next_correction(self):
+        for before, case in ((True, 'sealed'), (False, 'sealed'), (False, 'opening'),
+                             (True, 'after-pause'), (True, 'large-settings'), (False, 'large-settings'),
+                             (False, 'plugin-conflict'), (True, 'matching-plugins'), (True, 'digest')):
+            with self.subTest(rebuilt_before_save=before, case=case):
+                self.assertTrue(self.doCleanups())
+                self.setUp()
+                transcript, old, _, settings = self.reviewed_origin()
+                permissions = {'instructions': 'fixture permissions', 'approved_command_prefixes': []}
+                world = rollout_record('world_state', {'full': True, 'state': {'permissions': permissions}})
+                _, (meta, _, context, _, usage) = self.read_current_rollout()
+                opening = [meta, started_root(old, 'composer', 1), context,
+                           typed_user_text(old, 'original', 'Continue this work.'), usage]
+                if case == 'opening':
+                    opening.insert(2, world)
+                elif case != 'after-pause':
+                    opening.append(world)
+                self.write_rollout(transcript, [dict(r, ordinal=i, timestamp=meta['timestamp'])
+                                                for i, r in enumerate(opening)])
+                self.next_ordinal = len(opening)
+                contract = output_contract('Review the note', 'Leave it on hold', unresolved=['Pending'])
+                if case == 'digest':
+                    report = self.work / 'report.txt'
+                    report.write_bytes(b'first')
+                    contract.update(canContinue=True, nextAction='Verify the report')
+                    contract['outputs'][0]['sha256'] = hashlib.sha256(report.read_bytes()).hexdigest()
+                    self.assert_bound(self.receipt_epoch(), 0, **contract)
+                else:
+                    self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
+                if case == 'after-pause':
+                    self.append_numbered([world])
+                # Exercise both a short and a long replay with an oversized opening.
+                long_opening = case == 'large-settings' and before
+                padding = rollout_item('message', role='assistant', content='x' * 262144)
+                self.append_numbered([padding] * (128 if long_opening else 1))
+                boundary = self.ordinary_root_boundary(old, 'middle', settings, 1)
+                context = dict(settings, turn_id='middle', root_turn_id='middle')
+                settings_row = boundary[1]['payload']
+                if case == 'large-settings':
+                    settings_row['thread_settings'] = dict(settings, developer_instructions='x' * (64 * 1024))
+                if case in ('plugin-conflict', 'matching-plugins'):
+                    settings_row['thread_settings'] = dict(settings, disabled_plugin_ids=['fixture'])
+                    context['disabled_plugin_ids'] = [] if case == 'plugin-conflict' else ['fixture']
+                text = 'Review this draft.'
+                self.submit_turn('middle', text, [*boundary, rollout_record('turn_context', context),
+                                                  typed_user_text('middle', 'note', text)])
+                call = self.direct_state_caller(timeout=30)
+
+                def bind(revision, change):
+                    return call('manage_task_state', action='bind', epoch=self.receipt_epoch(),
+                                expectedRevision=revision, **change)
+
+                if case == 'plugin-conflict':
+                    saved = self.state_snapshot()
+                    result = bind(2, contract)
+                    self.assertTrue(result['isError'])
+                    self.assert_unchanged(saved)
+                    continue
+                rebuilt = self.rebuild_rows(context, boundary[1], boundary[-1])
+                if before:
+                    self.append_numbered(rebuilt)
+                self.assertFalse(bind(1 if case == 'digest' else 2, contract)['isError'])
+                if not before:
+                    self.append_numbered(rebuilt)
+                self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+                full_window = case == 'digest' or (case == 'sealed' and not before)
+                if full_window:
+                    self._check_full_replay_window(call, transcript, padding, rebuilt)
+                if case == 'digest':
+                    self._check_digest_refresh(bind, report, contract)
+                    continue
+                tail = self.ordinary_root_boundary('middle', 'last', settings, 3)
+                correction = 'Correct the title.'
+                last = dict(settings, turn_id='last', root_turn_id='last')
+                self.submit_turn('last', correction, [*tail, rollout_record('turn_context', last),
+                                                       typed_user_text('last', 'fix', correction)])
+                self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+                revised = dict(contract, result='Review the corrected title', nextAction='Keep the correction on hold')
+                first_long = long_opening or full_window
+                if first_long:
+                    saved = self.state_snapshot()
+                    refused = bind(3, revised)
+                    self.assertEqual(self._sc(refused)['reason'], 'long-recovery-disposition-required')
+                    self.assert_unchanged(saved)
+                    self.assertFalse(bind(3, contract)['isError'])
+                changed = bind(4 if first_long else 3, revised)
+                self.assertFalse(changed['isError'], self._sc(changed).get('reason'))
+                self.assert_complete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+                final = self.read_checkpoint()
+                self.assertEqual((final['revision'], final['mode'], final['unresolved']),
+                                 (5 if first_long else 4, 'paused', ['Pending']))
 
     def test_hook_rebuild_checks_the_previous_permissions_and_closing_event(self):
         from copy import deepcopy
