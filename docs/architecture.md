@@ -23,7 +23,8 @@ flowchart LR
     Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
     Shared -->|Denied or unresolved| Hold["Hold the affected action"]
     Ask -->|Specific decision| Adapter
-    Run --> Check["Check recipient and target"]
+    Run --> Check["Check target, review decision and recipient"]
+    Check -->|Required outcome still unknown| Hold
     Check -->|Changed result| Shared
     Check -->|Conflicting evidence| Review["Identify the affected assumption"]
     Review -->|Verified change| Shared
@@ -38,6 +39,14 @@ which native control can select a Skill, whether another message could accept
 pending edits and where to look for the result. Keep personal preferences
 outside both. Reuse native confirmations that leave unrelated work untouched.
 A grant covers only its stated action.
+
+Before a high-impact action or wider reuse, ask how a plausible mistake
+could spread. The shared layer identifies the decision at risk. The adapter
+checks which signals were available when that decision was made. For example,
+an editor can save a change before the user accepts it. A handoff can report
+the saved text while keeping approval open. At the next relevant review,
+check whether the hold also delayed unrelated work. Correct that dependency
+without weakening the review requirement. See the [observed entry differences](../research/evaluations/accord-toggle-v1.md#project-copy-3323).
 
 When support changes, compare the same task with and without the extra
 guidance. Retire duplicate steps after verifying the native replacement.
@@ -1302,8 +1311,10 @@ If one result cites several sources, isolate the premise that failed before
 changing a lesson. A wrong column mapping can invalidate the count while the
 source rows remain correct. Keep unresolved attribution visible. Neither
 recency nor repeated success can alter a refusal, pause or authorization.
-Use the [original cases and counterexamples](operations/ACCEPTANCE-v3.3.md#design-checks-3323)
-to check whether a change reduces omissions without delaying independent work.
+Independent readers can catch different errors when reviewing the same
+event. Count that event once. Compare [original cases and counterexamples](operations/ACCEPTANCE-v3.3.md#design-checks-3323)
+with the native alternative to see whether fewer omissions or less rework
+justify the recurring cost of an optional check.
 
 ##### Development and application graph boundaries
 
