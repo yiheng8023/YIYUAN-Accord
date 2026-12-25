@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r335 · 2026-12-25。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r336 · 2026-12-25。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,9 +8,11 @@
 
 **用户调整了一件事，原先答应的其他事还要办。** 从[上版双包](#release-3.3.22)接续。按[共议](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)和维护者决定，以实际影响安排工作。验收、独立审查与 Antigravity 共审通过后，经 PR 集成、发布、按原范围安装并核回。个人信任和权限由本人决定。启停对照继续，传播后置。
 
-**开发和发版继续暂停，可延期。** Codex 与 Antigravity 在 r334、r335 共议了[本版取舍与后续研究](#design-3323)。这两次只更新计划、系统关系和验收依据。恢复后从 [r333 候选](https://github.com/yiheng8023/YIYUAN-Accord/commit/6e9bb6f2f6d28a2eff54184a7736b02df35256e8)和已有反例核差距，先查已完成的检查与在途操作。只补有缺口的机制和证据。计划共议不替代候选共审。
+**r336 恢复开发，发布条件不变。** 沿用 r334、r335 共议的[本版取舍与后续研究](#design-3323)。从 [r333 候选](https://github.com/yiheng8023/YIYUAN-Accord/commit/6e9bb6f2f6d28a2eff54184a7736b02df35256e8)接入 Antigravity 的[宿主观察](../../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323)和 [ACP 对照](../../research/evaluations/accord-toggle-v1.md#antigravity-v33-ag-evidence-3323)。这些样本仍归原提交。新包按影响复验，保留空答、部分写入和未交付的记录。设计共议与候选共审分开。
 
-**r333 双包候选。** Antigravity 切换项目时先核对根目录或唯一标识。跨入口复用结果前核对实际运行的版本与权限。检查当前插件的指导是否已完整载入，单独确认编辑器的审查决定。 [跨会话接手](../../research/evaluations/accord-toggle-v1.md#linked-chats-3323)时，核实接收方拿到了哪些更正、成果和未决事项。按任务来源核对有无工作区两种情况。保存更正前，核对[每段输入的来源](../../research/evaluations/accord-toggle-v1.md#ownership-3323)、[开场通知和输入后的重建记录](../../research/evaluations/accord-toggle-v1.md#opening-rebuild-3323)。前后两条记录相互矛盾时，保留原检查点。核对 Goal 的直接父轮，[保存后再接一次更正](../../research/evaluations/accord-toggle-v1.md#next-correction-3323)。用只差一个字节的[成对记录](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)比较保存、回读和下一轮更正，核对暂停和未决事项。保留旧格式、子轮、插话、中断恢复和迟到命令报告的对照。按宿主变化复核各入口。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
+[入口规则](https://github.com/yiheng8023/YIYUAN-Accord/pull/69)精简后，普通任务即使未加载技能，也须直接读取已授权的具名文件、核对实际影响并如实交付。[共享技能](https://github.com/yiheng8023/YIYUAN-Accord/pull/70)保留行动前的风险判断和收尾后的未决责任。用[同一组验收条件](ACCEPTANCE-v3.3.md#design-checks-3323)检查缺路径、缺字段、写后待审及拒绝后的独立工作。
+
+**从 r333 延续的双包核查。** Antigravity 切换项目时先核对根目录或唯一标识。跨入口复用结果前核对实际运行的版本与权限。检查当前插件的指导是否已完整载入，单独确认编辑器的审查决定。 [跨会话接手](../../research/evaluations/accord-toggle-v1.md#linked-chats-3323)时，核实接收方拿到了哪些更正、成果和未决事项。按任务来源核对有无工作区两种情况。保存更正前，核对[每段输入的来源](../../research/evaluations/accord-toggle-v1.md#ownership-3323)、[开场通知和输入后的重建记录](../../research/evaluations/accord-toggle-v1.md#opening-rebuild-3323)。前后两条记录相互矛盾时，保留原检查点。核对 Goal 的直接父轮，[保存后再接一次更正](../../research/evaluations/accord-toggle-v1.md#next-correction-3323)。用只差一个字节的[成对记录](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)比较保存、回读和下一轮更正，核对暂停和未决事项。保留旧格式、子轮、插话、中断恢复和迟到命令报告的对照。按宿主变化复核各入口。[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)记录提交、分项证据、分歧和共同审查。发布和安装以发行页和实际入口为准。
 
 [首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。[第六轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/c257cda09dfeb9e3011eb97075e8f18cb62970de)发现常规读取时可能漏掉输入分项和重复上下文中的冲突。[第七轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/7f71dbc18a46255ce1f17dbd2599678ca9ecd517)进一步发现，首次输入前的通知、最后一次输入后的冲突仍可能漏查。[第八轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/6cfd7a10d2775d544d03e09f7a5dc57528f0767f)补查这两端，又发现换了读取起点后可能失去早先的核对依据。[第九轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/e92e134a0aa3d54888028bcd37921568a492a399)核实相邻回合、超长开场和后续更正，发现宿主正常退出后仍留有同一份收据。[第十轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/4b80118fd65343845e51bd1b60bcc24be36fd6ff)核对[两代宿主的首轮说明](../../research/evaluations/accord-toggle-v1.md#initial-directory-3323)，分开验证进程退出、应清的收据和必须保留的输入。独审发现，长目录可能超出回看范围。[第十一轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/9335e88c9e7328bb03151c5d29c5b486831e0110)把这类开场纳入新保存记录的核对范围，检查原件可读、等长替换被识别以及超限时能否保留现场。[第十二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/651286e688376ca4324e0439bf2a3eca0c60c6d4)补查用户回到早先会话作的更正，并收窄 Antigravity 在能力缺项时的本地查找范围。第十三轮根据[同名项目和待审编辑](../../research/evaluations/accord-toggle-v1.md#project-copy-3323)的实测结果修订了 Antigravity 入口与交接指导。
 
@@ -95,11 +97,13 @@ flowchart TB
 
 ### 怎么分工和控制负担？
 
-Codex 负责共享层、总协调、独立复核和集成。Antigravity 承担独立攻坚与交叉验证，写入走独立分支及 PR。模型、推理强度、是否并行随授权、能力与代价选定。实际接收靠回执验证。跨入口相同的判断归共享层，宿主如何提供证据归适配层。单一宿主的偏好不推广到所有人。
+维护者、Codex 与 Antigravity 平等共议，维护者决定目标与边界。Codex 负责共享层、总协调、独立复核和集成。Antigravity 承担独立攻坚与交叉验证，写入走独立分支及 PR。模型、推理强度、是否并行随授权、能力与代价选定。实际接收靠回执验证。跨入口相同的判断归共享层，宿主如何提供证据归适配层。单一宿主的偏好不推广到所有人。
 
 沿用原计量。文件数、产品代码与测试字节、主指导字节和 5% 预留改为**弹性提示**。保留原数字、与上版及集成后总量的差异，按一次检查合并提示。越线本身不拦 CI、不加审批、不逐版自动抬线。实际容量、输入完整性、授权与必要验收照旧。启动、请求用量、耗时和返工单独观察。若自动化比偶尔手动更贵或容易误触，就缩小或放弃该做法。
 
-从 3.3.22 到 r333 候选，新增中英文读书会示意图各一份，跟踪文件从 256 增至 258 个。代码与测试从 6,253,127 增至 6,374,825 字节，增加 121,698 字节。本轮回归测试增加 1,468 字节，覆盖 Antigravity 项目识别、版本、指导来源和待审判断。距 6,582,272 字节的参考值还剩 207,447 字节，比建议的 5% 预留少 121,667 字节。主指导从 20,798 增至 20,808 字节。可在对应提交用 `python -m yiyuan_accord verify --json` 复核 `complexity`，另见[第十二轮计量](https://github.com/yiheng8023/YIYUAN-Accord/blob/651286e688376ca4324e0439bf2a3eca0c60c6d4/docs/operations/PLAN-v3.3.md#L77)。会话耗时和用户负担另计。
+从 3.3.22 到 r336，新增中英文读书会示意图各一份，跟踪文件从 256 增至 258 个。代码与测试从 6,253,127 增至 6,375,202 字节，增加 122,075 字节。距 6,582,272 字节的参考值还剩 207,070 字节，比建议的 5% 预留少 122,044 字节。主指导从 20,798 增至 20,808 字节。用 `python -m yiyuan_accord verify --json` 复核 `complexity`。另见[第十二轮计量](https://github.com/yiheng8023/YIYUAN-Accord/blob/651286e688376ca4324e0439bf2a3eca0c60c6d4/docs/operations/PLAN-v3.3.md#L77)。
+
+与 r333 相比，本轮常驻 Antigravity 规则从 1,998 减至 1,965 字节。两份共享技能的源稿合计少 684 字节。新增 377 字节回归断言，单独检查轻任务可见的规则。包内篇幅、实际读取量、耗时和人工介入分别核计。
 
 宿主能力变化时按[选择与退出条件](ACCEPTANCE-v3.3.md#entry-choice-3323)复验。原生能力已足够就撤掉冗余。限制放宽后先验证再扩大覆盖，收紧时保留仍可行的独立工作。过渡方案按职责验证替代，保留第三方原件和个人选择。配置维护与实际退役由相应项目独立处理。沿用 F01–F08、[八项结果](ACCEPTANCE-v3.3.md#outcomes-3321)和仍适用的[宿主责任](#host-work-3321)。#44 四组反例保留，#13 单独探索。两包同一冻结提交核对资格、托管检查、独审与共审。处理发现后复核受影响证据。发布后核标签、分发原件、真实加载、回退和资源归还。
 

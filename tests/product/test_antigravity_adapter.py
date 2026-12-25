@@ -205,6 +205,8 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "`antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending background edits",
                 "next chat message clears queued code comments", "Hold any uncertain route, including an in-turn control.",
                 "Check actual tool results even when `agy -p` exits successfully.",
+                "Unread content is unknown", "hold only what needs it", "check for earlier writes",
+                "Check the active mode", "does not prove a reread",
                 "chained leading commands by active-entry reception and effects, not syntax order",
                 "`@` rule mentions, file/folder/conversation refs, and leading `@subagent` messages by role without auto-sending",
                 "When a capability is missing,", "verified active path or equivalent per-invocation evidence",
@@ -269,6 +271,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             "never access host `config.json`",
             "expansion proves neither sender nor consent", "accord version via root `plugin.json` only",
             "hold dependent edits and new files", "create independent files on request",
+            "read authorized named files directly", "flag missing paths or data separately", "never guess",
+            "check effects", "deliver verified work", "say what ran", "don't probe unlisted skills",
             "allow host-expanded `/<name>`", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):

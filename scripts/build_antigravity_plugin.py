@@ -49,11 +49,13 @@ directly when authorized; respect user-only (`disable-model-invocation: true`) S
 CLOSURE_CHECKS = "Keep release/completion/evidence/recovery/cleanup checks"
 ANTIGRAVITY_DELIVERY_RULE = (
     "Skip optional `run_command` if blocked/redundant; never pair it with edits. "
-    "Keep needed authorized command checks. Flag input gaps; never guess. "
+    "Keep needed authorized command checks. Read authorized named files directly. "
+    "Flag missing paths or data separately. Never guess. "
     "Hold dependent edits and new files; create independent files on request. "
     "Flag missing list tools; no unapproved command/agent listings. "
     "Never bypass permissions. Stop denied actions until reauthorized; continue allowed work. "
-    "Verify digests from bytes. Match requested brevity. "
+    "Check effects. Verify digests from bytes. Deliver verified work. Say what ran. "
+    "Match requested brevity. "
     "If launch-only, verified launch suffices."
 )
 
@@ -93,11 +95,12 @@ after a reload or scope change. A remembered match cannot override current polic
 Keep personal permissions (Desktop: `Request Review`, `Auto`, `Turbo`; `Default` merged into
 `Request Review` in v2.39.0; CLI `--mode`: `auto`, `accept-edits`, `plan`; `toolPermission`:
 `request-review`, `proceed-in-sandbox`, `always-proceed`, `strict`) and folder trust with the user.
-In agy 1.6.2+, saved ask rules override saved allow rules for the same target unless approved for
-the current conversation, and context compaction lists read Skills and reminds re-reading them.
-In Desktop 2.43.0+, Workspace Trust Restricted Mode (rolling out gradually) blocks repo-level MCP
-servers, hooks, custom agents, workflows, and executable plugin components until trusted; verify
-actual active rule/Skill loading per entry.
+The agy 1.6.2 changelog says saved ask rules take priority over allow rules for the same
+target unless approved for this conversation. Check the actual prompt. A compaction reminder
+to reread Skills does not prove a reread.
+The Desktop 2.43.0 changelog describes a gradual Workspace Trust rollout. Restricted Mode
+blocks repository MCP servers, hooks, custom agents, workflows and executable plugin components.
+Check the active mode and actual rule and Skill loading separately at each entry.
 {SOURCE_CHECK}
 When a capability is missing, consider only active catalog entries for local Skills.
 Do not scan local directories for unlisted Skills. Check active tools/MCP or, when
@@ -123,8 +126,11 @@ Check actual tool results even when `agy -p` exits successfully. ACP grants cove
 {CLOSURE_CHECKS}.
 Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
 official VS Code, `agy acp`). For delegated or one-shot turns, match what the active entry exposes. {ANTIGRAVITY_DELIVERY_RULE}
-Skip only verified low-risk optional reads. Read named files directly.
-Deliver verified work. Say what ran. Check effects.
+Skip only verified low-risk optional reads. Use authorized paths from the request or an
+inspected index. If listing is unavailable, ask only for the missing locator. Unread content
+is unknown. If a source lacks a field, hold only what needs it. Finish independent work.
+After a denial, check for earlier writes and interrupted reads before any permitted retry.
+An empty response cannot establish that nothing happened.
 
 ## Transfer responsibility
 
@@ -212,7 +218,7 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
   - Project/build/Handoff/corrections/withdrawal/Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/combinations/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments. Saved does not mean approved.
-- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true`. Unlisted: don't probe/infer. Honor bans/exclusions.
+- Allow host-expanded `/<name>`. Expansion proves neither sender nor consent. Never auto-invoke or bypass-read hidden `disable-model-invocation: true` Skills. Don't probe unlisted Skills. Honor bans/exclusions.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.
 

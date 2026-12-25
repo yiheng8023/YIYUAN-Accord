@@ -48,6 +48,13 @@ the saved text while keeping approval open. At the next relevant review,
 check whether the hold also delayed unrelated work. Correct that dependency
 without weakening the review requirement. See the [observed entry differences](../research/evaluations/accord-toggle-v1.md#project-copy-3323).
 
+In the [ACP comparison](../research/evaluations/accord-toggle-v1.md#antigravity-v33-ag-evidence-3323),
+the agent could not list a directory. That left the contents unknown.
+A missing price becomes a fact only after reading the source. An independent
+summary can still proceed when its own source is identified and authorized.
+The adapter reports access and observed writes. The shared layer keeps open
+effects with a confirmed owner or pauses only the dependent action.
+
 When support changes, compare the same task with and without the extra
 guidance. Retire duplicate steps after verifying the native replacement.
 If an entry loses a capability, stop the affected route. If it gains one,

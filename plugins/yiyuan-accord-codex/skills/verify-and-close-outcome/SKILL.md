@@ -13,6 +13,9 @@ alone requires no full review or cleanup cycle.
 
 ## Correct changes and failures
 
+Before high-impact action or wider reuse, trace how a serious error could spread.
+Check the facts that could change the decision first.
+
 Trace consequential direct and indirect effects across the accepted task, consumers
 and shared resources using source, dependency and execution evidence. Changes to
 requirements, facts, permissions, baselines or acceptance reopen affected earlier
@@ -131,14 +134,14 @@ the reserve boundary. Local success leaves tail duties intact. On expiry, keep
 effects/unknowns and stop dependent work; later allocations stay separate. Use owned
 deadlines where supported; they cannot preempt arbitrary host reasoning.
 
-Before an executor reports its scope closed, have that owner complete authorized
-mechanical cleanup, verify resource post-state and retain its terminal result—including
-failure, cancellation and missing supervisor response. Reuse sufficient owned
-lifecycle controls and keep waits within the bound work/recovery window. Report
-residual resources or missing independent judgment as explicit unfinished work; a
-successful result file or process exit cannot stand for closure. When control
-returns, verify this post-state before lengthy interpretation or new work. Independent acceptance and whole-goal completion
-remain separate.
+Before claiming closure, the executor must complete authorized mechanical cleanup,
+verify resource state and retain its terminal result even on failure, cancellation
+or supervisor silence. Reuse adequate lifecycle controls and bound waits to the
+work and recovery window. Carry unresolved effects, residual resources and missing
+independent review forward with a confirmed owner, or hold the affected work.
+A result file or process exit cannot prove closure. On return, verify this state
+before lengthy analysis or new work. Independent acceptance and whole-goal
+completion remain separate.
 
 Order closure by dependencies: verify business outcomes and closable resources first,
 retire the resolved task binding via its lifecycle, then observe and report
