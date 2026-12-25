@@ -12,7 +12,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
 
 **Antigravity 的入口差异。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。下一条聊天消息还会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
 
-**找不到 Work 标签页？** [OpenAI 正在分批合并 Chat 和 Work](https://help.openai.com/en/articles/6825453-chatgpt-release-notes)，桌面应用保留独立的 Codex 入口。使用 Accord 3.3.23 时，在桌面应用中打开 Codex，或使用 Codex CLI 即可。合并后的对话能否加载 Accord 仍待实测。
+**找不到 Work 标签页？** [Chat 和 Work 正在分批合并](https://help.openai.com/en/articles/20001733-bringing-chat-and-work-together-in-chatgpt)。界面合并后，直接在对话里提需求即可。旧本地对话请回原电脑查找。桌面 Codex 有独立的入口和记录。使用 Accord 3.3.23 时，打开桌面 Codex 或使用 Codex CLI。合并后的对话能否加载 Accord 仍待实测。
 
 以下入口条件最初于 **2026-11-14** 结合[官方插件文档](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface)、[共享配置说明](https://learn.chatgpt.com/docs/developer-settings)与[仓库实际入口记录](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)核对。共同配置和后端机制按适用条件复用；安装执行者须核对实际版本、有效设置及入口差异。
 
@@ -27,7 +27,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
 
 2026-11-22 再次核对时，官方插件页仍指导用户从 ChatGPT 桌面端或 Codex CLI 安装，并将 IDE 扩展列为不支持插件。仓库保留了特定 VS Code 扩展构建中的管理界面、原生指导送达、MCP 应答和输入恢复记录。首次安装请从桌面或 CLI 开始。已配置的项目可以在兼容 IDE 与桌面之间继续对话。[对话同步说明](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [官方入口说明](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [已测扩展构建](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。[Work 执行环境](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+桌面端能否选择执行环境，取决于实际版本、账号与工作区。Work Cloud 可在云端协调并连接获准的本机工具和文件。使用 Accord 的命令 Hook 或状态 MCP 时，请核对该任务的本地编排、执行和实际加载。Work 的执行环境无法确认时，可在桌面 Codex 中选择已验证的本机项目。启用 Work Cloud 的本机访问后，旧任务仍按原模式核验。[跨设备接续](https://learn.chatgpt.com/docs/use-chatgpt-for-work#continue-a-chat-across-devices) · [Hook 支持](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 当前 Hook 和状态 MCP 通过独立的 `node` 命令运行。安装执行者应确认**实际宿主进程**能找到兼容 Node；另一个终端能运行，或宿主内部自带 Node，都不能替代该核验。
 
@@ -216,7 +216,7 @@ Accord's general design is separate from vendor-specific adapters. Check the [3.
 
 **Using Antigravity?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The next chat message also clears queued code comments. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
 
-**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/6825453-chatgpt-release-notes). Codex stays separate in the desktop app. To use Accord 3.3.23, open Codex there or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
+**No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/20001733-bringing-chat-and-work-together-in-chatgpt). Once your interface changes, ask directly in chat. Look for older local chats on the original computer. Desktop Codex has its own view and history. To use Accord 3.3.23, open desktop Codex or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
 
 We first checked these entry conditions on **2026-11-14** using the official [plugin documentation](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface), [shared configuration guidance](https://learn.chatgpt.com/docs/developer-settings) and [recorded entry observations](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正). Reuse applicable shared configuration and backend mechanisms; check the actual version, effective settings and entry differences.
 
@@ -231,7 +231,7 @@ We first checked these entry conditions on **2026-11-14** using the official [pl
 
 On November 22, 2026, the official plugin page still directed users to the ChatGPT desktop app or Codex CLI for installation and listed the IDE extension as unsupported. This project has observed the management UI, delivery of guidance, MCP responses and input recovery in specific VS Code extension builds. Install through the desktop app or CLI. You can then continue a project chat across the desktop app and a compatible IDE. [IDE chat sync](https://learn.chatgpt.com/docs/developer-settings#ide-extension-sync) · [Official entry guidance](https://learn.chatgpt.com/docs/plugins#use-plugins-from-a-supported-surface) · [Tested extension builds](../research/reviews/2026-10-30-host-evolution-and-assets.md#2026-11-14-chatgptcodex命名与ide入口纠正)
 
-The desktop environment controls depend on the app build, account, and workspace. Work Cloud can coordinate a task in the cloud and access approved files and tools on a connected computer. For Accord's command Hooks or state MCP, verify local orchestration, local execution, and actual loading in that task. If you cannot verify the Work environment, use a verified local project in desktop Codex. When enabling local computer access for Work Cloud, verify existing tasks in their original mode. [Work environments](https://learn.chatgpt.com/docs/get-started-with-work#continue-work-across-devices) · [Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
+The desktop environment controls depend on the app build, account, and workspace. Work Cloud can coordinate a task in the cloud and access approved files and tools on a connected computer. For Accord's command Hooks or state MCP, verify local orchestration, local execution, and actual loading in that task. If you cannot verify the Work environment, use a verified local project in desktop Codex. When enabling local computer access for Work Cloud, verify existing tasks in their original mode. [Continue across devices](https://learn.chatgpt.com/docs/use-chatgpt-for-work#continue-a-chat-across-devices) · [Hook support](https://learn.chatgpt.com/docs/hooks#hooks-with-cloud-orchestration)
 
 The current Hooks and state MCP launch a separate `node` executable. The executor must check that the **actual host process** can find and run compatible Node; another terminal or a host's internal Node installation is insufficient evidence.
 

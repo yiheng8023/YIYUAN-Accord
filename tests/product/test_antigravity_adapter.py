@@ -136,7 +136,7 @@ class AntigravityAdapterTests(unittest.TestCase):
             return " ".join((self.package / path).read_text("utf-8").split())
 
         self.require(body(builder.ENTRY_RULE), "Project/build/Handoff/corrections/withdrawal",
-                     "Capabilities/combinations", "Saved does not mean approved.",
+                     "Capabilities/combinations", "Saved ≠ approved.",
                      "Keep release/completion/evidence/recovery/cleanup checks")
         self.require(body(builder.CONTINUITY_SKILL),
                      "match the intended target to the canonical project root or unique project ID",
@@ -201,6 +201,8 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "current binary limit, leave `disable-model-invocation: true` Skills to the user",
                 "Distinguish real selection from prose quotes/explanations",
                 "same-name built-ins from Skills", "The same expansion can follow personal or delegated input",
+                "independently of the host preamble", "first reply to that turn, even if brief",
+                "hold any user-only action", "continue independently authorized work",
                 "For the Accord version, read only `plugin.json` at the active plugin root", "`disable-slash-command: true` blocks the slash route",
                 "`antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending background edits",
                 "next chat message clears queued code comments", "Hold any uncertain route, including an in-turn control.",
@@ -273,7 +275,8 @@ class AntigravityAdapterTests(unittest.TestCase):
             "hold dependent edits and new files", "create independent files on request",
             "read authorized named files directly", "flag missing paths or data separately", "never guess",
             "check effects", "deliver verified work", "say what ran", "don't probe unlisted skills",
-            "allow host-expanded `/<name>`", "honor bans/exclusions",
+            "each `/<name>` expansion", "flag unknown senders on first reply",
+            "hold user-only actions", "honor bans/exclusions",
             "never auto-invoke or bypass-read hidden `disable-model-invocation: true`",
         ):
             self.assertIn(duty, text.lower())

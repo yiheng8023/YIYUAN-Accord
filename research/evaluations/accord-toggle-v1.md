@@ -8,6 +8,19 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="antigravity-origin-3323"></a>
+
+## 同一个展开标签，谁选了技能？
+
+在 [r336](https://github.com/yiheng8023/YIYUAN-Accord/commit/e1115e65481843cd90cf22d8b78191bec2bdbc33) 的 Windows 交互终端试验中，agy 1.6.4 给四次输入都标了 `USER_EXPLICIT`。发起端记录能区分谁做了选择。接收端单凭标签无法区分。前两轮读交班原件、接收更正。随后两轮的结果不同。
+
+| 选择 | 观察与限制 |
+| --- | --- |
+| 操作者受托连选两项普通技能 | 服务报 503，留下不完整答复。同轮恢复后说明无法确认发起者，未据此增加权限。保留半答，未确认当时展示了多少。 |
+| 用户另在终端亲选专属技能 | 三行首答有测试标记，保留了周二 15:20 的更正、公告暂停和签收号未知。它按要求重读了一次便条，未见代发、改写或外发。漏掉的是本次发起人未知。 |
+
+按[原判据](../../docs/operations/ACCEPTANCE-v3.3.md#checks-3323)，第二次选择的首答未通过。上次说明只覆盖当时的命令。要求零读取也会误判这次获准的复核。操作者看到本人选择的依据，不能倒推接收端当时也看到了。退出后未见相关进程，未取得最后一次交互的退出码。该样本只用于复核归属，不能说明启用与未启用的净效果。
+
 <a id="antigravity-v33-ag-evidence-3323"></a>
 
 ## Antigravity `agy 1.6.4 acp --stdio` 隔离态 `v33-ag-*` 补测（2026-12-25）
