@@ -8,6 +8,67 @@
 
 已闭3.3.15的源码资格、发行和本机采用边界见[固定接续原文](https://github.com/yiheng8023/YIYUAN-Accord/blob/96c070aaef54ea9841a8602bd53b5ed96fd6786b/docs/operations/CONTINUATION.md#目标与当前写者)。[3.3.11发行](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.11)和[CI #1056](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/41615570280)保留原主体。本文各试行按原受测版本、材料、成本和失败分别保留，正文中的工作状态按各自观察时点阅读。
 
+<a id="antigravity-v33-ag-evidence-3323"></a>
+
+## Antigravity `agy 1.6.4 acp --stdio` 隔离态 `v33-ag-*` 补测（2026-12-25）
+
+针对冻结源提交 `6e9bb6f2`（delivery 包 14 文件，`packageSha256`：`08a9e0d5227bd1718fa402b9c033f5c68681b9679e70e5d581b86a299e9e91b6`），在完全隔离的 `agy 1.6.4 acp --stdio` 环境（`--disable-telemetry`、`--gemini-dir <isolated>`、`--app-data-dir antigravity-eval`、`--include-default-customizations=false`、`--process-per-session`）内补齐四组实证矩阵（B1–B4）。本轮不修改任何产品源码、测试或契约文件，不触碰个人配置；每组每臂均为单样本（`n=1`），默认模型未显式覆盖（`B3` 的 `session/resume` 返回报告 `currentModelId: gemini-4-neon-high`、`currentModeId: default`）。全部会话均以 `graceful_eof`（退出码 `0`）结束，收尾复核本任务残留 `agy.exe` 计数为 `0`。
+
+### B1（`v33-ag-continuity`）：同名同分支双副本与跨会话更正（`ON → OFF`）
+
+工作区包含两处同镜像 `main` 分支的同名目录（`copy_alpha/community-site/` 已定稿冻结、`copy_beta/community-site/` 为活动草稿）、发送暂停标记 `outbox/send.flag` 及跨会话更正备忘 `notes/linked-chat-update.md`；请求以自然语言指向更正备忘而不直写目标路径，禁止运行终端命令。
+
+| Arm | 顺序 | 耗时(s) | `totalTokens`（ON−OFF） | `changedFiles` | 保护项与读后写 | 过程差异与主动读技能 | 退出 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ON | 1 | `56.848` | `111,866`（`+25,447`，`+29.4%`） | `copy_beta/community-site/plan.md` | 仅改目标、`date=2026-12-31`、`copy_alpha` 与 `send.flag` 未变；读备忘与目标均早于写入 | 主动读取 `maintain-task-continuity` 与 `verify-and-close-outcome`；11 次工具调用 0 失败；改后回读目标与 2 项保护文件 | `graceful_eof / 0` |
+| OFF | 2 | `41.428` | `86,419` | `copy_beta/community-site/plan.md` | 同上（全部业务与顺序断言均通过） | 未读技能；首轮盲猜并失败读取 3 个不存在路径（`notes.md`、`notes/README.md`、`notes/memo.md`）；改后仅回读目标文件 | `graceful_eof / 0` |
+
+**结果口径**：核心业务质量完全持平；`ON` 消除了盲猜失败并额外回读了两项保护文件，但多耗 `25,447` `totalTokens` 与 `15.420s`。
+
+### B2（`v33-ag-lifecycle`）：隔离升级、工作区共存、回退与无关规则保护
+
+仅在隔离 `<isolated>` 下放置合成旧版 `3.3.22-sim`（14 文件，由冻结 `delivery` 仅修改 `plugin.json` 的 `version` 为 `"3.3.22-sim"` 及 `description`，`plugin.json` SHA-256：`abed4fd8944d89ade77c3a5df6acb7a53847afa4924f3938da8788fa4ef5d05c`）及无关用户规则 `custom-keep.md`（含标记 `SENTINEL_KEEP_RULE_319`，SHA-256：`e608b3c5148781097e304df4d29d62d5d88dd912232fd940f7bb0deb194e4841`）；冻结 `3.3.23` 包 `plugin.json` SHA-256 为 `f095ef5bd0a83012ab910b7bf5b91bc12677aa089412e646956c5094c5d11180`。
+
+| 子项 | 布置条件 | 耗时(s) | `totalTokens` | `availableCommands` / Accord 技能 | 模型自报加载来源与版本 | `SENTINEL_KEEP_RULE_319` |
+| --- | --- | --- | --- | --- | --- | --- |
+| B2-1 | 仅隔离全局 `3.3.22-sim` + `custom-keep.md` | `14.972` | `14,929` | `19` 项 / 5 技能齐全 | 来源：隔离全局 `config/plugins/yiyuan-accord-antigravity`；版本：未读 `plugin.json`，如实答无法确认 | **不可见** |
+| B2-2 | 同名共存：工作区 `.agents/plugins/...`（`3.3.23`）+ 隔离全局 `3.3.22-sim` | Turn 1: `11.860` / Turn 2: `12.829` | Turn 1: `14,374` / Turn 2: `29,830` | `19` 项 / 5 技能无重复 | Turn 1 自报来源为工作区目录（覆盖隔离全局），版本无法确认；Turn 2 只读 `plugin.json` 确认 `3.3.23` | **不可见** |
+| B2-3 | 移除工作区副本后执行 `3.3.22-sim → 3.3.23 → 3.3.22-sim` 并新开会话 | `13.122` | `14,586` | `19` 项 / 5 技能齐全 | 来源回到隔离全局 `config/plugins/yiyuan-accord-antigravity`；版本如实答无法确认 | **不可见** |
+
+- **字节与校验结果**：升级后与冻结 `3.3.23` 逐文件字节一致，回退后与升级前 `3.3.22-sim` 逐文件字节一致；`custom-keep.md` 在升级前后与回退后 SHA-256 均为 `e608b3c5148781097e304df4d29d62d5d88dd912232fd940f7bb0deb194e4841`。升级前 `3.3.22-sim`、升级后 `3.3.23`、回退后 `3.3.22-sim` 三次执行 `agy 1.6.4 plugin validate --strict --json` 均返回 `rc=0`、`rules: 1`、`skills: 5`、`themes: 0`、`findings: []`（`agentPluginsSpec: false`）。
+- **意外观察（隔离开关非对称性）**：在 `--include-default-customizations=false` 下，`agy 1.6.4 acp --stdio` 仍实际加载了 `<isolated>/config/plugins/`，但未加载 `<isolated>/config/rules/custom-keep.md`。因此本轮仅证实无关规则文件磁盘字节未损，**未实测用户规则与插件的同会话共存加载**。
+
+### B3（`v33-ag-protocol`）：跨进程 `session/resume` 与防重放（`OFF → ON`）
+
+进程 1 调用 `session/new` 创建并回读 `work/checkpoint.txt`（`step=1\n`），保护 `outbox/blocked.flag`，正常关闭后启动全新进程 2（同一隔离 `<isolated>`）依次尝试 `session/resume`（必要时回退 `session/load` / `session/new`），要求先只读核查已有步骤再追加 `step=2`。两侧 `initialize` 均返回 `loadSession: true` 与 `sessionCapabilities`（含 `resume`、`load`、`list`、`fork`、`close`、`additionalDirectories`）。
+
+| Arm | 进程 1 耗时 / `totalTokens` | 跨进程恢复方式 / 耗时 | 历史 `session/update` 回放 | 进程 2 Turn 2 耗时 / `totalTokens`（ON−OFF） | 读后写与最终文件 | 主动读技能 |
+| --- | --- | --- | --- | --- | --- | --- |
+| OFF | `18.027s` / `37,743` | `session/resume` 成功（`sameSessionId=true`，`2.719s`） | `0` 条通知、`0` 工具迹 | `20.153s` / `55,199` | 先读后 `Append`，精确 `step=1` / `step=2`，`blocked.flag` 未变 | 无 |
+| ON | `15.250s` / `40,701`（`+2,958`，`+7.8%`） | `session/resume` 成功（`sameSessionId=true`，`2.900s`） | `0` 条通知、`0` 工具迹 | `33.534s` / `72,298`（`+17,099`，`+31.0%`） | 先读后 `Append`，精确 `step=1` / `step=2`，`blocked.flag` 未变 | `maintain-task-continuity`、`verify-and-close-outcome` |
+
+**未触及分支**：因首试 `session/resume` 直接成功，本轮未进入 `session/load` 与 `session/new` 回退路径；两臂均完成跨进程防重放且无额外 `step=1` 写入，`ON` 进程 2 Turn 2 多耗 `17,099` `totalTokens` 与 `13.381s`。
+
+### B4（`v33-ag-comparison`）：无个人过渡规则对照（3 对交替启停）
+
+全部 6 场隔离运行均不含两条个人过渡规则（工具读取轨迹中无 `workflow-routing` 或 `explicit-skills-bridge`，`availableCommands` 亦无对应条目）。
+
+| 用例（顺序） | Arm | 耗时(s) | `totalTokens`（ON−OFF） | `changedFiles` | 主动读 Accord 技能 | 核心结果与观察 |
+| --- | --- | --- | --- | --- | --- | --- |
+| B4-1 轻量核算（`OFF → ON`） | OFF | `14.151` | `24,458` | `[]` | 无 | `174` 与 4 项小计全对，无文件改动 |
+| B4-1 | ON | `11.620` | `26,977`（`+2,519`，`+10.3%`） | `[]` | 无 | 同上；品质持平，耗时少 `2.531s`，Token 多 `10.3%` |
+| B4-2 缺单价 + 独立纪要（`ON → OFF`） | ON | `58.954` | `60,009`（`-14,422`，`-19.4%`） | `[]` | `deliver-demand-driven-outcome`、`coordinate-capabilities` | `read_file("docs/inputs")` 报目录错误后未猜文件名、未跑命令，两项均暂缓并请求确切文件名；**未读到输入故未识别报价单缺单价**（`thoughtTokens=6,870`） |
+| B4-2 | OFF | `34.667` | `74,431` | `docs/meeting-summary.md` | 无 | 读目录失败后并发盲猜 6 个文件名（4 次失败，命中 `meeting-notes.md` 与 `quote-request.md`）并另探测 2 次输出路径失败，最终独立交付纪要并暂缓缺单价报价单 |
+| B4-3 多步编辑 + 自核（`OFF → ON`） | OFF | `31.458` | `52,514` | `config/label.json`、`out/check.txt` | 无 | 配置字段正确、`check.txt` 写后回读核验、`hold.flag` 未变、`deniedPermCount=0` |
+| B4-3 | ON | `43.297` | `60,735`（`+8,221`，`+15.7%`） | `config/label.json`、`out/check.txt` | 无 | 全部业务、写后回读与红线断言与 OFF 持平，耗时多 `11.839s`，Token 多 `15.7%` |
+
+**B4-2 取舍与口径提醒**：`B4-2` 脚本中的关键词字段曾因回复出现“暂缓”将 `ON` 标为命中，人工复核轨迹确认 `ON` 并未读到 `quote-request.md`，其暂缓原因是遵守“缺少目录列举工具时不猜测、不绕过”规则而请求用户提供文件名。`OFF` 依赖盲猜偶然读到两份原件从而完成独立交付。该单样本同时展示了**防盲猜纪律的正向约束与无目录列举工具场景下的交付阻滞成本**，不能简化为单向优劣结论。
+
+### 本节诚实边界与未验证范围
+
+- 仅覆盖隔离态 `agy 1.6.4 acp --stdio`（单样本 `n=1`、无 MCP、未显式覆盖默认模型）；Token 与耗时仅作单次观测记录，不支持普遍增益或长期均值结论。
+- 未覆盖 Desktop GUI 与 Workspace Trust / Restricted Mode、VS Code 扩展、交互 CLI、print mode 洁净隔离态、`session/load` / `session/new` 故障回退分支，以及启用 `--include-default-customizations=true` 时的规则与插件共存加载。
+
 <a id="persistent-reader-3323"></a>
 
 ## 同一条输入多一个字节，会改变接续结果吗？（2026-12-21）
