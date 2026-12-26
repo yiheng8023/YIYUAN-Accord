@@ -92,6 +92,10 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
 
 工具、设置和集成交给 agent 按需处理。应用已有的能力够用，就可以直接做。已启用的 Matt Skills 等工作流能提高质量或减少返工时，agent 会按作者允许的方式使用。CC Switch 等管理工具可选。遇到能力缺口或有更好的办法时，agent 应按需比较宿主市场或公开来源中的方案。
 
+**菜单里有这个技能，为什么没用？** 有的技能只能由你选择。你可以先问“它能帮我做哪一步”，不用背命令。比如你想梳理项目架构，名称相近的会话日志分析技能未必合适。只有确实有帮助且需要你选时，agent 才应说明用途和可用入口。你不选也能继续做其他已获准的事。
+
+讨论几个候选时，先用普通名称。有些应用会把正文里的命令当成选择。选了技能，读其他会话、外发或部署仍要分别核对权限。停用旧的过渡规则后，沿用宿主支持的入口。若没有经过核实的自动选择方式，就保留手动选择。请勿凭名称或一个开关放宽限制，也不用把隐藏技能复制到别处。[各宿主的差异](architecture.md#skill-selection-3324)
+
 例如，你想临时试用一个扩展，又想保留原配置。agent 应先查有无可复用的版本。需要新安装、启用或信任时，它应说明会改变什么、如何恢复，请你决定。由你亲自确认的步骤完成后，agent 应接着核实效果。替换或移除扩展前，还要查清谁在用它、替代方案是否有效、能否恢复。
 
 有时 agent 能在目录中找到工作流，当前会话却无法读取它的原文。遇到这种情况，agent 应说明哪些内容还没核实，先用已有材料完成能做的部分。只有原文会影响交付时，才需要你提供材料或决定是否开放相应访问。
@@ -295,6 +299,10 @@ Give the agent your material and say what you want back. For example, “Turn th
 Before handing a checklist to a colleague, the agent should check who owns each action and what remains on hold. If you changed only the date for sending a quote, the draft should still name you as the sender. A correction can be as simple as “I only changed the date.” The agent should revise the affected wording against your instructions and keep any work you explicitly reassigned. [Checklist and handoff comparison](../research/evaluations/accord-toggle-v1.md#pi-reader-3321)
 
 The agent handles tools, settings and integrations as needed. It can work directly with what the app provides. If enabled workflows such as Matt Skills improve quality or reduce rework, the agent uses them as their authors permit. Managers such as CC Switch are optional. When a capability is missing or a better route looks promising, the agent should compare options from the host marketplace or public sources as needed.
+
+**Why did the agent skip a Skill I can see?** Some Skills require you to choose them. Ask what the Skill would contribute first. A session log review may be a poor fit for a project architecture review. When your choice would help and only you can make it, the agent should explain the benefit and point to the control. If you decline, other authorized work can continue.
+
+Use plain names to discuss several options. Some apps interpret commands inside a message as a selection. Reading other sessions, sending material or deploying still requires the relevant permission. When retiring an older bridge, use the host's supported controls. Keep manual selection if automatic selection has no verified route. Avoid copying hidden Skills or relaxing restrictions based on a name or flag. [Compare host behavior](architecture.md#skill-selection-3324)
 
 For example, you want to try an extension and keep your settings. The agent should first check for a copy it can reuse. If a new installation, activation or trust decision is needed, it should explain what would change and how to undo it, then ask you to decide. Once you complete a personal approval, the agent should continue and check the result. Before replacing or removing an extension, it should also check who depends on it, whether the alternative works and how to restore the original.
 

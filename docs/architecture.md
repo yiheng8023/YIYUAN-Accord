@@ -23,8 +23,8 @@ before treating any reminder as timely.
 flowchart LR
     Goal["User goal, limits and outstanding work"] --> Shared["Check dependencies, choices and effects"]
     Native["Host catalog, policies and events"] --> Adapter["Bind the active entry and source"]
-    Adapter --> Shared
-    Shared -->|Permitted| Run["Use the supported route"]
+    Adapter -->|Available choices and who can select them| Shared
+    Shared -->|Fits the goal and action is permitted| Run["Use the supported route"]
     Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
     Shared -->|Unresolved| Hold["Hold the affected action"]
     Shared -->|Denied| Denied["Wait for new authorization"]
@@ -51,6 +51,27 @@ which native control can select a Skill, whether another message could accept
 pending edits and where to look for the result. Keep personal preferences
 outside both. Reuse native confirmations that leave unrelated work untouched.
 A grant covers only its stated action.
+
+<a id="skill-selection-3324"></a>
+
+**Who can select a Skill?** Use the active entry's catalog and policy. Check
+task fit against the requested result and source. The same word can describe
+a review of a codebase or a review of personal session logs. A visibility flag
+cannot explain an author's motive or establish the safety of a script.
+
+| Entry | What the evidence supports |
+| --- | --- |
+| [ChatGPT/Codex](https://learn.chatgpt.com/docs/build-skills) | `allow_implicit_invocation: false` leaves an explicit route. Verify who may use it. |
+| [Antigravity](https://antigravity.google/docs/skills/) | `disable-slash-command` hides a manual route. In [agy 1.6.4 ACP](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323), a manual-only Skill appeared in the offered commands but stayed out of automatic discovery. Check Desktop separately. |
+| [Claude Code](https://code.claude.com/docs/en/skills) | A leading command can run directly. A standalone command later in the user's text can grant permission for that message. |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | Manual invocation can remain available even if commands are absent from menu discovery. |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md) | A command token in a direct user message can load a user-invocable Skill. Check the installed version. |
+
+Name alternatives in ordinary language. Use an authorized native route if
+a Skill is unavailable. Respect user-only selection and keep the decision
+about each effect separate. Leave hidden directories alone. A higher priority
+directory alone establishes no permission to override a restriction.
+[Comparison criteria](operations/ACCEPTANCE-v3.3.md#checks-3324)
 
 Before a high-impact action or wider reuse, ask how a plausible mistake
 could spread. The shared layer identifies the decision at risk. The adapter

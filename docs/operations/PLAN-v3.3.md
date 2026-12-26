@@ -1,21 +1,24 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r341 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r342 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 中断后，已经办妥的事还会再做一遍吗？
 
-**3.3.24 先解决接续与日常负担。** 基线是[正式版 3.3.23](#release-3.3.23)。沿用[五个方向](#directions-3323)。开发包 `3.3.24-dev.1` 留在本地。Codex 负责共享层、复核和集成，Antigravity 独立找反例，两方用同一批原件交叉审查。
+**3.3.24 先解决接续与日常负担。** 基线是[正式版 3.3.23](#release-3.3.23)。沿用[五个方向](#directions-3323)。当前开发包为 `3.3.24-dev.1`。Codex 负责共享层、复核和集成，Antigravity 独立找反例，两方用同一批原件交叉审查。
 
 | 本期问题 | 下一步和停止条件 |
 | --- | --- |
 | 哪些事要补，哪些不能重做 | 先核执行端和目标。分开测已落盘但没有回执、仍在执行、取消、拒绝。补齐独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
 | 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。先查“未获准”和“无工具”、“应领”和“已领”能否分清。 |
 | 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
-| 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。 |
+| 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。确认来源冲突会阻止错读和追加。 |
+| 为什么看得见却没用 | [共议 #72](https://github.com/yiheng8023/YIYUAN-Accord/pull/72#issuecomment-8099437523)采纳精简说明。各入口分别核用户能否找到、模型能否选、职责是否匹配和动作是否获准。保留手动入口，不加扫描器或常驻提示。 |
 
-[验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。社媒等维护者的提示词。冻结、集成、发布另定。个人配置另行维护。保留 #44 反例和 #13 独立探索。
+[验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。社媒等维护者的提示词。个人配置另行维护。保留 #44 反例和 #13 独立探索。
+
+**本版发布条件。** 维护者已授权按原范围推进到收尾。冻结 ChatGPT/Codex 和 Google Antigravity 双包，完成必要验收、独立审查、同一候选的 Antigravity 共审和托管检查，再经 PR 集成。核实实际提交与双包后发布，按原范围安装并复核加载、效果和回退。个人信任仍由本人决定。Claude Code、Pi 和 DeepSeek Harness 保持预览。
 
 <a id="release-3.3.23"></a>
 
