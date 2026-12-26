@@ -65,7 +65,7 @@ cannot explain an author's motive or establish the safety of a script.
 | [Antigravity](https://antigravity.google/docs/skills/) | `disable-slash-command` hides a manual route. In [agy 1.6.4 ACP](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323), a manual-only Skill appeared in the offered commands but stayed out of automatic discovery. Check Desktop separately. |
 | [Claude Code](https://code.claude.com/docs/en/skills) | A leading command can run directly. A standalone command later in the user's text can grant permission for that message. |
 | [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | Manual invocation can remain available even if commands are absent from menu discovery. |
-| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/tool-skill/README.md) | A command token in a direct user message can load a user-invocable Skill. Check the installed version. |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | A command token in a direct user message can load a user-invocable Skill. Check packages/skill/tool-skill/README.md for the installed version. |
 
 Name alternatives in ordinary language. Use an authorized native route if
 a Skill is unavailable. Respect user-only selection and keep the decision
