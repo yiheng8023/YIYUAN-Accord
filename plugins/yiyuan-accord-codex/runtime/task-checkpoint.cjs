@@ -330,7 +330,9 @@ function readNativeInput(request, input) {
 // of acquiring write locks. This snapshot never reconciles or authorizes work.
 // Reuse the parsed receipt only across the two reads of this synchronous
 // operation. Check the file, locks and failure markers again on every read.
-function nativeSnapshotReader(where, includeState) {
+function nativeSnapshotReader(where, request) {
+  const observing = request.op === 'observe-context';
+  const includeState = observing ? request.currentHost : request.sourcePart;
   let bytes, value;
   const load = (file, limit) => {
     if (file !== where.input) return readJson(file, limit);
@@ -347,6 +349,8 @@ function nativeSnapshotReader(where, includeState) {
   return () => {
     idle();
     const input = readInput(where, load);
+    // Context observation requires a receipt before consulting any checkpoint.
+    if (observing && !input) fail('native-user-input-receipt-missing');
     // A bind can change the origin for both media and context reads.
     const state = includeState && fs.existsSync(where.state) ? readJson(where.state) : null;
     idle();
@@ -361,7 +365,7 @@ function checkNativeSnapshot(before, after) {
 }
 
 function readNativeInputSnapshot(request, where) {
-  const read = nativeSnapshotReader(where, request.sourcePart);
+  const read = nativeSnapshotReader(where, request);
   const snapshot = read(), {input, state} = snapshot;
   let result;
   if (Object.hasOwn(request, 'sourcePart')) {
@@ -448,7 +452,7 @@ function inputWindowPressure(observation) {
 }
 
 function readNativeContextSnapshot(request, where) {
-  const read = nativeSnapshotReader(where, request.currentHost);
+  const read = nativeSnapshotReader(where, request);
   const snapshot = read(), {input, state} = snapshot;
   const observation = observeStoredContext(input, request, Date.now(), state);
   let capacityObservation;

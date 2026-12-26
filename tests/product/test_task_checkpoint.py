@@ -1276,6 +1276,16 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn('input-read-busy', self.read_native_input(success=False))
         self.assertTrue(lock.exists())
 
+    def test_snapshot_preserves_failure_order_without_input(self):
+        receipt = self.receipt_path()
+        receipt_sibling(receipt, '.state.json').write_bytes(b'[]')
+        receipt.unlink()
+        host = dict(threadId='test-session', turnId='test-turn')
+        self.assertIn('native-user-input-receipt-missing',
+                      self.command('observe-context', currentHost=host, success=False))
+        self.assertIn('invalid-state-object',
+                      self.read_native_input(sourcePart={'index': 0}, success=False))
+
     def test_snapshot_rechecks_bytes_but_parses_identical_input_once(self):
         receipt = self.receipt_path()
         self.write_preload('read-window.cjs',
