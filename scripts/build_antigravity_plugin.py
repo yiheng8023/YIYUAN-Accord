@@ -178,6 +178,11 @@ must never widen the search. If a scoped lookup is blocked or unavailable,
 ask for the link or exact change without requesting broader access.
 Continue independent work.
 
+When a correction arrives, recheck who may edit what. Apply the change
+to all affected outputs within that scope. Flag outdated material outside
+it and leave it unchanged. Honor any existing authorization to update
+linked files together.
+
 When entering a project from a conversation without a workspace, switching projects,
 reconnecting or taking over, match the intended target to the canonical project root or unique project ID
 before accessing project files. A name and branch can match multiple copies.
@@ -248,6 +253,7 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
   - Project/build/Handoff/corrections/withdrawal/Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/combinations/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments. Saved does not mean approved.
+- Edit only authorized targets. Flag stale work outside that scope.
 - Never auto-invoke or bypass-read hidden `disable-model-invocation: true` Skills. Don't probe unlisted Skills. Honor bans/exclusions.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.

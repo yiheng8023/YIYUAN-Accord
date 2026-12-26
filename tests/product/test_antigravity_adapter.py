@@ -151,6 +151,17 @@ class AntigravityAdapterTests(unittest.TestCase):
                 )[0]
                 self.assertEqual(" ".join(restore.split()).count(expected), 1)
                 self.assertNotIn(expected, " ".join(files[builder.ENTRY_RULE].decode().split()))
+                self.require(
+                    " ".join(restore.split()),
+                    "When a correction arrives, recheck who may edit what.",
+                    "Apply the change to all affected outputs within that scope.",
+                    "Flag outdated material outside it and leave it unchanged.",
+                    "Honor any existing authorization to update linked files together.",
+                )
+                self.require(
+                    files[builder.ENTRY_RULE].decode(),
+                    "Edit only authorized targets. Flag stale work outside that scope.",
+                )
 
     def test_reuse_requires_verified_project_build_and_guidance(self):
         def body(path):
