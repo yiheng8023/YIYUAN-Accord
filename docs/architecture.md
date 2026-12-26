@@ -26,10 +26,17 @@ flowchart LR
     Adapter --> Shared
     Shared -->|Permitted| Run["Use the supported route"]
     Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
-    Shared -->|Denied or unresolved| Hold["Hold the affected action"]
+    Shared -->|Unresolved| Hold["Hold the affected action"]
+    Shared -->|Denied| Denied["Wait for new authorization"]
+    Shared -->|Cancelled| Closed["Keep the action closed"]
+    Denied -->|New authorization| Adapter
     Ask -->|Specific decision| Adapter
     Run --> Check["Check target, review decision and recipient"]
-    Check -->|Required outcome still unknown| Hold
+    Check -->|Delivered| Done["Report the verified result once"]
+    Check -->|Effect unclear| Inspect["Check executor and target before repeating"]
+    Inspect -->|Still unknown| Hold
+    Inspect -->|Already delivered| Done
+    Inspect -->|Confirmed omission| Shared
     Check -->|Changed result| Shared
     Check -->|Conflicting evidence| Review["Identify the affected assumption"]
     Review -->|Verified change| Shared
@@ -1608,8 +1615,16 @@ proceed asynchronously. Carry the operation identity, owner, scope, input
 revision and observable outcome so a later reply or resumed task can recover
 its meaning. Treat notification and completion events as prompts to reconcile
 the actual effect. Duplicate or out-of-order replies keep their original
-identity and revision. If the effect is unknown, inspect the target before
-retrying, compensating or releasing its resources.
+identity and revision. If the effect is unknown, check both the executor
+and the target before retrying, compensating or releasing resources.
+A late receipt can close a reporting gap without repeating the write.
+Keep a cancellation closed. A refusal requires new authorization.
+Continue work that has no dependency on the unresolved effect.
+
+For [comparison and retirement decisions](operations/ACCEPTANCE-v3.3.md#checks-3324),
+isolate a bad observation to the conclusions that used it. Trace a shared
+mechanism across all tasks that rely on it. A cost on a routine task can
+justify a narrower trigger while another task still needs the safeguard.
 
 For corrections across conversations, compare the subject, source revision
 and effective scope. An authorized read-only task view can locate relevant
