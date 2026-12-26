@@ -193,7 +193,7 @@ function location(session, cwd, create = false) {
   }
   if (!present(base)) return null;
   if (!samePath(fs.realpathSync(base), base) || fs.lstatSync(base).isSymbolicLink()) fail('unsafe-state-directory');
-  return {root, input: path.join(base, `${id}.input.json`),
+  return {root, session, cwd, id, input: path.join(base, `${id}.input.json`),
           state: path.join(base, `${id}.state.json`), lock: path.join(base, `${id}.lock`),
           failure: path.join(base, `${id}.input-failure.json`),
            retiredAck: path.join(base, `${id}.retired-input-ack.json`),
@@ -229,8 +229,23 @@ function retiredFailures(where, read = readJson, exists = fs.existsSync) {
     fail('invalid-retired-input-ack');
   return ack.failures;
 }
+// Recovery can read text before a checkpoint exists. Bind new receipts even
+// when no transcript was supplied. On older receipts check every available
+// locator, including the basis retained across a resume. Do not probe paths
+// supplied by the stored record.
+function readReceipt(where, read = readJson) {
+  const input = read(where.input, INPUT_RECEIPT_LIMIT);
+  if (input && Object.hasOwn(input, 'taskId') && input.taskId !== where.id) fail('invalid-recovery-input-identity');
+  for (const source of [input?.nativeContextSource, input?.nativeInputBasis?.source]) {
+    if (source == null) continue;
+    if (source.sessionId !== where.session || !text(source.cwd) || !path.isAbsolute(source.cwd) ||
+        !(samePath(source.cwd, where.cwd) || samePath(source.cwd, where.root))) fail('invalid-recovery-input-identity');
+  }
+  return input;
+}
+
 function readInput(where, read = readJson, exists = fs.existsSync) {
-  const input = exists(where.input) ? read(where.input, INPUT_RECEIPT_LIMIT) : null;
+  const input = exists(where.input) ? readReceipt(where, read) : null;
   const failures = inputFailures(where, read, exists);
   if (!input) {
     if (Object.keys(failures).length === 0) return null;
@@ -1134,7 +1149,7 @@ function retireFiles(where, epoch, prior = null, request = null, expectedInput =
   return inputLocked(where, () => {
     const input = currentEpoch(where, epoch, request, expectedInput, expectedCursor, prior);
     if (sourceGuard && !sourceGuard(input)) return;
-    const receipt = fs.existsSync(where.input) ? readJson(where.input, INPUT_RECEIPT_LIMIT) : null;
+    const receipt = fs.existsSync(where.input) ? readReceipt(where) : null;
     const adoptedProof = fs.existsSync(where.adoptedProof) ? regular(where.adoptedProof, ADOPTED_PROOF_LIMIT) : null;
     const files = [[where.state, prior], [where.input, receipt], [where.adoptedProof, adoptedProof]].filter(([, value]) => value !== null);
     const priorAck = fs.existsSync(where.retiredAck) ? regular(where.retiredAck, 128 * 1024) : null;
@@ -2186,7 +2201,7 @@ function operate(request, inspectionOptions) {
     // releasing the dead input lock; a surviving caller must replay the actual
     // current native event. Do not invent a receipt when none ever existed.
     if (inputRecovery && fs.existsSync(where.input)) {
-      publishInput(where, {...readJson(where.input, INPUT_RECEIPT_LIMIT), epoch: crypto.randomUUID(), needsNativeReplay: true});
+      publishInput(where, {...readReceipt(where), epoch: crypto.randomUUID(), needsNativeReplay: true});
     } else if (inputRecovery) {
       // A retired acknowledgment might match old markers even though input was lost.
       // Publish a new session generation before releasing the dead input lock.
@@ -2273,7 +2288,7 @@ function operate(request, inspectionOptions) {
         if (association.state !== 'observed') fail('native-call-turn-conflict');
       }
       return inputLocked(where, () => {
-        const after = readInput(where), raw = readJson(where.input, INPUT_RECEIPT_LIMIT);
+        const after = readInput(where), raw = readReceipt(where);
         if (canonical(after) !== canonical(currentInput)) fail('latest-user-input-not-reconciled');
         const checked = inputEvidence(after, request, request.evidenceCursor, null, prior);
         if (checked.state !== 'observed') fail('native-input-evidence-changed');
@@ -2712,7 +2727,7 @@ function handleHook(event, entryFile) {
     // Validate the original receipt, not the token derived from its watermarks:
     // derivation replaces epoch/needsNativeReplay and must not hide corruption.
     if (quarantined) validateRecoveryIdentity(event, where, storedInput, null);
-    const input = {schema: 1, epoch: crypto.randomUUID(), promptSha256: sha(event.prompt),
+    const input = {schema: 1, taskId: where.id, epoch: crypto.randomUUID(), promptSha256: sha(event.prompt),
       turnId: event.turn_id || null, continuation: null, failures: previous?.failures || retiredFailures(where),
       inputSource: 'native-input-event', hostObservation: observeNativeHost(event, previous),
       nativeContextSource: nativeContextSource(event)};

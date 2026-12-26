@@ -182,6 +182,59 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
     def assert_status_error(self, reason):
         self.assertIn(reason, self.status(success=False))
 
+    def test_receipt_must_belong_to_the_requested_task_before_read_or_append(self):
+        target = self.receipt_path()
+        self.submit_prompt("Only for the other task.", session_id="another-session")
+        foreign, = (path for path in self.state.glob('*.input.json') if path != target)
+        target.write_bytes(foreign.read_bytes())
+        before = self.state_snapshot()
+        for operation in ("read-native-input", "status"):
+            error = self.command(operation, success=False)
+            self.assertIn("invalid-recovery-input-identity", error)
+            self.assertNotIn("Only for the other task", error)
+            self.assert_unchanged(before)
+        error = self.invoke({"hook_event_name": "UserPromptSubmit", "prompt": "Continue."},
+                            hook=True, success=False)
+        self.assertIn("invalid-recovery-input-identity", error)
+        self.assertEqual(target.read_bytes(), foreign.read_bytes())
+        self.assertTrue(receipt_sibling(target, '.input-failure.json').is_file())
+
+    def test_legacy_receipt_checks_current_and_resume_sources_independently(self):
+        target = self.receipt_path()
+        self.submit_prompt("Check the original.", model="test", turn_id="t1",
+                           transcript_path=str(self.root / "turn.jsonl"))
+        original = self.read_receipt()
+        original.pop("taskId", None)
+        write_fixture_json(target, original)
+        self.read_native_input()
+        other = self.root / "other"
+        other.mkdir()
+        for source in ("nativeContextSource", "nativeInputBasis"):
+            for field, value in (("sessionId", "another-session"), ("cwd", str(other))):
+                with self.subTest(source=source, field=field):
+                    changed = deepcopy(original)
+                    locator = changed[source] if source == "nativeContextSource" else changed[source]["source"]
+                    locator[field] = value
+                    write_fixture_json(target, changed)
+                    before = self.state_snapshot()
+                    self.assertIn("invalid-recovery-input-identity",
+                                  self.command("read-native-input", success=False))
+                    self.assert_status_error("invalid-recovery-input-identity")
+                    self.assert_unchanged(before)
+        write_fixture_json(target, original)
+        self.resume_session()
+        resumed = self.read_receipt()
+        self.assertIsNone(resumed["nativeContextSource"])
+        resumed["nativeInputBasis"]["source"]["sessionId"] = "other"
+        write_fixture_json(target, resumed)
+        self.assertIn("invalid-recovery-input-identity", self.command("read-native-input", success=False))
+        # Old receipts without any locator are still readable, with no claim of verified origin.
+        resumed.pop("nativeInputBasis")
+        resumed.pop("taskId", None)
+        write_fixture_json(target, resumed)
+        self.read_native_input()
+        self.assertFalse(self.status()['nativeContextSourceAvailable'])
+
     def test_status_distinguishes_missing_stored_receipt_from_failure_watermarks(self):
         receipt = self.receipt_path()
         session_marker = receipt_sibling(receipt, '.input-failure.json')
