@@ -477,6 +477,106 @@ class LiveWorkingGraphTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lwg.reconcile_handoff_on_target(bad_e, ws, [])
 
+    def test_pruned_confirmation_expires_like_the_original_closed_node(self):
+        base, ws = self.sample_handoff()
+        graph = closed_step1(base, revision="r1")
+        actions = [write_action("retry"), write_action("other", "other.md")]
+
+        def confirm(g):
+            report = lwg.reconcile_handoff_on_target(export_for_antigravity(g), ws)
+            return lwg.confirm_closed_effects(g, ["eff-step1"], reconcile_result=report)
+
+        confirmed = confirm(graph)
+        variants = {
+            "unpruned": confirmed,
+            "prune_first": confirm(lwg.prune_closed_nodes(graph)[0]),
+            "confirm_first": lwg.prune_closed_nodes(confirmed)[0],
+        }
+        for phase, expected in (("same", "skip_duplicate_write_closed_effect"),
+                                ("drift", "blocked_unreconciled_closed_effect_drift")):
+            if phase == "drift":
+                (ws / "step1-deliverable.md").write_bytes(b"changed")
+            for order, saved in variants.items():
+                for field in ("revision", "taskId", "goal"):
+                    with self.subTest(phase=phase, order=order, field=field):
+                        exported = export_for_antigravity({**saved, field: "changed"})
+                        result = lwg.reconcile_handoff_on_target(exported, ws, actions)
+                        self.assertEqual(_decs(result), {"retry": expected, "other": "allow_independent_action"})
+
+    def test_closed_confirmation_rechecks_receiver_and_current_bytes(self):
+        _, ws = _tmp_ws(self)
+        second = ws.parent / "another"
+        second.mkdir()
+        graph = lwg.create_graph("task", "deliver", "codex", revision="r1")
+        data = b"done"
+        lwg.add_node(graph, "effect", "effect", "closed", "docs/architecture.md",
+                     targetPath="out", sha256=_sha256_bytes(data))
+        (ws / "out").write_bytes(data)
+        env = export_for_antigravity(graph)
+        report = lwg.reconcile_handoff_on_target(env, ws)
+        saved = lwg.confirm_closed_effects(graph, ["effect"], reconcile_result=report)
+        rec = saved["metadata"]["confirmedClosedEffects"]["effect"]
+        compact = export_for_antigravity(lwg.prune_closed_nodes(saved)[0])
+        self.assertNotIn(str(ws).encode(), lwg.serialize_handoff_envelope(compact))
+        actions = [write_action("retry", "out"), write_action("other", "other")]
+        for case, root, payload, expected in (
+            ("current", ws, data, "allow_independent_action"),
+            ("missing_elsewhere", second, None, "blocked_unreconciled_closed_effect_drift"),
+            ("matching_elsewhere", second, data, "skip_duplicate_write_closed_effect"),
+            ("drift_elsewhere", second, b"changed", "blocked_unreconciled_closed_effect_drift"),
+            ("drift_here", ws, b"changed", "blocked_unreconciled_closed_effect_drift"),
+        ):
+            if payload is not None:
+                (root / "out").write_bytes(payload)
+            for route, envelope, receipts in (("external", env, [rec]), ("exported", compact, [])):
+                with self.subTest(case=case, route=route):
+                    current = lwg.reconcile_handoff_on_target(envelope, root, actions, receipts)
+                    self.assertEqual(_decs(current), {"retry": expected, "other": "allow_independent_action"})
+                    self.assertTrue(current["compactEnvelopeContractMet"])
+                    self.assertFalse(current["invariantViolations"])
+
+    def test_confirmation_requires_a_receiver_that_rechecks_targets(self):
+        base, ws = self.sample_handoff()
+        graph = closed_step1(base)
+        original = export_for_antigravity(graph)
+        self.assertEqual(original["schema"], lwg.ENVELOPE_SCHEMA)
+        report = lwg.reconcile_handoff_on_target(original, ws)
+        saved = lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=report)
+        current = export_for_antigravity(saved)
+        self.assertNotEqual(current["schema"], original["schema"])
+        self.assertIn("confirmedClosedEffects", current)
+        for broken in ({**current, "schema": original["schema"]},
+                       {**current, "confirmedClosedEffects": []},
+                       {**current, "closedEffectDigests": current["confirmedClosedEffects"]},
+                       {**original, "closedEffectDigests": current["confirmedClosedEffects"]},
+                       {**current, "confirmedClosedEffects": [None]},
+                       {**current, "confirmedClosedEffects": [{"id": "eff-step1"}]}):
+            with self.assertRaises(ValueError):
+                lwg.reconcile_handoff_on_target(broken, ws, [write_action("retry")])
+
+    def test_legacy_confirmation_and_other_hosts_cannot_hide_a_closed_target(self):
+        base, ws = self.sample_handoff()
+        graph = closed_step1(base)
+        envelope = export_for_antigravity(graph)
+        observed = lwg.reconcile_handoff_on_target(envelope, ws)
+        confirmed = lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=observed)
+        saved = lwg.prune_closed_nodes(confirmed)[0]
+        action = [write_action("retry")]
+        old = deepcopy(saved)
+        old_receipt = old["metadata"]["confirmedClosedEffects"]["eff-step1"]
+        old_receipt.pop("receiverSha256", None)
+        for case, candidate, receipts in (
+            ("legacy_external", envelope, [old_receipt]),
+            ("legacy_graph", export_for_antigravity(old), []),
+            ("different_host", lwg.export_handoff_envelope(saved, target_host="codex"), []),
+            ("revision_changed_in_transit", {**export_for_antigravity(saved), "revision": "r2"}, []),
+        ):
+            with self.subTest(case=case):
+                result = lwg.reconcile_handoff_on_target(candidate, ws, action, receipts)
+                self.assertEqual(_decs(result)["retry"], "skip_duplicate_write_closed_effect")
+        with self.assertRaises(ValueError):
+            lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result={**observed, "receiverSha256": "0" * 64})
+
     def test_receiver_filesystem_path_identity_across_spellings_case_and_links(self):
         with tempfile.TemporaryDirectory(prefix="accord-exp3-pid-") as tmp:
             ws = Path(tmp) / "ws"
