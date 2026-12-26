@@ -5,7 +5,7 @@
   "status": "candidate-frozen",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer assigned 3.3.23 integration, final acceptance, review and conditional publication to Codex. Antigravity participates in release review. Target ordinary Desktop, CLI and IDE use with shared host capabilities and entry-specific evidence. Preserve personal trust and unrelated settings. Integrate through reviewed pull requests.",
+    "basis": "The maintainer authorized 3.3.24 development and conditional release of the two existing formal packages. Preserve personal trust decisions and the three preview scopes.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -28,7 +28,7 @@
       "blind-process-termination-or-global-environment-reset"
     ],
     "conditionalRelease": {
-      "target": "3.3.23",
+      "target": "3.3.24",
       "decision": "user-authorized-after-acceptance",
       "ready": false,
       "conditions": [
@@ -40,14 +40,14 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "Ship 3.3.23 only with both Codex and Antigravity. Qualify each package and entry independently. Freeze the exact candidate, verify it in hosted CI and independent review, then ask Antigravity to review the same release in the pull request. Wait for that review, resolve findings and recheck the canonical target before publication. Cloud and Work Local remain exploratory."
+      "rule": "Freeze both packages. Require functional qualification, independent review, Antigravity review of the same candidate and hosted checks before integration through a pull request. Verify the resulting revision before release, install in existing scopes and recheck actual loading, effects and rollback. No social publication or personal configuration repository changes."
     },
     "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
-  "baselineRole": "The public baseline is v3.3.22 at cb5322a91a59c8b170cb063596a17f546c2f6f25. PLAN links the release, CI and host-specific evidence.",
+  "baselineRole": "The public baseline is v3.3.23 at c564d33f73a6d08f5f37ba9abe905c9078481e15. PLAN links the release, CI and host-specific evidence.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
-    "targetVersion": "3.3.23",
+    "targetVersion": "3.3.24",
     "versionState": "final-candidate-not-publication-proof",
     "existingHosts": [
       "codex",
@@ -55,8 +55,8 @@
     ],
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["claude", "pi", "deepseek-harness"],
-    "scopeRule": "Codex and Google Antigravity are both required for 3.3.23. Check Desktop, interactive and non-interactive CLI, the official VS Code extension and shared effects separately. Standalone ACP is not an editor result. Keep Claude Code, Pi and DeepSeek Harness in separate qualification. Preserve earlier evidence within its verified scope. Shared defects block all affected packages. Require independent review and an Antigravity review of the same frozen candidate in the pull request.",
-    "sourceDecision": "Keep both published 3.3.22 packages at cb5322a9 as the public installation source until 3.3.23 is qualified and released. No Codex-only fallback for 3.3.23.",
+    "scopeRule": "Codex and Google Antigravity are both required for this development cycle. Check Desktop, interactive and non-interactive CLI, the official VS Code extension and shared effects separately. Standalone ACP is not an editor result. Keep Claude Code, Pi and DeepSeek Harness in separate qualification. Preserve earlier evidence within its verified scope. Shared defects block all affected packages. Require independent review and an Antigravity review of the same frozen candidate in the pull request.",
+    "sourceDecision": "Keep v3.3.23 as the public installation baseline until the 3.3.24 candidate passes review and is published.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -134,15 +134,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.23",
-    "publicInstallationSource": "cb5322a91a59c8b170cb063596a17f546c2f6f25",
+    "version": "3.3.24",
+    "publicInstallationSource": "c564d33f73a6d08f5f37ba9abe905c9078481e15",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.23",
-        "packageSha256": "70feef49f72ae4b7806896a7392b6928656c2e2c181b60e91976411d63eee85a",
+        "packageVersion": "3.3.24",
+        "packageSha256": "47b78b8644c9e396e44ade8b6d641de6ee9f3f8b340e1e0214bb171a57e0d11a",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -201,8 +201,8 @@
       {
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
-        "packageVersion": "3.3.23",
-        "packageSha256": "9dcca0c90cfab0aaeb5411fbf78454c6bd236d9b06d33ca09e5391099bff4624",
+        "packageVersion": "3.3.24",
+        "packageSha256": "797e9fb8ac6744a15819a80f5a3d495195ebad33a465a2080916eb30752a9471",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -8184,7 +8184,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Qualify the frozen 3.3.23 candidate against published 3.3.22 under PLAN current-work (r339). At a meaningful change or handoff, compare active commitments, reported progress, deliverables and target effects before prompting. Distinguish missing reporting, omitted work, cancellation, refusal and unknown delivery. For late or conflicting updates, match the subject, source revision and scope. Check the current writer, project identity where applicable and pending effects before writing. Let independent work proceed. Check turn ownership with and without notices. Check visible opening records and conflicts after the last input. Distinguish an adjacent restatement before input from a verified rebuild after it. Check prior permissions, settings and completion. Distinguish an immediate Goal parent from its root. Check a rebuild before and after saving, then a correction crossing the read limit. Check explicit plugin exclusions within the opening. Retain a readable origin for an oversized opening. Verify the next independent root without increasing the read budget. Preserve the contract on the first long bind. Use the same boundary for a separate verified output digest update without further transcript growth. Check process exit and actual receipt retirement separately. Compare the initial Skill notice, base policy and local environment with the full Codex directory. Distinguish 0.156.0 from the attributed 0.179.0 format. Retain conflicts and intervening input. Bind the complete initial directory pair on new saves. Check intact and equally sized replacements in short and long reads within existing budgets. Verify each declared input part and preserve conflicts across repeated contexts. Compare binding, readback and the next correction across the ordinary read limit. Preserve unresolved work and recovery limits. Check what the receiver actually got, including later changes in earlier linked conversations, with and without a workspace. Check the intended Antigravity project before file access. Verify the running backend build and permissions before reusing core evidence. Read the active guidance unless that copy is fully loaded and unchanged. Distinguish pending edits on disk from review decisions. Before high-impact actions or wider reuse, trace plausible harm back to the decision and the signals available then. Check delayed and indirect effects at handoff or review. Use enabled native catalogs. Do not probe unlisted local Skills when an Antigravity capability is missing. Distinguish an unknown path, a missing field in a read source and a requested new output. Keep independent authorized work moving. Check pending edits and queued comments before sending. Verify partial effects after a denial, even with an empty reply. Separate who may select a Skill or command from who may authorize its effects. Recheck actual recipients, combinations, source changes and revocations. Keep manual-only steps personal. Rebind project, branch, active sources and one writer on workspace changes. Check each legacy duty without its bridge, through upgrade and rollback, preserving preferences and cross-platform safeguards. Retain simple native alternatives when automation costs more than it saves. Check ownership and queued effects before releasing scoped resources. Track all four complexity indicators as advice and compare total costs with the stable version. Keep real host limits and functional, integrity and delivery checks binding. Use existing focused views to separate declared links from review leads. Keep unmapped impact unknown. Change only independently attributable lessons and their dependent results. Preserve holds and refusals. Separate ordinary light-task overhead from high-risk gains. Count independent events, not readers. Exclude unmatched interruptions from timing comparisons. Compare optional checks with native alternatives. Narrow or remove them if repeated overhead brings no benefit and recheck affected results. Keep cross-entry push, multi-hop discovery, automated lesson ranking, feedback modeling and resource optimization outside release criteria. Carry forward all five hosts, F01-F08 and unresolved first-use, delivery and recovery cases. Compare four task types in fresh paired histories, alternating order and blinding outputs. Separate Pi switch tests from clean controls. Keep negative results, #44 counterexamples and #13 exploration separate. Defer outreach. Require both formal packages, affected entry qualification, independent review and Antigravity review of the same frozen candidate in the PR.",
+    "work": "Start from published 3.3.23 under PLAN current-work (r343). Check receipt ownership before continuing. Keep Skill visibility, selection, fit and authorization separate. Verify the executor and target before repeating an interrupted action. Preserve independent results and disclose unfinished work first. Check comparable pairs and shared duties before suggesting retirement. Keep invalid evidence local to the affected decisions. Measure the cost of each adapter on its own entry. Separate missing source locations from missing values. Deliver independently supported work and stop only dependent effects. Distinguish a timely review opportunity, an already sent message and unknown queue state. Keep cost, evidence and outcome separate. Retain the following checks where affected. At a meaningful change or handoff, compare active commitments, reported progress, deliverables and target effects before prompting. Distinguish missing reporting, omitted work, cancellation, refusal and unknown delivery. For late or conflicting updates, match the subject, source revision and scope. Check the current writer, project identity where applicable and pending effects before writing. Let independent work proceed. Check turn ownership with and without notices. Check visible opening records and conflicts after the last input. Distinguish an adjacent restatement before input from a verified rebuild after it. Check prior permissions, settings and completion. Distinguish an immediate Goal parent from its root. Check a rebuild before and after saving, then a correction crossing the read limit. Check explicit plugin exclusions within the opening. Retain a readable origin for an oversized opening. Verify the next independent root without increasing the read budget. Preserve the contract on the first long bind. Use the same boundary for a separate verified output digest update without further transcript growth. Check process exit and actual receipt retirement separately. Compare the initial Skill notice, base policy and local environment with the full Codex directory. Distinguish 0.156.0 from the attributed 0.179.0 format. Retain conflicts and intervening input. Bind the complete initial directory pair on new saves. Check intact and equally sized replacements in short and long reads within existing budgets. Verify each declared input part and preserve conflicts across repeated contexts. Compare binding, readback and the next correction across the ordinary read limit. Preserve unresolved work and recovery limits. Check what the receiver actually got, including later changes in earlier linked conversations, with and without a workspace. Check the intended Antigravity project before file access. Verify the running backend build and permissions before reusing core evidence. Read the active guidance unless that copy is fully loaded and unchanged. Distinguish pending edits on disk from review decisions. Before high-impact actions or wider reuse, trace plausible harm back to the decision and the signals available then. Check delayed and indirect effects at handoff or review. Use enabled native catalogs. Do not probe unlisted local Skills when an Antigravity capability is missing. Distinguish an unknown path, a missing field in a read source and a requested new output. Keep independent authorized work moving. Check pending edits and queued comments before sending. Verify partial effects after a denial, even with an empty reply. Separate who may select a Skill or command from who may authorize its effects. Recheck actual recipients, combinations, source changes and revocations. Keep manual-only steps personal. Rebind project, branch, active sources and one writer on workspace changes. Check each legacy duty without its bridge, through upgrade and rollback, preserving preferences and cross-platform safeguards. Retain simple native alternatives when automation costs more than it saves. Check ownership and queued effects before releasing scoped resources. Track all four complexity indicators as advice and compare total costs with the stable version. Keep real host limits and functional, integrity and delivery checks binding. Use existing focused views to separate declared links from review leads. Keep unmapped impact unknown. Change only independently attributable lessons and their dependent results. Preserve holds and refusals. Separate ordinary light-task overhead from high-risk gains. Count independent events, not readers. Exclude unmatched interruptions from timing comparisons. Compare optional checks with native alternatives. Narrow or remove them if repeated overhead brings no benefit and recheck affected results. Keep cross-entry push, multi-hop discovery, automated lesson ranking, feedback modeling and resource optimization outside release criteria. Carry forward all five hosts, F01-F08 and unresolved first-use, delivery and recovery cases. Compare four task types in fresh paired histories, alternating order and blinding outputs. Separate Pi switch tests from clean controls. Keep negative results, #44 counterexamples and #13 exploration separate. Assess outreach separately on reproducible evidence, first use and usable material. Require both formal packages, affected entry qualification, independent review and Antigravity review of the same frozen candidate in the PR.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. Keep F/A and quality requirements. Report complexity and reserve deviations once per assessment without an approval gate. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -8213,7 +8213,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r339",
+    "revision": "r343",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

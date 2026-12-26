@@ -193,7 +193,7 @@ function location(session, cwd, create = false) {
   }
   if (!present(base)) return null;
   if (!samePath(fs.realpathSync(base), base) || fs.lstatSync(base).isSymbolicLink()) fail('unsafe-state-directory');
-  return {root, input: path.join(base, `${id}.input.json`),
+  return {root, session, cwd, id, input: path.join(base, `${id}.input.json`),
           state: path.join(base, `${id}.state.json`), lock: path.join(base, `${id}.lock`),
           failure: path.join(base, `${id}.input-failure.json`),
            retiredAck: path.join(base, `${id}.retired-input-ack.json`),
@@ -229,8 +229,23 @@ function retiredFailures(where, read = readJson, exists = fs.existsSync) {
     fail('invalid-retired-input-ack');
   return ack.failures;
 }
+// Recovery can read text before a checkpoint exists. Bind new receipts even
+// when no transcript was supplied. On older receipts check every available
+// locator, including the basis retained across a resume. Do not probe paths
+// supplied by the stored record.
+function readReceipt(where, read = readJson) {
+  const input = read(where.input, INPUT_RECEIPT_LIMIT);
+  if (input && Object.hasOwn(input, 'taskId') && input.taskId !== where.id) fail('invalid-recovery-input-identity');
+  for (const source of [input?.nativeContextSource, input?.nativeInputBasis?.source]) {
+    if (source == null) continue;
+    if (source.sessionId !== where.session || !text(source.cwd) || !path.isAbsolute(source.cwd) ||
+        !(samePath(source.cwd, where.cwd) || samePath(source.cwd, where.root))) fail('invalid-recovery-input-identity');
+  }
+  return input;
+}
+
 function readInput(where, read = readJson, exists = fs.existsSync) {
-  const input = exists(where.input) ? read(where.input, INPUT_RECEIPT_LIMIT) : null;
+  const input = exists(where.input) ? readReceipt(where, read) : null;
   const failures = inputFailures(where, read, exists);
   if (!input) {
     if (Object.keys(failures).length === 0) return null;
@@ -256,6 +271,23 @@ function retainedInputs(input) {
   return entries;
 }
 
+// Offsets are Unicode code points, while String.slice expects UTF-16 units.
+// Count each pair once without allocating an array of the entire message.
+function inputPage(content, offset, limit) {
+  if (!Number.isSafeInteger(offset) || offset < 0 ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 16000) fail('invalid-input-page');
+  let start = offset, end = offset + limit, totalChars = content.length;
+  for (let i = 0; i < content.length; i++) {
+    if (content.codePointAt(i) <= 0xffff) continue;
+    if (i < start) start++;
+    if (i < end) end++;
+    totalChars--;
+    i++;
+  }
+  if (offset > totalChars) fail('invalid-input-page');
+  return {text: content.slice(start, end), totalChars};
+}
+
 // Recovery evidence only. Paging does not reconcile current input or grant access
 // to another session, attachments, work progress or unrecorded earlier history.
 function readNativeInput(request, input) {
@@ -276,19 +308,18 @@ function readNativeInput(request, input) {
       offset < 0 || remaining < 1 || remaining > 16000 || index === entries.length && offset !== 0) fail('invalid-input-page');
   while (index < entries.length && remaining > 0 && result.entries.length < 20) {
     const entry = entries[index];
-    const characters = Array.from(entry.prompt);
-    if (offset > characters.length) fail('invalid-input-page');
-    const content = characters.slice(offset, offset + remaining);
+    const {text, totalChars} = inputPage(entry.prompt, offset, remaining);
     result.entries.push({index, epoch: entry.epoch, turnId: entry.turnId, source: entry.source,
       ...(Object.hasOwn(entry, 'recoveryEpoch') ? {recoveryEpoch: entry.recoveryEpoch} : {}),
       ...(entry.nativeEvidence?.sourceCategory ? {sourceCategory: entry.nativeEvidence.sourceCategory,
         controlDisposition: entry.nativeEvidence.controlDisposition,
         ...(entry.nativeEvidence.sourceContextId ? {sourceContextId: entry.nativeEvidence.sourceContextId} : {}),
         ...(Number.isSafeInteger(entry.nativeEvidence.userInputOrder) ? {userInputOrder: entry.nativeEvidence.userInputOrder} : {})} : {}),
-      promptSha256: entry.promptSha256, totalChars: characters.length, offset, text: content.join('')});
-    remaining -= content.length;
-    offset += content.length;
-    if (offset === characters.length) { index++; offset = 0; }
+      promptSha256: entry.promptSha256, totalChars, offset, text});
+    const count = Math.min(remaining, totalChars - offset);
+    remaining -= count;
+    offset += count;
+    if (offset === totalChars) { index++; offset = 0; }
   }
   if (index < entries.length) result.next = {index, offset, expectedReceiptEpoch: input.epoch};
   return result;
@@ -297,20 +328,44 @@ function readNativeInput(request, input) {
 // Recovery text is observational: do not require write permission just to read
 // it. Reject overlapping publication or changed input/failure evidence instead
 // of acquiring write locks. This snapshot never reconciles or authorizes work.
-function readNativeInputSnapshot(request, where) {
+// Reuse the parsed receipt only across the two reads of this synchronous
+// operation. Check the file, locks and failure markers again on every read.
+function nativeSnapshotReader(where, request) {
+  const observing = request.op === 'observe-context';
+  const includeState = observing ? request.currentHost : request.sourcePart;
+  let bytes, value;
+  const load = (file, limit) => {
+    if (file !== where.input) return readJson(file, limit);
+    const current = regular(file, limit);
+    if (!bytes || !current.equals(bytes)) {
+      bytes = current;
+      value = jsonObject(current);
+    }
+    return value;
+  };
   const idle = () => {
     if (fs.existsSync(where.lock) || fs.existsSync(where.input + '.lock')) fail('input-read-busy');
   };
-  const read = () => {
+  return () => {
     idle();
-    const input = readInput(where);
-    // After reconciliation a bind may have moved the origin for both media and context reads.
-    const state = request.sourcePart && fs.existsSync(where.state)
-      ? readJson(where.state) : null;
+    const input = readInput(where, load);
+    // Context observation requires a receipt before consulting any checkpoint.
+    if (observing && !input) fail('native-user-input-receipt-missing');
+    // A bind can change the origin for both media and context reads.
+    const state = includeState && fs.existsSync(where.state) ? readJson(where.state) : null;
     idle();
     if (!input) fail('native-user-input-receipt-missing');
     return {input, state};
   };
+}
+
+function checkNativeSnapshot(before, after) {
+  if ((before.input !== after.input && canonical(before.input) !== canonical(after.input)) ||
+      canonical(before.state) !== canonical(after.state)) fail('input-changed-during-read');
+}
+
+function readNativeInputSnapshot(request, where) {
+  const read = nativeSnapshotReader(where, request);
   const snapshot = read(), {input, state} = snapshot;
   let result;
   if (Object.hasOwn(request, 'sourcePart')) {
@@ -332,7 +387,7 @@ function readNativeInputSnapshot(request, where) {
     if (evidence.state !== 'observed') fail(evidence.reason || 'native-source-read-unavailable');
     result = projectSourcePart(request, input, evidence);
   } else result = readNativeInput(request, input);
-  if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
+  checkNativeSnapshot(snapshot, read());
   return result;
 }
 
@@ -346,11 +401,10 @@ function projectSourcePart(request, input, evidence) {
   }
   if (image) result.imageContent = image;
   else {
-    const characters = [...content], offset = request.offset ?? 0, limit = request.maxChars ?? 4000;
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > characters.length ||
-        !Number.isSafeInteger(limit) || limit < 1 || limit > 16000) fail('invalid-input-page');
-    result.text = characters.slice(offset, offset + limit).join('');
-    result.textComplete = offset + limit >= characters.length;
+    const offset = request.offset ?? 0, limit = request.maxChars ?? 4000;
+    const page = inputPage(content, offset, limit);
+    result.text = page.text;
+    result.textComplete = offset + limit >= page.totalChars;
     if (!result.textComplete) result.next = {sourcePart: request.sourcePart, offset: offset + limit,
       maxChars: limit, expectedReceiptEpoch: input.epoch};
   }
@@ -398,15 +452,7 @@ function inputWindowPressure(observation) {
 }
 
 function readNativeContextSnapshot(request, where) {
-  const read = () => {
-    if (fs.existsSync(where.lock) || fs.existsSync(where.input + '.lock')) fail('input-read-busy');
-    const input = readInput(where);
-    if (!input) fail('native-user-input-receipt-missing');
-    const state = request.currentHost && fs.existsSync(where.state)
-      ? readJson(where.state) : null;
-    if (fs.existsSync(where.lock) || fs.existsSync(where.input + '.lock')) fail('input-read-busy');
-    return {input, state};
-  };
+  const read = nativeSnapshotReader(where, request);
   const snapshot = read(), {input, state} = snapshot;
   const observation = observeStoredContext(input, request, Date.now(), state);
   let capacityObservation;
@@ -422,7 +468,7 @@ function readNativeContextSnapshot(request, where) {
       capacityObservation = {...sample, scope: 'native-last-response-capacity-only', sourceReleaseAllowed: false};
     }
   }
-  if (canonical(snapshot) !== canonical(read())) fail('input-changed-during-read');
+  checkNativeSnapshot(snapshot, read());
   const remaining = observation.inputVerificationRemainingBytes;
   const atLimit = remaining === 0 || observation.reason === 'native-input-recovery-range-exceeded';
   const recoveryAdvice = atLimit ? 'Keep source recovery. Reuse complete input evidence for the current receipt and turn. If missing, inspect with includeNativeInputs. A recentCapturedInput alone covers one receipt entry. Read it by epoch and index. Check other inputs, pauses, prior authority and pending effects through the owner host before dependent work.'
@@ -1134,7 +1180,7 @@ function retireFiles(where, epoch, prior = null, request = null, expectedInput =
   return inputLocked(where, () => {
     const input = currentEpoch(where, epoch, request, expectedInput, expectedCursor, prior);
     if (sourceGuard && !sourceGuard(input)) return;
-    const receipt = fs.existsSync(where.input) ? readJson(where.input, INPUT_RECEIPT_LIMIT) : null;
+    const receipt = fs.existsSync(where.input) ? readReceipt(where) : null;
     const adoptedProof = fs.existsSync(where.adoptedProof) ? regular(where.adoptedProof, ADOPTED_PROOF_LIMIT) : null;
     const files = [[where.state, prior], [where.input, receipt], [where.adoptedProof, adoptedProof]].filter(([, value]) => value !== null);
     const priorAck = fs.existsSync(where.retiredAck) ? regular(where.retiredAck, 128 * 1024) : null;
@@ -2186,7 +2232,7 @@ function operate(request, inspectionOptions) {
     // releasing the dead input lock; a surviving caller must replay the actual
     // current native event. Do not invent a receipt when none ever existed.
     if (inputRecovery && fs.existsSync(where.input)) {
-      publishInput(where, {...readJson(where.input, INPUT_RECEIPT_LIMIT), epoch: crypto.randomUUID(), needsNativeReplay: true});
+      publishInput(where, {...readReceipt(where), epoch: crypto.randomUUID(), needsNativeReplay: true});
     } else if (inputRecovery) {
       // A retired acknowledgment might match old markers even though input was lost.
       // Publish a new session generation before releasing the dead input lock.
@@ -2273,7 +2319,7 @@ function operate(request, inspectionOptions) {
         if (association.state !== 'observed') fail('native-call-turn-conflict');
       }
       return inputLocked(where, () => {
-        const after = readInput(where), raw = readJson(where.input, INPUT_RECEIPT_LIMIT);
+        const after = readInput(where), raw = readReceipt(where);
         if (canonical(after) !== canonical(currentInput)) fail('latest-user-input-not-reconciled');
         const checked = inputEvidence(after, request, request.evidenceCursor, null, prior);
         if (checked.state !== 'observed') fail('native-input-evidence-changed');
@@ -2712,7 +2758,7 @@ function handleHook(event, entryFile) {
     // Validate the original receipt, not the token derived from its watermarks:
     // derivation replaces epoch/needsNativeReplay and must not hide corruption.
     if (quarantined) validateRecoveryIdentity(event, where, storedInput, null);
-    const input = {schema: 1, epoch: crypto.randomUUID(), promptSha256: sha(event.prompt),
+    const input = {schema: 1, taskId: where.id, epoch: crypto.randomUUID(), promptSha256: sha(event.prompt),
       turnId: event.turn_id || null, continuation: null, failures: previous?.failures || retiredFailures(where),
       inputSource: 'native-input-event', hostObservation: observeNativeHost(event, previous),
       nativeContextSource: nativeContextSource(event)};

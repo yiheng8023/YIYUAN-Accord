@@ -26,7 +26,7 @@ from .reviews import evaluate_review_bundle, review_policy_errors
 SCHEMA = "yiyuan-accord-evidence-admission/v3"
 IMPACT_SCHEMA = "yiyuan-accord-evidence-admission/v4"
 CURRENT_SCHEMA = "yiyuan-accord-evidence-admission/v5"
-DUAL_HOST_TARGETS = ("3.3.22", "3.3.23")
+DUAL_HOST_TARGETS = ("3.3.22", "3.3.23", "3.3.24")
 _LIMIT = 1_000_000
 # The full v5 case set composes multiple individually bounded sources.
 # Legacy envelopes and every individual item retain the original limit.

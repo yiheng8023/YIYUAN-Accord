@@ -8,7 +8,12 @@ acceptance view defines the criteria. [product/development.json](../product/deve
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
 distinguishes the two delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
-[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3323) applies separately to each host.
+[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3324) applies separately to each host.
+A missing price holds the calculation. A readable brief can still support a handover.
+The adapter determines which source was read and whether the user can still review
+a change. In VS Code a send can affect pending edits and queued comments before
+the agent sees the message. Check the [actual entry](user-guide.md#ag-install-en)
+before treating any reminder as timely.
 
 <a id="duty-boundaries"></a>
 
@@ -18,13 +23,20 @@ Each adapter implements the shared responsibilities through its host's own inter
 flowchart LR
     Goal["User goal, limits and outstanding work"] --> Shared["Check dependencies, choices and effects"]
     Native["Host catalog, policies and events"] --> Adapter["Bind the active entry and source"]
-    Adapter --> Shared
-    Shared -->|Permitted| Run["Use the supported route"]
+    Adapter -->|Available choices and who can select them| Shared
+    Shared -->|Fits the goal and action is permitted| Run["Use the supported route"]
     Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
-    Shared -->|Denied or unresolved| Hold["Hold the affected action"]
+    Shared -->|Unresolved| Hold["Hold the affected action"]
+    Shared -->|Denied| Denied["Wait for new authorization"]
+    Shared -->|Cancelled| Closed["Keep the action closed"]
+    Denied -->|New authorization| Adapter
     Ask -->|Specific decision| Adapter
     Run --> Check["Check target, review decision and recipient"]
-    Check -->|Required outcome still unknown| Hold
+    Check -->|Delivered| Done["Report the verified result once"]
+    Check -->|Effect unclear| Inspect["Check executor and target before repeating"]
+    Inspect -->|Still unknown| Hold
+    Inspect -->|Already delivered| Done
+    Inspect -->|Confirmed omission| Shared
     Check -->|Changed result| Shared
     Check -->|Conflicting evidence| Review["Identify the affected assumption"]
     Review -->|Verified change| Shared
@@ -39,6 +51,27 @@ which native control can select a Skill, whether another message could accept
 pending edits and where to look for the result. Keep personal preferences
 outside both. Reuse native confirmations that leave unrelated work untouched.
 A grant covers only its stated action.
+
+<a id="skill-selection-3324"></a>
+
+**Who can select a Skill?** Use the active entry's catalog and policy. Check
+task fit against the requested result and source. The same word can describe
+a review of a codebase or a review of personal session logs. A visibility flag
+cannot explain an author's motive or establish the safety of a script.
+
+| Entry | What the evidence supports |
+| --- | --- |
+| [ChatGPT/Codex](https://learn.chatgpt.com/docs/build-skills) | `allow_implicit_invocation: false` leaves an explicit route. Verify who may use it. |
+| [Antigravity](https://antigravity.google/docs/skills/) | `disable-slash-command` hides the CLI menu command. In [agy 1.6.4 ACP](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323), a manual-only Skill appeared in the offered commands but stayed out of automatic discovery. Check Desktop separately. |
+| [Claude Code](https://code.claude.com/docs/en/skills) | A leading command can run directly. A standalone command later in the user's text can grant permission for that message. |
+| [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | Manual invocation can remain available even if commands are absent from menu discovery. |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | A command token in a direct user message can load a user-invocable Skill. Check packages/skill/tool-skill/README.md for the installed version. |
+
+Name alternatives in ordinary language. Use an authorized native route if
+a Skill is unavailable. Respect user-only selection and keep the decision
+about each effect separate. Leave hidden directories alone. A higher priority
+directory alone establishes no permission to override a restriction.
+[Comparison criteria](operations/ACCEPTANCE-v3.3.md#checks-3324)
 
 Before a high-impact action or wider reuse, ask how a plausible mistake
 could spread. The shared layer identifies the decision at risk. The adapter
@@ -126,7 +159,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Work Local remains outside the 3.3.23 release scope. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.24 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI
@@ -301,7 +334,7 @@ session's engine, effective configuration, Hook behavior and observed result.
 ### Build the Antigravity delivery package
 
 Use a clean Git checkout of the revision under review. Check the version in
-`product/development.json` before building. 3.3.23 requires both Codex and Antigravity.
+`product/development.json` before building. The release and current development scope both require Codex and Antigravity.
 Check the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)
 for publication status, the archive digest and the tested scope.
 
@@ -1603,8 +1636,16 @@ proceed asynchronously. Carry the operation identity, owner, scope, input
 revision and observable outcome so a later reply or resumed task can recover
 its meaning. Treat notification and completion events as prompts to reconcile
 the actual effect. Duplicate or out-of-order replies keep their original
-identity and revision. If the effect is unknown, inspect the target before
-retrying, compensating or releasing its resources.
+identity and revision. If the effect is unknown, check both the executor
+and the target before retrying, compensating or releasing resources.
+A late receipt can close a reporting gap without repeating the write.
+Keep a cancellation closed. A refusal requires new authorization.
+Continue work that has no dependency on the unresolved effect.
+
+For [comparison and retirement decisions](operations/ACCEPTANCE-v3.3.md#checks-3324),
+isolate a bad observation to the conclusions that used it. Trace a shared
+mechanism across all tasks that rely on it. A cost on a routine task can
+justify a narrower trigger while another task still needs the safeguard.
 
 For corrections across conversations, compare the subject, source revision
 and effective scope. An authorized read-only task view can locate relevant

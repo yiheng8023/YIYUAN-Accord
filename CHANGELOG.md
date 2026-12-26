@@ -1,5 +1,14 @@
 # 更新日志
 
+## 3.3.24
+
+先核对[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)。发布前沿用 3.3.23。发布后，ChatGPT/Codex 从正式标签安装，Google Antigravity 从同版发行页下载 ZIP。[使用指南](docs/user-guide.md)
+
+- **接续时防止串用输入。** ChatGPT/Codex 读取或追加输入前，核对收据中已有的任务和来源标记。发现冲突就停下，保留原件。新收据记录任务标识。缺少标记的旧收据仍要另核来源。[核对恢复副本](docs/task-state-clients.md#recovery-copy)
+- **长输入分页。** Codex 在一次调用内仍读两次收据。字节相同时只解析一次，分页也不再把整条消息拆成字符数组。[本机对照](research/evaluations/accord-toggle-v1.md#page-cost-3324)中长输入节省较多，254 条短记录的样本连同启动只省约一毫秒。
+- **发送前的选择。** Google Antigravity 的 VS Code 指导区分正在看的修改、后台待审文件和排队批注。仍可选择时，提示一次已知风险。即使关闭自动接受，发送消息也可能清掉批注。插件无法拦截发送。
+- **技能与权限。** [按入口核对](docs/architecture.md#skill-selection-3324)用户能否找到、模型能否选择、职责是否匹配以及下一步是否获准。本人专用技能仍由本人选择。Claude Code、Pi、DeepSeek Harness 保持预览。
+
 ## 3.3.23
 
 请先核对[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)，再按[使用指南](docs/user-guide.md)选择 ChatGPT/Codex 或 Google Antigravity 的插件。未发布前请沿用 3.3.22。

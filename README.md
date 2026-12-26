@@ -40,7 +40,7 @@ Here’s one possible draft.
 
 Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
 
-Check the [release list](https://github.com/yiheng8023/YIYUAN-Accord/releases) first. The steps below are for 3.3.23. If that version is not yet available, use the [3.3.22 plugins and instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.md#where-can-i-use-accord).
+Use these instructions once the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24) is available. Until then, follow the instructions for the [latest published release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest).
 
 ## Where can I use Accord?
 
@@ -56,25 +56,25 @@ ChatGPT/Codex and Google Antigravity have released plugins. Source previews are 
 
 <a id="install-antigravity"></a>
 
-### Install the Google Antigravity plugin 3.3.23
+### Install the Google Antigravity plugin 3.3.24
 
-Download `yiyuan-accord-antigravity-3.3.23.zip` from the [3.3.23 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23), check the SHA-256 against the release and extract it into a new folder. GitHub’s automatic source archives omit the generated plugin. Desktop, the CLI and editors can share an installation.
+Download `yiyuan-accord-antigravity-3.3.24.zip` from the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24), check the SHA-256 against the release and extract it into a new folder. GitHub’s automatic source archives omit the generated plugin. Desktop, the CLI and editors can share an installation.
 
-Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
+Review pending changes and queued comments before sending a message in VS Code. By default, a new or queued message accepts pending edits in background files and leaves the active inline diff open. The next message clears queued comments even when automatic acceptance is off. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.23` in its `plugin.json`. Leave personal host settings unread. Tell me if you can’t identify the active copy. Also review a draft and report issues without changing the original.
+> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.24` in its `plugin.json`. Leave personal host settings unread. Tell me if you can’t identify the active copy. Also review a draft and report issues without changing the original.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
 
 <a id="install-codex"></a>
 
-### Install the 3.3.23 release for ChatGPT/Codex
+### Install the 3.3.24 release for ChatGPT/Codex
 
 When you enable the input Hook, Accord stores your task input on this computer for recovery. It may include sensitive text. [Review what is kept after a session](docs/user-guide.md#input-retention-and-privacy) before you decide.
 
 Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or open Codex CLI. If you want to proceed, send this request from the profile where you want to use Accord.
 
-> Please install and enable the released YIYUAN Accord plugin for Codex from the GitHub repository yiheng8023/YIYUAN-Accord. Keep my existing setup and check whether this computer has what it needs. Show me where I need to give approval. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
+> Please check this computer and the source, then help me install YIYUAN Accord for Codex from refs/tags/v3.3.24 in yiheng8023/YIYUAN-Accord on GitHub. Preserve my settings. If another version is installed, leave it in place and tell me. Before enabling the plugin or trusting Hooks, explain the effects and show me where to decide. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
 
 If Codex asks you to review Hooks, use the indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Choose **Allow** or **Trust** only for Hooks you accept. In the CLI, review the list with `/hooks`. If you’re unsure about any item, skip **Trust all** and ask the agent which features depend on it. [How Hook review works](docs/user-guide.md#first-installation-and-trust)
 
@@ -85,12 +85,12 @@ For a task run both ways, compare what each agent delivered and the time and tok
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
 
-For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.23, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
+For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.24, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 
-1. **Check before changing anything.** If plugins are disallowed or you want Accord to stay off, stop here. In the Codex profile you intend to use, check the `yiyuan-accord` source and any installed version. If either points to another release, follow the [update guide](docs/user-guide.md#troubleshooting-updates-and-exit). If v3.3.23 is registered, go to step 2. Only add a missing source, using that same profile. To roll back, [test recovery on a copy](docs/user-guide.md#troubleshooting-updates-and-exit) before following the [3.3.22 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/cb5322a91a59c8b170cb063596a17f546c2f6f25/README.md#get-started).
+1. **Check before changing anything.** If plugins are disallowed or you want Accord to stay off, stop here. In the Codex profile you intend to use, check the `yiyuan-accord` source and any installed version. If either points to another release, follow the [update guide](docs/user-guide.md#troubleshooting-updates-and-exit). If v3.3.24 is registered, go to step 2. Only add a missing source, using that same profile. To roll back, [test recovery on a copy](docs/user-guide.md#troubleshooting-updates-and-exit) before following the [3.3.22 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/cb5322a91a59c8b170cb063596a17f546c2f6f25/README.md#get-started).
 
    ```sh
-   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.23
+   codex plugin marketplace add yiheng8023/YIYUAN-Accord --ref refs/tags/v3.3.24
    ```
 
 2. **Install only if needed.** If **YIYUAN Accord** is missing, install it from the marketplace in the CLI’s `/plugins` menu or from the desktop plugin catalog. If Accord is already on, leave it on. In the CLI, `Space` toggles the selected plugin. Press it once only if Accord is off and you want it on. On desktop, check both global plugin access and Accord in the scope you use.
@@ -119,6 +119,8 @@ In Codex, you can ask the agent to choose an enabled Skill for the task. This ca
 - **Much activity, but no clear completion.** Check the agreed result, actual effects and cleanup, and explain what remains.
 
 ## Ordinary-use evaluation
+
+**Which lists need to change when attendance changes?** In a patchwork class on Antigravity CLI 1.6.4, both runs updated attendance from 20 to 24 and fabric from 67 to 79 pieces. Both kept the group message on hold. The run with Accord read files eight more times during the correction. Two AI reviewers rated the outputs in each of four pairs equally usable. This small comparison cannot establish a general gain. [See the 3.3.23 tasks, results and usage](research/evaluations/accord-toggle-v1.md#release-pairs-3323) for the limits of this comparison.
 
 In one Codex CLI 0.170 comparison, each configuration delivered a usable troubleshooting card without human intervention. The Accord card grouped installation, enablement, trust and loading checks. This run took 10.7 seconds longer and used 8,149 more tokens with Accord enabled.
 

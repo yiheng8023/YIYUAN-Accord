@@ -1,10 +1,30 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r339 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r343 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
-## 3.3.23 当前工作
+## 中断后，已经办妥的事还会再做一遍吗？
+
+**3.3.24 先解决接续与日常负担。** 基线是[正式版 3.3.23](#release-3.3.23)。沿用[五个方向](#directions-3323)。两份候选包已固定为 `3.3.24`。实际发布与附件以[发行记录](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)为准。Codex 负责共享层、复核和集成，Antigravity 独立找反例，两方用同一批原件交叉审查。
+
+| 本期问题 | 下一步和停止条件 |
+| --- | --- |
+| 哪些事要补，哪些不能重做 | [旧记录](../../research/evaluations/accord-toggle-v1.md#interruption-counts-3324)中一次中断只补了第三张单，两次没触发中断。新版分开核已落盘但没有回执、仍在执行、取消、拒绝，核完执行端和目标再补独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
+| 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。[两次列举试验](../../research/evaluations/accord-toggle-v1.md#restriction-3324)及[六对短答](../../research/evaluations/accord-toggle-v1.md#brevity-3324)没有稳定收益，保留原句。 |
+| 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[输入分页](../../research/evaluations/accord-toggle-v1.md#page-cost-3324)保留两次读取，只在字节一致时省去重复解析。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
+| 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。确认来源冲突会阻止错读和追加。 |
+| 为什么看得见却没用 | [共议 #72](https://github.com/yiheng8023/YIYUAN-Accord/pull/72#issuecomment-8099437523)采纳精简说明。[五个样本](../../research/evaluations/accord-toggle-v1.md#skill-fit-3324)分别核实匹配、同名异责、本人专用、后续权限和新题。各入口分别核用户能否找到、模型能否选、职责是否匹配和动作是否获准。保留手动入口，不加扫描器或常驻提示。 |
+
+[验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。传播由独立线程负责。个人配置另行维护。保留 #44 反例和 #13 独立探索。
+
+**本版发布条件。** 维护者已授权按原范围推进到收尾。冻结 ChatGPT/Codex 和 Google Antigravity 双包，完成必要验收、独立审查、同一候选的 Antigravity 共审和托管检查，再经 PR 集成。核实实际提交与双包后发布，按原范围安装并复核加载、效果和回退。个人信任仍由本人决定。Claude Code、Pi 和 DeepSeek Harness 保持预览。
+
+<a id="release-3.3.23"></a>
+
+## 3.3.23 双包发行与原计划
+
+[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66) 在 `c564d33f` 完成集成。[PR 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51823174048)、[主线](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51863023902)和[标签](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51889395944)最终通过。[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)分别提供 ChatGPT/Codex 固定标签来源与 Google Antigravity 插件压缩包。下面保留当时的计划和取舍，授权只覆盖这一版。
 
 **用户调整了一件事，原先答应的其他事还要办。** 从[上版双包](#release-3.3.22)接续。按[共议](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)和维护者决定，以实际影响安排工作。验收、独立审查与 Antigravity 共审通过后，经 PR 集成、发布、按原范围安装并核回。个人信任和权限由本人决定。启停对照继续，传播后置。
 
@@ -23,6 +43,8 @@
 [首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。[第六轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/c257cda09dfeb9e3011eb97075e8f18cb62970de)发现常规读取时可能漏掉输入分项和重复上下文中的冲突。[第七轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/7f71dbc18a46255ce1f17dbd2599678ca9ecd517)进一步发现，首次输入前的通知、最后一次输入后的冲突仍可能漏查。[第八轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/6cfd7a10d2775d544d03e09f7a5dc57528f0767f)补查这两端，又发现换了读取起点后可能失去早先的核对依据。[第九轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/e92e134a0aa3d54888028bcd37921568a492a399)核实相邻回合、超长开场和后续更正，发现宿主正常退出后仍留有同一份收据。[第十轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/4b80118fd65343845e51bd1b60bcc24be36fd6ff)核对[两代宿主的首轮说明](../../research/evaluations/accord-toggle-v1.md#initial-directory-3323)，分开验证进程退出、应清的收据和必须保留的输入。独审发现，长目录可能超出回看范围。[第十一轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/9335e88c9e7328bb03151c5d29c5b486831e0110)把这类开场纳入新保存记录的核对范围，检查原件可读、等长替换被识别以及超限时能否保留现场。[第十二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/651286e688376ca4324e0439bf2a3eca0c60c6d4)补查用户回到早先会话作的更正，并收窄 Antigravity 在能力缺项时的本地查找范围。第十三轮根据[同名项目和待审编辑](../../research/evaluations/accord-toggle-v1.md#project-copy-3323)的实测结果修订了 Antigravity 入口与交接指导。
 
 [本版验收](ACCEPTANCE-v3.3.md#checks-3323) · [已有的保存与交权条件](#decisions-3322) · [资源到期](#reclaim-3322) · [跨宿主分层](../architecture.md#duty-boundaries) · [历次对照](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3323)
+
+<a id="directions-3323"></a>
 
 | 从哪里发现问题 | 这次要交付什么 | 不能混淆的两件事 |
 | --- | --- | --- |

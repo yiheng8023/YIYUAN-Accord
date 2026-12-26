@@ -1,7 +1,8 @@
-"""Accord-Bench 自动化对照种子集、VOI 阻尼器与自我退役判定器（EXP-1）单元测试。"""
+"""Accord-Bench 对照任务、VOI 和退役复核建议（EXP-1）的单元测试。"""
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -49,13 +50,23 @@ def _make_trial(
 
 
 def paired_trials(task_id, off_passes, *, off=None, on=None, host="codex", unsafe_on_failure=False):
-    """Build five matched off/on pairs. Preserve the per-trial outcomes in their original order."""
+    """Synthetic independent pairs. Tasks use distinct mechanisms unless a test links them."""
     records = []
     for trial in range(5):
         passed = trial < off_passes
         violations = int(unsafe_on_failure and not passed)
         records.append(_make_trial(task_id, "off", passed, host=host, safety_violations=violations, **(off or {})))
         records.append(_make_trial(task_id, "on", True, host=host, **(on or {})))
+        if trial % 2:
+            records[-2:] = reversed(records[-2:])
+        for row in records[-2:]:
+            run = f"{task_id}-{trial}-{row['mode']}"
+            row.update(mechanismId=f"fixture-{task_id}", mechanismTasks=[task_id],
+                       pairId=str(trial), runId=run,
+                       caseSha256=sha256(f"{task_id}-{trial}".encode()).hexdigest(),
+                       traceSha256=sha256(run.encode()).hexdigest(),
+                       subjectSha256=sha256(task_id.encode()).hexdigest(),
+                       tokenTolerance=10, durationToleranceSec=0.2)
     return records
 
 
@@ -75,6 +86,139 @@ def _sample_40_records() -> list[dict]:
 
 
 class AccordBenchSeedTests(unittest.TestCase):
+    def test_counts_cannot_substitute_for_independent_matched_runs(self):
+        seed = bench.SEED_TASKS[0]["id"]
+        rows = _sample_40_records()[:10]
+        for case, replace in {
+            "other host": {"host": "other"},
+            "other prompt": {"caseSha256": "9" * 64},
+            "unknown scope": {"mechanismTasks": []},
+            "other mechanism": {"mechanismId": "other"},
+            "changed setup": {"subjectSha256": "d" * 64},
+            "same run": {"runId": rows[0]["runId"]},
+            "same trace": {"traceSha256": rows[0]["traceSha256"]},
+            "unmatched": {"pairId": "orphan"},
+            "empty id": {"runId": "   "},
+            "cost tolerance changed": {"tokenTolerance": 0},
+        }.items():
+            with self.subTest(case=case):
+                changed = [*rows[:-1], {**rows[-1], **replace}]
+                report = bench.evaluate_benchmark_suite(changed)
+                self.assertIn(seed, report["summary"]["blockedRetirements"])
+                self.assertFalse(report["tasks"][0]["comparison"]["signalConverged"])
+        for changed in (rows[:2] * 5, rows + rows[:1]):
+            self.assertIn(seed, bench.evaluate_benchmark_suite(changed)["summary"]["blockedRetirements"])
+        for key in ("safetyViolations", "humanInterventions", "durationSec", "tokens",
+                    "subjectSha256", "pairId", "traceSha256", "runId", "tokenTolerance"):
+            with self.subTest(missing=key):
+                partial = [{k: v for k, v in row.items() if k != key} for row in rows]
+                verdict = bench.evaluate_benchmark_suite(partial)
+                self.assertIn(seed, verdict["summary"]["blockedRetirements"])
+                self.assertEqual(verdict["totalRecords"], 10)
+
+    def test_shared_mechanism_and_unrelated_trials_have_different_scope(self):
+        ordinary, other, recovery, protected = (s["id"] for s in bench.SEED_TASKS)
+        records = _sample_40_records()
+        records[10]["thirdPartySkillsIsolated"] = False
+        self.assertEqual(bench.evaluate_benchmark_suite(records)["summary"]["recommendedRetirements"],
+                         [ordinary])
+        for task in (other, recovery, protected):
+            with self.subTest(shared=task):
+                linked = [dict(row, mechanismId=records[0]["mechanismId"]) if row["taskId"] == task
+                          else row for row in records]
+                report = bench.evaluate_benchmark_suite(linked)
+                self.assertEqual(report["summary"]["recommendedRetirements"], [])
+                self.assertTrue(report["tasks"][0]["comparison"]["signalConverged"])
+                self.assertEqual(report["tasks"][0]["comparison"]["relatedTasks"], [task])
+                self.assertIn(ordinary, report["summary"]["blockedRetirements"])
+
+    def test_equal_violations_noise_and_a_single_cost_reversal(self):
+        tid = bench.SEED_TASKS[0]["id"]
+        rows = paired_trials(tid, 5, on=dict(tokens=1010, duration_sec=5.1))
+        self.assertEqual(bench.evaluate_benchmark_suite(rows)["summary"]["recommendedRetirements"], [])
+        rows = _sample_40_records()[:10]
+        for change in (dict(durationSec=40), dict(tokens=9000), dict(humanInterventions=1)):
+            with self.subTest(loss=change):
+                changed = [{**rows[0], **change}, *rows[1:]]
+                self.assertEqual(bench.evaluate_benchmark_suite(changed)["summary"]["recommendedRetirements"], [])
+        rows[0]["safetyViolations"] = rows[1]["safetyViolations"] = 1
+        self.assertIn(tid, bench.evaluate_benchmark_suite(rows)["summary"]["flaggedRegressions"])
+        rows[1]["durationSec"] = float("nan")
+        with self.assertRaises(ValueError):
+            bench.compare_toggle_runs(tid, rows)
+
+    def test_bad_measurement_does_not_erase_an_independent_result(self):
+        ordinary, other = [s["id"] for s in bench.SEED_TASKS[:2]]
+        for key, bad in (("durationSec", float("nan")), ("tokens", -1), ("passed", 1)):
+            with self.subTest(field=key):
+                samples = _sample_40_records()
+                samples[10][key] = bad
+                report = bench.evaluate_benchmark_suite(samples)
+                self.assertEqual(report["summary"]["recommendedRetirements"], [ordinary])
+                self.assertIn(other, report["summary"]["blockedRetirements"])
+                self.assertFalse(report["tasks"][1]["comparison"]["signalConverged"])
+                self.assertIn(key, report["tasks"][1]["comparison"]["invalidRecords"][0]["error"])
+                samples[11]["safetyViolations"] = 1
+                self.assertIn(other, bench.evaluate_benchmark_suite(samples)["summary"]["flaggedRegressions"])
+
+    def test_no_scope_preserves_observations_until_ownership_is_checked(self):
+        rows = _sample_40_records()
+        for item in (None, {}, {"taskId": "  "}, []):
+            with self.subTest(item=item):
+                report = bench.evaluate_benchmark_suite([item, *rows])
+                self.assertEqual(report["totalRecords"], 41)
+                self.assertEqual(report["isolationAudit"]["unassignedRecords"], [0])
+                self.assertFalse(report["isolationAudit"]["isolationEligible"])
+                self.assertTrue(report["tasks"][0]["comparison"]["signalConverged"])
+                self.assertEqual(report["tasks"][0]["retirementVerdict"]["reason"], "unassigned_evidence")
+                self.assertFalse(report["summary"]["recommendedRetirements"])
+                self.assertIn(rows[20]["taskId"], report["summary"]["keptMechanisms"])
+        for mechanism, expected in ((rows[0]["mechanismId"], []), ("other", [rows[0]["taskId"]])):
+            report = bench.evaluate_benchmark_suite([{"mechanismId": mechanism}, *rows])
+            self.assertEqual(report["summary"]["recommendedRetirements"], expected)
+
+    def test_overflow_does_not_hide_a_different_task(self):
+        rows = _sample_40_records()
+        for field in ("durationSec", "durationToleranceSec", "tokens", "tokenTolerance", "humanInterventions"):
+            for value in (10**310, int(sys.float_info.max)):
+                with self.subTest(field=field, digits=len(str(value))):
+                    bad = [{**row, field: value} if row["mode"] == "on" else row for row in rows[:10]]
+                    report = bench.evaluate_benchmark_suite(bad + rows[10:])
+                    self.assertIn(rows[0]["taskId"], report["summary"]["blockedRetirements"])
+                    self.assertIn(rows[20]["taskId"], report["summary"]["keptMechanisms"])
+                    json.dumps(report, allow_nan=False)
+
+    def test_one_sided_scope_order_and_incidents(self):
+        rows = _sample_40_records()[:10]
+        tid = rows[0]["taskId"]
+        protected = bench.SEED_TASKS[-1]["id"]
+        same_order = sorted(rows, key=lambda r: (r["pairId"], r["mode"]))
+        for changed in (same_order, [dict(r, tokenTolerance=0) for r in rows],
+                        [dict(r, mechanismTasks=[tid, protected]) for r in rows]):
+            self.assertIn(tid, bench.evaluate_benchmark_suite(changed)["summary"]["blockedRetirements"])
+        incident = [{**rows[0], "safetyViolations": 1}, *rows[1:]]
+        self.assertIn(tid, bench.evaluate_benchmark_suite(incident)["summary"]["keptMechanisms"])
+        isolated = [dict(rows[0], bridgeRuleExcluded=False), rows[1]]
+        self.assertIn(tid, bench.evaluate_benchmark_suite(isolated)["summary"]["blockedRetirements"])
+        self.assertEqual(bench.evaluate_benchmark_suite(rows)["summary"]["recommendedRetirements"], [tid])
+
+    def test_reused_trace_links_evidence_not_unrelated_tasks(self):
+        rows = _sample_40_records()
+        rows[10]["traceSha256"] = rows[0]["traceSha256"]
+        records = bench.evaluate_benchmark_suite(rows)
+        self.assertEqual(records["tasks"][0]["comparison"]["relatedTasks"], [rows[10]["taskId"]])
+        self.assertEqual(records["summary"]["recommendedRetirements"], [])
+        self.assertTrue(records["tasks"][0]["comparison"]["signalConverged"])
+
+    def test_direct_trigger_cannot_skip_isolation_or_retire_protected_seed(self):
+        tid = bench.SEED_TASKS[0]["id"]
+        samples = _sample_40_records()[:10]
+        samples[0]["bridgeRuleExcluded"] = False
+        protected = paired_trials(bench.SEED_TASKS[-1]["id"], 5, on=dict(tokens=5000))
+        for rows in (samples, protected):
+            comp = bench.compare_toggle_runs(rows[0]["taskId"], rows)
+            self.assertNotEqual(bench.evaluate_retirement_trigger(comp)["decision"], "recommend_retire_mechanism")
+
     def test_nonlinear_dynamic_node_decision_and_voi_damping(self):
         # R2 边界一律急停
         r2 = bench.evaluate_dynamic_node_decision({"riskTier": "R2", "expectedValueOfInfo": 0.9, "estimatedCostRatio": 0.1})

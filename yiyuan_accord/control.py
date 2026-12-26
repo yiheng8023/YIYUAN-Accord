@@ -6732,7 +6732,7 @@ def _verify_development_product(root, evidence=None, review_bundle=None):
         errors.extend(file_errors)
         if successor:
             # Earlier v5 subjects were evaluated with binding thresholds.
-            if contract["cycle"]["targetVersion"] == "3.3.23":
+            if contract["cycle"]["targetVersion"] in ("3.3.23", "3.3.24"):
                 advice = {}
             # Git's index still lists an authorized deletion before it is staged.
             # Exclude only the immutable, explicitly retired package inventory;

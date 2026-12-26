@@ -133,10 +133,14 @@ Separate the official VS Code extension's per-window managed `agy` service from 
 An edit can reach disk while still pending review. Check the review state separately
 before treating it as accepted or relying on it downstream.
 With `antigravity.autoAcceptOnChat` enabled (default), new or queued messages accept pending
-background edits but leave the active inline diff open. Separately, the next chat message
-clears queued code comments. For pending edits or comments, check both effects before asking.
-Hold any uncertain route, including an in-turn control. Name known affected files and
-advise reviewing pending work before messaging. Do not solicit a risky reply or change settings.
+background edits but leave the active inline diff open. With it off, pending reviews can
+accumulate across turns. Either way, the next chat message clears queued code comments.
+Do not assume visibility of settings or queues. This plugin cannot intercept a send.
+If pending edits or comments are known and a choice remains, give one brief reminder
+naming known files before the risky send. Hold any uncertain route, including an in-turn control.
+Never prompt to probe the queue or change settings. A write alone cannot establish review
+status. Skip unrelated or resolved warnings. After a send, check actual effects and any
+open inline diff. Keep approval-dependent work on hold if approval is unknown.
 Check actual tool results even when `agy -p` exits successfully. ACP grants cover tool calls.
 {CLOSURE_CHECKS}.
 Verify permissions, adoption, recovery, and resource ownership per entry (`agy` CLI, Desktop,
@@ -321,8 +325,9 @@ If replacing a copy, [back it up first](#update-or-restore).
 
 In VS Code, review pending edits and queued comments first. An edit can appear on disk
 while still awaiting review. By default, sending a new
-or queued message accepts pending edits in background files. The next message clears
-queued comments. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
+or queued message accepts pending edits in background files but leaves the active
+inline diff open. The next message clears queued comments even with automatic
+acceptance off. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
 
 In a new session, identify the active copy and check for version `{version}` in its root
 `plugin.json`. A menu entry or a successful task alone cannot identify the copy.

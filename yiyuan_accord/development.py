@@ -28,7 +28,7 @@ DEVELOPMENT_FILE = "product/development.json"
 PLAN_FILE = "docs/operations/PLAN-v3.2.md"
 V5_SCHEMA = "yiyuan-accord-development/v5"
 # Reviewed formats only. Release authority and readiness are separate checks.
-_V33_REVIEWED_TARGETS = tuple(f"3.3.{patch}" for patch in range(24))
+_V33_REVIEWED_TARGETS = (*(f"3.3.{patch}" for patch in range(22)), *DUAL_HOST_TARGETS)
 _QUALIFICATION_TARGETS = ("3.3.21", *DUAL_HOST_TARGETS)
 PREVIOUS_DEVELOPMENT = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json"
 V5_DOCUMENTS = {name: f"docs/operations/{name}-v3.3.md"

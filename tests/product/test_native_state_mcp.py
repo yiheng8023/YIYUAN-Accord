@@ -2763,6 +2763,18 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(self.read_input()['value']['reason'], 'native-call-metadata-unavailable')
         self.assertFalse(self.state.exists())
 
+    def test_captured_input_never_relabels_a_misplaced_receipt(self):
+        self.submit_prompt("Current task")
+        current = self.receipt_path()
+        self.submit_prompt("OTHER_TASK_TEXT", session="neighbor")
+        other, = (path for path in self.state.glob("*.input.json") if path != current)
+        current.write_bytes(other.read_bytes())
+        with self.unchanged_files():
+            reply = self.read_input()
+            self.assert_mcp_error(reply, "invalid-recovery-input-identity")
+            self.assertNotIn("OTHER_TASK_TEXT", json.dumps(reply))
+            self.assertNotIn("input", reply["value"])
+
     def test_captured_input_never_reads_ancestor_or_invents_missing_text(self):
         missing = self.read_input()
         self.assertTrue(missing['isError'])

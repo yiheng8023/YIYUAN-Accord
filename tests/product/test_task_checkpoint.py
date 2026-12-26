@@ -182,6 +182,59 @@ class TaskCheckpointTests(StoredTaskStateFixture, unittest.TestCase):
     def assert_status_error(self, reason):
         self.assertIn(reason, self.status(success=False))
 
+    def test_receipt_must_belong_to_the_requested_task_before_read_or_append(self):
+        target = self.receipt_path()
+        self.submit_prompt("Only for the other task.", session_id="another-session")
+        foreign, = (path for path in self.state.glob('*.input.json') if path != target)
+        target.write_bytes(foreign.read_bytes())
+        before = self.state_snapshot()
+        for operation in ("read-native-input", "status"):
+            error = self.command(operation, success=False)
+            self.assertIn("invalid-recovery-input-identity", error)
+            self.assertNotIn("Only for the other task", error)
+            self.assert_unchanged(before)
+        error = self.invoke({"hook_event_name": "UserPromptSubmit", "prompt": "Continue."},
+                            hook=True, success=False)
+        self.assertIn("invalid-recovery-input-identity", error)
+        self.assertEqual(target.read_bytes(), foreign.read_bytes())
+        self.assertTrue(receipt_sibling(target, '.input-failure.json').is_file())
+
+    def test_legacy_receipt_checks_current_and_resume_sources_independently(self):
+        target = self.receipt_path()
+        self.submit_prompt("Check the original.", model="test", turn_id="t1",
+                           transcript_path=str(self.root / "turn.jsonl"))
+        original = self.read_receipt()
+        original.pop("taskId", None)
+        write_fixture_json(target, original)
+        self.read_native_input()
+        other = self.root / "other"
+        other.mkdir()
+        for source in ("nativeContextSource", "nativeInputBasis"):
+            for field, value in (("sessionId", "another-session"), ("cwd", str(other))):
+                with self.subTest(source=source, field=field):
+                    changed = deepcopy(original)
+                    locator = changed[source] if source == "nativeContextSource" else changed[source]["source"]
+                    locator[field] = value
+                    write_fixture_json(target, changed)
+                    before = self.state_snapshot()
+                    self.assertIn("invalid-recovery-input-identity",
+                                  self.command("read-native-input", success=False))
+                    self.assert_status_error("invalid-recovery-input-identity")
+                    self.assert_unchanged(before)
+        write_fixture_json(target, original)
+        self.resume_session()
+        resumed = self.read_receipt()
+        self.assertIsNone(resumed["nativeContextSource"])
+        resumed["nativeInputBasis"]["source"]["sessionId"] = "other"
+        write_fixture_json(target, resumed)
+        self.assertIn("invalid-recovery-input-identity", self.command("read-native-input", success=False))
+        # Old receipts without any locator are still readable, with no claim of verified origin.
+        resumed.pop("nativeInputBasis")
+        resumed.pop("taskId", None)
+        write_fixture_json(target, resumed)
+        self.read_native_input()
+        self.assertFalse(self.status()['nativeContextSourceAvailable'])
+
     def test_status_distinguishes_missing_stored_receipt_from_failure_watermarks(self):
         receipt = self.receipt_path()
         session_marker = receipt_sibling(receipt, '.input-failure.json')
@@ -1222,6 +1275,58 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "fs.writeFileSync(lock,JSON.stringify({pid:process.pid}));return b;};")
         self.assertIn('input-read-busy', self.read_native_input(success=False))
         self.assertTrue(lock.exists())
+
+    def test_snapshot_preserves_failure_order_without_input(self):
+        receipt = self.receipt_path()
+        receipt_sibling(receipt, '.state.json').write_bytes(b'[]')
+        receipt.unlink()
+        host = dict(threadId='test-session', turnId='test-turn')
+        self.assertIn('native-user-input-receipt-missing',
+                      self.command('observe-context', currentHost=host, success=False))
+        self.assertIn('invalid-state-object',
+                      self.read_native_input(sourcePart={'index': 0}, success=False))
+
+    def test_snapshot_rechecks_bytes_but_parses_identical_input_once(self):
+        receipt = self.receipt_path()
+        self.write_preload('read-window.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync,parse=JSON.parse;"
+            f"const target={json.dumps(str(receipt))};"
+            "let reads=0,parses=0;"
+            "fs.readFileSync=(p,...args)=>{if(String(p)===target)reads++;return read(p,...args)};"
+            "JSON.parse=(s,...args)=>{const x=parse(s,...args);"
+            "if(Array.isArray(x?.nativeInputs))parses++;return x};"
+            "process.on('exit',()=>{if(reads!==2||parses!==1){"
+            "console.error({reads,parses});process.exitCode=71}});")
+        for op in ('read-native-input', 'observe-context'):
+            with self.subTest(op=op):
+                self.command(op)
+
+    def test_snapshot_rejects_same_size_change_without_epoch_rotation(self):
+        receipt = self.receipt_path()
+        self.write_preload('changed-owner.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync;"
+            f"const target={json.dumps(str(receipt))};"
+            "let n=0;fs.readFileSync=(p,...args)=>{const b=read(p,...args);"
+            "if(String(p)!==target||++n!==2)return b;"
+            "const id=JSON.parse(b).taskId;"
+            "return Buffer.from(b.toString().replace(id,(id[0]==='a'?'b':'a')+id.slice(1)))};")
+        for op in ('read-native-input', 'observe-context'):
+            with self.subTest(op=op):
+                self.assertIn('invalid-recovery-input-identity', self.command(op, success=False))
+
+    def test_input_page_counts_pairs_before_and_across_each_boundary(self):
+        prompt = '🍎🍏甲👍🏽乙🌱e\u0301🍇'
+        self.submit_prompt(prompt)
+        for offset, count in ((0, 1), (1, 2), (3, 4), (8, 3), (len(prompt), 1)):
+            with self.subTest(offset=offset, count=count):
+                part = self.read_native_input(index=1, offset=offset, maxChars=count)
+                entry, = part['entries']
+                self.assertEqual(entry['text'], prompt[offset:offset+count])
+                self.assertEqual(entry['totalChars'], len(prompt))
+                if offset+count < len(prompt):
+                    self.assertEqual(part['next']['offset'], offset+count)
+                else:
+                    self.assertIsNone(part['next'])
 
     def test_native_text_paging_preserves_unicode_and_captured_order(self):
         expected = ['甲🌱乙\n"丙"', '', '同意。']
