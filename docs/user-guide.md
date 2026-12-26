@@ -8,9 +8,9 @@
 
 ### 当前入口与运行条件
 
-Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.23 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)。发布前沿用 [3.3.22 安装指南](https://github.com/yiheng8023/YIYUAN-Accord/blob/cb5322a91a59c8b170cb063596a17f546c2f6f25/docs/user-guide.md#首次安装与信任)。3.3.23 有两个插件。ChatGPT/Codex 适配涵盖下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。Google Antigravity 从[发行附件安装](#ag-install-zh)。仓库另提供 Claude Code 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.23 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)。3.3.23 有两个插件。ChatGPT/Codex 适配涵盖下列 Codex 本地入口、限定的 SDK 职责，以及手机通过 Remote 与获准电脑收发同一任务的消息和结果。Google Antigravity 从[发行附件安装](#ag-install-zh)。仓库另提供 Claude Code 的适配器候选构建、Pi 会话扩展和 DeepSeek Harness 的项目级 Skill 装配指引。[其他宿主版本与实测](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**Antigravity 的入口差异。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。下一条聊天消息还会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
+**Antigravity 的入口差异。** 桌面与 CLI 可共用全局插件目录。切换到 CLI 或编辑器后，先在[实际使用的入口](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)确认插件可用。仅限用户调用的 Skill 需由你亲自选。[官方 VS Code 扩展](https://antigravity.google/docs/ide/extensions/vscode/)默认会在发出新消息或排队消息时接受后台文件的待审修改。当前文件的行内差异仍保留。即使关闭自动接受，下一条聊天消息仍会清空待发的代码批注。请先审阅修改和批注，再决定是否发送。Windows 上若要替换正在使用的全局插件，请先保存工作并正常退出桌面应用，以免文件被占用。
 
 **找不到 Work 标签页？** [Chat 和 Work 正在分批合并](https://help.openai.com/en/articles/20001733-bringing-chat-and-work-together-in-chatgpt)。界面合并后，直接在对话里提需求即可。旧本地对话请回原电脑查找。桌面 Codex 有独立的入口和记录。使用 Accord 3.3.23 时，打开桌面 Codex 或使用 Codex CLI。合并后的对话能否加载 Accord 仍待实测。
 
@@ -48,10 +48,12 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
    - **仅此项目**。将插件目录放在该项目的 `.agents/plugins/yiyuan-accord-antigravity/`。
    - **跨项目共享**。用 `agy plugin install "<插件目录>"` 安装到用户范围。没有 CLI 时，可按[宿主说明](https://antigravity.google/docs/plugins/)将插件目录放入上述用户目录。
    - **更新或迁移**。更新时沿用原范围。手动替换前，先把已确认的旧副本移出搜索目录。若已获准切换范围，先确认旧副本不再加载。
-5. **在使用的入口验证。** 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。新开会话，从生效的规则或技能路径定位插件根目录，核实其中 `plugin.json` 的版本号 `3.3.23`。不读取宿主个人配置。宿主未指明生效副本时，保留这一项待核。再让 agent 做一件能查验的小事，对照原件、回复和文件。只有菜单或任务结果，仍无法确认使用了哪份插件。桌面、交互 CLI、非交互 CLI、官方 VS Code 扩展与独立 `agy acp` 客户端按实际使用分别核实。官方扩展按窗口管理服务。使用 `agy -p` 时还要查工具结果。
+5. **在使用的入口验证。** 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改，当前文件的行内差异仍保留。即使关闭自动接受，发出下一条消息仍会清空排队批注。新开会话，从生效的规则或技能路径定位插件根目录，核实其中 `plugin.json` 的版本号 `3.3.23`。不读取宿主个人配置。宿主未指明生效副本时，保留这一项待核。再让 agent 做一件能查验的小事，对照原件、回复和文件。只有菜单或任务结果，仍无法确认使用了哪份插件。桌面、交互 CLI、非交互 CLI、官方 VS Code 扩展与独立 `agy acp` 客户端按实际使用分别核实。官方扩展按窗口管理服务。使用 `agy -p` 时还要查工具结果。
 6. **恢复或移除。** 若需恢复，用备份在原范围重装，恢复原启用状态。停用或移除前，先核对其他项目和入口的依赖，再用[宿主插件管理](https://antigravity.google/docs/plugins/)处理指定副本。在 `agy` 1.6.1 中，`plugin uninstall` 会把 `--help` 当作插件名。用新会话复查设置和实际效果。卸载用户副本后，检查项目副本是否仍在加载。确认过渡规则的职责已由正式包接管后，再单独决定是否移除这些规则。
 
 比较[各入口的已知限制](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322)或[从同一提交重建附件](architecture.md#build-the-antigravity-delivery-package)。
+
+核实加载后，可以用一份不敏感的练习稿试试“只列出问题，保留原文”。对照原稿检查改动。[可直接给 agent 的安装请求](../README.zh-CN.md#install-antigravity)和[实际任务对照](../research/evaluations/accord-toggle-v1.md#release-pairs-3323)分别说明如何开始、怎样判断结果。
 
 #### 安装和更新 ChatGPT/Codex 插件
 
@@ -76,7 +78,7 @@ Accord 的通用设计与模型厂商、宿主适配分离。请先核实 [3.3.2
 
 如果已经授权 AI agent 安装插件，可以直接这样说：
 
-> 请从 https://github.com/yiheng8023/YIYUAN-Accord 核对当前正式版本和我的宿主条件，保留无关配置、已有插件和未完工作，在授权范围内完成安装并验证生效。遇到需要我决定的插件启用、Hook 信任或本人操作时，先把具体事项与影响准备好再告诉我。
+> 请核对 https://github.com/yiheng8023/YIYUAN-Accord 的 refs/tags/v3.3.23 和我的宿主条件，保留无关配置、已有插件和未完工作，在授权范围内完成安装并验证生效。遇到需要我决定的插件启用、Hook 信任或本人操作时，先把具体事项与影响准备好再告诉我。
 
 插件未启用或 Hook 未获信任时，不能依赖 Accord 自己完成这些前置动作。宿主提供的可选 `onboardingSkill` 声明也不保证存在独立 Setup 按钮；普通安装请求可由已有健康执行者处理，无需反复寻找或重装。
 
@@ -212,9 +214,9 @@ This guide carries the installation, use, privacy and mechanism details behind t
 
 ### Current entries and runtime
 
-Accord's general design is separate from vendor-specific adapters. Check the [3.3.23 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23) first. Until publication follow the [3.3.22 guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/cb5322a91a59c8b170cb063596a17f546c2f6f25/docs/user-guide.md#first-installation-and-trust). There are two plugins for 3.3.23. The ChatGPT/Codex plugin covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. For Google Antigravity, use the [release asset](#ag-install-en). The repository also provides a Claude Code adapter preview, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
+Accord's general design is separate from vendor-specific adapters. Check the [3.3.23 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23) first. There are two plugins for 3.3.23. The ChatGPT/Codex plugin covers the selected local Codex entries, bounded SDK duties, and the Remote connection between a phone and its authorized computer. For Google Antigravity, use the [release asset](#ag-install-en). The repository also provides a Claude Code adapter preview, a Pi session extension, and a project-level Skill setup guide for DeepSeek Harness. [Other host versions and results](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#r233-multi-host-recheck)
 
-**Using Antigravity?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The next chat message also clears queued code comments. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
+**Using Antigravity?** Desktop and the CLI can share a global plugin directory. When you switch to the CLI or an editor, check that the plugin is available [where you plan to use it](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322). Choose user-only Skills yourself. By default, sending a new or queued message in the [official VS Code extension](https://antigravity.google/docs/ide/extensions/vscode/) accepts pending edits in background files. The active inline diff stays open. The next chat message clears queued code comments even with automatic acceptance off. Review both the edits and the comments before deciding whether to send. On Windows, save your work and quit Desktop before replacing a global plugin it is using to avoid a file lock.
 
 **No Work tab?** [OpenAI is combining Chat and Work in stages](https://help.openai.com/en/articles/20001733-bringing-chat-and-work-together-in-chatgpt). Once your interface changes, ask directly in chat. Look for older local chats on the original computer. Desktop Codex has its own view and history. To use Accord 3.3.23, open desktop Codex or use the Codex CLI. We have yet to verify whether Accord loads in a combined conversation.
 
@@ -252,10 +254,12 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
    - **One project.** Put the folder at `.agents/plugins/yiyuan-accord-antigravity/` in that project.
    - **Across projects.** Run `agy plugin install "<folder>"` or, without the CLI, place the plugin folder in the [user directory](https://antigravity.google/docs/plugins/) above.
    - **Updates and moves.** Update within the original scope. Before manual replacement, move the identified old copy outside discovery folders. For an authorized scope change, first confirm the old copy no longer loads.
-5. **Verify each entry you use.** Review pending changes and queued comments before sending a message in VS Code. By default, sending a new or queued message accepts pending changes in background files. Sending the next message clears queued comments. In a fresh session, follow the active rule or Skill path to the plugin root. Check for version `3.3.23` in its `plugin.json`. Do not read personal host settings. If the host does not identify the active copy, report that gap. Then ask the agent to do a small task and compare the inputs, reply and actual files. A menu listing or successful task alone cannot identify the active copy. Check Desktop, interactive CLI, non-interactive CLI, the official VS Code extension and independent `agy acp` clients separately where applicable. The official extension manages its own service per window. With `agy -p`, also check actual tool results.
+5. **Verify each entry you use.** Review pending changes and queued comments before sending a message in VS Code. By default, a new or queued message accepts pending edits in background files and leaves the active inline diff open. The next message clears queued comments even when automatic acceptance is off. In a fresh session, follow the active rule or Skill path to the plugin root. Check for version `3.3.23` in its `plugin.json`. Do not read personal host settings. If the host does not identify the active copy, report that gap. Then ask the agent to do a small task and compare the inputs, reply and actual files. A menu listing or successful task alone cannot identify the active copy. Check Desktop, interactive CLI, non-interactive CLI, the official VS Code extension and independent `agy acp` clients separately where applicable. The official extension manages its own service per window. With `agy -p`, also check actual tool results.
 6. **Restore or remove.** To restore, reinstall the backup in the original scope and return it to its previous enabled state. Before disabling or removing a copy with the [host’s plugin manager](https://antigravity.google/docs/plugins/), check other projects and entries that depend on it. In `agy` 1.6.1, `plugin uninstall` treats `--help` as a plugin name. Verify settings and behavior in a fresh session. After a user uninstall, check whether a project copy still loads. Confirm that the release covers each transition rule’s duties before separately deciding whether to remove that rule.
 
 See [known entry limits](../research/evaluations/accord-toggle-v1.md#antigravity-entries-3322) or [rebuild the archive from the same commit](architecture.md#build-the-antigravity-delivery-package).
+
+After checking which copy loaded, try “List the issues in this sample draft and leave the text unchanged.” Use a non-sensitive example and compare it with the original. See the [installation request](../README.md#install-antigravity) and [paired tasks](../research/evaluations/accord-toggle-v1.md#release-pairs-3323).
 
 #### Install and update the ChatGPT/Codex plugin
 
@@ -280,7 +284,7 @@ In the tested Codex CLI 0.171.0, the `/hooks` checkbox controls whether a hook i
 
 You can ask an existing agent with suitable authority:
 
-> Check the current official release at https://github.com/yiheng8023/YIYUAN-Accord and my host's conditions. Preserve unrelated configuration, plugins and unfinished work; install within my authority and verify actual participation. Prepare the concrete impact before asking for any necessary plugin enablement, Hook trust decision or personal action.
+> Check refs/tags/v3.3.23 at https://github.com/yiheng8023/YIYUAN-Accord and my host's conditions. Preserve unrelated configuration, plugins and unfinished work; install within my authority and verify actual participation. Prepare the concrete impact before asking for any necessary plugin enablement, Hook trust decision or personal action.
 
 An inactive or untrusted Accord cannot perform its own missing prerequisites. The optional `onboardingSkill` declaration does not guarantee a dedicated Setup button. An ordinary installation request can use an existing healthy executor without repeated UI searches or reinstalls.
 
