@@ -11,12 +11,12 @@
 | 本期问题 | 下一步和停止条件 |
 | --- | --- |
 | 哪些事要补，哪些不能重做 | [旧记录](../../research/evaluations/accord-toggle-v1.md#interruption-counts-3324)中一次中断只补了第三张单，两次没触发中断。新版分开核已落盘但没有回执、仍在执行、取消、拒绝，核完执行端和目标再补独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
-| 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。[两次改句试验](../../research/evaluations/accord-toggle-v1.md#restriction-3324)没有稳定收益，不改常驻规则。 |
-| 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
+| 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。[两次列举试验](../../research/evaluations/accord-toggle-v1.md#restriction-3324)及[六对短答](../../research/evaluations/accord-toggle-v1.md#brevity-3324)没有稳定收益，保留原句。 |
+| 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[输入分页](../../research/evaluations/accord-toggle-v1.md#page-cost-3324)保留两次读取，只在字节一致时省去重复解析。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
 | 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。确认来源冲突会阻止错读和追加。 |
-| 为什么看得见却没用 | [共议 #72](https://github.com/yiheng8023/YIYUAN-Accord/pull/72#issuecomment-8099437523)采纳精简说明。各入口分别核用户能否找到、模型能否选、职责是否匹配和动作是否获准。保留手动入口，不加扫描器或常驻提示。 |
+| 为什么看得见却没用 | [共议 #72](https://github.com/yiheng8023/YIYUAN-Accord/pull/72#issuecomment-8099437523)采纳精简说明。[五个样本](../../research/evaluations/accord-toggle-v1.md#skill-fit-3324)分别核实匹配、同名异责、本人专用、后续权限和新题。各入口分别核用户能否找到、模型能否选、职责是否匹配和动作是否获准。保留手动入口，不加扫描器或常驻提示。 |
 
-[验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。社媒等维护者的提示词。个人配置另行维护。保留 #44 反例和 #13 独立探索。
+[验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。传播由独立线程负责。个人配置另行维护。保留 #44 反例和 #13 独立探索。
 
 **本版发布条件。** 维护者已授权按原范围推进到收尾。冻结 ChatGPT/Codex 和 Google Antigravity 双包，完成必要验收、独立审查、同一候选的 Antigravity 共审和托管检查，再经 PR 集成。核实实际提交与双包后发布，按原范围安装并复核加载、效果和回退。个人信任仍由本人决定。Claude Code、Pi 和 DeepSeek Harness 保持预览。
 
