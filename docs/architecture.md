@@ -62,7 +62,7 @@ cannot explain an author's motive or establish the safety of a script.
 | Entry | What the evidence supports |
 | --- | --- |
 | [ChatGPT/Codex](https://learn.chatgpt.com/docs/build-skills) | `allow_implicit_invocation: false` leaves an explicit route. Verify who may use it. |
-| [Antigravity](https://antigravity.google/docs/skills/) | `disable-slash-command` hides a manual route. In [agy 1.6.4 ACP](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323), a manual-only Skill appeared in the offered commands but stayed out of automatic discovery. Check Desktop separately. |
+| [Antigravity](https://antigravity.google/docs/skills/) | `disable-slash-command` hides the CLI menu command. In [agy 1.6.4 ACP](../research/reviews/2026-11-19-multi-host-adapter-boundaries.md#antigravity-243-agy-164-3323), a manual-only Skill appeared in the offered commands but stayed out of automatic discovery. Check Desktop separately. |
 | [Claude Code](https://code.claude.com/docs/en/skills) | A leading command can run directly. A standalone command later in the user's text can grant permission for that message. |
 | [Pi](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) | Manual invocation can remain available even if commands are absent from menu discovery. |
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | A command token in a direct user message can load a user-invocable Skill. Check packages/skill/tool-skill/README.md for the installed version. |
@@ -159,7 +159,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Work Local remains outside the 3.3.23 release scope. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.24 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI

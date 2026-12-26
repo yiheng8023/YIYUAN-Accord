@@ -2,7 +2,7 @@
 
 <a id="baseline-3324"></a>
 
-**本轮以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 用户安装沿用该标签的两份插件。开发编号只供复核。
+**本轮以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 3.3.24 候选的版本号供同版验收使用。发布后，ChatGPT/Codex 使用正式标签，Antigravity 使用同版发行附件。
 
 分开核 ChatGPT/Codex 的受测入口和 Google Antigravity 桌面、命令行、官方编辑器扩展及独立 ACP。Claude Code、Pi、DeepSeek Harness 仍按各自预览范围验证。旧观察只在条件仍适用时复用。
 
