@@ -12,7 +12,7 @@
 | --- | --- |
 | 哪些事要补，哪些不能重做 | 先核执行端和目标。分开测已落盘但没有回执、仍在执行、取消、拒绝。补齐独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
 | 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)和[补齐单据](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)均未见交付胜负。先在 Antigravity 副本试一句话讲清已办与未决，保留必要的提醒和回读。 |
-| 何时可以少做一步 | 先查[八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)和评测误判。对照失配只拦相关判断。多项任务共用一个机制时，合看收益和风险再议退役。先核宿主已承接哪些职责，再决定适配层去留。预算作提示。 |
+| 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
 | 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。 |
 
 [验收与复议取舍](ACCEPTANCE-v3.3.md#checks-3324) · [正式范围](BASELINE-v3.3.md#baseline-3324) · [案例边界](LAUNCH-v3.3.md#readiness-3323)。[草稿 #71](https://github.com/yiheng8023/YIYUAN-Accord/pull/71)只含文档。社媒等维护者的提示词。冻结、集成、发布另定。个人配置另行维护。保留 #44 反例和 #13 独立探索。
