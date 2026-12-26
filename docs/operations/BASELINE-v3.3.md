@@ -2,7 +2,9 @@
 
 <a id="baseline-3324"></a>
 
-**本轮以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 用户安装沿用该标签的两份插件。开发编号只供复核。分开核 ChatGPT/Codex 的受测入口和 Google Antigravity 桌面、命令行、官方编辑器扩展及独立 ACP。Claude Code、Pi、DeepSeek Harness 仍按各自预览范围验证。旧观察只在条件仍适用时复用。
+**本轮以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 用户安装沿用该标签的两份插件。开发编号只供复核。
+
+分开核 ChatGPT/Codex 的受测入口和 Google Antigravity 桌面、命令行、官方编辑器扩展及独立 ACP。Claude Code、Pi、DeepSeek Harness 仍按各自预览范围验证。旧观察只在条件仍适用时复用。
 
 当前开发范围、进度与未完责任见[计划当前工作](PLAN-v3.3.md#current-work)。本页保存结果定义及各阶段依据；以下日期段落保留历史时点，不另行维护当前进度，也不把旧资格转给后继主体。
 
