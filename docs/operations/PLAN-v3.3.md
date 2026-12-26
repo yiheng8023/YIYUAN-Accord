@@ -11,7 +11,7 @@
 | 本期问题 | 下一步和停止条件 |
 | --- | --- |
 | 哪些事要补，哪些不能重做 | 先核执行端和目标。分开测已落盘但没有回执、仍在执行、取消、拒绝。补齐独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
-| 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)和[补齐单据](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)均未见交付胜负。先在 Antigravity 副本试一句话讲清已办与未决，保留必要的提醒和回读。 |
+| 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。先查“未获准”和“无工具”、“应领”和“已领”能否分清。 |
 | 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
 | 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。 |
 
