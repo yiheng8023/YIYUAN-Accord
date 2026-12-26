@@ -1276,6 +1276,48 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn('input-read-busy', self.read_native_input(success=False))
         self.assertTrue(lock.exists())
 
+    def test_snapshot_rechecks_bytes_but_parses_identical_input_once(self):
+        receipt = self.receipt_path()
+        self.write_preload('read-window.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync,parse=JSON.parse;"
+            f"const target={json.dumps(str(receipt))};"
+            "let reads=0,parses=0;"
+            "fs.readFileSync=(p,...args)=>{if(String(p)===target)reads++;return read(p,...args)};"
+            "JSON.parse=(s,...args)=>{const x=parse(s,...args);"
+            "if(Array.isArray(x?.nativeInputs))parses++;return x};"
+            "process.on('exit',()=>{if(reads!==2||parses!==1){"
+            "console.error({reads,parses});process.exitCode=71}});")
+        for op in ('read-native-input', 'observe-context'):
+            with self.subTest(op=op):
+                self.command(op)
+
+    def test_snapshot_rejects_same_size_change_without_epoch_rotation(self):
+        receipt = self.receipt_path()
+        self.write_preload('changed-owner.cjs',
+            "const fs=require('node:fs'),read=fs.readFileSync;"
+            f"const target={json.dumps(str(receipt))};"
+            "let n=0;fs.readFileSync=(p,...args)=>{const b=read(p,...args);"
+            "if(String(p)!==target||++n!==2)return b;"
+            "const id=JSON.parse(b).taskId;"
+            "return Buffer.from(b.toString().replace(id,(id[0]==='a'?'b':'a')+id.slice(1)))};")
+        for op in ('read-native-input', 'observe-context'):
+            with self.subTest(op=op):
+                self.assertIn('invalid-recovery-input-identity', self.command(op, success=False))
+
+    def test_input_page_counts_pairs_before_and_across_each_boundary(self):
+        prompt = '🍎🍏甲👍🏽乙🌱e\u0301🍇'
+        self.submit_prompt(prompt)
+        for offset, count in ((0, 1), (1, 2), (3, 4), (8, 3), (len(prompt), 1)):
+            with self.subTest(offset=offset, count=count):
+                part = self.read_native_input(index=1, offset=offset, maxChars=count)
+                entry, = part['entries']
+                self.assertEqual(entry['text'], prompt[offset:offset+count])
+                self.assertEqual(entry['totalChars'], len(prompt))
+                if offset+count < len(prompt):
+                    self.assertEqual(part['next']['offset'], offset+count)
+                else:
+                    self.assertIsNone(part['next'])
+
     def test_native_text_paging_preserves_unicode_and_captured_order(self):
         expected = ['甲🌱乙\n"丙"', '', '同意。']
         for prompt in expected:
