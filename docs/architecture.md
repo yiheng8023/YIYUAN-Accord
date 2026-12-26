@@ -8,7 +8,12 @@ acceptance view defines the criteria. [product/development.json](../product/deve
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
 distinguishes the two delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
-[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3323) applies separately to each host.
+[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3324) applies separately to each host.
+A missing price holds the calculation. A readable brief can still support a handover.
+The adapter determines which source was read and whether the user can still review
+a change. In VS Code a send can affect pending edits and queued comments before
+the agent sees the message. Check the [actual entry](user-guide.md#ag-install-en)
+before treating any reminder as timely.
 
 <a id="duty-boundaries"></a>
 
@@ -301,7 +306,7 @@ session's engine, effective configuration, Hook behavior and observed result.
 ### Build the Antigravity delivery package
 
 Use a clean Git checkout of the revision under review. Check the version in
-`product/development.json` before building. 3.3.23 requires both Codex and Antigravity.
+`product/development.json` before building. The release and current development scope both require Codex and Antigravity.
 Check the [release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)
 for publication status, the archive digest and the tested scope.
 

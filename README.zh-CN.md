@@ -40,7 +40,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
 
-请先在[发行列表](https://github.com/yiheng8023/YIYUAN-Accord/releases)确认版本。下方步骤适用于 3.3.23。若该版本尚未发布，请用 [3.3.22 的两个插件及对应说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.22/README.zh-CN.md#我的-agent-能用-accord-吗)。
+下方步骤适用于 [3.3.23 正式版](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)。安装其他版本时，请用该版本随附的说明。
 
 ## 我的 agent 能用 Accord 吗？
 
@@ -60,7 +60,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 在 [3.3.23 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)下载 `yiyuan-accord-antigravity-3.3.23.zip`，核对发行页的 SHA-256，解压到新目录。GitHub 自动生成的源码压缩包不含插件。桌面、CLI 与编辑器可能共用一份安装。
 
-在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改。发出下一条消息还会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
+在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改，当前文件的行内差异仍保留。即使关闭自动接受，发出下一条消息仍会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
 
 > 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.23`。不读宿主个人配置。无法确认生效副本时请说明。另请审阅一份草稿，列出问题，保留原文。
 
@@ -74,7 +74,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 在 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)中选择 Codex，或打开 Codex CLI。决定安装后，用你平时的配置把下面这段话发给 agent。
 
-> 请从 GitHub 仓库 yiheng8023/YIYUAN-Accord 帮我安装并启用 YIYUAN Accord 的 Codex 正式版插件。请保留我已有的配置，检查这台电脑是否具备运行条件。需要我亲自确认时，请告诉我在哪里操作。按这个入口的要求完成设置后，帮我核实实际加载的版本、Hook 是否执行、需要的工具能否连接。
+> 请先检查电脑和来源，再从 GitHub 仓库 yiheng8023/YIYUAN-Accord 的标签 refs/tags/v3.3.23 帮我安装 YIYUAN Accord 的 Codex 正式版插件。保留已有配置。若有其他版本，先保留原安装并告诉我。启用插件和信任 Hook 前，请解释影响，告诉我在哪里自己决定。按这个入口的要求完成设置后，帮我核实实际加载的版本、Hook 是否执行、需要的工具能否连接。
 
 如果 Codex 提示审阅钩子（Hook），点击桌面对话输入框旁的提示，或打开「设置 → 钩子 → YIYUAN Accord」。只对你认可的项点「允许」或「信任」。在 CLI 中输入 `/hooks` 查看列表。有拿不准的项就先别选「全部信任」，让 agent 说明会影响哪些功能。[了解 Hook 审阅](docs/user-guide.md#首次安装与信任)
 
@@ -119,6 +119,8 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 - **做了很多，却难以判断是否完成。** 按约定核对成果、实际影响和收尾情况，说明剩余问题。
 
 ## 普通任务的对照结果
+
+**改了人数，哪些单子应该跟着改？** 在 Antigravity CLI 1.6.4 的拼布课任务里，两边都把人数从 20 改到 24，备料从 67 改到 79 块，也都保留了暂缓的群消息。启用侧在更正时多读了八次文件。两位 AI 评审都认为四对任务中每一对的成品同样可用。这批结果不足以证明普遍提效。[查看 3.3.23 的原题、计算和用量](research/evaluations/accord-toggle-v1.md#release-pairs-3323)
 
 在 Codex CLI 0.170 的一次对照中，两组都交付了可用的排障卡，无需人工补救。启用 Accord 的卡把安装、启用、信任和加载四项检查放在了一起。这次启用组多用 10.7 秒和 8,149 个 token。
 

@@ -1,10 +1,27 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r339 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r340 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
-## 3.3.23 当前工作
+## 一件事卡住，其他能办的继续
+
+**开发基线为[已发布的 3.3.23](#release-3.3.23)。** `3.3.24-dev.1` 只标识本地开发包。维护者同意按下一阶段共议方向开工，并同意验证通过后，以独立文档草稿 PR 公开对照与首用说明。社媒材料待另议。新版本号暂定，冻结、集成和发布需另定。用户安装仍指向正式版。沿用[五个方向](#directions-3323)，按影响决定是否检验、改动或收回。Codex 负责共享层与集成，Antigravity 独立复核，两方核对同一批原件。
+
+| 要解决的问题 | 现有证据和下一步 |
+| --- | --- |
+| 缺资料会不会牵连独立工作 | [三种材料条件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)下，能做的纪要两边都交了。原生能力已解决的部分不加规则。继续区分缺路径和缺字段，保留多问权限、工具能力说法不确定的例子。 |
+| 发出消息前还有没有选择 | 先让 VS Code 用户在首发前看到背景文件、当前差异和排队批注的不同结果。限制细节只放在该入口的按需说明。有实际风险又来得及时才有提醒价值。写过文件却看不到队列时，提示的净收益仍未知。 |
+| 一般任务多付出了什么 | [正式版四组](../../research/evaluations/accord-toggle-v1.md#release-pairs-3323)成品持平，更正拼布课单据时多读八次。对照实际读取、不同缓存、耗时和人工介入，先找能安全省掉的重复。预算仍作提示。 |
+| 接续资料是否够用 | 恢复前核对任务和工作区各自的记录。缺少工作区标记的副本不足以判断版本兼容。完整副本能读时，改维护说明，保留原件，不改运行时。 |
+
+[按影响验收](ACCEPTANCE-v3.3.md#checks-3324) · [正式版及范围](BASELINE-v3.3.md#baseline-3324) · [传播判断](LAUNCH-v3.3.md#readiness-3323)。研究继续与发布分开。保留 #44 的独立反例和 #13 的云端探索。个人配置仓库另行维护。
+
+<a id="release-3.3.23"></a>
+
+## 3.3.23 双包发行与原计划
+
+[PR #66](https://github.com/yiheng8023/YIYUAN-Accord/pull/66) 在 `c564d33f` 完成集成。[PR 检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51823174048)、[主线](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51863023902)和[标签](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/51889395944)最终通过。[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.23)分别提供 ChatGPT/Codex 固定标签来源与 Google Antigravity 插件压缩包。下面保留当时的计划和取舍，授权只覆盖这一版。
 
 **用户调整了一件事，原先答应的其他事还要办。** 从[上版双包](#release-3.3.22)接续。按[共议](https://github.com/yiheng8023/YIYUAN-Accord/pull/66)和维护者决定，以实际影响安排工作。验收、独立审查与 Antigravity 共审通过后，经 PR 集成、发布、按原范围安装并核回。个人信任和权限由本人决定。启停对照继续，传播后置。
 
@@ -23,6 +40,8 @@
 [首轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/389a97e48946d35a5c3e055b7d5bf4999a100dd1)修正同轮输入识别、组合授权、项目切换和预算提示。[第二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/a4e813137ce03de2e528b005b03f2504c17565d7)核实跨更新接续和工作条件是否真正可用。[第三轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/ba9b134fae9d8ef31eda0f7fe986780b0d1221d0)收窄 Antigravity 核对插件来源的读取范围。独审又发现旧轮缺结束记录时目录归属不明、重复通知与错误格式漏检。[第四轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/7029b9a2567f4e4df94dd8508a1516c08d2ab1b8)核对合并通知、正常中断和恢复后重读。复查又发现单独的工具通知和类型数组里有错项时，短记录可能漏检。[第五轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/b4a973266e28e6ca68bff96c2dae8d5e1e02dcec)核实两轮之间每项声明和归属，包括没有回合编号的工具目录项，保留[未通过项及修正过程](../../research/evaluations/accord-toggle-v1.md#boundaries-3323)。[第六轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/c257cda09dfeb9e3011eb97075e8f18cb62970de)发现常规读取时可能漏掉输入分项和重复上下文中的冲突。[第七轮复核](https://github.com/yiheng8023/YIYUAN-Accord/tree/7f71dbc18a46255ce1f17dbd2599678ca9ecd517)进一步发现，首次输入前的通知、最后一次输入后的冲突仍可能漏查。[第八轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/6cfd7a10d2775d544d03e09f7a5dc57528f0767f)补查这两端，又发现换了读取起点后可能失去早先的核对依据。[第九轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/e92e134a0aa3d54888028bcd37921568a492a399)核实相邻回合、超长开场和后续更正，发现宿主正常退出后仍留有同一份收据。[第十轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/4b80118fd65343845e51bd1b60bcc24be36fd6ff)核对[两代宿主的首轮说明](../../research/evaluations/accord-toggle-v1.md#initial-directory-3323)，分开验证进程退出、应清的收据和必须保留的输入。独审发现，长目录可能超出回看范围。[第十一轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/9335e88c9e7328bb03151c5d29c5b486831e0110)把这类开场纳入新保存记录的核对范围，检查原件可读、等长替换被识别以及超限时能否保留现场。[第十二轮](https://github.com/yiheng8023/YIYUAN-Accord/tree/651286e688376ca4324e0439bf2a3eca0c60c6d4)补查用户回到早先会话作的更正，并收窄 Antigravity 在能力缺项时的本地查找范围。第十三轮根据[同名项目和待审编辑](../../research/evaluations/accord-toggle-v1.md#project-copy-3323)的实测结果修订了 Antigravity 入口与交接指导。
 
 [本版验收](ACCEPTANCE-v3.3.md#checks-3323) · [已有的保存与交权条件](#decisions-3322) · [资源到期](#reclaim-3322) · [跨宿主分层](../architecture.md#duty-boundaries) · [历次对照](../../research/evaluations/accord-toggle-v1.md#persistent-reader-3323)
+
+<a id="directions-3323"></a>
 
 | 从哪里发现问题 | 这次要交付什么 | 不能混淆的两件事 |
 | --- | --- | --- |

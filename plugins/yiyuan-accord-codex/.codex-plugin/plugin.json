@@ -1,6 +1,6 @@
 {
   "name": "yiyuan-accord-codex",
-  "version": "3.3.23",
+  "version": "3.3.24-dev.1",
   "description": "Helps your agent choose tools, keep track of unfinished work, and check the result.",
   "author": {
     "name": "yiheng8023",

@@ -69,6 +69,16 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 - **Schema v1 排序、按写升级与回滚边界**：Schema v2 使用单调递增的 `record_seq`、`settled_outputs.provenance` 与独立 `settled_outputs` 表区分先序已结算写者（含跨交权后经核验重归源端的 `source-current` 输出结算，而不覆盖后续已确认的新写者或把未发生交权的只读 intake 停机收尾误记为夺权）与在途预留（`orderingProven: true`）。无论尚未升级的只读 v1 巡检还是已升级的 v2 巡检，均按所请求输出的精确集合及其触及的作用域保持 `orderingProven` 语义一致（新尝试的启动或结算不会补出旧结算的顺序，跨作用域同写者多次无序结算保留 `orderingProven: false`，而无关遗留作用域不会污染独立输出观测）。作用域列表可证明所展示的新尝试顺序，具体输出仍沿用实际结算证据。为延续合法的既有历史并保留单调序号，首次对 Schema v1 数据库发起写操作时，会在写事务内原子升级为 Schema v2，在不伪造遗留历史序号或最后尝试 ID 的前提下按输出粒度保留历史证明级别（单写者冲突输出保持 `legacy-v1-ambiguous` 阻断写入、同写者多次无序结算保留 `legacy-v1-same-owner-unordered` 与 `orderingProven: false`，而独立输出可正常升级并维持有序写权推进）；**只读巡检绝不触发升级，本次写事务执行升级后若失败，DDL 会随事务回滚到 v1。其他连接已提交的 v2 升级继续有效**。如命中 `legacy-v1-ambiguous` 输出或无序冲突，巡检与写入继续 fail-closed 报告 `writerOwnership: "unknown"`、`orderingProven: false`（`LEGACY_V1_ORDERING_AMBIGUOUS`）。**Schema v2 兼容与回滚边界**：Schema v2 随 `3.3.20` 最终定型为含 `settled_outputs.provenance` 与可空 `transfers.record_seq` 的格式。此前已发布版本使用 Schema v1，维护机已核的有效状态库均为 Schema v1。若遇早期预发布草案遗留的无 `provenance` 列 v2 库，运行时会故意按 `SCHEMA_UNKNOWN` fail-closed 拒开而非静默误读，请通过升级前的 SQLite v1 一致性快照恢复，或使用对应预发布构建进行只读核查。一旦 v1 数据库在写事务提交后升级为 v2，不支持自动降级且早于 v2 的旧版运行时会因 `SCHEMA_UNKNOWN` 拒开该库；需要跨版本回退时，请在第一次写入前生成并核验包含已提交 WAL 数据的一致性 SQLite v1 快照，或保持只读巡检。
 - **只读与边车说明**：只读状态与写权巡检不会改动检查点、记录器主库或协议状态，但以只读方式打开 SQLite 数据库仍可能创建或访问同目录的 `-wal` / `-shm` 边车文件；该只读边界仅保证主数据库与任务协议状态不被写入。
 
+<a id="recovery-copy"></a>
+
+### 离线复核前先核对副本
+
+先问清要复核的是哪条任务、哪个工作区和哪一刻的输入。只在已有授权范围内操作，按敏感输入保护副本。等相关写入结束，保留原件，记录文件是否存在及其摘要。复制前后重查，期间有变动就放弃这次比较。不要覆盖在用目录。
+
+- 按[当前读取逻辑](../plugins/yiyuan-accord-codex/runtime/task-checkpoint.cjs)核对该任务的 `.state.json` 与 `.input.json`。若有输入失败记录，还要核对该会话的 `.input-failure.json` 和**同一工作区**的 `.workspace-input-failure.json`。后者可由多个会话共享，文件名前缀与会话不同。没有输入收据而需要判断失败是否已确认时，还要核对已有的 `.retired-input-ack.json`。
+- 按原本存在的组合在独立目录做只读复核。不复制运行锁，不合成缺失的批次、确认或授权，不修改共享标记。缺了标记或批次变化都会影响输入依据。碰到 `captured-input-basis-changed`，先查副本与读取时点，再判断兼容性。
+- 分开核对原消息是否能读完、未决事项是否保留、过期依据能否被拒绝，以及当前任务能否安全续办。一次 3.3.22 与 3.3.23 的复核中，仅复制两份任务文件时两版都停下。补齐当时已有的工作区标记后，两版都读完了同一批输入，仍拒绝过期依据。这只解释这次副本的差异，不能据此认定活动会话已恢复。
+
 ## 输入隔离不等于本轮正文缺失
 
 Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subagent 文件则可能没有该后缀。3.3.3 兼容修复（先在 `3.3.2-dev.21` 验证）对带后缀路径要求明确的 v2 元数据，并核对文件名首 UUID、`meta.id`、`meta.session_id` 与绑定线程一致；继续要求根来源字符串白名单，拒绝 subagent 分类及非空父线程/代理路径。原生调用的 thread/tree 隔离不变，后缀本身不提供身份或权限。
