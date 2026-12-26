@@ -131,6 +131,27 @@ class AntigravityAdapterTests(unittest.TestCase):
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
 
+    def test_late_correction_lookup_stays_scoped_in_both_builds(self):
+        # Check the whole instruction, including its fallback. Only a live
+        # conversation can establish what was requested or returned.
+        expected = (
+            "For late changes, prefer a verified link to the earlier conversation. "
+            "Before listing chats, check that the query and every fallback stay within "
+            "the authorized scope, including any archives. A missing project or chat ID "
+            "must never widen the search. If a scoped lookup is blocked or unavailable, "
+            "ask for the link or exact change without requesting broader access. "
+            "Continue independent work."
+        )
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                _, _, _, files = builder.build_package_files(delivery=delivery)
+                text = files[builder.CONTINUITY_SKILL].decode("utf-8")
+                restore = text.split("## Restore the current task", 1)[1].split(
+                    "## Interruptions and changed surroundings", 1
+                )[0]
+                self.assertEqual(" ".join(restore.split()).count(expected), 1)
+                self.assertNotIn(expected, " ".join(files[builder.ENTRY_RULE].decode().split()))
+
     def test_reuse_requires_verified_project_build_and_guidance(self):
         def body(path):
             return " ".join((self.package / path).read_text("utf-8").split())

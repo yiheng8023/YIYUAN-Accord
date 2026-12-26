@@ -170,6 +170,14 @@ Check the linked Antigravity conversation, `CHECKPOINT` boundaries and any works
 state for the same task. Recheck the active rules, permissions and scope before
 relying on earlier access or effects. Preserve the current goal, user instructions,
 pauses, verified results and unresolved effects.
+
+For late changes, prefer a verified link to the earlier conversation.
+Before listing chats, check that the query and every fallback stay within
+the authorized scope, including any archives. A missing project or chat ID
+must never widen the search. If a scoped lookup is blocked or unavailable,
+ask for the link or exact change without requesting broader access.
+Continue independent work.
+
 When entering a project from a conversation without a workspace, switching projects,
 reconnecting or taking over, match the intended target to the canonical project root or unique project ID
 before accessing project files. A name and branch can match multiple copies.

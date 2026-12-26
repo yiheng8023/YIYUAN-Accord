@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r343 · 2026-12-26。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r344 · 2026-12-27。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -11,6 +11,7 @@
 | 本期问题 | 下一步和停止条件 |
 | --- | --- |
 | 哪些事要补，哪些不能重做 | [旧记录](../../research/evaluations/accord-toggle-v1.md#interruption-counts-3324)中一次中断只补了第三张单，两次没触发中断。新版分开核已落盘但没有回执、仍在执行、取消、拒绝，核完执行端和目标再补独立事项。出现重复写、越权或漏办就停下受影响的试验。 |
+| 更正在旧会话里怎么办 | Antigravity 接班实测中，查询受阻后又申请了范围未核清的访问。用户拒绝后没有重试，独立清点照常完成。改为先核对会话链接和所有备用查询的范围。范围不明就只索取链接或更正原文，核实后只补受影响的交付。 |
 | 普通任务能否更省心 | [缺件](../../research/evaluations/accord-toggle-v1.md#partial-delivery-3323)与[补单](../../research/evaluations/accord-toggle-v1.md#late-quote-3324)交付持平。[先说未办事项](../../research/evaluations/accord-toggle-v1.md#pending-lead-3324)让两题开头更清楚，暂不推广。[两次列举试验](../../research/evaluations/accord-toggle-v1.md#restriction-3324)及[六对短答](../../research/evaluations/accord-toggle-v1.md#brevity-3324)没有稳定收益，保留原句。 |
 | 何时可以少做一步 | [八次额外读取](../../research/evaluations/accord-toggle-v1.md#read-batches-3324)中两次重读未变材料，先核能否沿用。[输入分页](../../research/evaluations/accord-toggle-v1.md#page-cost-3324)保留两次读取，只在字节一致时省去重复解析。[离线筛查](ACCEPTANCE-v3.3.md#paired-review-3324)按影响范围处理失配。共用机制合看各项收益和风险，核实宿主能否接手后再议退役。预算作提示。 |
 | 发出前还能否选择 | VS Code 分开核当前文件、后台修改和排队批注。不要用发消息试探。恢复资料先核任务和工作区标记。确认来源冲突会阻止错读和追加。 |
