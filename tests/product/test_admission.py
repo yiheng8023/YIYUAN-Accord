@@ -1017,8 +1017,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         other_hosts = [h for h in cycle['existingHosts'] if h != 'codex']
         cycle['existingHosts'] = ['codex']
         cycle['qualificationHosts'][:0] = other_hosts
-        rows = contract['capabilityMap']['entrySurfaces']['rows']
+        # This synthetic predecessor must only refer to its own host sources.
+        catalog = contract['capabilityMap']
+        rows = catalog['entrySurfaces']['rows']
         rows[:] = [row for row in rows if row['host'] not in other_hosts]
+        removed = {row['id'] for row in catalog['native'] if row['host'] in other_hosts}
+        catalog['native'] = [row for row in catalog['native'] if row['id'] not in removed]
+        for duty in catalog['accord']:
+            duty['nativeIds'] = [key for key in duty['nativeIds'] if key not in removed]
         cycle['priorityHosts'] = [h for h in cycle['priorityHosts'] if h not in other_hosts]
         delivery = contract['delivery']
         delivery['hostProjections'] = [p for p in delivery['hostProjections'] if p['id'] == 'codex']
@@ -1181,9 +1187,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for key in ("duties", "qualityAxes", "scenarios"):
             changed = deepcopy(self.contract)
             scope = policy_for(changed)["scopes"][0]
-            # This test needs a *valid* change in membership. Keep the
-            # unique first-use scenarios required of this host.
-            removed = scope[key].pop(0)
+            # Exercise reuse with a valid change. The unique first-use
+            # scenarios and the duties they require must stay together.
+            removed = "execution-configuration-and-code" if key == "duties" else scope[key][0]
+            scope[key].remove(removed)
             for row in policy_for(changed)["cases"]:
                 if row["scope"] == scope["id"]:
                     row[key] = [value for value in row[key] if value != removed]
@@ -4286,6 +4293,30 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertFalse(report["candidateEligible"])
             self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
             self.assertTrue(report["acceptanceRequirements"]["A01"]["complete"])
+
+        # Split just one required relationship in the terminal fixture.
+        # Every individual dimension and receipt is still present.
+        disconnected = deepcopy(contract)
+        cases = policy_for(disconnected)["cases"]
+        terminal = next(c for c in cases if c["scope"] == "v33-ag-terminal")
+        other = deepcopy(terminal)
+        other["id"] += "-other-duties"
+        terminal["duties"].remove("research-learning-and-reuse")
+        other["scenarios"].remove("conditional-alignment-and-discovery")
+        cases.append(other)
+        with self.history():
+            self.commit(disconnected)
+            report = self.assess(disconnected, self.observer)
+            self.assertEqual(report["errors"], [])
+            self.assertEqual(len(report["acceptedCases"]), len(cases))
+            self.assertEqual(report["caseBindingGaps"], {})
+            self.assertEqual(report["scenarioDutyGaps"], {
+                "antigravity": {"conditional-alignment-and-discovery": ["research-learning-and-reuse"]}})
+            self.assertFalse(report["candidateEligible"])
+            self.assertFalse(report["functionalCompletion"])
+            self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
+            self.assertEqual(report["progress"]["requirementsComplete"], 7)
+            self.assertEqual(report["progress"]["coverageVerified"], total)
 
         # Even if every remaining case is admitted, removing an execution
         # instance cannot vacuously discharge its still-required scope.

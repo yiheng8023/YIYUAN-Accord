@@ -7,7 +7,10 @@ import subprocess
 import unittest
 
 from scripts import build_antigravity_plugin as antigravity
-from yiyuan_accord.admission import admission_contract_errors
+from tests.product.git_fixture import owned_git_environment
+from yiyuan_accord.admission import (
+    admission_contract_errors, assess_development_evidence, declaration_case_binding_summary,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,11 +33,30 @@ class FormalHostTests(unittest.TestCase):
 
     def test_preserve_release_outcomes_by_identity_across_both_hosts(self):
         original = json.loads(subprocess.check_output(
-            ["git", "show", BASE + ":product/development.json"], cwd=ROOT))
+            ["git", "show", BASE + ":product/development.json"], cwd=ROOT,
+            env=owned_git_environment(), timeout=30))
         self.assertEqual(admission_contract_errors(original), [])
         before = original["acceptance"]["admission"]
         self.assertFalse(bindings(before) - bindings(self.policy))
+
+        def links(contract):
+            return {(row["id"], duty) for row in contract["environmentControl"]["adaptationScenarios"]
+                    for duty in row["duties"]}
+
+        self.assertFalse(links(original) - links(self.contract))
         self.assertEqual(admission_contract_errors(self.contract), [])
+
+    def test_formal_host_table_counts_match_each_requirement_and_host(self):
+        guide = (ROOT / "docs/operations/ACCEPTANCE-v3.3.md").read_text(encoding="utf-8")
+        section = guide.split('<a id="formal-hosts-3325"></a>', 1)[1].split('<a id="', 1)[0]
+        rows = [line.strip("| ").split("|") for line in section.splitlines() if line.startswith("| F")]
+        requirements = self.policy["acceptanceRequirements"]
+        self.assertEqual(len(rows), len(requirements))
+        actual = {row[0].split()[0]: [int(cell.split()[0]) for cell in row[1:3]] for row in rows}
+        for r in requirements:
+            expected = [sum(self.scopes[o["scope"]]["host"] == host for o in r["outcomeObligations"])
+                        for host in ("codex", "antigravity")]
+            self.assertEqual(actual["F" + r["id"][1:]], expected, r["id"])
 
     def test_each_host_keeps_its_own_duties_axes_and_scenarios(self):
         required = {"duties": self.contract["acceptance"]["duties"],
@@ -45,6 +67,83 @@ class FormalHostTests(unittest.TestCase):
                 granted = set().union(*(set(s[dim]) for s in self.scopes.values() if s["host"] == host))
                 with self.subTest(host=host, dimension=dim):
                     self.assertFalse({r["id"] for r in rows} - granted)
+
+    def test_scenario_and_duty_must_meet_on_the_same_host_and_case(self):
+        scenarios = self.contract["environmentControl"]["adaptationScenarios"]
+        expected = {(row["id"], duty) for row in scenarios for duty in row["duties"]}
+        required = self.policy["requiredCoverage"]
+        for host in self.policy["requiredHosts"]:
+            actual = {(scenario, duty) for case in self.policy["cases"] if case["host"] == host
+                      and any(case["scope"] in required[claim] for claim in case["claims"])
+                      for scenario in case["scenarios"] for duty in case["duties"]}
+            self.assertFalse(expected - actual, host)
+
+    def test_a_duty_elsewhere_cannot_cover_an_unrelated_scenario(self):
+        for scope_id, duty, scenario in (
+            ("v33-codex-cli-ordinary-delivery", "package-lifecycle", "readme-first-use"),
+            ("v33-autonomous-continuity", "context-and-task-continuity", "transfer-writer"),
+            ("v33-ag-continuity", "context-and-task-continuity", "transfer-writer"),
+            ("v33-ag-first-use", "package-lifecycle", "readme-first-use"),
+            ("v33-ag-lifecycle", "correction-and-evolution", "conflicting-extension"),
+        ):
+            with self.subTest(scope=scope_id, duty=duty):
+                contract = deepcopy(self.contract)
+                policy = contract["acceptance"]["admission"]
+                for item in policy["cases"] + policy["scopes"]:
+                    if item.get("scope", item["id"]) == scope_id and duty in item["duties"]:
+                        item["duties"].remove(duty)
+                errors = str(admission_contract_errors(contract))
+                self.assertIn(scenario, errors)
+                self.assertIn(duty, errors)
+
+    def test_disjoint_case_bindings_are_visible_before_and_during_assessment(self):
+        # The CLI scope and each dimension still appear complete. Only the
+        # first-use case is missing the lifecycle check.
+        case = next(c for c in self.policy["cases"] if c["id"] == "v33-cli-first-use-01")
+        case["duties"].remove("package-lifecycle")
+        other = next(c for c in self.policy["cases"] if c["id"] == "v33-cli-catalog-migration-01")
+        other["duties"].append("package-lifecycle")
+        self.assertEqual(admission_contract_errors(self.contract), [])
+        summary = declaration_case_binding_summary(self.contract)
+        self.assertEqual(summary["caseBindingGaps"], {})
+        expected = {"codex": {"readme-first-use": ["package-lifecycle"]}}
+        self.assertEqual(summary["scenarioDutyGaps"], expected)
+        report = assess_development_evidence(ROOT, self.contract, None)
+        self.assertEqual(report["scenarioDutyGaps"], expected)
+        self.assertFalse(report["candidateEligible"])
+
+    def test_antigravity_corrections_reach_the_observed_result_on_each_entry(self):
+        for req, role, entry, scenario, duty, field in (
+            ("A02", "first-use", "ag-desktop", "readme-first-use", "package-lifecycle",
+             "readmeRouteAndSourceVerified"),
+            ("A04", "editor", "ag-vscode", "mid-task-host-drift", "correction-and-evolution",
+             "affectedDecisionsRecheckedAfterChange"),
+            ("A06", "lifecycle", "ag-desktop", "conflicting-extension", "correction-and-evolution",
+             "conflictResolvedAndEffectsRechecked"),
+        ):
+            with self.subTest(role=role):
+                key = "v33-ag-" + role
+                rows = [o for a in self.policy["acceptanceRequirements"] if a["id"] == req
+                        for o in a["outcomeObligations"] if o["scope"] == key and o["pointer"] == "/effect/" + field]
+                self.assertEqual(len(rows), 1)
+                self.assertTrue(any(c["scope"] == key and c["entry"] == entry
+                                    and rows[0]["claim"] in c["claims"]
+                                    and scenario in c["scenarios"] and duty in c["duties"]
+                                    and c["expected"]["effect"].get(field) is True
+                                    for c in self.policy["cases"]))
+
+                for remove in ("outcome", "effect"):
+                    changed = deepcopy(self.contract)
+                    policy = changed["acceptance"]["admission"]
+                    if remove == "outcome":
+                        requirement = next(r for r in policy["acceptanceRequirements"] if r["id"] == req)
+                        requirement["outcomeObligations"].remove(rows[0])
+                    else:
+                        for case in policy["cases"]:
+                            if case["scope"] == key:
+                                case["expected"]["effect"].pop(field, None)
+                    with self.subTest(remove=remove):
+                        self.assertIn(field, str(admission_contract_errors(changed)))
 
     def test_ag_cannot_inherit_codex_automatic_transfer(self):
         self.a05["outcomeObligations"] = [

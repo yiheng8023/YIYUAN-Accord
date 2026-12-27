@@ -554,6 +554,24 @@ def required_v33_hosts(cycle, status):
     return ["codex", "antigravity"] if target in DUAL_HOST_TARGETS and not single_draft else ["codex"]
 
 
+def _scenario_duty_gaps(contract, policy, rows):
+    """Each required link must occur together. Different links may use different entries."""
+    scenarios = contract["environmentControl"]["adaptationScenarios"]
+    needed = {(s["id"], duty) for s in scenarios for duty in s["duties"]}
+    missing = {host: needed.copy() for host in policy["requiredHosts"]}
+    required = {claim: set(ids) for claim, ids in policy["requiredCoverage"].items()}
+    for row in rows:
+        scope = row.get("scope", row["id"])
+        if any(scope in required.get(claim, ()) for claim in row["claims"]):
+            missing[row["host"]].difference_update(
+                (key, duty) for key in row["scenarios"] for duty in row["duties"])
+    gaps = {}
+    for host, pairs in missing.items():
+        for key, duty in sorted(pairs):
+            gaps.setdefault(host, {}).setdefault(key, []).append(duty)
+    return gaps
+
+
 def _formal_host_errors(contract, policy):
     """Keep each shipping host accountable even if scope and case shrink together."""
     scopes = {s["id"]: s for s in policy["scopes"]}
@@ -570,6 +588,10 @@ def _formal_host_errors(contract, policy):
             if missing:
                 return [f"{host} has uncovered {dimension}: {', '.join(sorted(missing))}"]
 
+    if gaps := _scenario_duty_gaps(contract, policy, scopes.values()):
+        return [f"{host} has uncovered scenario duties for {key}: {', '.join(duties)}"
+                for host, scenarios in gaps.items() for key, duties in scenarios.items()]
+
     by_requirement = {r["id"]: r["outcomeObligations"] for r in policy["acceptanceRequirements"]}
     for requirement, rows in by_requirement.items():
         hosts = {scopes[o["scope"]]["host"] for o in rows}
@@ -579,10 +601,6 @@ def _formal_host_errors(contract, policy):
         # two different duties cannot borrow the very same result.
         if len({(o["scope"], o["pointer"]) for o in rows}) != len(rows):
             return [f"{requirement} reuses an outcome instead of checking a distinct result"]
-
-    for role in ("editor", "protocol", "lifecycle"):
-        if "single-entry-qualification" not in scopes["v33-ag-" + role]["scenarios"]:
-            return [f"Antigravity {role} must retain its own entry qualification"]
 
     # Keep automatic takeover independent of a requested transfer and of
     # recovery in place. Existing confirmation and authority checks still apply.
@@ -765,7 +783,7 @@ def admission_contract_errors(contract):
                 if cycle.get("targetVersion") in DUAL_HOST_TARGETS:
                     for row in projections:
                         if builder := package_builder(projection_package(row)):
-                            builder.validate_admission(policy, entries)
+                            builder.validate_admission(policy, entries, target=cycle.get("targetVersion"))
                 if cycle.get("targetVersion") == "3.3.25":
                     return _formal_host_errors(contract, policy)
         except ValueError as error:
@@ -796,7 +814,7 @@ def declaration_case_binding_summary(contract):
             return None
     except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
         return None
-    return _case_binding_summary(policy)
+    return _case_binding_summary(contract, policy)
 
 
 def _joint_scopes(policy):
@@ -804,7 +822,7 @@ def _joint_scopes(policy):
     return set(rule["requiredCoverage"].get("function", []))
 
 
-def _case_binding_summary(policy):
+def _case_binding_summary(contract, policy):
     """Compute declarations for a policy already accepted by its caller."""
     cases = {row["id"]: row for row in policy["cases"]}
     scopes = {row["id"]: row for row in policy["scopes"]}
@@ -829,7 +847,7 @@ def _case_binding_summary(policy):
             binding_gaps.setdefault(scope_id, {})[claim] = {
                 "caseIds": relevant, "missingDimensions": missing_dimensions,
                 "jointCaseMissing": joint_missing}
-    return {
+    summary = {
         "scope": "current-v3.3-case-binding-declarations-only",
         "claimLimit": "No evidence observed; complete declarations do not establish functional completion or candidate eligibility.",
         "caseBindingGaps": binding_gaps,
@@ -840,6 +858,9 @@ def _case_binding_summary(policy):
         "coverageWithCaseBindingGaps": sum(len(claims) for claims in binding_gaps.values()),
         "casesDefined": len(cases),
     }
+    if contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        summary["scenarioDutyGaps"] = _scenario_duty_gaps(contract, policy, cases.values())
+    return summary
 
 
 def _definition(contract, case):
@@ -2318,6 +2339,13 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
             for coverage in row["claims"].values():
                 if "outcomeObligations" in coverage:
                     coverage["outcomeObligations"].sort()
+    if policy["schema"] == CURRENT_SCHEMA:
+        declaration_summary = _case_binding_summary(contract, policy)
+        if "scenarioDutyGaps" in declaration_summary:
+            # A missing case link blocks an overall claim, not unrelated receipts.
+            report["scenarioDutyGaps"] = declaration_summary["scenarioDutyGaps"]
+            if report["scenarioDutyGaps"]:
+                completed["function"] = False
     report["functionalCompletion"] = completed["function"]
     if any(missing_obligations.values()):
         report["functionalCompletion"] = False
@@ -2353,7 +2381,10 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 row["complete"] &= not row["missingObligations"]
         requirements = report["acceptanceRequirements"]
         requirements["A08"]["blockedBy"] = _integration_blockers(requirements)
-        requirements["A08"]["complete"] &= not requirements["A08"]["blockedBy"]
+        # A08 joins the host-level relationships. A missing pair does not
+        # identify a single faulty scope or invalidate independent results.
+        requirements["A08"]["complete"] &= not (requirements["A08"]["blockedBy"]
+                                              or report.get("scenarioDutyGaps"))
         # Derived counts and coverage expose remaining work without adding a gate.
         required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}
         missing_pairs = {(claim, scope) for row in requirements.values()
@@ -2361,7 +2392,6 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         defined_pairs = {(claim, scope) for claim, ids in bound.items() for scope in ids}
         verified_pairs = required_pairs - missing_pairs if not global_errors else set()
         # The same declaration-only diagnostic is exposed by the static CLI.
-        declaration_summary = _case_binding_summary(policy)
         report["caseBindingGaps"] = declaration_summary["caseBindingGaps"]
         report["progress"] = {
             "scope": "acceptance-evidence-coverage-not-effort-or-implementation-completion",

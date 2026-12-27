@@ -427,7 +427,7 @@ the new copy covers before deciding separately whether to retire any transition 
     return metadata, manifest, sources, files
 
 
-def validate_admission(policy, entries):
+def validate_admission(policy, entries, *, target):
     """Keep entry roles and the shared update check bound to their real targets."""
     paths = {
         "first-use": "desktop", "refusal": "desktop", "terminal": "cli",
@@ -451,6 +451,28 @@ def validate_admission(policy, entries):
     if (not isinstance(targets, list) or len(targets) != len(related)
             or set(targets) != related or entries.get("cx-desktop") != "codex"):
         raise ValueError("Antigravity lifecycle must check shared entries and Codex isolation")
+    if target != "3.3.25":
+        return
+    for role in ("editor", "protocol", "lifecycle"):
+        if "single-entry-qualification" not in scopes["v33-ag-" + role]["scenarios"]:
+            raise ValueError(f"Antigravity {role} must retain its own entry qualification")
+
+    # An entry/version receipt cannot replace the decision made using it.
+    outcomes = {(r["id"], o["scope"], o["claim"], o["pointer"])
+                for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
+    for role, requirement, scenario, duty, field in (
+        ("first-use", "A02", "readme-first-use", "package-lifecycle", "readmeRouteAndSourceVerified"),
+        ("editor", "A04", "mid-task-host-drift", "correction-and-evolution", "affectedDecisionsRecheckedAfterChange"),
+        ("lifecycle", "A06", "conflicting-extension", "correction-and-evolution", "conflictResolvedAndEffectsRechecked"),
+    ):
+        key, claim = "v33-ag-" + role, claims.get(role, "function")
+        if ((requirement, key, claim, "/effect/" + field) not in outcomes
+                or not any(case["scope"] == key and claim in case["claims"]
+                           and scenario in case["scenarios"] and duty in case["duties"]
+                           and isinstance(case["expected"]["effect"], dict)
+                           and case["expected"]["effect"].get(field) is True
+                           for case in policy["cases"])):
+            raise ValueError(f"Antigravity {role} must verify {scenario} with {duty} and {field}")
 
 
 def delivery_projection(version, digest):

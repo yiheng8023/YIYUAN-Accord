@@ -51,7 +51,7 @@ flowchart TD
     Preserve --> Inspect
     Check -->|Delivered| Done["Report the verified<br/>result once"]
     Check -->|Effect unclear| Inspect["Check the executor<br/>and the target"]
-    Check -->|Conflicting evidence| Review["Trace the source<br/>and its impact"]
+    Check -->|Conflicting evidence| Review["Trace the source and<br/>affected decisions"]
     Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
     Inspect -->|Already delivered| Done
     Inspect -->|Confirmed omission| Shared
@@ -1450,6 +1450,11 @@ two endpoints remain in the view. Query results can include isolated nodes.
   Each scope and case that explicitly names this scenario has its own
   `selects-scenario` edge. A case can cover just part of its scope.
   An empty case selection leaves behavior under this condition open.
+  For each shipping host, check that a required case links the scenario and
+  the duty in its own scope. For example, the first-use case needs to trace
+  the package a reader actually loads. An upgrade test in another case cannot
+  establish that link. The 3.3.25 checks list missing case links under
+  `scenarioDutyGaps` and hold integration without erasing independent results.
   Scenarios remain declarations even when a related case has passed.
   Try `--focus scenario:idea-without-a-plan` to trace the duties involved
   when someone can describe an idea but has no implementation plan.
