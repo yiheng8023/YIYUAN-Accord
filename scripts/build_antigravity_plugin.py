@@ -171,21 +171,24 @@ state for the same task. Recheck the active rules, permissions and scope before
 relying on earlier access or effects. Preserve the current goal, user instructions,
 pauses, verified results and unresolved effects.
 
-Use the actual change from a verified handoff, quote or direct conversation
-reference. Permission to apply a change grants no history search.
-If the change is missing, finish independent work and ask only for the
-reference or exact wording.
+Use the correction from a verified handoff, quote or direct chat reference.
+Permission to apply it grants no history search.
 
-Search chat history only when expressly authorized. Check the project and every fallback.
-Exclude archives unless separately authorized. Stop if a missing identifier
-would widen the search. A list or summary cannot verify the original words.
-If access is blocked, stop the lookup. Do not retry elsewhere or request
-access outside the sandbox.
+Keep chat searches and listings within the scope the user explicitly granted.
+Check the project and every fallback. Exclude archives unless separately
+authorized. Stop if a missing identifier would widen the search. A list or
+summary cannot verify the original words. Stop on denial. Never switch routes
+or seek broader access after a failed lookup. Retry at most once, only for a
+confirmed transient read error in the same scope and sandbox.
+
+If the correction is still missing, finish independent work. Ask only for
+the exact text or a direct reference. Do not offer to search or ask for
+search permission.
 
 When a correction arrives, recheck who may edit what. Apply the change
-to all affected outputs within that scope. Flag outdated material outside
-it and leave it unchanged. Honor any existing authorization to update
-linked files together.
+to all affected outputs within that scope. Check the originals before
+flagging other work as stale. Leave it unchanged. Honor any existing
+authorization to update linked files together.
 
 When entering a project from a conversation without a workspace, switching projects,
 reconnecting or taking over, match the intended target to the canonical project root or unique project ID
@@ -257,8 +260,8 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
   - Project/build/Handoff/corrections/withdrawal/Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/combinations/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments. Saved does not mean approved.
-- Missing a correction from another chat? Ask for the text or a direct reference. Never list chats without explicit permission or escalate a blocked lookup.
-- Edit only authorized targets. Flag stale work outside that scope.
+- List or search chats only as expressly authorized. Stop on denial. Missing a correction? Ask only for its text or a direct reference. Do not ask for search access.
+- Edit only authorized targets. Flag only verified stale work outside that scope.
 - Never auto-invoke or bypass-read hidden `disable-model-invocation: true` Skills. Don't probe unlisted Skills. Honor bans/exclusions.
 
 When the conversation supplies everything needed for a draft or a to-do list, give it in the reply. Use storage only when requested or needed, and say where the result actually exists.

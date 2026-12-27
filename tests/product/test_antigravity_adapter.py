@@ -132,24 +132,28 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.require(content, "## Transfer responsibility", "fall back to")
 
     def test_late_correction_lookup_stays_scoped_in_both_builds(self):
-        # A project filter still admitted archives in the attempted query.
-        # Check both delivery surfaces. Actual tool calls need separate review.
+        # A scoped filter once included archives. Two later replies requested
+        # search access without a tool call. Check both channels on the host.
         entry_guard = (
-            "Missing a correction from another chat? Ask for the text or a direct reference. "
-            "Never list chats without explicit permission or escalate a blocked lookup."
+            "List or search chats only as expressly authorized. Stop on denial. "
+            "Missing a correction? Ask only for its text or a direct reference. Do not ask for search access."
         )
         source = (
-            "Use the actual change from a verified handoff, quote or direct conversation "
-            "reference. Permission to apply a change grants no history search. "
-            "If the change is missing, finish independent work and ask only for the "
-            "reference or exact wording."
+            "Use the correction from a verified handoff, quote or direct chat reference. "
+            "Permission to apply it grants no history search."
         )
         search = (
-            "Search chat history only when expressly authorized. Check the project and every fallback. "
+            "Keep chat searches and listings within the scope the user explicitly granted. "
+            "Check the project and every fallback. "
             "Exclude archives unless separately authorized. Stop if a missing identifier "
             "would widen the search. A list or summary cannot verify the original words. "
-            "If access is blocked, stop the lookup. Do not retry elsewhere or request "
-            "access outside the sandbox."
+            "Stop on denial. Never switch routes or seek broader access after a failed lookup. "
+            "Retry at most once, only for a confirmed transient read error in the same scope and sandbox."
+        )
+        missing = (
+            "If the correction is still missing, finish independent work. "
+            "Ask only for the exact text or a direct reference. "
+            "Do not offer to search or ask for search permission."
         )
         for delivery in (False, True):
             with self.subTest(delivery=delivery):
@@ -161,17 +165,17 @@ class AntigravityAdapterTests(unittest.TestCase):
                 entry = files[builder.ENTRY_RULE].decode()
                 self.assertEqual(entry.splitlines().count("- " + entry_guard), 1)
                 self.assertNotIn(search, " ".join(entry.split()))
-                self.assertEqual(" ".join(restore.split()).count(source + " " + search), 1)
+                self.assertEqual(" ".join(restore.split()).count(" ".join((source, search, missing))), 1)
                 self.require(
                     " ".join(restore.split()),
                     "When a correction arrives, recheck who may edit what.",
                     "Apply the change to all affected outputs within that scope.",
-                    "Flag outdated material outside it and leave it unchanged.",
+                    "Check the originals before flagging other work as stale. Leave it unchanged.",
                     "Honor any existing authorization to update linked files together.",
                 )
                 self.require(
                     entry,
-                    "Edit only authorized targets. Flag stale work outside that scope.",
+                    "Edit only authorized targets. Flag only verified stale work outside that scope.",
                 )
 
     def test_reuse_requires_verified_project_build_and_guidance(self):
