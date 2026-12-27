@@ -650,6 +650,10 @@ def _node_degrees(nodes: Sequence[Mapping[str, Any]], edges: Sequence[Mapping[st
     return degrees
 
 
+def _needs_connection(node: Mapping[str, Any]) -> bool:
+    return bool(node.get("mustClose") and not node.get("allowIsolated") and node.get("status") == "active")
+
+
 def validate_graph(graph: Mapping[str, Any]) -> list[str]:
     """校验活体工作图结构、可移植性及孤立节点策略不变量。"""
     errors: list[str] = []
@@ -728,11 +732,8 @@ def validate_graph(graph: Mapping[str, Any]) -> list[str]:
         if not isinstance(node, Mapping) or "id" not in node:
             continue
         nid = str(node["id"])
-        # 允许合法孤立探索节点（exploratory 或 allowIsolated=True）自由存在，不报错
-        is_allowed_isolated = bool(node.get("allowIsolated")) or node.get("status") == "exploratory"
-        if node.get("mustClose") and not is_allowed_isolated and node.get("status") in ("active", "unknown"):
-            if degrees.get(nid, 0) == 0:
-                errors.append(f"ungrounded_mandatory_node:{nid}")
+        if _needs_connection(node) and degrees.get(nid, 0) == 0:
+            errors.append(f"ungrounded_mandatory_node:{nid}")
 
     return errors
 
@@ -1549,17 +1550,37 @@ def reconcile_handoff_on_target(
     }
 
 
+def _prunable_ids(graph: Mapping[str, Any]) -> set[str]:
+    """Retain direct historical support if pruning the batch would strand an open duty."""
+    nodes, edges = graph["nodes"], graph["edges"]
+    retired = {n["id"] for n in nodes if n["status"] in ("closed", "deprecated")}
+    live = {n["id"] for n in nodes if n["status"] in ("active", "verified")}
+    pending = {n["id"] for n in nodes if _needs_connection(n)}
+    # This checks structural support only. A link grants no authority or evidence
+    # of completion. Candidates, exploratory endpoints and self-links cannot
+    # stand in for an independent current connection.
+    for edge in edges:
+        a, b = edge["from"], edge["to"]
+        if a != b and a in live and b in live and edge["relationStatus"] == "verified":
+            pending.discard(a)
+            pending.discard(b)
+    for edge in edges:
+        a, b = edge["from"], edge["to"]
+        if a in pending:
+            retired.discard(b)
+        if b in pending:
+            retired.discard(a)
+    return retired
+
+
 def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """裁剪已闭合或废弃节点及其悬空边，实现工作图的新陈代谢并返回不可变摘要。"""
+    """只裁剪不再支撑未决事项的历史节点，保留待核写入及原图。"""
+    if errors := validate_graph(graph):
+        raise ValueError(f"Cannot prune invalid graph: {'; '.join(errors)}")
     updated = copy.deepcopy(dict(graph))
-    kept_nodes = [
-        node for node in updated["nodes"]
-        if node.get("status") not in ("closed", "deprecated")
-    ]
-    pruned_nodes = [
-        node for node in updated["nodes"]
-        if node.get("status") in ("closed", "deprecated")
-    ]
+    prune = _prunable_ids(updated)
+    kept_nodes = [node for node in updated["nodes"] if node["id"] not in prune]
+    pruned_nodes = [node for node in updated["nodes"] if node["id"] in prune]
     kept_ids = {node["id"] for node in kept_nodes}
     kept_edges = [
         edge for edge in updated["edges"]
@@ -1577,11 +1598,12 @@ def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[s
         "prunedDigest": sha256(_canonical_json_bytes(pruned_nodes)).hexdigest(),
     }
 
+    if not pruned_nodes:
+        return updated, summary
     updated["nodes"] = kept_nodes
     updated["edges"] = kept_edges
     metadata = updated.setdefault("metadata", {})
-    history = metadata.setdefault("prunedHistory", [])
-    history.append(summary)
+    metadata.setdefault("prunedHistory", []).append(copy.deepcopy(summary))
 
     # 剪枝闭环效果节点时保留未以当前任务/目标/修订绑定回执确认的 closedEffectDigests
     digests: list[dict[str, Any]] = []
@@ -1620,6 +1642,8 @@ def prune_closed_nodes(graph: Mapping[str, Any]) -> tuple[dict[str, Any], dict[s
         metadata["closedEffectDigests"] = digests
     elif "closedEffectDigests" in metadata:
         metadata["closedEffectDigests"] = []
+    if errors := validate_graph(updated):
+        raise ValueError(f"Pruning would invalidate the graph: {'; '.join(errors)}")
     return updated, summary
 
 
@@ -1653,6 +1677,7 @@ def render_current_markdown(graph: Mapping[str, Any]) -> str:
         if status == "exploratory" or (degrees.get(node["id"], 0) == 0 and node.get("allowIsolated")):
             isolated.append(f"`{node['id']}` ({node.get('summary', node.get('sourceRef', ''))})")
 
+    active_total = sum(node["status"] not in ("closed", "deprecated") for node in nodes)
     pruned_total = sum(
         int(entry.get("prunedNodeCount", 0))
         for entry in graph.get("metadata", {}).get("prunedHistory", ())
@@ -1662,7 +1687,7 @@ def render_current_markdown(graph: Mapping[str, Any]) -> str:
         f"# CURRENT — {graph.get('taskId', 'unknown')} ({graph.get('revision', '')})",
         "",
         f"- **目标**：{graph.get('goal', '')}",
-        f"- **当前宿主**：`{graph.get('sourceHost', '')}` · **活节点**：{len(nodes)} · **已代谢**：{pruned_total}",
+        f"- **当前宿主**：`{graph.get('sourceHost', '')}` · **活节点**：{active_total} · **已代谢**：{pruned_total}",
         f"- **暂停线**：{', '.join(f'`{p}`' for p in pauses) if pauses else '无'}",
         f"- **受保护目标**：{'; '.join(protected) if protected else '无'}",
         "",

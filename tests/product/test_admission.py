@@ -1181,7 +1181,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         for key in ("duties", "qualityAxes", "scenarios"):
             changed = deepcopy(self.contract)
             scope = policy_for(changed)["scopes"][0]
-            removed = scope[key].pop()
+            # This test needs a *valid* change in membership. Keep the
+            # unique first-use scenarios required of this host.
+            removed = scope[key].pop(0)
             for row in policy_for(changed)["cases"]:
                 if row["scope"] == scope["id"]:
                     row[key] = [value for value in row[key] if value != removed]
@@ -2145,7 +2147,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                               for mode in [None, *selection["selectedModes"][entry]]]
             @self.revise_parent(base, case_id)
             def observer(material, result):
-                self.assertEqual(len(material["predicateBindings"]), 35)
+                bindings = material["predicateBindings"]
+                self.assertEqual(len(bindings), 39)
+                prefix = "/effect/requiredScenariosObserved/"
+                self.assertCountEqual(
+                    [row["pointer"].removeprefix(prefix) for row in bindings
+                     if row["pointer"].startswith(prefix)],
+                    original_case["scenarios"],
+                )
                 self.assertEqual(len(material["conditionBindings"]), len(original_conditions))
                 self.assertEqual({row["pointer"]: row["originalValue"]
                                   for row in material["conditionBindings"]}, original_conditions)

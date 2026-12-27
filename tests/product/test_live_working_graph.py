@@ -279,6 +279,87 @@ class LiveWorkingGraphTests(unittest.TestCase):
         lwg.add_node(g, "strict-duty", "intent_pause", "active", "user:turn:2", allowIsolated=False, mustClose=True)
         self.assertIn("ungrounded_mandatory_node:strict-duty", lwg.validate_graph(g))
 
+    def test_pruning_preserves_the_last_link_of_an_unfinished_obligation(self):
+        for reverse, status in ((False, "closed"), (True, "deprecated")):
+            with self.subTest(reverse=reverse, status=status):
+                graph = lwg.create_graph("delivery", "Keep the dispatch on hold", "codex")
+                lwg.add_node(graph, "hold", "intent_pause", "active", "user:turn:4",
+                             pauseMarkers=["HOLD"], pauseDomains=["shipping"], mustClose=True)
+                lwg.add_node(graph, "basis", "capability", status, "docs/architecture.md")
+                lwg.add_node(graph, "unused", "capability", status, "docs/user-guide.md")
+                pair = ("hold", "basis") if reverse else ("basis", "hold")
+                lwg.add_edge(graph, *pair, "governs", "verified", "user_bound", 1, "user:turn:4")
+                before = deepcopy(graph)
+                self.assertEqual(lwg.validate_graph(graph), [])
+                original = export_for_antigravity(graph)
+
+                kept, record = lwg.prune_closed_nodes(graph)
+                self.assertEqual(lwg.validate_graph(kept), [])
+                self.assertEqual(record["prunedNodeIds"], ["unused"])
+                self.assertEqual(graph, before)
+                self.assertEqual(kept["edges"], graph["edges"])
+                self.assertEqual(kept["nodes"][1]["status"], status)
+                self.assertEqual(export_for_antigravity(kept), original)
+                self.assertEqual(original["pauseDomains"], ["shipping"])
+                self.assertEqual(original["capabilities"], [])
+
+                # Once the pause is explicitly closed, nothing depends on this source.
+                kept["nodes"][0]["status"] = "closed"
+                retired, report = lwg.prune_closed_nodes(kept)
+                self.assertEqual(report["prunedNodeIds"], ["hold", "basis"])
+                self.assertEqual((retired["nodes"], retired["edges"]), ([], []))
+
+    def test_pruning_evaluates_a_batch_and_keeps_unconfirmed_effects_recoverable(self):
+        graph = lwg.create_graph("delivery", "Keep the unconfirmed receipt", "codex")
+        source = "docs/architecture.md"
+        lwg.add_node(graph, "pending", "unknown", "active", source, mustClose=True,
+                     blocksTargets=["shipment.md"])
+        digest = _sha256_bytes(b"first receipt")
+        lwg.add_node(graph, "first", "effect", "closed", source,
+                     targetPath="receipt.md", sha256=digest)
+        lwg.add_node(graph, "old", "capability", "closed", source)
+        for prior in ("first", "old"):
+            lwg.add_edge(graph, prior, "pending", "verifies", "verified", "runtime_observed", 1, source)
+        # Neither a self-loop, two competing proposals nor a historical
+        # relation can silently replace the last verifiable connection.
+        lwg.add_node(graph, "next", "capability", "active", source)
+        lwg.add_edge(graph, "pending", "pending", "blocks", "verified", "runtime_observed", 1, source)
+        for status in ("candidate", "disputed", "deprecated"):
+            lwg.add_edge(graph, "pending", "next", "blocks", status, "runtime_observed", .6, source)
+        expect = export_for_antigravity(graph)
+        kept, report = lwg.prune_closed_nodes(graph)
+        self.assertEqual(report["prunedNodeCount"], 0)
+        self.assertEqual(kept, graph)
+        self.assertEqual(export_for_antigravity(kept), expect)
+        self.assertEqual(expect["closedEffectDigests"][0]["expectedSha256"], digest)
+        self.assertEqual(expect["unknownLocks"][0]["blocksTargets"], ["shipment.md"])
+
+        lwg.add_edge(kept, "next", "pending", "verifies", "verified", "probe_verified", 1, source)
+        before = export_for_antigravity(kept)
+        trimmed, receipt = lwg.prune_closed_nodes(kept)
+        self.assertEqual(receipt["prunedNodeIds"], ["first", "old"])
+        self.assertEqual(export_for_antigravity(trimmed), before)
+        self.assertEqual(lwg.validate_graph(trimmed), [])
+
+    def test_an_invalid_graph_cannot_be_repaired_by_forgetting_evidence(self):
+        graph = lwg.create_graph("task", "Keep the original defect visible", "codex")
+        lwg.add_node(graph, "active", "intent_pause", "active", "user:turn:1", mustClose=True)
+        lwg.add_node(graph, "retired", "capability", "closed", "docs/architecture.md")
+        original = deepcopy(graph)
+        with self.assertRaisesRegex(ValueError, "ungrounded_mandatory_node"):
+            lwg.prune_closed_nodes(graph)
+        self.assertEqual(graph, original)
+
+    def test_empty_pruning_does_not_create_history_or_expose_a_mutable_receipt(self):
+        graph, _ = self.sample_handoff()
+        pruned, receipt = lwg.prune_closed_nodes(graph)
+        expected = deepcopy(pruned)
+        receipt["prunedNodeIds"].clear()
+        self.assertEqual(pruned, expected)
+        again, idle = lwg.prune_closed_nodes(pruned)
+        self.assertEqual(idle["prunedNodeCount"], 0)
+        self.assertEqual(again, expected)
+
     def test_export_handoff_fails_closed_above_4kb_and_prunes_closed_nodes(self):
         graph, _ = self.sample_handoff()
         pruned, s = lwg.prune_closed_nodes(graph)

@@ -59,6 +59,8 @@ class FormalHostTests(unittest.TestCase):
 
     def test_removing_both_the_scenario_and_its_check_is_not_an_escape(self):
         for scope, scenario in [
+            ("v33-codex-cli-ordinary-delivery", "idea-without-a-plan"),
+            ("v33-codex-cli-ordinary-delivery", "readme-first-use"),
             ("v33-autonomous-continuity", "transfer-writer"),
             ("v33-ag-continuity", "save-before-loss"),
             ("v33-ag-continuity", "transfer-writer"),
