@@ -112,6 +112,25 @@ class FormalHostTests(unittest.TestCase):
         self.assertEqual(report["scenarioDutyGaps"], expected)
         self.assertFalse(report["candidateEligible"])
 
+    def test_another_entry_cannot_hide_a_missing_per_case_scenario(self):
+        scenario = "single-entry-qualification"
+        for entry in ("editor", "protocol"):
+            with self.subTest(entry=entry):
+                contract = deepcopy(self.contract)
+                scope = "v33-ag-" + entry
+                case = next(c for c in contract["acceptance"]["admission"]["cases"]
+                            if c["scope"] == scope)
+                case["scenarios"].remove(scenario)
+                self.assertEqual(admission_contract_errors(contract), [])
+                summary = declaration_case_binding_summary(contract)
+                self.assertEqual(summary["scenarioDutyGaps"], {})  # Covered on another entry.
+                self.assertEqual(set(summary["caseBindingGaps"]), {scope})
+                gap = summary["caseBindingGaps"][scope][case["claims"][0]]
+                self.assertEqual(gap["missingDimensions"]["scenarios"], [scenario])
+                report = assess_development_evidence(ROOT, contract, None)
+                self.assertEqual(report["caseBindingGaps"], summary["caseBindingGaps"])
+                self.assertFalse(report["candidateEligible"])
+
     def test_antigravity_corrections_reach_the_observed_result_on_each_entry(self):
         for req, role, entry, scenario, duty, field in (
             ("A02", "first-use", "ag-desktop", "readme-first-use", "package-lifecycle",

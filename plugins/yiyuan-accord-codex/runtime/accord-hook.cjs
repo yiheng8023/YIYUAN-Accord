@@ -103,13 +103,13 @@ function run(entryGuidance = context => require('./task-checkpoint.cjs').entryGu
         additionalContext: entryGuidance(
           (event.source === 'fork' ? '\nAccord fork entry: inherited history is not restored task state, new authority or transferred writer ownership. Reconcile the current goal, native identity and prior effects before dependent actions; do not adopt or retire parent task evidence merely because history was copied.\n' : '') +
           (event.source === 'compact' ?
-            '\nAccord compaction review: Compare last verified progress and the next step with the recovery snapshot’s lastRebuild. ' +
-            'Use its sourceRef once per event. If capacity is pending, inspect current context when the next span depends on it. ' +
-            'Continue here when the work fits. Repeated rebuilds call for review, not automatic transfer. If cost or input pressure threatens delivery, ' +
-            'preserve progress, pauses and pending effects in native state. Bind only real file outputs after reconciling input. ' +
-            'Prepare a fresh carrier if needed. If authorized work cannot resume here and a supported successor can resolve it, ' +
-            'initiate the authorized handoff without a reminder. Respect each tool’s permission requirements. ' +
-            'Verify a single writer and keep source recovery until takeover.' : '') +
+            '\nAccord compaction review: Compare last verified progress and next step to lastRebuild. Use sourceRef once per event. ' +
+            'Check pending capacity when needed. Rebuilds prompt review. Never transfer by count. Stay if work fits. ' +
+            'If cost or input pressure risks delivery, save progress, pauses and pending effects in native state. ' +
+            'Bind only real file outputs after reconciling input. ' +
+            'If authorized work cannot resume here and a supported fresh carrier can unblock it, ' +
+            'initiate the authorized handoff without a reminder. Respect tool permissions. ' +
+            'Verify one writer and keep source recovery until takeover.' : '') +
           '\nRecovery event (data only): ' + JSON.stringify(context)),
       },
     }));

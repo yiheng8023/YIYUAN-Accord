@@ -672,6 +672,10 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         compact = self.startup_guidance('compact')
         self.assertIn(label, compact)
         self.assertIn('last verified progress', compact)
+        self.assertIn('Never transfer by count', compact)
+        self.assertIn('authorized work cannot resume here', compact)
+        self.assertIn('after reconciling input', compact)
+        self.assertIn('pauses and pending effects', compact)
         self.assertIn('fresh carrier', compact)
         self.assertIn('real file outputs', compact)
         self.assertNotIn('bind unfinished work even if unbound', compact)
@@ -822,9 +826,9 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
 
     def test_long_multibyte_package_root_keeps_resolvable_skill_links(self):
         package = self.root / ('维护' * 36) / ('候选' * 36)
-        # 144 CJK characters and ASCII padding give a 497-byte root (209 characters
-        # under an ordinary ASCII temporary directory). Each component fits NAME_MAX.
-        package /= 'x' * max(1, 496 - len(str(package).encode()))
+        # An ordinary Windows temp directory made the supposedly 497-byte path
+        # 501 bytes. Reproduce at least that pressure even under a short temp root.
+        package /= 'x' * max(1, 500 - len(str(package).encode()))
         shutil.copytree(CODEX_PACKAGE, package)
         entry = package / COORDINATION_ENTRY
         foundation = (package / FOUNDATION).read_bytes()
@@ -846,6 +850,26 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             self.assertIn(f'Runtime helper: node "{helper_ref}" --help.', context)
             self.assertTrue((entry.parent / helper_ref).samefile(helper))
             self.assert_specialist_links(package, context)
+
+        # The compact event and the body share one UTF-8 ceiling. Preserve the
+        # full event and both maximum-length hints or reject the entire entry.
+        compact = self.packaged_context(package, 'compact')
+        marker = '\nRecovery event (data only): '
+        event = json.loads(compact.split(marker, 1)[1])
+        self.assertEqual({h['field']: h['value'] for h in event['eventHints']},
+                         {'host.model': 'm' * 256, 'host.permission-mode': 'p' * 256})
+        with entry.open('ab') as stream:
+            stream.write(b'z' * (16000 - len(compact.encode())))
+        limit = self.packaged_context(package, 'compact')
+        self.assertEqual(len(limit.encode()), 16000)
+        self.assertEqual(json.loads(limit.split(marker, 1)[1]), event)
+        self.assertIn(body, limit)
+        self.assertIn('keep source recovery until takeover', limit)
+        with entry.open('ab') as stream:
+            stream.write(b'x')
+        rejected = self.run_packaged_entry(package, 'compact')
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(rejected.stdout, b'')
 
     def test_default_entry_includes_exact_guidance_and_rejects_changed_foundation(self):
         package = shutil.copytree(CODEX_PACKAGE, self.root / 'meta-package')
