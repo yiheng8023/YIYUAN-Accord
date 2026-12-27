@@ -51,12 +51,12 @@ flowchart TD
     Preserve --> Inspect
     Check -->|Delivered| Done["Report the verified<br/>result once"]
     Check -->|Effect unclear| Inspect["Check the executor<br/>and the target"]
-    Check -->|Conflicting evidence| Review["Identify the affected<br/>assumption"]
+    Check -->|Conflicting evidence| Review["Trace the source<br/>and its impact"]
     Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
     Inspect -->|Already delivered| Done
     Inspect -->|Confirmed omission| Shared
     Inspect -->|Still unknown| Hold["Hold this action"]
-    Review -->|Verified change| Shared
+    Review -->|Premise changed| Shared
     Review -->|Unclear impact| Hold
     Hold -->|New evidence or authority| Adapter["Recheck the entry<br/>and the source"]
     Adapter --> Shared
@@ -68,6 +68,15 @@ both. Check who relied on a report separately from what was actually changed.
 After a rebuild, use the last verified outcome, current evidence and the next
 step to decide whether to continue, preserve progress or prepare an authorized
 transfer. A notification alone cannot change the writer.
+
+A handover note may arrive alongside a corrected headcount. The count can
+be right even when a claim about its source is wrong. Trace each claim to
+the evidence it needs. Show the person the change and what remains on hold.
+A program can use a scoped reference to the same evidence. If a shared
+premise changes, revisit decisions that depend on it. When pruning a view,
+preserve the evidence needed to honour a pause or avoid repeating an effect.
+[Comparison and limits (Chinese)](../research/evaluations/continuity-3325.md#symbiosis-3325)
+
 [Worked examples](../research/evaluations/continuity-3325.md) ·
 [Separate checks for each supported host](operations/ACCEPTANCE-v3.3.md#formal-hosts-3325)
 

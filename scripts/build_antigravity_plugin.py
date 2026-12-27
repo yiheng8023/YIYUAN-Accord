@@ -157,9 +157,10 @@ Use only handles exposed here. Check the active conversation, subagent
 (`manage_subagents`) and task (`manage_task`) for owners and pending writes.
 After quiescence, use an authorized route such as `invoke_subagent`, `send_message`
 or `run_workflow` only if that receiver can continue independently. Start with
-read-only evidence. Verify the first useful action or required pause against
-originals, exclusive ownership and survival after release. A fork, helper,
-queued message or same-session resume cannot prove takeover.
+read-only evidence. Check the receiver's first useful result or required pause
+against the originals. Verify exclusive ownership before releasing responsibility.
+Check survival after release through the same receiver's next result or required
+pause. A fork, helper, queued message or same-session resume cannot prove takeover.
 """
 
 ANTIGRAVITY_CONTINUITY = f"""## Restore the current task

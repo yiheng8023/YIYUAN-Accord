@@ -202,7 +202,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "effd3560acd0f165a6a69dc73207123edc4dbb32e78caa0562541fdcec4a4547",
+        "packageSha256": "4f5afc46c8c31e8e3b8cfc3d00c74a21a6802711cecb322380d09f9a5c6b387a",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",

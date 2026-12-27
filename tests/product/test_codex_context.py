@@ -1350,7 +1350,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def rollout_page_path(self, old, timestamp, page):
         return old.with_name(old.name.replace('00-00-00', timestamp).replace(self.OLD_PAGE, page))
 
-    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None, prefix=None):
+    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None, prefix=None, omit_old_mode=False):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
@@ -1364,6 +1364,8 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             old_ctx['effort'] = old_effort
             old_ctx['collaboration_mode'] = deepcopy(old_ctx['collaboration_mode'])
             old_ctx['collaboration_mode']['settings']['reasoning_effort'] = old_effort
+        if omit_old_mode:
+            old_ctx.pop('collaboration_mode')
         applied, perm = applied_settings(session, settings), self._perm_snap()
         old_rows.extend([applied, *([perm] if with_perm else []), *(rollout_item('function_call', namespace='mcp__accord_state', name=n, call_id=c,
             internal_chat_message_metadata_passthrough={'turn_id': old_turn}) for n, c in calls)])
@@ -1394,13 +1396,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, bulk_lines=0, meter=False,
                             old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1,
-                            mid_media=None, prefix=None):
+                            mid_media=None, prefix=None, omit_old_mode=False):
         """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
             contract, calls=(('manage_task_state', 'call-bind'), *(
                 ('inspect_task_state', 'call-read' if i == 0 else f'call-read-{i}') for i in range(sealed_calls))), close_old=False,
-            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort, prefix=prefix)
+            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort, prefix=prefix, omit_old_mode=omit_old_mode)
         permission_snapshot = lambda: deepcopy(perm)
         if old_unsealed in ('extra-turn', 'late-then-extra', 'overload-then-extra'):
             old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
@@ -2826,6 +2828,27 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         ctx = self.build_rollout_chain(zero_pages=1, zero_settings=0)
         before = self.state_snapshot()
         self.assert_chain_refused(ctx, self.INCOMPLETE_SUCCESSOR, before)
+
+    def test_later_settings_cannot_establish_the_previous_turn_mode(self):
+        # The original context omitted its mode before capture. All later
+        # settings and the next turn agree, but cannot vouch for the old one.
+        ctx = self.build_rollout_chain(zero_pages=2, omit_old_mode=True)
+        before = self.state_snapshot()
+        self.assert_chain_refused(ctx, 'native-input-control-needs-reconciliation', before)
+        self.assertTrue(self.review_chain(ctx, ctx['preview'](), 'f' * 64)['isError'])
+        self.assert_unchanged(before)
+
+    def test_settings_only_pages_can_keep_a_proven_previous_mode(self):
+        ctx = self.build_rollout_chain(zero_pages=2)
+        before = self.state_snapshot()
+
+        def omit_mode(rows):
+            for row in rows[1:]:
+                row['payload']['thread_settings'].pop('collaboration_mode')
+
+        self.relink_zero_chain(ctx, omit_mode, lambda rows: None)
+        current, review = self.preview_chain(ctx)
+        self.bind_paused_chain(ctx, current, review, before)
 
     def test_adopted_multi_page_chain_does_not_relax_permissions_or_mode_after_zero_turn_pages(self):
         ctx = self.build_rollout_chain(zero_pages=2)
