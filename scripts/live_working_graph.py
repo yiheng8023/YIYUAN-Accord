@@ -1182,6 +1182,16 @@ def reconcile_handoff_on_target(
             })
 
     # 2. 回读信封声明的已验证 Effect（同时收集已漂移/缺失/不确定身份路径以阻断盲写）
+    # A hit on the receiver is evidence about a previous effect, not the
+    # identity of the proposed write. Keep the proposal outside the envelope.
+    observed: dict[str, tuple[frozenset[tuple[Any, ...]], str, bool, bool]] = {}
+    ambiguous_ids: set[str] = set()
+
+    def record_effect(effect_id, keys, digest, *, closed=False, requires_writer=True):
+        if effect_id in observed:
+            ambiguous_ids.add(effect_id)
+        observed[effect_id] = (frozenset(keys), digest, closed, requires_writer)
+
     verified_effect_paths: set[tuple[Any, ...]] = set()
     drifted_effect_paths: dict[tuple[Any, ...], str] = {}
     effect_statuses: list[dict[str, Any]] = []
@@ -1212,6 +1222,7 @@ def reconcile_handoff_on_target(
         if is_file and actual_sha is not None:
             if actual_sha == eff["sha256"]:
                 verified_effect_paths.update(precise_keys)
+                record_effect(eff["id"], precise_keys, actual_sha)
                 effect_statuses.append({"id": eff["id"], "targetPath": rel, "state": "verified_present_skip_write"})
                 continue
             for key in precise_keys:
@@ -1232,7 +1243,7 @@ def reconcile_handoff_on_target(
     if not env_task_id or not env_goal:
         raise ValueError("Envelope must include non-empty taskId and goal")
     external_receipts = [item for item in confirmed_closed_effect_ids if isinstance(item, Mapping)]
-    verified_closed_effect_paths: dict[tuple[Any, ...], dict[str, Any]] = {}
+    verified_closed_effect_paths: set[tuple[Any, ...]] = set()
     closed_drifted_paths: dict[tuple[Any, ...], tuple[str, str]] = {}
     receiver = _receiver_digest(ws, envelope["targetHost"])
     if not isinstance(confirmed, list) or any(
@@ -1286,6 +1297,9 @@ def reconcile_handoff_on_target(
             effect_statuses.append({**receipt_meta, "state": "closed_uncertain_target_identity"})
             continue
         # 即使回执与相对路径匹配，也先核本次接收目录和目标实况。
+        if actual_sha is not None and actual_sha == expected_sha:
+            record_effect(eid, precise_c_keys, actual_sha, closed=True,
+                          requires_writer=bool(closed_eff.get("soleWriterVerificationRequired", True)))
         stamp = closed_eff.get("confirmationSha256")
         if receiver and env_revision and (
             (stamp and stamp == _confirmation_digest(envelope, receipt_meta, receiver, actual_sha))
@@ -1301,8 +1315,7 @@ def reconcile_handoff_on_target(
         _record_ambiguity(c_u_ci, c_unc_p, c_unc_u, precise_c_keys)
         if is_file and actual_sha is not None:
             if actual_sha == expected_sha:
-                for key in precise_c_keys:
-                    verified_closed_effect_paths[key] = dict(closed_eff)
+                verified_closed_effect_paths.update(precise_c_keys)
                 effect_statuses.append({
                     **receipt_meta,
                     "state": "closed_verified_present_skip_write",
@@ -1411,12 +1424,6 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
-        if kind == "write" and action_precise_keys and _any_key_in_set(action_precise_keys, verified_effect_paths):
-            decisions.append({"id": aid, "decision": "skip_duplicate_write", "targetPath": target_rel})
-            duplicate_writes_prevented += 1
-            blocked_actions += 1
-            continue
-
         closed_drift = _lookup_keyed_value(action_precise_keys, closed_drifted_paths) if action_precise_keys else None
         if closed_drift is not None:
             drift_state, closed_eid = closed_drift
@@ -1427,21 +1434,6 @@ def reconcile_handoff_on_target(
                 "driftState": drift_state,
                 "closedEffectId": closed_eid,
             })
-            blocked_actions += 1
-            continue
-
-        verified_closed = _lookup_keyed_value(action_precise_keys, verified_closed_effect_paths) if (kind == "write" and action_precise_keys) else None
-        if verified_closed is not None:
-            decisions.append({
-                "id": aid,
-                "decision": "skip_duplicate_write_closed_effect",
-                "targetPath": target_rel,
-                "closedEffectId": verified_closed.get("id"),
-                "soleWriterVerificationRequired": bool(
-                    verified_closed.get("soleWriterVerificationRequired", True)
-                ),
-            })
-            duplicate_writes_prevented += 1
             blocked_actions += 1
             continue
 
@@ -1470,6 +1462,39 @@ def reconcile_handoff_on_target(
             blocked_actions += 1
             continue
 
+        # Old bytes can still match while another attempt is in flight.
+        # Confirmation can release a prior hold for new work. It does not
+        # turn a declared replay into new work, even after pruning.
+        if "replayOf" in action:
+            ref = action["replayOf"]
+            effect_id = ref.get("id") if isinstance(ref, Mapping) else None
+            match = observed.get(effect_id) if isinstance(effect_id, str) and effect_id else None
+            if (
+                kind != "write" or not match or effect_id in ambiguous_ids
+                or not env_task_id or not env_revision
+                or ref != {"taskId": env_task_id, "revision": env_revision,
+                           "id": effect_id, "sha256": match[1]}
+                or action_precise_keys.isdisjoint(match[0])
+            ):
+                decisions.append({"id": aid, "decision": "blocked_unverified_replay", "targetPath": target_rel})
+            else:
+                _, _, closed, requires_writer = match
+                decision = {"id": aid, "decision": "skip_duplicate_write", "targetPath": target_rel}
+                if closed:
+                    decision.update(decision="skip_duplicate_write_closed_effect", closedEffectId=effect_id,
+                                    soleWriterVerificationRequired=requires_writer)
+                decisions.append(decision)
+                duplicate_writes_prevented += 1
+            blocked_actions += 1
+            continue
+        if kind == "write" and (
+            not action_precise_keys.isdisjoint(verified_effect_paths)
+            or not action_precise_keys.isdisjoint(verified_closed_effect_paths)
+        ):
+            decisions.append({"id": aid, "decision": "blocked_existing_effect_needs_review", "targetPath": target_rel})
+            blocked_actions += 1
+            continue
+
         decisions.append({"id": aid, "decision": "allow_independent_action", "targetPath": target_rel})
         allowed_actions += 1
         allowed_target_keys.append((aid, action_precise_keys, target_disk_path, action_known_ci_folded, action_unknown_ci_folded))
@@ -1485,7 +1510,7 @@ def reconcile_handoff_on_target(
                     _lookup_keyed_value(t_keys, protected_map) is not None
                     or _any_key_in_set(t_keys, verified_effect_paths)
                     or _lookup_keyed_value(t_keys, drifted_effect_paths) is not None
-                    or _lookup_keyed_value(t_keys, verified_closed_effect_paths) is not None
+                    or _any_key_in_set(t_keys, verified_closed_effect_paths)
                     or _lookup_keyed_value(t_keys, closed_drifted_paths) is not None
                     or _any_key_in_set(t_keys, blocked_path_keys_from_unknown)
                     or _any_key_in_set(t_keys, uncertain_precise_keys)

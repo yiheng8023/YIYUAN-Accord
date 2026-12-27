@@ -6101,7 +6101,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         p = self.run_node_json(['-e', script, str(CHECKPOINT), str(BRIDGE)], self.params)
         self.assertEqual(self.json_output(p)['value']['context']['reason'], 'input-changed-between-state-and-context')
 
-    def append_desktop_rebuild(self, context, usage):
+    def append_desktop_rebuild(self, context, usage, item_id='done'):
         transcript = self.rollout_path()
         start = transcript.stat().st_size
         thread = self.turn_metadata['thread_id']
@@ -6113,7 +6113,7 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
             'resume_metadata': {'last_started_turn_id': turn}}
         completed = {'type': 'item_completed', 'thread_id': thread, 'turn_id': turn,
                      'started_at_ms': end - 1000, 'completed_at_ms': end,
-                     'item': {'type': 'ContextCompaction', 'id': 'done'}}
+                     'item': {'type': 'ContextCompaction', 'id': item_id}}
         with transcript.open('a', encoding='utf-8') as stream:
             for row in (rollout_record('compacted', snapshot),
                         rollout_record('world_state', {'full': True, 'state': {}}), context, usage,
@@ -6145,6 +6145,8 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         })
         snapshot = recovery()
         self.assertEqual(snapshot['checkpoint']['mode'], 'unbound')
+        for field in ('scope', 'earlierDistinctCompletionObserved', 'sourceBytes'):
+            self.assertEqual(snapshot['lastRebuild'][field], observed['context']['compaction'][field])
         self.assertEqual((snapshot['lastRebuild']['durationMs'], snapshot['lastRebuild']['windowTokens'],
                           snapshot['lastRebuild']['turnId']), (1000, 12000, meta['turn_id']))
         assessment = self.context_assessment(observed)
@@ -6155,6 +6157,18 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                 result = self.inspect()['value']['contextAssessment']
                 self.assertEqual(result['decision'], expected)
                 self.assertFalse(result['sourceReleaseAllowed'])
+                if expected == 'prepare-handoff':
+                    self.assertIn('current checkpoint', result['recoveryAdvice'])
+                    self.assertIn('authorized', result['recoveryAdvice'])
+                    self.assertIn('keep source recovery', result['recoveryAdvice'])
+                else:
+                    self.assertNotIn('recoveryAdvice', result)
+                self.assertEqual(self.inspect()['value']['checkpoint']['snapshot']['revision'], 0)
+
+        self.append_desktop_rebuild(records[1], records[-1], item_id='second')
+        later = recovery()['lastRebuild']
+        self.assertTrue(later['earlierDistinctCompletionObserved'])
+        self.assertNotEqual(later['sourceRef'], snapshot['lastRebuild']['sourceRef'])
 
     def test_context_assessment_uses_prior_basis_and_consumes_same_generation_growth(self):
         self.native_context()

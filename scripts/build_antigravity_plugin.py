@@ -153,13 +153,13 @@ An empty response cannot establish that nothing happened.
 
 ## Transfer responsibility
 
-Before transferring write responsibility to a successor subagent or workflow, inspect
-active conversation, subagent (`manage_subagents`), and background task (`manage_task`)
-handles when exposed by the active entry to confirm the current owner and verify prior
-writes have stopped. Dispatch the bounded handoff (`invoke_subagent`, `send_message`, or
-`run_workflow`) with explicit scope and frozen inputs, verify the successor's concrete
-workspace/output effects before releasing responsibility, and check cross-exit resumption
-separately.
+Use only handles exposed here. Check the active conversation, subagent
+(`manage_subagents`) and task (`manage_task`) for owners and pending writes.
+After quiescence, use an authorized route such as `invoke_subagent`, `send_message`
+or `run_workflow` only if that receiver can continue independently. Start with
+read-only evidence. Verify the first useful action or required pause against
+originals, exclusive ownership and survival after release. A fork, helper,
+queued message or same-session resume cannot prove takeover.
 """
 
 ANTIGRAVITY_CONTINUITY = f"""## Restore the current task
@@ -170,6 +170,14 @@ Check the linked Antigravity conversation, `CHECKPOINT` boundaries and any works
 state for the same task. Recheck the active rules, permissions and scope before
 relying on earlier access or effects. Preserve the current goal, user instructions,
 pauses, verified results and unresolved effects.
+
+After a rebuild or a stall, compare the last useful result and the next
+step. Continue here if safe. Preserve the task before loss. If recovery
+here fails, check whether an authorized independent receiver can remove
+the obstacle. Initiate that transfer without waiting for a reminder.
+Confirm the exact receiver and pause the old writer before any new write.
+Without that route, keep the source recoverable and identify the missing
+condition. Never invent a file or open unrelated history to enable transfer.
 
 Use the correction from a verified handoff, quote or direct chat reference.
 Permission to apply it grants no history search.

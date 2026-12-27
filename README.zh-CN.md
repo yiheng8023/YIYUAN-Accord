@@ -40,7 +40,7 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
 
-请先确认 [3.3.24 正式版](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)已发布，再按以下步骤安装。若尚未发布，请用[最新正式版](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)随附的安装说明。
+安装请用 [3.3.24 正式版](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)。下面的命令和附件对应这个版本。[开发中的工作](docs/operations/PLAN-v3.3.md#current-work)单独记录。
 
 ## 我的 agent 能用 Accord 吗？
 
@@ -62,7 +62,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改，当前文件的行内差异仍保留。即使关闭自动接受，发出下一条消息仍会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.24`。不读宿主个人配置。无法确认生效副本时请说明。另请审阅一份草稿，列出问题，保留原文。
+> 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.24`。不读宿主个人配置。若无法确认加载的是哪一份，请说明还缺什么，先不做这次验证练习。确认已加载目标版本后，再审阅我提供的不含敏感信息的练习稿。只列问题，保留原文。
 
 [选择项目或用户安装、验证与恢复](docs/user-guide.md#ag-install-zh) · [从指定提交重建（英文）](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -104,9 +104,9 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 **换到需要查证的任务。** 比如你要一张给新用户的排障卡。agent 用应用里的工具读说明、写卡片。Accord 帮它区分插件是否安装、启用、获得必要信任，以及当前会话是否真的加载。若版本变了，就复核受影响的步骤。需要你信任某个 Hook 时，agent 可以先整理其他步骤，把决定留给你。[看两组卡片的实测结果](#普通任务的对照结果)
 
-**继续上次的工作。** 在支持的宿主中，agent 能核对已保存的目标、输入和未完事项。若中断前已经请求发送，却查不到结果，先查原来的发送记录。仅凭没有回执，不能再发一次。[各方如何配合](docs/architecture.md#design-to-host) 各宿主用自己的方式接入，Accord 的协作原则不依赖某一家厂商或某个模型。
+**继续上次的工作。** 在支持的宿主中，agent 能核对已保存的目标、输入和未完事项。若中断前已经请求发送，却查不到结果，先查原来的发送记录。仅凭没有回执，不能再发一次。即使找到了发送记录，也要单独核实对方是否收到。[各方如何配合](docs/architecture.md#design-to-host) 各宿主用自己的方式接入，Accord 的协作原则不依赖某一家厂商或某个模型。
 
-**查一处变化的影响。** 在支持的 Codex 任务中，可以问“原文变了，哪些交付要重查？”维护者也能从同一项设计职责查到受影响的能力、案例和来源。两种查询各用自己的依据。[关系图与 JSON 查询](docs/architecture.md#querying-the-local-views) · [验收标准](docs/operations/ACCEPTANCE-v3.3.md#checks-3323)
+**查一处变化的影响。** 在支持的 Codex 任务中，可以问“原文变了，哪些交付要重查？”维护者也能从同一项设计职责查到受影响的能力、案例和来源。两种查询各用自己的依据。[关系图与 JSON 查询](docs/architecture.md#querying-the-local-views) · [验收标准](docs/operations/ACCEPTANCE-v3.3.md#checks-3325)
 
 在 Codex 中，你可以让 agent 为任务选择已启用的 Skill。通常需要点名的 Skill，只有宿主和作者都允许代选时才包含在内。agent 会核对原文及其对交付的实际帮助。在 Antigravity 中，限用户调用的 Skill 需要你通过宿主亲自选择。其他宿主按各自的调用规则处理。安装扩展或需要新授权时由你决定。需求变化或工作中断后，agent 还要核对哪些要求和成果依然有效。[Codex 如何发现和使用 Skill](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [进阶阅读](docs/user-guide.md#原理与进阶阅读)
 
@@ -157,7 +157,7 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 - **想复现一个问题**，请对照实测记录中的版本和条件。只用过一个应用也能帮忙。比如，更新后原对话仍显示旧版本，新对话却已生效。分享时请隐去私人信息。
 - **想改进适配**，先看[哪些职责共用，哪些由宿主实现](docs/architecture.md#future-host-adaptation-isolation-and-reuse)。欢迎提交观察、文档修订或代码。
 
-[用户指南](docs/user-guide.md#中文使用指南) · [当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md#checks-3323) · [历史记录](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
+[用户指南](docs/user-guide.md#中文使用指南) · [当前计划](docs/operations/PLAN-v3.3.md#current-work) · [验收依据](docs/operations/ACCEPTANCE-v3.3.md#checks-3325) · [历史记录](docs/operations/CONTINUATION.md) · [更新日志](CHANGELOG.md)
 
 ## 愿景与共创
 

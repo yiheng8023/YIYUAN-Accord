@@ -283,7 +283,9 @@ class CombinedOrganicWorkflowTests(unittest.TestCase):
             closed_rec = lwg.reconcile_handoff_on_target(
                 pruned_env,
                 ws,
-                [{"id": "replay-smoke", "kind": "write", "targetPath": "smoke-report.md"}],
+                [{"id": "replay-smoke", "kind": "write", "targetPath": "smoke-report.md",
+                  "replayOf": {"taskId": graph["taskId"], "revision": graph["revision"],
+                               "id": "eff-smoke", "sha256": smoke_sha}}],
             )
             self.assertEqual(closed_rec["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
 

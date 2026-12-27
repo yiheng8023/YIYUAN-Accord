@@ -68,7 +68,11 @@ failure watermarks. Recover sufficient evidence through an authorized host.
 ## Interruptions and changed surroundings
 
 With or without a workspace, trace the task through authorized sources.
-A shared folder or the latest chat alone cannot establish a handoff.
+A shared folder or recent chat cannot establish a handoff.
+If repeated recovery blocks authorized work, preserve state before loss.
+When a fresh receiver can resolve it and local recovery cannot, initiate
+the supported transfer within authority without waiting for a prompt.
+Keep recovery until a verified sole writer continues after the switch.
 Check what reached the recipient and revisit linked earlier chats for
 later corrections or withdrawals. Keep unaffected commitments and pauses.
 Hold only actions that depend on missing or conflicting evidence.
@@ -125,24 +129,21 @@ short step with an independent basis or prepare recovery. Reassess on a new
 paired report or material change. Reconcile inputs, pauses and effects from
 original host records. Keep the source until verified takeover.
 
-Local Codex CLI, app and IDE clients share the Codex foundation and configuration;
-app and IDE can continue the same project chat. Prefer supported same-task resume
-or compaction when sufficient. A client switch alone needs no SDK transfer or new
-controller. Check the actual thread, effective settings, pauses, pending effects
-and writer before continuing; shared history alone grants no control or write right.
-Reuse proven common behavior and check only consequential entry differences.
+Local CLI, app and IDE clients share a Codex foundation. Prefer same-task
+resume or compaction when sufficient. A client switch alone needs no transfer.
+Check thread, settings, pauses, pending effects and writer. Reuse proven
+behavior. Shared history grants no rights.
 
 For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
 before effects. An ordinary root MCP transfer requires current input, scoped
 quiescence and independent review. On an owned App Server, use the registered
 `accord_request_handoff` when an eligible successor must take the sole-writer role.
-A parallel helper has no writer lease. Task-wide denials apply to every carrier.
-The owner binds transport, timing and recovery, then drives preparation, reviewed
-commit and release. Verify cold intake, useful continuation and writer ownership.
-Installation gives no control of existing Desktop/IDE tasks. Check connection and
-source-tool registration separately. Discovery is read-only. Queueing messages or
-starting shared infrastructure requires authority. Preserve unrelated clients.
+A helper has no lease. Denials follow the task. The owner binds transport,
+timing and recovery and drives preparation, reviewed commit and release.
+Check connection and tool registration separately. Installation grants
+no Desktop/IDE control. Discovery is read-only. Messages and shared service
+startup require authority. Protect other clients.
 
 Keep the bound checkout unless transfer is authorized. Quiesce transferred writes,
 rebind the exact destination's authority, paths and state, and keep recovery until

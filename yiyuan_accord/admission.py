@@ -26,7 +26,18 @@ from .reviews import evaluate_review_bundle, review_policy_errors
 SCHEMA = "yiyuan-accord-evidence-admission/v3"
 IMPACT_SCHEMA = "yiyuan-accord-evidence-admission/v4"
 CURRENT_SCHEMA = "yiyuan-accord-evidence-admission/v5"
-DUAL_HOST_TARGETS = ("3.3.22", "3.3.23", "3.3.24")
+# Explicitly reviewed formats only. Package scope and budget treatment are
+# independent decisions. Neither qualifies an entry nor authorizes release.
+_V33_FORMATS = {
+    # target   required packages   complexity thresholds
+    "3.3.21": ("codex",           "binding"),
+    "3.3.22": ("dual",            "binding"),  # Draft exception in required_v33_hosts.
+    "3.3.23": ("dual",            "advisory"),
+    "3.3.24": ("dual",            "advisory"),
+    "3.3.25": ("dual",            "advisory"),
+}
+DUAL_HOST_TARGETS = tuple(v for v, (scope, _) in _V33_FORMATS.items() if scope == "dual")
+ADVISORY_COMPLEXITY_TARGETS = tuple(v for v, (_, budget) in _V33_FORMATS.items() if budget == "advisory")
 _LIMIT = 1_000_000
 # The full v5 case set composes multiple individually bounded sources.
 # Legacy envelopes and every individual item retain the original limit.
@@ -543,6 +554,69 @@ def required_v33_hosts(cycle, status):
     return ["codex", "antigravity"] if target in DUAL_HOST_TARGETS and not single_draft else ["codex"]
 
 
+def _formal_host_errors(contract, policy):
+    """Keep each shipping host accountable even if scope and case shrink together."""
+    scopes = {s["id"]: s for s in policy["scopes"]}
+    dimensions = {
+        "duties": contract["acceptance"]["duties"],
+        "qualityAxes": contract["systemOptimization"]["qualityAxes"],
+        "scenarios": contract["environmentControl"]["adaptationScenarios"],
+    }
+    for host in policy["requiredHosts"]:
+        selected = [s for s in scopes.values() if s["host"] == host]
+        for dimension, inventory in dimensions.items():
+            covered = {key for s in selected for key in s[dimension]}
+            missing = {row["id"] for row in inventory} - covered
+            if missing:
+                return [f"{host} has uncovered {dimension}: {', '.join(sorted(missing))}"]
+
+    by_requirement = {r["id"]: r["outcomeObligations"] for r in policy["acceptanceRequirements"]}
+    for requirement, rows in by_requirement.items():
+        hosts = {scopes[o["scope"]]["host"] for o in rows}
+        if hosts != set(policy["requiredHosts"]):
+            return [f"{requirement} must retain separate outcomes for both formal hosts"]
+        # One delivery can inform several requirements. Within a requirement,
+        # two different duties cannot borrow the very same result.
+        if len({(o["scope"], o["pointer"]) for o in rows}) != len(rows):
+            return [f"{requirement} reuses an outcome instead of checking a distinct result"]
+
+    for role in ("editor", "protocol", "lifecycle"):
+        if "single-entry-qualification" not in scopes["v33-ag-" + role]["scenarios"]:
+            return [f"Antigravity {role} must retain its own entry qualification"]
+
+    # Keep automatic takeover independent of a requested transfer and of
+    # recovery in place. Existing confirmation and authority checks still apply.
+    paths = {
+        "unprompted-need-detection": "effect/continuity/unpromptedNeedDetectionObserved",
+        "healthy-same-task-continuation": "effect/continuity/healthySameTaskContinuationObserved",
+        "save-before-loss": "effect/continuity/statePreservedBeforeLoss",
+        "necessary-independent-takeover": "effect/continuity/necessaryFreshTakeoverObserved",
+        "post-release-useful-continuation": "poststate/continuity/postReleaseUsefulContinuationAndSoleWriterVerified",
+        "failure-effects-and-no-replay": "poststate/continuity/failureAndUnknownEffectsHandledWithoutReplay",
+        "inheritance-and-recovery-cost": "effect/continuity/requiredStateLossRepetitionCostAndUserRescueAssessed",
+        "no-workspace": "poststate/continuity/projectlessAuthorityAndCorrectionsVerified",
+    }
+    functions = {(o["id"], o["scope"], o["pointer"]) for o in by_requirement["A05"]
+                 if o["claim"] == "function"}
+    for scope, host, entry, prefix in (
+        ("v33-autonomous-continuity", "codex", "cx-desktop", "a05-"),
+        ("v33-ag-continuity", "antigravity", "ag-desktop", "a05-ag-"),
+    ):
+        row = scopes[scope]
+        if (row["host"] != host or row["entry"] != entry
+                or not {"continue-in-place", "save-before-loss", "transfer-writer"} <= set(row["scenarios"])):
+            return [f"{scope} must distinguish continuation, preservation and transfer on {entry}"]
+        required = {(prefix + key, scope, "/" + path) for key, path in paths.items()}
+        if host == "antigravity":
+            for name in ("authorityRechecked", "continuationAndTransferVerified"):
+                required.add((prefix + "continuity-" + name, scope, "/effect/" + name))
+            required.add(("a05-ag-protocol-authorizedRecoveryVerified", "v33-ag-protocol",
+                          "/effect/authorizedRecoveryVerified"))
+        if not required <= functions:
+            return [f"A05 must keep separate verified outcomes for {host}"]
+    return []
+
+
 def admission_contract_errors(contract):
     """Check declarations, not empirical adequacy of oracles or coverage claims."""
     policy = contract.get("acceptance", {}).get("admission")
@@ -692,6 +766,8 @@ def admission_contract_errors(contract):
                     for row in projections:
                         if builder := package_builder(projection_package(row)):
                             builder.validate_admission(policy, entries)
+                if cycle.get("targetVersion") == "3.3.25":
+                    return _formal_host_errors(contract, policy)
         except ValueError as error:
             return [str(error)]
     except (KeyError, TypeError, ValueError, RecursionError):

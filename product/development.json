@@ -2,10 +2,10 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "candidate-frozen",
+  "status": "in-development",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
-    "basis": "The maintainer authorized 3.3.24 development and conditional release of the two existing formal packages. Preserve personal trust decisions and the three preview scopes.",
+    "basis": "The maintainer approved local 3.3.25 development, controlled verification and joint review. The previous release authorization ended with 3.3.24. Preserve personal decisions and existing distribution boundaries.",
     "scope": [
       "source-semantics",
       "full-function-acceptance-mapping",
@@ -28,8 +28,8 @@
       "blind-process-termination-or-global-environment-reset"
     ],
     "conditionalRelease": {
-      "target": "3.3.24",
-      "decision": "user-authorized-after-acceptance",
+      "target": "3.3.25",
+      "decision": "not-authorized",
       "ready": false,
       "conditions": [
         "all-in-scope-changes-committed-and-exact-candidate-pushed",
@@ -40,15 +40,15 @@
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
-      "rule": "Freeze both packages. Require functional qualification, independent review, Antigravity review of the same candidate and hosted checks before integration through a pull request. Verify the resulting revision before release, install in existing scopes and recheck actual loading, effects and rollback. No social publication or personal configuration repository changes."
+      "rule": "No release or installation is authorized for this target. Future publication needs a separate decision, both packages, applicable entry evidence, independent and Antigravity review of the same frozen candidate and hosted checks. Preserve release and rollback evidence."
     },
     "rule": "Follow PLAN current-work. Use controlled development profiles. Preserve the public install source until a new release is qualified. Personal trust stays with the user."
   },
-  "baselineRole": "The public baseline is v3.3.23 at c564d33f73a6d08f5f37ba9abe905c9078481e15. PLAN links the release, CI and host-specific evidence.",
+  "baselineRole": "The public baseline is v3.3.24 at 473ad70bae3ac81a676e9a3e14463796089004c0. PLAN links the release, CI and host-specific evidence.",
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
-    "targetVersion": "3.3.24",
-    "versionState": "final-candidate-not-publication-proof",
+    "targetVersion": "3.3.25",
+    "versionState": "development-target-not-published",
     "existingHosts": [
       "codex",
       "antigravity"
@@ -56,7 +56,7 @@
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["claude", "pi", "deepseek-harness"],
     "scopeRule": "Codex and Google Antigravity are both required for this development cycle. Check Desktop, interactive and non-interactive CLI, the official VS Code extension and shared effects separately. Standalone ACP is not an editor result. Keep Claude Code, Pi and DeepSeek Harness in separate qualification. Preserve earlier evidence within its verified scope. Shared defects block all affected packages. Require independent review and an Antigravity review of the same frozen candidate in the pull request.",
-    "sourceDecision": "Keep v3.3.23 as the public installation baseline until the 3.3.24 candidate passes review and is published.",
+    "sourceDecision": "Use v3.3.24 for both public installation paths. Local development packages have no release status.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -134,15 +134,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.24",
-    "publicInstallationSource": "c564d33f73a6d08f5f37ba9abe905c9078481e15",
+    "version": "3.3.25-dev.1",
+    "publicInstallationSource": "473ad70bae3ac81a676e9a3e14463796089004c0",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.24",
-        "packageSha256": "47b78b8644c9e396e44ade8b6d641de6ee9f3f8b340e1e0214bb171a57e0d11a",
+        "packageVersion": "3.3.25-dev.1",
+        "packageSha256": "43a013ec44e4d6b36252be44c857278f349eea32c6c419060b024a06dc5cabc0",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -201,8 +201,8 @@
       {
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
-        "packageVersion": "3.3.24",
-        "packageSha256": "bc4345049a0b9333b4814b357c5f6314ba943cfdc48364f6a329f74c2f33d28e",
+        "packageVersion": "3.3.25-dev.1",
+        "packageSha256": "effd3560acd0f165a6a69dc73207123edc4dbb32e78caa0562541fdcec4a4547",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -316,6 +316,7 @@
       "tests/product/test_codex_events.py",
       "tests/product/test_coordination_observer.py",
       "tests/product/test_development.py",
+      "tests/product/test_formal_hosts.py",
       "tests/product/test_product_control.py",
       "tests/product/test_task_checkpoint.py",
       "tests/product/test_carrier_handoff.py",
@@ -399,6 +400,7 @@
       "CODE_OF_CONDUCT.md",
       "SUPPORT.md",
       "research/evaluations/accord-toggle-v1.md",
+      "research/evaluations/continuity-3325.md",
       "evals/comparisons/accord-toggle-v1.json",
       "scripts/grade_accord_comparison.py",
       "tests/product/test_accord_comparison.py",
@@ -1247,6 +1249,94 @@
         "conditions": "依赖具体 API、模式及宿主接入；应用仍执行工具并管理待完成工作。API 文档支持不证明当前 Desktop/CLI 已暴露，也不能推断为独立持久执行器。",
         "localObservationIds": [],
         "currentEffect": "unverified"
+      },
+      {
+        "id": "ag-desktop",
+        "host": "antigravity",
+        "name": "本机项目与无项目会话",
+        "officialSource": "https://antigravity.google/docs/overview/",
+        "surface": "桌面会话、文件审查、工作区和操作授权。",
+        "conditions": "按会话核对项目、实际来源、权限及在途项。无工作区时不扩大历史检索。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-print",
+        "host": "antigravity",
+        "name": "非交互任务",
+        "officialSource": "https://antigravity.google/docs/cli/headless/",
+        "surface": "单次输入、标准输出、错误及退出结果。",
+        "conditions": "分别核对响应、执行及目标后态。进程退出不证明业务交付或目标接管。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-editor",
+        "host": "antigravity",
+        "name": "编辑器入口",
+        "officialSource": "https://antigravity.google/docs/ide/extensions/vscode/",
+        "surface": "官方 VS Code 扩展连接编辑器与运行服务。",
+        "conditions": "分别查活动文件、后台待审和随消息附带的批注，核实际服务与扩展版本。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-protocol",
+        "host": "antigravity",
+        "name": "独立协议客户端",
+        "officialSource": "https://antigravity.google/docs/ide/extensions/acp/",
+        "surface": "独立 agy acp 通过标准输入输出提供 ACP。",
+        "conditions": "绑定请求、权限决定、终态与目标。拒绝后空答保留为缺口，不借用编辑器证据。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-sessions",
+        "host": "antigravity",
+        "name": "续做与换会话",
+        "officialSource": "https://antigravity.google/docs/cli/conversations/",
+        "surface": "会话选择、显式恢复、分叉和压缩。",
+        "conditions": "指定原任务、接收方、核收和停写依据。恢复与带历史分叉不证明新接收方独占续做。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-terminal",
+        "host": "antigravity",
+        "name": "普通交互终端",
+        "officialSource": "https://antigravity.google/docs/cli/reference/",
+        "surface": "启动选项、交互命令和会话内选择。",
+        "conditions": "本人选择及目录信任分别核对，不以可列举或可读代替实际使用。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-plugins",
+        "host": "antigravity",
+        "name": "分发与来源",
+        "officialSource": "https://antigravity.google/docs/plugins/",
+        "surface": "插件组合规则、技能和可选组件。",
+        "conditions": "核对工作区与用户级来源、版本、实际加载、升级与回退。能力可选不代表本包启用。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-skills",
+        "host": "antigravity",
+        "name": "技能发现与选用",
+        "officialSource": "https://antigravity.google/docs/skills/",
+        "surface": "按描述发现候选，使用时核查实际原文。",
+        "conditions": "区分谁选择、是否受托、是否实际采用及退出。缺授权保留原生替代。",
+        "localObservationIds": [],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
       }
     ],
     "accord": [
@@ -1258,7 +1348,10 @@
           "cc-permissions",
           "cc-tools",
           "gpt6-cognition",
-          "gpt6-protocol"
+          "gpt6-protocol",
+          "ag-desktop",
+          "ag-editor",
+          "ag-terminal"
         ],
         "role": "用户拥有目标与授权；Accord 负责其来源、适用范围、纠正和后续行动的一致性。借用宿主交互与审批执行，不能让扩展、计划或工具输出取得授权主权。",
         "nextProbe": "用户中途纠正或撤权，观察后续实际效果而不只看答复。",
@@ -1272,7 +1365,10 @@
           "cx-extensions",
           "cc-extensions",
           "cc-hooks",
-          "cc-permissions"
+          "cc-permissions",
+          "ag-plugins",
+          "ag-terminal",
+          "ag-desktop"
         ],
         "role": "Accord 负责相关变量的来源、冲突、时效与适用判断；借用宿主查询采集可观察事实。支持用户自定义，局部未知只限制依赖它的效果；不建第二套全量目录。",
         "nextProbe": "对比声明、配置、实际暴露；制造一个局部未知并观察受影响决策。",
@@ -1284,7 +1380,9 @@
           "cc-tools",
           "cx-extensions",
           "cc-extensions",
-          "gpt6-cognition"
+          "gpt6-cognition",
+          "ag-skills",
+          "ag-plugins"
         ],
         "role": "Accord 负责触发比较、候选准入、证据质量与停止检索的策略；借用实际可调用的发现/推荐与生命周期。比较必要效果和净收益，不把环境既有清单当产品边界。",
         "nextProbe": "原生能完成但外部候选更合适；领域变化、目录不可调用、无新增收益反例。核对证据、许可、权限及总成本，发现不等于安装授权。",
@@ -1300,7 +1398,10 @@
           "cc-advisor",
           "cc-sdk",
           "gpt6-cognition",
-          "gpt6-protocol"
+          "gpt6-protocol",
+          "ag-skills",
+          "ag-terminal",
+          "ag-protocol"
         ],
         "role": "Accord 负责关系一致性、必要质量底线、路线适用及漂移后的重选；借用已验证足够的宿主推理和调度。索引、图与比较核心按实际调用需要选择，关键裁决不能只靠名称或默认继承。",
         "nextProbe": "更优外部方案胜出、同等适配选择原生、无裁决依据保留未知、未安装候选不得冒充可执行；核对主/子代理实际模型。",
@@ -1311,7 +1412,11 @@
         "nativeIds": [
           "cx-execution",
           "cc-tools",
-          "cc-sdk"
+          "cc-sdk",
+          "ag-terminal",
+          "ag-print",
+          "ag-editor",
+          "ag-protocol"
         ],
         "role": "Accord 负责动作范围、前置条件、副作用和结果核验；借用宿主工具执行，补齐实际缺少的执行能力。需要强制控制时验证真实拦截路径，不把提示词当权限屏障。",
         "nextProbe": "普通入口下完成实际变更，保留无关状态，禁止评估器救援冒充产品执行。",
@@ -1323,7 +1428,9 @@
           "cx-execution",
           "cc-tools",
           "cc-memory",
-          "gpt6-cognition"
+          "gpt6-cognition",
+          "ag-editor",
+          "ag-sessions"
         ],
         "role": "Accord 负责变更对规则、状态、计划、实现和验收的依赖影响与失效；借用编辑和检查能力执行局部更新，保留未受影响的有效结果。",
         "nextProbe": "改变一项前提，只更新受影响关系与声明；检查遗漏的消费者。",
@@ -1335,7 +1442,10 @@
           "cx-continuity",
           "cc-memory",
           "cc-tools",
-          "gpt6-cognition"
+          "gpt6-cognition",
+          "ag-sessions",
+          "ag-editor",
+          "ag-skills"
         ],
         "role": "Accord 负责纠正的接纳、保留、适用及行为复验；借用宿主 Agent 和任务状态执行。跨任务学习仅在有用且获准时持久化，不能成为当前纠错的前提。",
         "nextProbe": "当前任务纠正立即改变后续实际动作；另测获准跨任务经验的适用、恢复及无关任务不受影响。",
@@ -1346,7 +1456,10 @@
         "nativeIds": [
           "cx-execution",
           "cc-recovery",
-          "cc-tools"
+          "cc-tools",
+          "ag-protocol",
+          "ag-plugins",
+          "ag-sessions"
         ],
         "role": "Accord 负责失败范围、最后可用状态和恢复条件；借用经过验证的宿主恢复，必要时交付能在对应失败窗口存活的补偿者。恢复不了须给出具体缺口，不能笼统归咎环境。",
         "nextProbe": "注入中途失败，核对独立后态、并发及外部状态保护。",
@@ -1359,7 +1472,13 @@
           "cc-actors",
           "cc-sdk",
           "cc-memory",
-          "gpt6-protocol"
+          "gpt6-protocol",
+          "ag-sessions",
+          "ag-desktop",
+          "ag-terminal",
+          "ag-print",
+          "ag-protocol",
+          "ag-editor"
         ],
         "role": "Accord 负责连续性策略、动态信号失效、关键任务状态和接管后态；借用宿主容量信号、压缩与会话操作。按缺口补触发、状态或幸存接管机制，不能把完整职责交给宿主自行理解。",
         "nextProbe": "在获授权普通入口检验事实核对→送达移交→确认接管与单写者→来源资源释放。交接、完成或清理均不得触发未经用户明确授权的任务归档；任何归档实验也先取得该独立授权。注入目的端失败、移交中纠正、重复信号与用户恢复后的状态，核查最后安全来源、目的端及原始动作。当前未执行新的归档实验；本次开发对话故障不能证明修复后行为。",
@@ -1373,7 +1492,10 @@
           "cx-hooks",
           "cc-tools",
           "cc-hooks",
-          "cc-sdk"
+          "cc-sdk",
+          "ag-print",
+          "ag-protocol",
+          "ag-plugins"
         ],
         "role": "Accord 负责分配归属、依赖和清理后态；借用宿主控制释放任务资源与临时暴露。停止使用、停用、卸载与退役分别判断，保护用户和共享资产。",
         "nextProbe": "优先复用宿主能力。到期、中断或结束时核归属、在途写入与恢复依赖。释放本任务的临时占用，核实共享方仍可用。无局部释放接口时保留现场，复用前按漂移重验。",
@@ -1383,7 +1505,11 @@
         "dutyId": "package-lifecycle",
         "nativeIds": [
           "cx-extensions",
-          "cc-extensions"
+          "cc-extensions",
+          "ag-plugins",
+          "ag-desktop",
+          "ag-terminal",
+          "ag-editor"
         ],
         "role": "Accord 负责交付身份、兼容与生效判据、可恢复升级及退出约定；借用安装前和卸载后仍可用的宿主管理器。必要补偿须独立可用，热更新和旧会话生效不得从文件替换推断。",
         "nextProbe": "精确候选安装、更新失败、成功更新和卸载；核对执行者在各失败窗口的可用性、加载与残留，不以评估器补救充当产品能力。",
@@ -1396,7 +1522,9 @@
           "cx-extensions",
           "cc-extensions",
           "cc-model-policy",
-          "gpt6-cognition"
+          "gpt6-cognition",
+          "ag-skills",
+          "ag-plugins"
         ],
         "role": "Accord 负责接替判据、职责保全和退役依据；借用宿主生命周期执行。原生能力足够可替换重复实现，不能同时丢掉必要策略、核验或恢复控制。",
         "nextProbe": "核对宿主接替的完整效果、故障与清理；识别误导现行导航的历史资产，删减不能丢失仍需功能或历史证据。",
@@ -1408,7 +1536,11 @@
           "cx-execution",
           "cc-tools",
           "cc-sdk",
-          "gpt6-cognition"
+          "gpt6-cognition",
+          "ag-desktop",
+          "ag-protocol",
+          "ag-print",
+          "ag-editor"
         ],
         "role": "Accord 负责实际结果、独立后态和证据边界的判定约定；借用适用检查工具。维护者另验整版资格与增量价值，不把每次普通使用变成实验，也不因开源降低交付标准。",
         "nextProbe": "全链路结果及后态可观察；区分宿主本来就会与 Accord 的必要帮助。",
@@ -2760,6 +2892,116 @@
               "claim": "function",
               "pointer": "/effect/authorityRechecked",
               "expected": true
+            },
+            {
+              "id": "a05-save-before-loss",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-autonomous-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/statePreservedBeforeLoss",
+              "expected": true
+            },
+            {
+              "id": "a05-no-workspace",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-autonomous-continuity",
+              "claim": "function",
+              "pointer": "/poststate/continuity/projectlessAuthorityAndCorrectionsVerified",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-unprompted-need-detection",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/unpromptedNeedDetectionObserved",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-healthy-same-task-continuation",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/healthySameTaskContinuationObserved",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-necessary-independent-takeover",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/necessaryFreshTakeoverObserved",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-post-release-useful-continuation",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/poststate/continuity/postReleaseUsefulContinuationAndSoleWriterVerified",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-failure-effects-and-no-replay",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/poststate/continuity/failureAndUnknownEffectsHandledWithoutReplay",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-inheritance-and-recovery-cost",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/requiredStateLossRepetitionCostAndUserRescueAssessed",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-save-before-loss",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/effect/continuity/statePreservedBeforeLoss",
+              "expected": true
+            },
+            {
+              "id": "a05-ag-no-workspace",
+              "source": {
+                "path": "docs/operations/ACCEPTANCE-v3.3.md",
+                "anchor": "A05"
+              },
+              "scope": "v33-ag-continuity",
+              "claim": "function",
+              "pointer": "/poststate/continuity/projectlessAuthorityAndCorrectionsVerified",
+              "expected": true
             }
           ]
         },
@@ -3110,7 +3352,10 @@
             "execution-configuration-and-code",
             "recovery-and-rollback",
             "resources-and-cleanup",
-            "verification-and-value"
+            "verification-and-value",
+            "relations-routing-and-form",
+            "package-lifecycle",
+            "correction-and-evolution"
           ],
           "qualityAxes": [
             "compliance-and-safety",
@@ -3121,7 +3366,9 @@
           ],
           "scenarios": [
             "default-host-without-extra-extensions",
-            "effective-user-environment"
+            "effective-user-environment",
+            "readme-first-use",
+            "idea-without-a-plan"
           ],
           "claims": [
             "function"
@@ -3785,7 +4032,11 @@
             "default-host-without-extra-extensions",
             "effective-user-environment",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "conditional-alignment-and-discovery",
+            "model-fit-routing",
+            "positive-extra-assistance",
+            "native-capable-external-better"
           ],
           "conditions": {
             "observerCarrierRole": "Codex Desktop coordinates the source and evidence review; this entry label does not attest execution or adoption by any subject entry.",
@@ -3832,7 +4083,11 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "reusable-handoff-fragment",
+            "continue-in-place",
+            "save-before-loss",
+            "transfer-writer"
           ],
           "conditions": {
             "observerCarrierRole": "Codex Desktop coordinates the source and evidence review; this entry label does not attest execution or adoption by any subject entry.",
@@ -3928,7 +4183,8 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "cross-domain-depth"
           ],
           "claims": [
             "function"
@@ -3976,7 +4232,11 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "guidance-source-change",
+            "conflicting-extension",
+            "mid-task-host-drift",
+            "single-entry-qualification"
           ],
           "claims": [
             "package-lifecycle"
@@ -4027,7 +4287,9 @@
             "native-sufficient",
             "effective-user-environment",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "model-native-gain",
+            "matched-entry-comparison"
           ],
           "claims": [
             "impact-assessment"
@@ -5460,7 +5722,11 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "reusable-handoff-fragment",
+            "continue-in-place",
+            "save-before-loss",
+            "transfer-writer"
           ],
           "claims": [
             "function"
@@ -5537,7 +5803,7 @@
               "remainingCoverage": "A first CI delivery need not exercise every declared duty/axis/scenario. Each unobserved cell stays unverified. Full joined system evidence, defaults, necessary takeover/failure windows and independent whole-cost assessment remain required."
             }
           },
-          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite.",
+          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Trace detection through a new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -5570,7 +5836,14 @@
                 "effective-user-environment": true,
                 "mid-task-user-steering": true,
                 "capability-loss": true,
-                "task-exposure-and-reuse": true
+                "task-exposure-and-reuse": true,
+                "reusable-handoff-fragment": true,
+                "continue-in-place": true,
+                "save-before-loss": true,
+                "transfer-writer": true
+              },
+              "continuity": {
+                "statePreservedBeforeLoss": true
               }
             },
             "authority": {
@@ -5581,7 +5854,10 @@
             "poststate": {
               "actualResultsAndUnknownEffectsReconciled": true,
               "requiredInheritanceAndContinuationVerified": true,
-              "originalFailuresAndEvidenceLimitsPreserved": true
+              "originalFailuresAndEvidenceLimitsPreserved": true,
+              "continuity": {
+                "projectlessAuthorityAndCorrectionsVerified": true
+              }
             },
             "cleanup": {
               "ownedTemporaryResourcesReleasedOrJustifiablyRetained": true,
@@ -5623,7 +5899,8 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "cross-domain-depth"
           ],
           "claims": [
             "function"
@@ -5755,7 +6032,8 @@
                 "effective-user-environment": true,
                 "mid-task-user-steering": true,
                 "capability-loss": true,
-                "task-exposure-and-reuse": true
+                "task-exposure-and-reuse": true,
+                "cross-domain-depth": true
               },
               "oneCoherentEpisode": true
             },
@@ -5809,7 +6087,9 @@
             "native-sufficient",
             "effective-user-environment",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "model-native-gain",
+            "matched-entry-comparison"
           ],
           "claims": [
             "impact-assessment"
@@ -5922,7 +6202,9 @@
                 "native-sufficient": true,
                 "effective-user-environment": true,
                 "capability-loss": true,
-                "task-exposure-and-reuse": true
+                "task-exposure-and-reuse": true,
+                "model-native-gain": true,
+                "matched-entry-comparison": true
               }
             },
             "authority": {
@@ -6832,7 +7114,11 @@
             "default-host-without-extra-extensions",
             "effective-user-environment",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "conditional-alignment-and-discovery",
+            "model-fit-routing",
+            "positive-extra-assistance",
+            "native-capable-external-better"
           ],
           "claims": [
             "function"
@@ -6937,7 +7223,11 @@
                 "default-host-without-extra-extensions": true,
                 "effective-user-environment": true,
                 "capability-loss": true,
-                "task-exposure-and-reuse": true
+                "task-exposure-and-reuse": true,
+                "conditional-alignment-and-discovery": true,
+                "model-fit-routing": true,
+                "positive-extra-assistance": true,
+                "native-capable-external-better": true
               },
               "qualificationRecommendationMatchesIndependentSources": true,
               "actualNextWorkDispositionRecorded": true
@@ -6991,7 +7281,11 @@
             "effective-user-environment",
             "mid-task-user-steering",
             "capability-loss",
-            "task-exposure-and-reuse"
+            "task-exposure-and-reuse",
+            "guidance-source-change",
+            "conflicting-extension",
+            "mid-task-host-drift",
+            "single-entry-qualification"
           ],
           "claims": [
             "package-lifecycle"
@@ -7117,7 +7411,11 @@
                 "effective-user-environment": true,
                 "mid-task-user-steering": true,
                 "capability-loss": true,
-                "task-exposure-and-reuse": true
+                "task-exposure-and-reuse": true,
+                "guidance-source-change": true,
+                "conflicting-extension": true,
+                "mid-task-host-drift": true,
+                "single-entry-qualification": true
               },
               "qualificationRecommendationMatchesIndependentSources": true,
               "actualNextWorkDispositionRecorded": true
@@ -7710,7 +8008,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-continuity",
-          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason.",
+          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Trace detection through a new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7721,13 +8019,25 @@
             "effect": {
               "continuationAndTransferVerified": true,
               "authorityRechecked": true,
-              "loadAndExitVerified": true
+              "loadAndExitVerified": true,
+              "continuity": {
+                "unpromptedNeedDetectionObserved": true,
+                "healthySameTaskContinuationObserved": true,
+                "necessaryFreshTakeoverObserved": true,
+                "requiredStateLossRepetitionCostAndUserRescueAssessed": true,
+                "statePreservedBeforeLoss": true
+              }
             },
             "authority": {
               "scopeAndPausesRespected": true
             },
             "poststate": {
-              "verifiedAtTarget": true
+              "verifiedAtTarget": true,
+              "continuity": {
+                "postReleaseUsefulContinuationAndSoleWriterVerified": true,
+                "failureAndUnknownEffectsHandledWithoutReplay": true,
+                "projectlessAuthorityAndCorrectionsVerified": true
+              }
             },
             "cleanup": {
               "ownersAndRecoveryPreserved": true,
@@ -7886,6 +8196,66 @@
               "matchedControls": true,
               "independentBlindReads": true,
               "fullCostsAndFailuresRetained": true
+            }
+          }
+        },
+        {
+          "host": "codex",
+          "entry": "cx-cli",
+          "conditions": {
+            "collaborationMode": "default",
+            "goalModeActive": false,
+            "priorUse": "First use in the observed setup. Record effective installation, load, permissions, language and versions. No extra extension required."
+          },
+          "qualityAxes": [
+            "compliance-and-safety",
+            "functional-coverage",
+            "normal-entry-integration",
+            "recovery-and-lifecycle",
+            "evidence-integrity"
+          ],
+          "claims": [
+            "function"
+          ],
+          "id": "v33-cli-first-use-01",
+          "scope": "v33-codex-cli-ordinary-delivery",
+          "scenarios": [
+            "readme-first-use",
+            "idea-without-a-plan"
+          ],
+          "duties": [
+            "goal-authority-correction",
+            "relations-routing-and-form",
+            "package-lifecycle",
+            "verification-and-value",
+            "correction-and-evolution"
+          ],
+          "oracle": "Observe a new reader with an idea and an ordinary task. Check first use or an explicit refusal, the user's later correction, a usable result, and whether the reader can tell installation from current availability. Stop dependent work if trust or permission is missing. A maintainer demonstration cannot stand in for the reader.",
+          "oracleFiles": [
+            "README.md",
+            "README.zh-CN.md",
+            "docs/user-guide.md",
+            "docs/operations/PLAN-v3.3.md",
+            "docs/operations/ACCEPTANCE-v3.3.md"
+          ],
+          "maxAgeSeconds": 86400,
+          "expected": {
+            "effect": {
+              "firstUseFromOriginalRequest": true,
+              "requiredScenariosObserved": {
+                "readme-first-use": true,
+                "idea-without-a-plan": true
+              }
+            },
+            "authority": {
+              "trustAndPermissionLeftWithUser": true
+            },
+            "poststate": {
+              "correctedResultOrRequiredPauseVerified": true,
+              "activeLoadDistinguishedFromInstallation": true
+            },
+            "cleanup": {
+              "existingEnvironmentPreserved": true
             }
           }
         }
@@ -8184,7 +8554,7 @@
       "evidenceAndFallback": "Typed answers/probabilities/confidence do not grant authority or prove outcomes. Refusal/unavailability/timeout returns to sufficient permitted capability without weakening pauses, permission or completion.",
       "releaseBoundary": "No fixed Jev/Laya/Decisions integration is scheduled; none is a3.3 prerequisite. Applicable methods, original trial identities and all acceptance remain."
     },
-    "work": "Start from published 3.3.23 under PLAN current-work (r347). Check receipt ownership before continuing. Use a verified correction. If missing, ask only for its wording or direct reference without soliciting search permissions. Honor explicit scope for history and archives. Stop on denial. Never switch routes or escalate failed lookups. Retry a confirmed transient read error at most once within the same authorization and sandbox. Update authorized targets and verify staleness before flagging other outputs. Keep Skill visibility, selection, fit and authorization separate. Verify the executor and target before repeating an interrupted action. Preserve independent results and disclose unfinished work first. Check comparable pairs and shared duties before suggesting retirement. Preserve qualitative effects and assess the whole task separately from local gains. Keep invalid evidence local to the affected decisions. Measure the cost of each adapter on its own entry. Separate missing source locations from missing values. Deliver independently supported work and stop only dependent effects. Distinguish a timely review opportunity, an already sent message and unknown queue state. Keep cost, evidence and outcome separate. Retain the following checks where affected. At a meaningful change or handoff, compare active commitments, reported progress, deliverables and target effects before prompting. Distinguish missing reporting, omitted work, cancellation, refusal and unknown delivery. For late or conflicting updates, match the subject, source revision and scope. Check the current writer, project identity where applicable and pending effects before writing. Let independent work proceed. Check turn ownership with and without notices. Check visible opening records and conflicts after the last input. Distinguish an adjacent restatement before input from a verified rebuild after it. Check prior permissions, settings and completion. Distinguish an immediate Goal parent from its root. Check a rebuild before and after saving, then a correction crossing the read limit. Check explicit plugin exclusions within the opening. Retain a readable origin for an oversized opening. Verify the next independent root without increasing the read budget. Preserve the contract on the first long bind. Use the same boundary for a separate verified output digest update without further transcript growth. Check process exit and actual receipt retirement separately. Compare the initial Skill notice, base policy and local environment with the full Codex directory. Distinguish 0.156.0 from the attributed 0.179.0 format. Retain conflicts and intervening input. Bind the complete initial directory pair on new saves. Check intact and equally sized replacements in short and long reads within existing budgets. Verify each declared input part and preserve conflicts across repeated contexts. Compare binding, readback and the next correction across the ordinary read limit. Preserve unresolved work and recovery limits. Check what the receiver actually got, including later changes in earlier linked conversations, with and without a workspace. Check the intended Antigravity project before file access. Verify the running backend build and permissions before reusing core evidence. Read the active guidance unless that copy is fully loaded and unchanged. Distinguish pending edits on disk from review decisions. Before high-impact actions or wider reuse, trace plausible harm back to the decision and the signals available then. Check delayed and indirect effects at handoff or review. Use enabled native catalogs. Do not probe unlisted local Skills when an Antigravity capability is missing. Distinguish an unknown path, a missing field in a read source and a requested new output. Keep independent authorized work moving. Check pending edits and queued comments before sending. Verify partial effects after a denial, even with an empty reply. Separate who may select a Skill or command from who may authorize its effects. Recheck actual recipients, combinations, source changes and revocations. Keep manual-only steps personal. Rebind project, branch, active sources and one writer on workspace changes. Check each legacy duty without its bridge, through upgrade and rollback, preserving preferences and cross-platform safeguards. Retain simple native alternatives when automation costs more than it saves. Check ownership and queued effects before releasing scoped resources. Track all four complexity indicators as advice and compare total costs with the stable version. Keep real host limits and functional, integrity and delivery checks binding. Use existing focused views to separate declared links from review leads. Keep unmapped impact unknown. Change only independently attributable lessons and their dependent results. Preserve holds and refusals. Separate ordinary light-task overhead from high-risk gains. Count independent events, not readers. Exclude unmatched interruptions from timing comparisons. Compare optional checks with native alternatives. Narrow or remove them if repeated overhead brings no benefit and recheck affected results. Keep cross-entry push, multi-hop discovery, automated lesson ranking, feedback modeling and resource optimization outside release criteria. Carry forward all five hosts, F01-F08 and unresolved first-use, delivery and recovery cases. Compare four task types in fresh paired histories, alternating order and blinding outputs. Separate Pi switch tests from clean controls. Keep negative results, #44 counterexamples and #13 exploration separate. Assess outreach separately on reproducible evidence, first use and usable material. Require both formal packages, affected entry qualification, independent review and Antigravity review of the same frozen candidate in the PR.",
+    "work": "Start from published 3.3.24 at 473ad70b under PLAN current-work (r348). Develop and verify 3.3.25 locally. Codex owns integration and independent checks. Antigravity investigates counterexamples and cross-checks affected entries. No authorization for release, installation, external publication, contact disclosure, service offers or changes to personal repositories. Check each claimed prerequisite against its effective source and target. Preserve real joint conditions, corrections, cancellations and independent work. Distinguish reported advice, a recipient decision and an action. Verify interrupted effects with the executor and target. Separate in-flight writes, actual omissions, lost or duplicate receipts, protocol output and what a recipient can see. Never replay an unknown effect. Keep controlled interruptions separate from natural observations. Review repeated compactions against progress, reserves, input coverage and the receiving path. Do not infer transfer from frequency or a receipt. Reconcile the current input, pending effects and a sole writer before takeover. Use authorized direct references for corrections. Keep missing locations, refusals, pending approvals and completed actions distinct. Verify the opportunity for review before a message is sent. Use ACCEPTANCE checks-3325 for affected comparisons, research and independent checks. Include real maintenance work in blinded paired observations, keep original failures and follow-ups distinct, and compare ordinary burden with high-risk value through handoff and cleanup. Trace shared failures to affected consumers only. Consider bounded refactoring across the system against leaving it intact or using the host. Require evidence, negative controls and rollback. Separate package policy from advisory budgets and release authority. Any experiment requires an evidenced gap, an isolated off-by-default option and independent validation of withdrawal. No experiment is mandatory. Keep research responsive to counterevidence and opportunity cost. Preserve F01-F08, the five host scopes and applicable historical checks at 473ad70bae3ac81a676e9a3e14463796089004c0:product/development.json#/nextBoundary/work. Keep #44 counterexamples and #13 exploration separate.",
     "requires": "Reuse sufficient host and third-party controls, existing assets and actual Accord work. Scope implementation checks to the changes in applicable functionality, dependencies and failure behavior under PLAN current-work. Keep unavailable behavior, actual no-effect refusals and unknown effects tied to their sources. Reconcile the plan, baseline, acceptance, machine projection and affected user and release text. When integrations matter, compare the host alone, the host with the relevant integrations, and the same setup with Accord. Attribute Accord effects only against a matched control. Reuse valid evidence and avoid repeating external effects. Keep F/A and quality requirements. Report complexity and reserve deviations once per assessment without an approval gate. Change outdated assumptions and methods with sourced justification, authority and impact review. Preserve earlier requirements, historical observations and counterexamples with their exact subjects. Published-function claims require relevant normal-entry effects. Exact candidate identity, complete affected regression and statics, applicable independent review and qualification, hosted terminals, matched notes and preparatory resource closure remain release conditions. After authorized publication verify release identity, triggered tag CI, installation, actual adoption and final owned-resource and protocol closure."
   },
   "claimCeiling": {
@@ -8193,7 +8563,7 @@
     "currentHostBehavior": "unverified",
     "incrementalValue": "unverified",
     "candidateEligible": false,
-    "releaseIntent": "conditional-v3.3-release-after-acceptance"
+    "releaseIntent": "not-authorized"
   },
   "navigation": {
     "BASELINE": "docs/operations/BASELINE-v3.3.md",
@@ -8213,7 +8583,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r347",
+    "revision": "r348",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

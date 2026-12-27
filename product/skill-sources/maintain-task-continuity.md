@@ -10,7 +10,11 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 ## Interruptions and changed surroundings
 
 With or without a workspace, trace the task through authorized sources.
-A shared folder or the latest chat alone cannot establish a handoff.
+A shared folder or recent chat cannot establish a handoff.
+If repeated recovery blocks authorized work, preserve state before loss.
+When a fresh receiver can resolve it and local recovery cannot, initiate
+the supported transfer within authority without waiting for a prompt.
+Keep recovery until a verified sole writer continues after the switch.
 Check what reached the recipient and revisit linked earlier chats for
 later corrections or withdrawals. Keep unaffected commitments and pauses.
 Hold only actions that depend on missing or conflicting evidence.

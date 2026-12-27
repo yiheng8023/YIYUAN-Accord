@@ -40,7 +40,7 @@ Here’s one possible draft.
 
 Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
 
-Use these instructions once the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24) is available. Until then, follow the instructions for the [latest published release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest).
+Use the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24) for the commands and downloads below. See the [current plan](docs/operations/PLAN-v3.3.md#current-work) for work in development.
 
 ## Where can I use Accord?
 
@@ -62,7 +62,7 @@ Download `yiyuan-accord-antigravity-3.3.24.zip` from the [3.3.24 release](https:
 
 Review pending changes and queued comments before sending a message in VS Code. By default, a new or queued message accepts pending edits in background files and leaves the active inline diff open. The next message clears queued comments even when automatic acceptance is off. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.24` in its `plugin.json`. Leave personal host settings unread. Tell me if you can’t identify the active copy. Also review a draft and report issues without changing the original.
+> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.24` in its `plugin.json`. Leave personal host settings unread. If you can’t identify the active copy, tell me what’s missing and pause this practice check. Once you confirm the target version is loaded, review the non-sensitive sample I provide. List issues and leave the draft unchanged.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -104,9 +104,9 @@ For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/rele
 
 **When the task needs evidence.** Say you want a troubleshooting card for new users. The agent uses the app’s tools to read the instructions and draft the card. Accord helps it check installation, enablement, required trust and loading in the current chat separately. If the version changes, it revisits the affected steps. If a Hook needs your trust, the agent can prepare the other steps and leave that decision to you. [Compare two real attempts](#ordinary-use-evaluation)
 
-**Picking up interrupted work.** Where the host supports it, the agent can check saved goals, inputs and open questions. If a request to send something was already in progress, it checks the original record. A missing receipt alone cannot justify sending it again. [How the pieces fit together](docs/architecture.md#design-to-host) Each host has its own integration. Accord’s design is independent of any one vendor or model.
+**Picking up interrupted work.** Where the host supports it, the agent can check saved goals, inputs and open questions. If a request to send something was already in progress, it checks the original record. A missing receipt alone cannot justify sending it again. Even a confirmed send leaves a separate question. Did the recipient get it? [How the pieces fit together](docs/architecture.md#design-to-host) Each host has its own integration. Accord’s design is independent of any one vendor or model.
 
-**Tracing a change.** In a supported Codex task, ask “Which deliverables need another look after this source changed?” Maintainers can trace a design responsibility to related capabilities, cases and sources. Each query uses evidence specific to its scope. [Relation graph and JSON queries](docs/architecture.md#querying-the-local-views) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3323)
+**Tracing a change.** In a supported Codex task, ask “Which deliverables need another look after this source changed?” Maintainers can trace a design responsibility to related capabilities, cases and sources. Each query uses evidence specific to its scope. [Relation graph and JSON queries](docs/architecture.md#querying-the-local-views) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3325)
 
 In Codex, you can ask the agent to choose an enabled Skill for the task. This can include a Skill that usually needs to be named when the host and its author permit delegation. The agent checks the original instructions and how they helped with the result. In Antigravity, select a user-only Skill yourself through the host. Other hosts follow their own invocation rules. You decide on installations and new permissions. After a change or interruption, the agent checks which requirements and results still apply. [How Codex finds and uses Skills](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md#discover-and-prepare) · [Further reading](docs/user-guide.md#principles-and-further-reading)
 
@@ -157,7 +157,7 @@ Accord works without either of these tools. Try them if you want more workflows 
 - **Reproducing a problem?** Compare the version and conditions in the trial records. An observation from one app helps. For example, after an update, an existing chat might show the old version while a new one loads the update. Remove private details before sharing.
 - **Improving an integration?** See [what the adapters share and what each host handles](docs/architecture.md#future-host-adaptation-isolation-and-reuse). Observations, documentation fixes and code are welcome.
 
-[User guide](docs/user-guide.md#english-user-guide) · [Current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3323) · [History](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/user-guide.md#english-user-guide) · [Current plan](docs/operations/PLAN-v3.3.md#current-work) · [Acceptance criteria](docs/operations/ACCEPTANCE-v3.3.md#checks-3325) · [History](docs/operations/CONTINUATION.md) · [Changelog](CHANGELOG.md)
 
 ## Vision and collaboration
 

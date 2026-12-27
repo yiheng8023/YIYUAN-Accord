@@ -1244,7 +1244,8 @@ function observeContext(request, now = Date.now()) {
   let turn = null, nextModel = b.model, model = b.model, generation = sha(canonical(b)), usage = null, observed = null;
   let remaining = null, remainingObserved = null;
   let remainingCalls = new Set();
-  let active = false, compacting = false, lastTime = -1;
+  const startedTurns = new Set(), openCompactions = new Set();
+  let active = false, lastTime = -1;
   const invalidate = (kind, identity) => {
     generation = sha(canonical({generation, kind, identity})); usage = null; observed = null;
     remaining = null; remainingObserved = null; remainingCalls = new Set();
@@ -1274,7 +1275,10 @@ function observeContext(request, now = Date.now()) {
       nextModel = settings.model;
     } else if (event.method === 'turn/started') {
       if (!text(p.turn?.id)) return unknown('invalid-turn-start');
-      turn = p.turn.id; model = nextModel; active = true; compacting = false;
+      // A replayed start must not reopen a finished turn or undo a reroute.
+      if (startedTurns.has(p.turn.id)) continue;
+      startedTurns.add(p.turn.id);
+      turn = p.turn.id; model = nextModel; active = true; openCompactions.clear();
       invalidate('turn-start', {turn, sequence});
     } else if (event.method === 'turn/completed' && p.turn?.id === turn) {
       active = false; invalidate('turn-completed', {turn, sequence});
@@ -1283,8 +1287,13 @@ function observeContext(request, now = Date.now()) {
         if (!text(p.toModel)) return unknown('unknown-rerouted-model');
         model = p.toModel; invalidate('model-rerouted', {model, sequence});
       } else if (['item/started', 'item/completed'].includes(event.method) && p.item?.type === 'contextCompaction') {
-        compacting = event.method === 'item/started';
-        invalidate(event.method, {item: p.item.id, sequence});
+        // Completion alone can invalidate an old sample, but only a matching
+        // item can close a rebuild already observed on this connection.
+        // An unidentified item cannot be paired. Only a new turn clears it.
+        const item = text(p.item.id) ? p.item.id : null;
+        if (item === null || event.method === 'item/started') openCompactions.add(item);
+        else openCompactions.delete(item);
+        invalidate(event.method, {item, sequence});
       } else if (event.method === 'item/completed' && p.item?.type === 'functionCallOutput' &&
           p.item.name === 'get_context_remaining' && p.item.namespace == null) {
         const tokens = parseRemaining(p.item.output);
@@ -1309,7 +1318,7 @@ function observeContext(request, now = Date.now()) {
         }
       } else if (event.method === 'thread/compacted') {
         invalidate('legacy-compaction-notification', sequence);
-      } else if (event.method === 'thread/tokenUsage/updated' && !compacting) {
+      } else if (event.method === 'thread/tokenUsage/updated' && !openCompactions.size) {
         const window = p.tokenUsage?.modelContextWindow;
         // A newer response boundary invalidates earlier remaining-budget evidence.
         remaining = null; remainingObserved = null; remainingCalls = new Set();
@@ -1326,7 +1335,8 @@ function observeContext(request, now = Date.now()) {
   if (!active || turn !== request.turnId) return unknown('current-turn-not-observed-active');
   result.conditions = {threadId: b.threadId, turnId: turn, hostVersion: b.hostVersion,
     model, contextGeneration: generation};
-  if (compacting || !usage) return unknown('fresh-post-change-usage-unavailable');
+  if (openCompactions.has(null)) return unknown('invalid-compaction-item');
+  if (openCompactions.size || !usage) return unknown('fresh-post-change-usage-unavailable');
   const validUntil = Math.min(observed.at + request.maxAgeMs,
     remainingObserved ? remainingObserved.at + request.maxAgeMs : Number.MAX_SAFE_INTEGER);
   if (!integer(validUntil) || now >= validUntil) return unknown('usage-observation-expired');
@@ -2336,7 +2346,13 @@ function operate(request, inspectionOptions) {
       if (canonical(after) !== canonical(currentInput)) {
         return {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
       }
-      if (result.reasons[0] === 'native-window-report-pending') {
+      // Describe the next safe move only after checking for a concurrent
+      // input change. A forecast cannot confer permission or a writer lease.
+      if (result.decision === 'prepare-handoff') {
+        result.recoveryAdvice = 'Preserve the current goal, pauses and pending effects. If authorized work cannot recover here, initiate an eligible transfer. ' +
+          'A root MCP transfer requires a current checkpoint with real outputs and independent review. ' +
+          'Use supported native state for fileless work. Verify sole ownership and keep source recovery until takeover.';
+      } else if (result.reasons[0] === 'native-window-report-pending') {
         result.recoveryAdvice = 'Keep the verified progress, pauses, effects and writer. Take one short step with an independent basis or prepare recovery. Reassess on a new paired report or material change.';
       }
       return result;
@@ -2647,6 +2663,7 @@ function compactHint(event, where, entryFile) {
         path: where.input, sha256: inputHash, coverage: captured?.coverage ?? null},
       checkpoint: {...data.checkpoint, available: Boolean(state), sha256: stateHash, epoch: state?.epoch || null,
         revision: state?.revision || 0, mode: state?.mode || 'unbound', canContinue: state?.canContinue ?? null}};
+    let rebuildDetails;
     const source = nativeContextSource(event) ?? input?.nativeContextSource;
     if (nativeContextReader && source && text(event.transcript_path) && samePath(source.transcriptPath, event.transcript_path) &&
         source.sessionId === event.session_id && samePath(source.cwd, request.cwd) && source.model === event.model &&
@@ -2658,6 +2675,10 @@ function compactHint(event, where, entryFile) {
         durationMs: seen.compaction.durationMs, windowTokens: seen.windowTokens, lastResponseTokens: seen.lastResponseTokens,
         precedingWindowReport: seen.precedingWindowReport}
         : {state: 'unknown', reason: seen.reason};
+      if (seen.compaction) {
+        const {scope, earlierDistinctCompletionObserved, sourceBytes} = seen.compaction;
+        rebuildDetails = {scope, earlierDistinctCompletionObserved, sourceBytes};
+      }
     }
     // Each block is complete or explicitly not inlined. In particular, never
     // expose an early input prefix while silently omitting later corrections.
@@ -2670,6 +2691,11 @@ function compactHint(event, where, entryFile) {
         'revisionReason', 'nextAction', 'canContinue'].map((key) => [key, state[key] ?? null]));
       core.unresolved = savedUnresolved(state);
       const candidate = {...data, checkpoint: {...data.checkpoint, inline: true, projection: 'core-only', value: core}};
+      if (fits(candidate)) data = candidate;
+    }
+    // Optional bounded evidence must not evict a captured input or checkpoint.
+    if (rebuildDetails) {
+      const candidate = {...data, lastRebuild: {...data.lastRebuild, ...rebuildDetails}};
       if (fits(candidate)) data = candidate;
     }
   } catch (_) { /* Recovery read failure does not publish an input-loss event. */ }

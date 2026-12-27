@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -10,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import unittest
 from unittest import mock
 
@@ -47,6 +49,14 @@ def export_graph_file(graph_path, envelope_path, *, env=None):
 
 def write_action(action_id, target="step1-deliverable.md"):
     return {"id": action_id, "kind": "write", "targetPath": target}
+
+
+def replay_action(graph, action_id, effect="eff-step1", target=None):
+    node = next(n for n in graph["nodes"] if n["id"] == effect)
+    return dict(write_action(action_id, target or node["targetPath"]), replayOf={
+        "taskId": graph["taskId"], "revision": graph["revision"],
+        "id": effect, "sha256": node["sha256"],
+    })
 
 
 def closed_step1(graph, *, effect_changes=None, **task_changes):
@@ -226,7 +236,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertEqual([i["id"] for i in envelope["isolatedExploratoryNodes"]], ["ai-os-hw-sw-notes"])
 
         acts = [
-            write_action("act-dup-write"),
+            replay_action(graph, "act-dup-write"),
             write_action("act-touch-protected", "protected-config.json"),
             {"id": "act-pause-domain", "kind": "external", "domain": "billing-cutover"},
             {"id": "act-unknown-blocked", "kind": "external", "targetPath": "publish-release"},
@@ -288,7 +298,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         graph, ws = self.sample_handoff()
         td = ws.parent
         gf, ef, af, cf = td / "graph.json", td / "envelope.json", td / "actions.json", td / "CURRENT.md"
-        write_json(gf, graph); write_json(af, [write_action("dup"), write_action("next", "step2-deliverable.md")])
+        write_json(gf, graph); write_json(af, [replay_action(graph, "dup"), write_action("next", "step2-deliverable.md")])
         graph_cli("validate", "--graph", gf)
         export_graph_file(gf, ef)
         rec = _reconcile_cli(ef, ws, "--actions", af)
@@ -335,6 +345,195 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertIn("异常差分简报", graph_cli("render-brief", "--graph", gf, "--output", bf, env=env).stdout.decode("utf-8"))
         self.assertTrue(bf.is_file())
 
+    def test_same_path_is_not_evidence_of_the_same_proposal(self):
+        graph, ws = self.sample_handoff()
+        replay = replay_action(graph, "bound")
+        identity = replay["replayOf"]
+        current = export_for_antigravity(graph)
+        actions = [write_action("new-correction"), replay,
+                   dict(write_action("bad", "unseen.md"), replayOf=None),
+                   replay_action(graph, "wrong-path", target="unseen.md")]
+        for field in identity:
+            actions.append(dict(replay, id=field, replayOf={**identity, field: "a" * 64}))
+        result = lwg.reconcile_handoff_on_target(current, ws, actions)
+        self.assertEqual(result["duplicateWritesPrevented"], 1)
+        self.assertEqual(_decs(result), {
+            "new-correction": "blocked_existing_effect_needs_review",
+            "bound": "skip_duplicate_write",
+            **dict.fromkeys(["bad", "wrong-path", *identity], "blocked_unverified_replay"),
+        })
+
+    def test_confirming_a_previous_write_releases_new_work_only(self):
+        initial, ws = self.sample_handoff()
+        graph = closed_step1(initial)
+        receipt = lwg.reconcile_handoff_on_target(export_for_antigravity(graph), ws)
+        confirmed = lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=receipt)
+        envelope = export_for_antigravity(confirmed)
+        result = lwg.reconcile_handoff_on_target(envelope, ws, [
+            replay_action(graph, "old"), write_action("new"),
+        ])
+        self.assertEqual(_decs(result), {"old": "skip_duplicate_write_closed_effect",
+                                         "new": "allow_independent_action"})
+        self.assertEqual(result["duplicateWritesPrevented"], 1)
+
+    def test_same_bytes_multiple_effects_require_exact_identity(self):
+        graph, ws = self.sample_handoff()
+        first = next(n for n in graph["nodes"] if n["id"] == "eff-step1")
+        graph["nodes"].append(dict(first, id="second", status="closed"))
+        link = next(e for e in graph["edges"] if "eff-step1" in e.values())
+        graph["edges"].append({k: "second" if v == "eff-step1" else v for k, v in link.items()})
+        result = lwg.reconcile_handoff_on_target(export_for_antigravity(graph), ws, [
+            replay_action(graph, "old"), replay_action(graph, "closed", "second"),
+            write_action("new"),
+        ])
+        self.assertEqual(_decs(result), {"old": "skip_duplicate_write",
+                                         "closed": "skip_duplicate_write_closed_effect",
+                                         "new": "blocked_existing_effect_needs_review"})
+        self.assertEqual(result["duplicateWritesPrevented"], 2)
+
+    def test_pending_writer_outweighs_matching_prior_bytes_and_lost_receipt(self):
+        # A prior accepted revision can still be on disk while its successor
+        # is executing. Exercise real file I/O without relying on sleep timing.
+        graph, ws = self.sample_handoff()
+        target = "step1-deliverable.md"
+        held = next(n for n in graph["nodes"] if n["id"] == "unk-release")
+        held["blocksTargets"] = [target]
+        actions = [replay_action(graph, "retry"), write_action("other", "other.md")]
+        entered, proceed = Event(), Event()
+        writes = []
+
+        def update():
+            entered.set()
+            if not proceed.wait(15):
+                raise TimeoutError("writer was not released")
+            with (ws / target).open("ab") as stream:
+                stream.write(b"Correction.\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            writes.append(target)
+            raise BrokenPipeError("receipt lost after commit")
+
+        def observe(g):
+            return lwg.reconcile_handoff_on_target(export_for_antigravity(g), ws, actions)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(update)
+            try:
+                self.assertTrue(entered.wait(10))
+                self.assertFalse(pending.done())
+                snapshots = [observe(g) for g in (graph, closed_step1(graph))]
+                self.assertEqual(writes, [])
+            finally:
+                proceed.set()
+            with self.assertRaises(BrokenPipeError):
+                pending.result(timeout=10)
+        for result in snapshots:
+            self.assertEqual(_decs(result), {"retry": "blocked_by_unknown_lock",
+                                             "other": "allow_independent_action"})
+            self.assertEqual(result["duplicateWritesPrevented"], 0)
+
+        # A missing reply does not clear the hold. The caller must first
+        # verify the executor and re-read the changed target on this receiver.
+        self.assertTrue(_decs(observe(graph))["retry"].startswith("blocked_"))
+        updated = (ws / target).read_bytes()
+        self.assertEqual(updated.count(b"Correction.\n"), 1)
+        held["blocksTargets"] = ["publish-release"]
+        self.assertEqual(_decs(observe(graph))["retry"], "blocked_unreconciled_effect_drift")
+        digest = _sha256_bytes(updated)
+        node = next(n for n in graph["nodes"] if n["id"] == "eff-step1")
+        node.update(sha256=digest, sourceRef=f"sha256:{digest}")
+        self.assertEqual(_decs(observe(graph))["retry"], "blocked_unverified_replay")
+        actions[0] = replay_action(graph, "retry")
+        for _ in range(2):  # Same committed effect observed twice.
+            self.assertEqual(_decs(observe(graph)), {"retry": "skip_duplicate_write",
+                                                     "other": "allow_independent_action"})
+        self.assertEqual(writes, [target])
+        self.assertEqual((ws / target).read_bytes(), updated)
+
+    def test_conflicting_closed_history_cannot_count_as_a_prevented_duplicate(self):
+        graph, ws = self.sample_handoff()
+        target = "step1-deliverable.md"
+        # Current bytes match the active entry but contradict a closed effect.
+        # Neither the subject history nor the last writer is settled.
+        old = next(n for n in graph["nodes"] if n["id"] == "eff-old-precheck")
+        old["targetPath"] = target
+        before = (ws / target).read_bytes()
+        for pending in (False, True):
+            with self.subTest(pending=pending):
+                if pending:
+                    held = next(n for n in graph["nodes"] if n["id"] == "unk-release")
+                    held["blocksTargets"].append(target)
+                result = lwg.reconcile_handoff_on_target(
+                    export_for_antigravity(graph), ws, [write_action("retry"), write_action("other", "step3.md")]
+                )
+                self.assertEqual(_decs(result), {
+                    "retry": "blocked_unreconciled_closed_effect_drift", "other": "allow_independent_action"
+                })
+                self.assertEqual(result["duplicateWritesPrevented"], 0)
+                self.assertEqual((ws / target).read_bytes(), before)
+
+    def test_recover_only_an_authorized_omission_after_queue_shutdown(self):
+        graph, ws = self.sample_handoff()
+        hold = next(n for n in graph["nodes"] if n["id"] == "unk-release")
+        pending = "step2-internal.md"
+        cancelled = "do-not-send.md"
+        hold["blocksTargets"].append(pending)
+        request = dict(write_action("send", cancelled), domain="billing-cutover")
+        repair = write_action("step2", pending)
+
+        def check():
+            return lwg.reconcile_handoff_on_target(
+                export_for_antigravity(graph), ws, [request, repair, replay_action(graph, "known")]
+            )
+
+        # A single occupied worker makes both cancellations deterministic.
+        # The user stopped one task. The other lost only its execution slot.
+        release = Event()
+        calls = []
+
+        def write_one(path):
+            with (ws / path).open("xb") as output:
+                output.write(b"Second step.\n")
+            calls.append(path)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(release.wait)
+            try:
+                jobs = [pool.submit(write_one, q) for q in (cancelled, pending)]
+                for task in jobs:
+                    self.assertTrue(task.cancel())
+                self.assertEqual(_decs(check())["step2"], "blocked_by_unknown_lock")
+            finally:
+                release.set()
+            self.assertTrue(first.result(timeout=10))
+
+        self.assertTrue(all(task.cancelled() for task in jobs))
+        self.assertEqual(calls, [])
+        self.assertFalse((ws / pending).exists())
+        hold["blocksTargets"].remove(pending)
+        result = check()
+        self.assertEqual(result["decisionSemantics"], "no_graph_block_not_action_authorization")
+        self.assertEqual(_decs(result), {"send": "blocked_by_pause",
+                                        "step2": "allow_independent_action",
+                                        "known": "skip_duplicate_write"})
+        # Only the original, still authorized step is resubmitted.
+        write_one(pending)
+        self.assertEqual((ws / pending).read_bytes(), b"Second step.\n")
+        self.assertFalse((ws / cancelled).exists())
+        self.assertEqual(calls, [pending])
+
+    def test_pending_action_id_or_pause_is_not_a_duplicate_delivery(self):
+        graph, ws = self.sample_handoff()
+        for state in (graph, closed_step1(graph)):
+            acts = [write_action("publish-release"), dict(write_action("held"), domain="billing-cutover"),
+                    replay_action(graph, "known")]
+            report = lwg.reconcile_handoff_on_target(export_for_antigravity(state), ws, acts)
+            choices = _decs(report)
+            self.assertEqual(choices["publish-release"], "blocked_by_unknown_lock")
+            self.assertEqual(choices["held"], "blocked_by_pause")
+            self.assertTrue(choices["known"].startswith("skip_duplicate_write"))
+            self.assertEqual(report["duplicateWritesPrevented"], 1)
+
     def test_protected_escape_no_crash_and_effect_drift_blocks_same_target_only(self):
         graph, ws = self.sample_handoff()
         psha = _sha256_bytes((ws / "protected-config.json").read_bytes())
@@ -376,7 +575,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         pruned, _ = lwg.prune_closed_nodes(graph)
         pe = export_for_antigravity(pruned)
         self.assertTrue(any(d["targetPath"] == "step1-deliverable.md" for d in pe["closedEffectDigests"]))
-        blk = lwg.reconcile_handoff_on_target(pe, ws, [write_action("replay-step1")])
+        blk = lwg.reconcile_handoff_on_target(pe, ws, [replay_action(graph, "replay-step1")])
         self.assertEqual((blk["decisions"][0]["decision"], blk["decisions"][0]["soleWriterVerificationRequired"], blk["duplicateWritesPrevented"]),
                          ("skip_duplicate_write_closed_effect", True, 1))
         self.assertTrue("closed_verified_present_skip_write" in effect_states(blk) and "closed_missing_on_disk" in effect_states(blk, "eff-old-precheck"))
@@ -415,7 +614,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertEqual(rr["decisions"][0]["decision"], "allow_independent_action")
 
         deliv.write_bytes(orig_bytes)
-        ppr = lwg.reconcile_handoff_on_target(export_for_antigravity(graph), ws, [write_action("pre-prune-write")])
+        ppr = lwg.reconcile_handoff_on_target(export_for_antigravity(graph), ws, [replay_action(graph, "pre-prune-write")])
         self.assertEqual(ppr["decisions"][0]["decision"], "skip_duplicate_write_closed_effect")
         pruned2, _ = lwg.prune_closed_nodes(lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result=ppr))
         self.assertEqual(step1_digests(export_for_antigravity(pruned2)), [])
@@ -467,8 +666,8 @@ class LiveWorkingGraphTests(unittest.TestCase):
         tamp = deepcopy(ea); next(i for i in tamp["closedEffectDigests"] if i["id"] == "eff-step1")["confirmedByReceiver"] = True
         matched = ca["metadata"]["confirmedClosedEffects"]["eff-step1"]
         other_r = next(s for s in orec["effectStatuses"] if s["id"] == "eff-step1")
-        for lbl, ec, recs, exp in (("bare_and_other_task", tamp, ["eff-step1", other_r], "skip_duplicate_write_closed_effect"),
-                                   ("expired_revision", {**ea, "revision": "r2"}, [matched], "skip_duplicate_write_closed_effect"),
+        for lbl, ec, recs, exp in (("bare_and_other_task", tamp, ["eff-step1", other_r], "blocked_existing_effect_needs_review"),
+                                   ("expired_revision", {**ea, "revision": "r2"}, [matched], "blocked_existing_effect_needs_review"),
                                    ("exact_bound", ea, [matched], "allow_independent_action")):
             with self.subTest(lbl):
                 self.assertEqual(lwg.reconcile_handoff_on_target(ec, ws, w, confirmed_closed_effect_ids=recs)["decisions"][0]["decision"], exp)
@@ -492,7 +691,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
             "prune_first": confirm(lwg.prune_closed_nodes(graph)[0]),
             "confirm_first": lwg.prune_closed_nodes(confirmed)[0],
         }
-        for phase, expected in (("same", "skip_duplicate_write_closed_effect"),
+        for phase, expected in (("same", "blocked_existing_effect_needs_review"),
                                 ("drift", "blocked_unreconciled_closed_effect_drift")):
             if phase == "drift":
                 (ws / "step1-deliverable.md").write_bytes(b"changed")
@@ -522,7 +721,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         for case, root, payload, expected in (
             ("current", ws, data, "allow_independent_action"),
             ("missing_elsewhere", second, None, "blocked_unreconciled_closed_effect_drift"),
-            ("matching_elsewhere", second, data, "skip_duplicate_write_closed_effect"),
+            ("matching_elsewhere", second, data, "blocked_existing_effect_needs_review"),
             ("drift_elsewhere", second, b"changed", "blocked_unreconciled_closed_effect_drift"),
             ("drift_here", ws, b"changed", "blocked_unreconciled_closed_effect_drift"),
         ):
@@ -573,7 +772,7 @@ class LiveWorkingGraphTests(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 result = lwg.reconcile_handoff_on_target(candidate, ws, action, receipts)
-                self.assertEqual(_decs(result)["retry"], "skip_duplicate_write_closed_effect")
+                self.assertEqual(_decs(result)["retry"], "blocked_existing_effect_needs_review")
         with self.assertRaises(ValueError):
             lwg.confirm_closed_effects(graph, ["eff-step1"], reconcile_result={**observed, "receiverSha256": "0" * 64})
 
@@ -612,21 +811,21 @@ class LiveWorkingGraphTests(unittest.TestCase):
 
             acts = [
                 write_action("sp", r".\sub\.\protected-config.json"),
-                write_action("sv", "./sub//verified-effect.md"),
+                replay_action(g, "sv", "ev", "./sub//verified-effect.md"),
                 write_action("sd", r"sub\./drifted-effect.md"),
-                write_action("sc", "./sub//closed-effect.md"),
+                replay_action(g, "sc", "ec", "./sub//closed-effect.md"),
                 write_action("su", r".\sub\locked-target.md"),
                 write_action("publish-release", "unrelated-ok.md"),
                 write_action("Publish-Release", "other-safe.md"),
                 write_action("ok", "sub/brand-new-file.md"),
-            ] + ([write_action("hl", "sub/verified-hardlink-alias.md")] if hl_ok else [])
+            ] + ([replay_action(g, "hl", "ev", "sub/verified-hardlink-alias.md")] if hl_ok else [])
             ci = lwg._workspace_is_case_insensitive(ws)
             if ci:
                 acts.extend([
                     write_action("cp", "SUB/Protected-Config.JSON"),
-                    write_action("cv", "SUB/Verified-Effect.md"),
+                    replay_action(g, "cv", "ev", "SUB/Verified-Effect.md"),
                     write_action("cd", "SUB/Drifted-Effect.md"),
-                    write_action("cc", "SUB/Closed-Effect.md"),
+                    replay_action(g, "cc", "ec", "SUB/Closed-Effect.md"),
                     write_action("cu", "SUB/Locked-Target.md"),
                 ])
 

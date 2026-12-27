@@ -1,8 +1,16 @@
 # 3.3 基线：恢复并兑现高度自动化
 
+<a id="baseline-3325"></a>
+
+**开发 3.3.25 时，以[已发布的 3.3.24](PLAN-v3.3.md#release-3.3.24)为对照。** 对应提交 `473ad70b`。公开安装沿用该版标签与发行附件。后继开发包仅供隔离验证，不能继承本版的资格、个人信任或发布授权。
+
+分别核对 ChatGPT/Codex 和 Google Antigravity 的实际入口。Claude Code、Pi 仍是预览，DeepSeek Harness 保持观察。按[本期验收](ACCEPTANCE-v3.3.md#checks-3325)记录宿主、版本、实际来源、权限与效果。相同文件只能支持与这些文件相关的判断。
+
+本轮逐项对照下文 [F01–F08](#统一结果编号)、[分宿主验收](ACCEPTANCE-v3.3.md#formal-hosts-3325)及[正式交付的原始定义](https://github.com/yiheng8023/YIYUAN-Accord/blob/473ad70bae3ac81a676e9a3e14463796089004c0/product/development.json)。原有任务条件与结果留在原版。新增的必验条件不能追认给旧样本。
+
 <a id="baseline-3324"></a>
 
-**本轮以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 3.3.24 候选的版本号供同版验收使用。发布后，ChatGPT/Codex 使用正式标签，Antigravity 使用同版发行附件。
+**开发 3.3.24 时，以 [3.3.23 正式版](PLAN-v3.3.md#release-3.3.23)为对照，对应提交 `c564d33f`。** 3.3.24 候选的版本号供同版验收使用。发布后，ChatGPT/Codex 使用正式标签，Antigravity 使用同版发行附件。
 
 分开核 ChatGPT/Codex 的受测入口和 Google Antigravity 桌面、命令行、官方编辑器扩展及独立 ACP。Claude Code、Pi、DeepSeek Harness 仍按各自预览范围验证。旧观察只在条件仍适用时复用。
 

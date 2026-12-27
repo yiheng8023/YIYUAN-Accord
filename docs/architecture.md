@@ -8,7 +8,7 @@ acceptance view defines the criteria. [product/development.json](../product/deve
 is the machine validation projection. The [host table](../README.md#where-can-i-use-accord)
 distinguishes the two delivery packages from previews and observations.
 Each adapter implements the shared responsibilities through its host's own interfaces.
-[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3324) applies separately to each host.
+[Qualification](operations/ACCEPTANCE-v3.3.md#checks-3325) applies separately to each host.
 A missing price holds the calculation. A readable brief can still support a handover.
 The adapter determines which source was read and whether the user can still review
 a change. In VS Code a send can affect pending edits and queued comments before
@@ -19,30 +19,72 @@ before treating any reminder as timely.
 
 ### Shared decisions and host evidence
 
+**Before acting, whose decision is missing?** Trace each proposed action to
+the goal and the host evidence available now. A hold on one path leaves
+independent work available.
+
 ```mermaid
-flowchart LR
-    Goal["User goal, limits and outstanding work"] --> Shared["Check dependencies, choices and effects"]
-    Native["Host catalog, policies and events"] --> Adapter["Bind the active entry and source"]
-    Adapter -->|Available choices and who can select them| Shared
-    Shared -->|Fits the goal and action is permitted| Run["Use the supported route"]
-    Shared -->|Personal choice required| Ask["Prepare the smallest safe choice"]
-    Shared -->|Unresolved| Hold["Hold the affected action"]
-    Shared -->|Denied| Denied["Wait for new authorization"]
-    Shared -->|Cancelled| Closed["Keep the action closed"]
+flowchart TD
+    Goal["Goal, limits and<br/>outstanding work"] --> Shared["Check conditions<br/>and their sources"]
+    Native["Host policies,<br/>catalog and events"] --> Adapter["Identify the entry<br/>and its source"]
+    Adapter -->|Options and who can choose| Shared
+    Shared -->|Source missing| Clarify["Ask only for the<br/>missing reference"]
+    Clarify -->|New information| Goal
+    Shared -->|Personal choice| Ask["Prepare the<br/>specific decision"]
+    Ask -->|User decides| Adapter
+    Shared -->|Useful and authorized| Run(["Use the<br/>supported route"])
+    Shared -->|Unresolved| Hold["Hold this action"]
+    Shared -->|Denied| Denied["Do not retry"]
+    Shared -->|Cancelled| Closed["Keep it closed"]
+    Hold -->|New evidence or authority| Adapter
     Denied -->|New authorization| Adapter
-    Ask -->|Specific decision| Adapter
-    Run --> Check["Check target, review decision and recipient"]
-    Check -->|Delivered| Done["Report the verified result once"]
-    Check -->|Effect unclear| Inspect["Check executor and target before repeating"]
-    Inspect -->|Still unknown| Hold
+```
+
+**After acting, what happened?** A verified omission or a change in the
+facts sends the affected action back through the checks above. An outstanding
+write stays on hold even when the old file still looks correct.
+
+```mermaid
+flowchart TD
+    Run(["Attempted action"]) --> Check["Check effect, review<br/>and receipt separately"]
+    Run -->|Interrupted| Preserve["Keep pending effects<br/>and pauses"]
+    Preserve --> Inspect
+    Check -->|Delivered| Done["Report the verified<br/>result once"]
+    Check -->|Effect unclear| Inspect["Check the executor<br/>and the target"]
+    Check -->|Conflicting evidence| Review["Identify the affected<br/>assumption"]
+    Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
     Inspect -->|Already delivered| Done
     Inspect -->|Confirmed omission| Shared
-    Check -->|Changed result| Shared
-    Check -->|Conflicting evidence| Review["Identify the affected assumption"]
+    Inspect -->|Still unknown| Hold["Hold this action"]
     Review -->|Verified change| Shared
-    Review -->|Unresolved impact| Hold
-    Hold -->|New evidence or revised authority| Adapter
+    Review -->|Unclear impact| Hold
+    Hold -->|New evidence or authority| Adapter["Recheck the entry<br/>and the source"]
+    Adapter --> Shared
 ```
+
+A note that a colour is undecided does not establish a second approval
+requirement. Preserve both conditions if the controlling instruction requires
+both. Check who relied on a report separately from what was actually changed.
+After a rebuild, use the last verified outcome, current evidence and the next
+step to decide whether to continue, preserve progress or prepare an authorized
+transfer. A notification alone cannot change the writer.
+[Worked examples](../research/evaluations/continuity-3325.md) ·
+[Separate checks for each supported host](operations/ACCEPTANCE-v3.3.md#formal-hosts-3325)
+
+Check what the host already does for the same task and permissions. Record
+the source, version and entry that expose the relevant operation. The host
+controls its sessions, tools, models and permission prompts. Accord must
+show what changed in the result and what extra work fell on the user. Keep
+external dependencies and personal decisions visible. Recheck an adapter
+when its host changes and retire a redundant step only after verifying its
+dependents and rollback path.
+[Research boundaries](../research/evaluations/continuity-3325.md#host-boundaries-3325)
+
+Automatic handoff needs one trace from an unprompted decision through a
+real receiver's first safe action and continued exclusive ownership after
+the source steps back. A supported operation may be missing from a given
+entry. Keep the original recoverable in that case and leave the unsupported
+part open. Record user-directed transfers separately.
 
 One input can start several paths. A mention may identify a file, address a
 recipient or select a rule. Use the host's actual events to tell them apart.
@@ -71,7 +113,7 @@ Name alternatives in ordinary language. Use an authorized native route if
 a Skill is unavailable. Respect user-only selection and keep the decision
 about each effect separate. Leave hidden directories alone. A higher priority
 directory alone establishes no permission to override a restriction.
-[Comparison criteria](operations/ACCEPTANCE-v3.3.md#checks-3324)
+[Skill selection criteria](operations/ACCEPTANCE-v3.3.md#skill-selection-3324)
 
 Before a high-impact action or wider reuse, ask how a plausible mistake
 could spread. The shared layer identifies the decision at risk. The adapter
@@ -1642,7 +1684,7 @@ A late receipt can close a reporting gap without repeating the write.
 Keep a cancellation closed. A refusal requires new authorization.
 Continue work that has no dependency on the unresolved effect.
 
-For [comparison and retirement decisions](operations/ACCEPTANCE-v3.3.md#checks-3324),
+For [comparison and retirement decisions](operations/ACCEPTANCE-v3.3.md#checks-3325),
 isolate a bad observation to the conclusions that used it. Trace a shared
 mechanism across all tasks that rely on it. A cost on a routine task can
 justify a narrower trigger while another task still needs the safeguard.

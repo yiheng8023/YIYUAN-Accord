@@ -989,6 +989,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     def historical_mapping_fixture(self):
         contract = deepcopy(self.contract)
         policy = self.isolate_codex_history(contract)
+        # Keep the historical denominator. Later scenarios have no observations
+        # in this single-host example and must not be inserted retrospectively.
+        prior = json.loads(git_bytes(self.root, 'show',
+            '473ad70bae3ac81a676e9a3e14463796089004c0:product/development.json'))
+        for scope in policy['scopes']:
+            original = admission_row(prior, 'scopes', scope['id'])
+            for field in ('scenarios', 'duties'):
+                scope[field] = original[field]
         # Use the original single-host mapping generation for these synthetic cases.
         contract['cycle']['targetVersion'] = contract['authority']['conditionalRelease']['target'] = '3.3.0'
         entry_cases = {case['id']: case for case in policy['cases']
@@ -1036,6 +1044,28 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.drop_coverage(policy_for(contract), {'v33-ag-editor'})
         self.assertIn("Antigravity editor", str(admission_contract_errors(contract)))
 
+    def assert_scope_floors(self, current, prior, keys):
+        # Compare every former obligation in order. Allow only the explicit
+        # 3.3.25 additions. Historical case objects and hashes stay unchanged.
+        added = {
+            'v33-codex-cli-ordinary-delivery': ['readme-first-use', 'idea-without-a-plan'],
+            'v33-dynamic-model-routing': ['conditional-alignment-and-discovery', 'model-fit-routing',
+                                          'positive-extra-assistance', 'native-capable-external-better'],
+            'v33-autonomous-continuity': ['reusable-handoff-fragment', 'continue-in-place',
+                                         'save-before-loss', 'transfer-writer'],
+            'v33-system-integration': ['cross-domain-depth'],
+            'v33-codex-lifecycle': ['guidance-source-change', 'conflicting-extension',
+                                    'mid-task-host-drift', 'single-entry-qualification'],
+            'v33-system-impact-assessment': ['model-native-gain', 'matched-entry-comparison'],
+        }
+        for key in keys:
+            expected = prior[key]
+            if key == 'scenarios':
+                expected = expected + added.get(prior['id'], [])
+            if key == 'duties' and prior['id'] == 'v33-codex-cli-ordinary-delivery':
+                expected = expected + ['relations-routing-and-form', 'package-lifecycle', 'correction-and-evolution']
+            self.assertEqual(current[key], expected, (prior['id'], key))
+
     def assert_preserved_requirements_with_current_outcomes(self, prior):
         policy = self.isolate_codex_history(deepcopy(self.contract))
         self.assertEqual(policy['requiredCoverage'], prior['requiredCoverage'])
@@ -1044,7 +1074,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertEqual([(row['id'], len(row['outcomeObligations']))
                           for row in policy['acceptanceRequirements']],
                          [('A01', 6), ('A02', 17), ('A03', 4), ('A04', 4),
-                          ('A05', 6), ('A06', 5), ('A07', 6), ('A08', 4)])
+                          ('A05', 8), ('A06', 5), ('A07', 6), ('A08', 4)])
         self.assertEqual(admission_contract_errors(self.contract), [])
         for index in range(8):
             missing = deepcopy(self.contract)
@@ -1068,8 +1098,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assert_preserved_requirements_with_current_outcomes(policy_for(old))
         for prior in policy_for(old)['scopes']:
             scope = admission_row(self.contract, 'scopes', prior['id'])
-            for key in ('id', 'host', 'entry', 'duties', 'qualityAxes', 'scenarios', 'claims'):
-                self.assertEqual(scope[key], prior[key])
+            self.assert_scope_floors(scope, prior, ('id', 'host', 'entry', 'duties', 'qualityAxes', 'scenarios', 'claims'))
         self.assertFalse(self.assess()['candidateEligible'])
 
     def test_new_coordination_conditions_do_not_force_old_sample_but_keep_control(self):
@@ -3107,7 +3136,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     prior['conditions'].pop('entryScope')
                     self.assertIsInstance(route, str)
                     self.assertIn('v33-openai-entry-applicability', route)
-                self.assertEqual(scope, prior)
+                self.assertEqual(scope.keys(), prior.keys())
+                self.assert_scope_floors(scope, prior, prior.keys())
                 prior_fixture = git_bytes(self.root, 'show',
                     record['declarations'][0]['declarationSnapshot'].split(':')[0] + ':' + declaration['caseFile'])
                 self.assertEqual((self.root / declaration['caseFile']).read_bytes(), prior_fixture)
@@ -3196,8 +3226,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             # and failure (above), not every later parent's implementation or
             # user-selected subjects. Current outcome/quality floors remain.
             floor_keys = ('id', 'host', 'duties', 'qualityAxes', 'scenarios', 'claims')
-            self.assertEqual({key: scope[key] for key in floor_keys},
-                             {key: prior[key] for key in floor_keys})
+            self.assert_scope_floors(scope, prior, floor_keys)
         report = self.assess()
         self.assertEqual(report['acceptedCases'], [])
         self.assertFalse(report['functionalCompletion'])
@@ -3236,8 +3265,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         sid = 'v33-codex-cli-ordinary-delivery'
         scope = next(s for s in policy['scopes'] if s['id'] == sid)
         old_scope = next(s for s in prior['scopes'] if s['id'] == sid)
-        for key in ('duties', 'qualityAxes', 'scenarios', 'claims'):
-            self.assertEqual(scope[key], old_scope[key])
+        self.assert_scope_floors(scope, old_scope, ('duties', 'qualityAxes', 'scenarios', 'claims'))
         self.assert_current_declaration_reports_missing_coverage(self.contract)
 
     def test_partial_allocation_case_keeps_uncovered_duties_and_scenarios_open(self):
@@ -4145,6 +4173,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         template = next(c for c in policy['cases'] if c['host'] == 'codex')
         coverage_template = next(c for c in policy['cases'] if c['scope'] == 'v33-codex-entry-coverage')
         lifecycle_template = self.lifecycle_binding_contract()['acceptance']['admission']['cases'][-1]
+        # The positive algorithm exercise must retain every role's entry and
+        # scenario denominator, even when replacing its observations with mocks.
+        original_scopes = {s['id']: s for s in policy['scopes']}
         # Keep each other host's actual scopes and all its cases, never a Codex stand-in.
         preserve = ENTRY_PARENTS | {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
         policy['scopes'] = [s for s in policy['scopes'] if s['id'] in preserve]
@@ -4160,6 +4191,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 case = deepcopy(coverage_template if scope_id == "v33-codex-entry-coverage"
                                      else lifecycle_template if scope_id == 'v33-codex-lifecycle' else template)
                 case.update(id="fixture-" + scope_id, scope=scope_id, claims=[claim],
+                            entry=original_scopes[scope_id]['entry'],
+                            scenarios=deepcopy(original_scopes[scope_id]['scenarios']),
                             duties=[r["id"] for r in contract["acceptance"]["duties"]],
                             qualityAxes=[r["id"] for r in contract["systemOptimization"]["qualityAxes"]])
                 if scope_id == 'v33-system-integration':

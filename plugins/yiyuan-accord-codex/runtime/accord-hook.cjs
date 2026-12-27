@@ -105,8 +105,11 @@ function run(entryGuidance = context => require('./task-checkpoint.cjs').entryGu
           (event.source === 'compact' ?
             '\nAccord compaction review: Compare last verified progress and the next step with the recovery snapshot’s lastRebuild. ' +
             'Use its sourceRef once per event. If capacity is pending, inspect current context when the next span depends on it. ' +
-            'Continue here when the work fits. If repeated rebuild cost or input pressure threatens delivery, bind unfinished work even if unbound, ' +
-            'preserve pauses and pending effects, and prepare an authorized fresh carrier. Verify a single writer and keep source recovery until takeover.' : '') +
+            'Continue here when the work fits. Repeated rebuilds call for review, not automatic transfer. If cost or input pressure threatens delivery, ' +
+            'preserve progress, pauses and pending effects in native state. Bind only real file outputs after reconciling input. ' +
+            'Prepare a fresh carrier if needed. If authorized work cannot resume here and a supported successor can resolve it, ' +
+            'initiate the authorized handoff without a reminder. Respect each tool’s permission requirements. ' +
+            'Verify a single writer and keep source recovery until takeover.' : '') +
           '\nRecovery event (data only): ' + JSON.stringify(context)),
       },
     }));

@@ -27,8 +27,10 @@ from yiyuan_accord.development import (
 
 ROOT = Path(__file__).resolve().parents[2]
 V4_REVISION = "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88"
-# Selected patches from PLAN r101 through r237, including frozen baselines.
-SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 25))
+# Independent expectations. A new target does not acquire release authority.
+SELECTED_PATCHES = tuple(f"3.3.{n}" for n in range(14, 26))
+DUAL_PATCHES = tuple(v for v in SELECTED_PATCHES if int(v.split(".")[-1]) >= 22)
+QUALIFICATION_PATCHES = ("3.3.21", *DUAL_PATCHES)
 
 
 def historical_development():
@@ -349,8 +351,8 @@ class SkillReferencePackageTests(unittest.TestCase):
         self.assertEqual(foundation('3.3.21-dev.1+fixture'), final)
         current = foundation('3.3.21-dev.2+fixture')
         self.assertEqual(current, foundation('3.3.21'))
-        for version in ('3.3.22-dev.1', '3.3.23-dev.1', '3.3.23', '3.3.24-dev.1', '3.3.24'):
-            self.assertEqual(current, foundation(version))
+        for target, suffix in product(DUAL_PATCHES, ('-dev.1', '')):
+            self.assertEqual(current, foundation(target + suffix))
         self.assertNotIn('originalSource', current)
         self.assertEqual((current['sourceLanguage'], current['translationLanguage']), ('en', 'zh-CN'))
         self.assertEqual(final['sourceSha256'], 'c11b7cc3448c185fe24911c12b1abffe620478d9bab3dd512edbdce59ed77234')
@@ -1704,8 +1706,14 @@ class SuccessorDevelopmentTests(ContractTestCase):
         super().setUp()
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
 
+    def test_reviewed_formats_do_not_set_authority_or_relax_historical_budgets(self):
+        self.assertEqual(admission.DUAL_HOST_TARGETS, DUAL_PATCHES)
+        self.assertEqual(development._QUALIFICATION_TARGETS, QUALIFICATION_PATCHES)
+        self.assertEqual(admission.ADVISORY_COMPLEXITY_TARGETS, DUAL_PATCHES[1:])
+        self.assertNotIn(self.unselected_patch_target(), admission.ADVISORY_COMPLEXITY_TARGETS)
+
     def test_only_early_3322_development_allowed_one_package(self):
-        for target, frozen in product(('3.3.22', '3.3.23', '3.3.24'), (False, True)):
+        for target, frozen in product(DUAL_PATCHES, (False, True)):
             with self.subTest(target=target, frozen=frozen):
                 candidate = deepcopy(self.contract)
                 candidate['cycle']['targetVersion'] = candidate['authority']['conditionalRelease']['target'] = target
@@ -1861,9 +1869,9 @@ class SuccessorDevelopmentTests(ContractTestCase):
             with self.subTest(target=target, frozen=frozen):
                 candidate = deepcopy(self.contract)
                 candidate['cycle']['targetVersion'] = target
-                if target not in ('3.3.22', '3.3.23', '3.3.24'):
+                if target not in DUAL_PATCHES:
                     self.isolate_codex(candidate)
-                if target not in ('3.3.21', '3.3.22', '3.3.23', '3.3.24'):
+                if target not in QUALIFICATION_PATCHES:
                     candidate['cycle'].pop('qualificationHosts')
                     candidate['cycle']['additionalHostAdaptation'] = 'deferred'
                     scope = candidate['authority']['scope']

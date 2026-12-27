@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from copy import deepcopy
+from itertools import product
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -672,7 +673,12 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertIn(label, compact)
         self.assertIn('last verified progress', compact)
         self.assertIn('fresh carrier', compact)
+        self.assertIn('real file outputs', compact)
+        self.assertNotIn('bind unfinished work even if unbound', compact)
         self.assertIn('keep source recovery', compact)
+        self.assertIn('initiate', compact)
+        self.assertIn('without a reminder', compact)
+        self.assertIn('permission', compact)
         for source in ('startup', 'clear', 'resume', 'fork'):
             with self.subTest(source=source):
                 self.assertNotIn(label, self.startup_guidance(source))
@@ -2852,6 +2858,82 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 "type": "contextCompaction", "id": "still-running"}}}))
         request["events"].append(deepcopy(request["events"][1]))
         self.assert_unknown_signals(request)
+
+    def test_compaction_completion_cannot_clear_another_open_item(self):
+        # A response report cannot settle a different native item, even if
+        # it arrived later in the same turn on the same connection.
+        for overlap in (False, True):
+            with self.subTest(overlap=overlap):
+                request = self.signal_request()
+                events = request["events"]
+                usage = events[-1]
+
+                def compact(method, item):
+                    events.append(dict(receivedAtMs=usage["receivedAtMs"], event={
+                        "method": method, "params": {"threadId": "thread", "turnId": "turn",
+                            "item": {"type": "contextCompaction", "id": item}}}))
+
+                compact("item/started", "first")
+                if overlap:
+                    compact("item/started", "other")
+                compact("item/completed", "other")
+                events.append(usage)
+                self.assert_unknown_signals(request)
+                compact("item/completed", "first")
+                self.assert_unknown_signals(request)
+                events.append(usage)
+                self.assertEqual(self.signals(request)["state"], "window-observed")
+
+    def test_repeated_start_cannot_erase_a_reroute_or_an_open_compaction(self):
+        request = self.signal_request()
+        events = request["events"]
+        start, usage = events
+        at = usage["receivedAtMs"]
+        repeated = {**start, "receivedAtMs": at}
+        item = {"threadId": "thread", "turnId": "turn", "item": {"type": "contextCompaction", "id": "A"}}
+        events.extend([
+            dict(receivedAtMs=at, event={"method": "model/rerouted", "params": {
+                "threadId": "thread", "turnId": "turn", "toModel": "new"}}),
+            dict(receivedAtMs=at, event={"method": "item/started", "params": item}),
+            repeated, usage,
+        ])
+        self.assert_unknown_signals(request)
+        events.extend([dict(receivedAtMs=at, event={"method": "item/completed", "params": item}), usage])
+        after = self.signals(request)
+        self.assertEqual(after["state"], "window-observed")
+        self.assertEqual(after["conditions"]["model"], "new")
+        events.extend([dict(receivedAtMs=at, event={"method": "turn/completed",
+                                                  "params": start["event"]["params"]}), repeated, usage])
+        self.assert_unknown_signals(request)
+
+    def test_unidentified_compaction_blocks_only_its_own_turn(self):
+        request = self.signal_request()
+        events = request["events"]
+        start, usage = events
+        at = usage["receivedAtMs"]
+        old = {"threadId": "thread", "turn": {"id": "earlier"}}
+        invalid = dict(receivedAtMs=at, event={"method": "item/completed", "params": {
+            "threadId": "thread", "turnId": "earlier", "item": {"type": "contextCompaction"}}})
+        prior = dict(receivedAtMs=at, event={"method": "turn/started", "params": old})
+        request["events"] = [
+            prior, invalid, dict(receivedAtMs=at, event={"method": "turn/completed", "params": old}),
+            {**start, "receivedAtMs": at}, usage,
+        ]
+        self.assertEqual(self.signals(request)["state"], "window-observed")
+        request["events"].extend([prior, invalid, usage])
+        self.assertEqual(self.signals(request)["state"], "window-observed")
+
+    def test_unidentified_compaction_cannot_release_a_context_budget(self):
+        for method, item in product(("item/started", "item/completed"), (None, "", 1)):
+            with self.subTest(method=method, item=item):
+                request = self.signal_request()
+                events = request["events"]
+                usage = events[-1]
+                events.append(dict(receivedAtMs=usage["receivedAtMs"], event={
+                    "method": method, "params": {"threadId": "thread", "turnId": "turn",
+                        "item": {"type": "contextCompaction", "id": item}}}))
+                events.append(usage)
+                self.assert_unknown_signals(request)
 
     def test_native_signals_reject_old_turn_future_expired_and_reordered_records(self):
         request = self.signal_request()
