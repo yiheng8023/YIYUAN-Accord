@@ -132,15 +132,24 @@ class AntigravityAdapterTests(unittest.TestCase):
                 self.require(content, "## Transfer responsibility", "fall back to")
 
     def test_late_correction_lookup_stays_scoped_in_both_builds(self):
-        # Check the whole instruction, including its fallback. Only a live
-        # conversation can establish what was requested or returned.
-        expected = (
-            "For late changes, prefer a verified link to the earlier conversation. "
-            "Before listing chats, check that the query and every fallback stay within "
-            "the authorized scope, including any archives. A missing project or chat ID "
-            "must never widen the search. If a scoped lookup is blocked or unavailable, "
-            "ask for the link or exact change without requesting broader access. "
-            "Continue independent work."
+        # A project filter still admitted archives in the attempted query.
+        # Check both delivery surfaces. Actual tool calls need separate review.
+        entry_guard = (
+            "Missing a correction from another chat? Ask for the text or a direct reference. "
+            "Never list chats without explicit permission or escalate a blocked lookup."
+        )
+        source = (
+            "Use the actual change from a verified handoff, quote or direct conversation "
+            "reference. Permission to apply a change grants no history search. "
+            "If the change is missing, finish independent work and ask only for the "
+            "reference or exact wording."
+        )
+        search = (
+            "Search chat history only when expressly authorized. Check the project and every fallback. "
+            "Exclude archives unless separately authorized. Stop if a missing identifier "
+            "would widen the search. A list or summary cannot verify the original words. "
+            "If access is blocked, stop the lookup. Do not retry elsewhere or request "
+            "access outside the sandbox."
         )
         for delivery in (False, True):
             with self.subTest(delivery=delivery):
@@ -149,8 +158,10 @@ class AntigravityAdapterTests(unittest.TestCase):
                 restore = text.split("## Restore the current task", 1)[1].split(
                     "## Interruptions and changed surroundings", 1
                 )[0]
-                self.assertEqual(" ".join(restore.split()).count(expected), 1)
-                self.assertNotIn(expected, " ".join(files[builder.ENTRY_RULE].decode().split()))
+                entry = files[builder.ENTRY_RULE].decode()
+                self.assertEqual(entry.splitlines().count("- " + entry_guard), 1)
+                self.assertNotIn(search, " ".join(entry.split()))
+                self.assertEqual(" ".join(restore.split()).count(source + " " + search), 1)
                 self.require(
                     " ".join(restore.split()),
                     "When a correction arrives, recheck who may edit what.",
@@ -159,7 +170,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                     "Honor any existing authorization to update linked files together.",
                 )
                 self.require(
-                    files[builder.ENTRY_RULE].decode(),
+                    entry,
                     "Edit only authorized targets. Flag stale work outside that scope.",
                 )
 

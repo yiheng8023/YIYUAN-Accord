@@ -171,12 +171,16 @@ state for the same task. Recheck the active rules, permissions and scope before
 relying on earlier access or effects. Preserve the current goal, user instructions,
 pauses, verified results and unresolved effects.
 
-For late changes, prefer a verified link to the earlier conversation.
-Before listing chats, check that the query and every fallback stay within
-the authorized scope, including any archives. A missing project or chat ID
-must never widen the search. If a scoped lookup is blocked or unavailable,
-ask for the link or exact change without requesting broader access.
-Continue independent work.
+Use the actual change from a verified handoff, quote or direct conversation
+reference. Permission to apply a change grants no history search.
+If the change is missing, finish independent work and ask only for the
+reference or exact wording.
+
+Search chat history only when expressly authorized. Check the project and every fallback.
+Exclude archives unless separately authorized. Stop if a missing identifier
+would widen the search. A list or summary cannot verify the original words.
+If access is blocked, stop the lookup. Do not retry elsewhere or request
+access outside the sandbox.
 
 When a correction arrives, recheck who may edit what. Apply the change
 to all affected outputs within that scope. Flag outdated material outside
@@ -253,6 +257,7 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
   - Project/build/Handoff/corrections/withdrawal/Interruption/`CHECKPOINT`/server restart/unknown effects: `skills/maintain-task-continuity/SKILL.md`
   - Capabilities/combinations/subagents/source changes/confirmation: `skills/deliver-demand-driven-outcome/SKILL.md`, `skills/coordinate-capabilities/SKILL.md`
 - Hold prompts risking pending edits or queued comments. Saved does not mean approved.
+- Missing a correction from another chat? Ask for the text or a direct reference. Never list chats without explicit permission or escalate a blocked lookup.
 - Edit only authorized targets. Flag stale work outside that scope.
 - Never auto-invoke or bypass-read hidden `disable-model-invocation: true` Skills. Don't probe unlisted Skills. Honor bans/exclusions.
 
