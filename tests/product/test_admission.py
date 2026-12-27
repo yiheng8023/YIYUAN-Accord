@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from functools import wraps
 from datetime import datetime, timedelta, timezone
 import hashlib
+from io import BytesIO
 from itertools import product
 import json
 from pathlib import Path
@@ -74,10 +75,35 @@ def defer_sdk_in_parent_selection(policy):
             next(iter(row["expected"]["effect"].values())).pop("cx-sdk")
 
 
-def git_bytes(root, *args):
+def git_bytes(root, *args, input_bytes=None):
     """Read exact bytes from the owned fixture with isolated Git routing."""
-    return subprocess.check_output(['git', '-C', str(root), *args],
+    return subprocess.check_output(['git', '-C', str(root), *args], input=input_bytes,
                                    env=development_fixtures.owned_git_environment(), timeout=30)
+
+
+def staged_package_digest(root, package):
+    """Hash index bytes independently of the production package reader."""
+    entries = []
+    for row in git_bytes(root, 'ls-files', '-s', '-z', '--', package).split(b'\0'):
+        if row:
+            metadata, path = row.split(b'\t', 1)
+            entries.append((metadata.split()[1], path))
+    digest = hashlib.sha256()
+    if not entries:
+        return digest.hexdigest()
+    requests = b''.join(oid + b'\n' for oid, _ in entries)
+    stream = BytesIO(git_bytes(root, 'cat-file', '--batch', input_bytes=requests))
+    for oid, path in entries:
+        returned, kind, size = stream.readline().split()
+        if returned != oid or kind != b'blob' or not size.isdigit():
+            raise ValueError('unexpected fixture blob')
+        data = stream.read(int(size))
+        if len(data) != int(size) or stream.read(1) != b'\n':
+            raise ValueError('truncated fixture blob')
+        digest.update(path + b'\0' + hashlib.sha256(data).digest())
+    if stream.read(1):
+        raise ValueError('extra fixture output')
+    return digest.hexdigest()
 
 
 def with_fixture_history(test):
@@ -90,6 +116,29 @@ def with_fixture_history(test):
 
 
 class OwnedGitFixtureRoutingTests(unittest.TestCase):
+    def test_fixture_digest_reads_each_staged_blob_in_order_in_one_batch(self):
+        a, b = b'a' * 40, b'b' * 40
+        names = [b'package/a', b'package/b\t b', b'package/c']
+        blobs = [a, b, a]
+        contents = [b'', b'\x00\nZ', b'']
+        listing = b''.join(b'100644 ' + oid + b' 0\t' + path + b'\0'
+                           for oid, path in zip(blobs, names, strict=True))
+        empty = a + b' blob 0\n\n'
+        data = b + b' blob 3\n\x00\nZ\n'
+        complete = empty + data + empty
+        expected = hashlib.sha256()
+        for path, content in zip(names, contents, strict=True):
+            expected.update(path + b'\0' + hashlib.sha256(content).digest())
+        with patch(__name__ + '.git_bytes', side_effect=[listing, complete]) as reader:
+            self.assertEqual(staged_package_digest('.', 'package'), expected.hexdigest())
+            self.assertEqual(reader.call_count, 2)
+            reader.assert_called_with('.', 'cat-file', '--batch', input_bytes=b'\n'.join(blobs) + b'\n')
+        for bad in (b'', a + b' missing\n', data + empty + empty, complete.replace(b'blob', b'tree', 1),
+                    complete.replace(b'blob 3', b'blob 4'), complete[:-1], complete + b'\n'):
+            with self.subTest(batch=bad), patch(__name__ + '.git_bytes', side_effect=[listing, bad]):
+                with self.assertRaises(ValueError):
+                    staged_package_digest('.', 'package')
+
     def test_fixture_mutations_and_history_restore_ignore_other_owned_repository(self):
         import os
         with tempfile.TemporaryDirectory() as temporary:
@@ -1437,15 +1486,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         projection = contract["delivery"]["hostProjections"][0]
         package = Path(projection["manifest"]).parents[1].as_posix()
         self.git("add", package)
-        listing = git_bytes(self.root, 'ls-files', '-s', '-z', '--', package)
-        digest = hashlib.sha256()
-        for row in (item for item in listing.split(b"\0") if item):
-            metadata, locator = row.split(b"\t", 1)
-            blob = metadata.split()[1].decode("ascii")
-            digest.update(locator)
-            digest.update(b"\0")
-            digest.update(hashlib.sha256(git_bytes(self.root, 'cat-file', 'blob', blob)).digest())
-        projection["packageSha256"] = digest.hexdigest()
+        projection["packageSha256"] = staged_package_digest(self.root, package)
 
     def capture(self):
         records = None
