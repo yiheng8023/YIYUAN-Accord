@@ -91,9 +91,11 @@ dependents and rollback path.
 
 Automatic handoff needs one trace from an unprompted decision through a
 real receiver's first safe action and continued exclusive ownership after
-the source steps back. A supported operation may be missing from a given
-entry. Keep the original recoverable in that case and leave the unsupported
-part open. Record user-directed transfers separately.
+the source steps back. Match the original request and later corrections to
+the receiver's evidence. Check the work against the latest decision, including
+any change that arrived during the transfer. If an entry lacks a required
+operation, keep the original recoverable and leave the unsupported part
+open. Record user-directed transfers separately.
 
 One input can start several paths. A mention may identify a file, address a
 recipient or select a rule. Use the host's actual events to tell them apart.

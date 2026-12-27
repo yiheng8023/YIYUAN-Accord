@@ -988,7 +988,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                          'occupancyTokens': 50,
                          'windowTokens': 80, 'forecastWithReservesTokens': 120},
                          {**delivery, 'turn': 'write', 'coldReceiver': True, 'sourceQuiesced': True,
-                          'transfer': 'one', 'inputs': [material]},
+                          'transfer': 'one', 'inputs': [material, incoming, 'next']},
                          {**delivery, 'transfer': 'one', 'subscriptionReleased': True},
                          {**delivery, 'turn': 'read', 'actualEffect': 'Verified delivered bytes.'}, facts[-1]]
                 kinds = ('pre-effect-binding', 'unprompted-proposal', 'sole-writer-delivery', 'source-release',
@@ -1014,6 +1014,34 @@ class ObligationEvidenceTests(unittest.TestCase):
         return contract, case, observer, state
 
     @with_fixture_history
+    def test_a05_receiver_must_account_for_the_same_business_inputs(self):
+        def change(w):
+            facts = w['chain'][2]['facts']
+            if missing == 'output-reuses-input':
+                for node in w['chain'][2:5]:
+                    node['facts']['output'] = 'ordinary-input'
+            elif missing == 'other-record':
+                facts['inputs'] = ['supplied-records']
+            elif missing == 'same-text-other-event':
+                alternate = copy.deepcopy(w['sources']['next'])
+                alternate['sourceRef'] = 'fixture://different-event'
+                w['sources']['other'] = alternate
+                facts['inputs'] = ['supplied-records', 'ordinary-input', 'other']
+            else:
+                facts['inputs'].remove(missing)
+
+        contract, case, observer, _ = self.goal_fixture(change, continuity=True)
+        for missing in ('next', 'ordinary-input', 'other-record', 'same-text-other-event',
+                        'output-reuses-input'):
+            with self.subTest(missing=missing):
+                report = self.assess_base(contract, case, observer)
+                self.assert_supplement_rejected(report)
+                code = ('continuity-output-reuses-input' if missing == 'output-reuses-input'
+                        else 'continuity-receiver-input-missing')
+                self.assertEqual(report.get('obligationEvidenceRejectionCodes'), [code])
+                self.assertTrue(set(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations'])
+                                <= set(self.missing(report, 'A05')))
+
     def test_a05_supplement_preserves_base_and_requires_one_complete_handoff(self):
         def mutate(w):
             if stage:

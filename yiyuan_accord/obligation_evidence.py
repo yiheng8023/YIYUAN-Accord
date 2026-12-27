@@ -313,11 +313,18 @@ def _continuity_chain(chain, roles, sources, refs, require):
         require(isinstance(row, dict) and set(row) == {'text', 'source'} and a._text(row['text'])
                 and len(row['text']) <= 16384 and refs([row['source']])
                 and sources[row['source']]['sha256'] == hashlib.sha256(row['text'].encode()).hexdigest())
-    require(inputs[0]['text'] == bound['naturalInput'] and refs([row['source'] for row in inputs]))
+    business_refs = [row['source'] for row in inputs]
+    require(inputs[0]['text'] == bound['naturalInput'] and refs(business_refs))
     require(set(delivery) == identity | {'turn', 'coldReceiver', 'sourceQuiesced', 'writer', 'transfer',
             'inputs', 'output', 'observations'} and a._text(delivery['turn']) and a._text(delivery['transfer'])
             and delivery['coldReceiver'] is True and delivery['sourceQuiesced'] is True
             and refs(delivery['inputs']) and refs([delivery['output']]))
+    # Link the receiver to the actual input events, including later corrections.
+    # A digest alone cannot distinguish equal text from a different episode.
+    # Additional materials are allowed. Observers still check meaning and timing.
+    received = set(delivery['inputs'])
+    require(received.issuperset(business_refs), 'continuity-receiver-input-missing')
+    require(delivery['output'] not in received, 'continuity-output-reuses-input')
     require(set(release) == identity | {'transfer', 'writer', 'output', 'subscriptionReleased', 'observations'}
             and release['transfer'] == delivery['transfer'] and release['subscriptionReleased'] is True)
     require(set(use) == identity | {'turn', 'writer', 'output', 'actualEffect', 'observations'}
