@@ -147,6 +147,31 @@ If an entry loses a capability, stop the affected route. If it gains one,
 verify the effective version, permission and outcome before relying on it.
 See [correction and retry](operations/PLAN-v3.3.md#correction-3323).
 
+<a id="editor-choice-3325"></a>
+
+#### What happens to a queued comment?
+
+An editor can apply a pending edit in the background when someone sends
+a message. Before sending, check which edits and comments would be affected.
+The recipient can use a selected comment even after it disappears from the
+queue. A cleared queue alone says nothing about delivery.
+
+```mermaid
+flowchart TD
+    View["Check this window, service,<br/>pending edits and comments"] --> Scope{"Are all effects<br/>understood and authorized?"}
+    Scope -->|No or unknown| Hold["Hold this send<br/>Preserve pending work"]
+    Scope -->|Yes| Send["Send the selected comment"]
+    Send --> Match["Match the file, line and text<br/>at the receiver"]
+    Match -->|Confirmed| Check["Check the correction, other edits<br/>and individual decisions"]
+    Match -->|Uncertain| Wait["Hold retries and check<br/>what reached the receiver"]
+    Hold --> Kept["Check for unintended sends,<br/>acceptance or lost comments"]
+```
+
+If the service changes, check the affected decisions again before acting.
+Record what the agent could observe in time. A person seeing a warning
+does not prove the agent could have acted on it.
+[Acceptance checks](operations/ACCEPTANCE-v3.3.md#correction-3325)
+
 <a id="design-to-host"></a>
 
 ### From Accord's design to the active host
