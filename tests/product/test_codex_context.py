@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from tests.product.test_native_state_mcp import (
-    assert_fields, NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
+    assert_fields, BRIDGE, NativeStateMcpFixture, append_assistant_padding, attributed_message, completed_user_input, hook_message,
     hook_input_provenance, host_input_provenance, output_contract, rollout_event,
     input_text, rollout_item, rollout_record, source_part, applied_settings, started_root, task_started, typed_user_text,
 )
@@ -560,6 +560,9 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
     def test_delegation_rebuild_requires_the_original_permissions_usage_and_opening(self):
         self.check_origin_case('rebuild')
 
+    def test_delegation_reconciliation_before_first_bind_preserves_the_opening(self):
+        self.check_origin_case('review-before-bind')
+
     def test_tool_started_origin_requires_attributed_pair_and_real_user(self):
         for variant in ('paired', 'delegation', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
             with self.subTest(variant=variant), self.app_message_fixture() as case:
@@ -594,7 +597,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 'receiver_turn_id': turn, 'receiver_message_id': data['id'],
                 'text': 'Sender history is only transport context.'}}
         done = dict(data, type='FunctionCallOutput')
-        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream', 'rebuild'):
+        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream', 'rebuild', 'review-before-bind'):
             done['kind'] = 'delegation'
         if variant == 'wrong-kind':
             done['kind'] = 'message'
@@ -618,8 +621,8 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.receipt_path().unlink()
         else:
             selected.extend(rows[2:])
-        if variant == 'rebuild':
-            self.check_delegation_rebuild(transcript, selected, stamp)
+        if variant in ('rebuild', 'review-before-bind'):
+            self.check_delegation_rebuild(transcript, selected, stamp, variant == 'review-before-bind')
             return
         self.write_rollout(transcript, [dict(row, timestamp=stamp, ordinal=i)
                                         for i, row in enumerate(selected)])
@@ -701,7 +704,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.receipt_path().read_bytes(), before_receipt)
 
 
-    def check_delegation_rebuild(self, path, rows, stamp):
+    def check_delegation_rebuild(self, path, rows, stamp, review=False):
         thread, model = self.turn_metadata['session_id'], self.turn_metadata['model']
         context = rows[2]['payload']
         turn, root = context['turn_id'], context['root_turn_id']
@@ -737,6 +740,35 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.write_rollout(path, [dict(row, timestamp=stamp, ordinal=i) for i, row in enumerate(records)])
         def evidence():
             return self.native_input_preview()['nativeInputEvidence']
+        expected = ['actual-human']
+        if review:
+            expected.append('early-steer')
+            prefix.insert(-2, typed_user_text(turn, expected[-1], 'Leave the notification paused.'))
+            write(prefix[:-2])
+            self.check_review_opening_race(path)
+            write(prefix[:-2])
+            pending = self.reconcile_initial_input()
+            self.assertEqual([i['itemId'] for i in pending['nativeInputEvidence']['pendingInputs']], expected[1:])
+            # A second reconciliation must keep the original opening, even
+            # when the revision is still zero and the receipt epoch changes.
+            expected.append('later-steer')
+            prefix.insert(-2, typed_user_text(turn, expected[-1], 'Deliver the separate note.'))
+            write(prefix)
+            second = self.reconcile_initial_input()
+            self.assertNotEqual(pending['epoch'], second['epoch'])
+            raw = self.receipt_path().read_bytes()
+            for change in ('missing', 'offset', 'sha256', 'delegationPermissionsSha256', 'proofSha256', 'extra'):
+                with self.subTest(receipt=change):
+                    receipt = json.loads(raw)
+                    review_data = receipt['nativeInputReconciliation']
+                    if change == 'missing':
+                        del review_data['originOpening']
+                    else:
+                        review_data['originOpening'][change] = 0 if change == 'offset' else '0' * 64
+                    self.receipt_path().write_text(json.dumps(receipt), encoding='utf-8')
+                    write(prefix + frames)
+                    self.assertEqual(evidence()['state'], 'unknown')
+            self.receipt_path().write_bytes(raw)
         write(prefix + frames)
         initial = evidence()
         self.assertEqual(initial['state'], 'observed', initial)
@@ -776,11 +808,38 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
         reread = evidence()
         self.assertEqual(reread['state'], 'observed', reread)
         self.assertEqual(reread['cursor'], initial['cursor'])
-        self.assertEqual([r['itemId'] for r in reread['records']], ['actual-human'])
+        self.assertEqual([r['itemId'] for r in reread['records']], expected)
         before = self.state_snapshot()
         settings['payload']['thread_settings']['permission_profile'] = 'modified'
         write(prefix + frames)
         self.assertEqual(evidence()['state'], 'unknown')
+        self.assert_unchanged(before)
+
+    def check_review_opening_race(self, path):
+        preview = self.native_input_preview()
+        request = self.manage_request(dict(cwd=str(self.work), action='reconcile-input',
+            epoch=preview['epoch'], expectedRevision=0, evidenceCursor=preview['nativeInputEvidence']['cursor']))
+        script = r"""
+const fs = require('node:fs'), bridge = require(process.argv[1]);
+const params = JSON.parse(fs.readFileSync(0, 'utf8')), source = process.argv[2];
+const open = fs.openSync;
+let locks = 0, changed = false;
+fs.openSync = function (file, mode, ...args) {
+  const fd = open.call(this, file, mode, ...args);
+  if (mode === 'wx' && String(file).endsWith('.input.json.lock') && ++locks === 2) {
+    const data = fs.readFileSync(source, 'utf8');
+    const other = data.replace('prior policy', 'other policy');
+    if (other !== data) { fs.writeFileSync(source, other); changed = true; }
+  }
+  return fd;
+};
+const result = bridge.manageTaskState(params);
+process.stdout.write(JSON.stringify({changed, result}));
+"""
+        before = self.state_snapshot()
+        observed = self.json_output(self.run_node_json(['-e', script, str(BRIDGE), str(path)], request))
+        self.assertTrue(observed['changed'])
+        self.assert_mcp_error(observed['result'], 'native-input-evidence-changed')
         self.assert_unchanged(before)
 
 

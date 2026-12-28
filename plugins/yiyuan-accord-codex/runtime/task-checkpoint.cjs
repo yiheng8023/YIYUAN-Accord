@@ -773,13 +773,7 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
     fail('invalid-native-input-origin-proof');
   }
   const opening = state.originOpening;
-  if (opening !== undefined && (keys(opening) !== 'offset,proofSha256,sha256' &&
-      !(keys(opening) === 'delegationPermissionsSha256,offset,proofSha256,sha256' &&
-        typeof opening.delegationPermissionsSha256 === 'string' && /^[a-f0-9]{64}$/.test(opening.delegationPermissionsSha256)) ||
-      !Number.isSafeInteger(opening.offset) || opening.offset <= 0 || opening.offset >= saved.anchorOffset ||
-      saved.anchorOffset - opening.offset >= 65536 ||
-      typeof opening.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(opening.sha256) ||
-      opening.proofSha256 !== openingDigest(state.nativeInputOriginProof, opening))) fail('invalid-native-input-origin-proof');
+  if (opening !== undefined && !validOpening(opening, state.nativeInputOriginProof)) fail('invalid-native-input-origin-proof');
   const baseline = state.originPermissions;
   const restart = baseline?.restartSha256;
   if (baseline !== undefined && (keys(baseline) !== (restart === undefined ? 'digest,proofSha256' : 'digest,proofSha256,restartSha256') ||
@@ -944,6 +938,20 @@ function openingDigest(proof, {offset, sha256, delegationPermissionsSha256}) {
   if (delegationPermissionsSha256) return sha(canonical(['delegation-opening/v1', proof, offset, sha256, delegationPermissionsSha256]));
   return sha(canonical(['paired-opening/v1', proof, offset, sha256]));
 }
+function validOpening(opening, proof) {
+  const keys = opening && typeof opening === 'object' && !Array.isArray(opening) && Object.keys(opening).sort().join(',');
+  const anchor = proof.cursor?.anchorOffset;
+  return (keys === 'offset,proofSha256,sha256' ||
+    keys === 'delegationPermissionsSha256,offset,proofSha256,sha256' &&
+    typeof opening.delegationPermissionsSha256 === 'string' && /^[a-f0-9]{64}$/.test(opening.delegationPermissionsSha256)) &&
+    Number.isSafeInteger(anchor) && Number.isSafeInteger(opening.offset) && opening.offset > 0 &&
+    opening.offset < anchor && anchor - opening.offset < 65536 &&
+    typeof opening.sha256 === 'string' && /^[a-f0-9]{64}$/.test(opening.sha256) &&
+    opening.proofSha256 === openingDigest(proof, opening);
+}
+function reviewProof(inputBasis, {previousEpoch, cursor}) {
+  return {schema: 'reconciled-opening/v1', inputBasis, previousEpoch, cursor};
+}
 function baselineDigest(proof, permissions, restart) {
   return sha(canonical(restart ? [proof, permissions, restart] : [proof, permissions]));
 }
@@ -1094,7 +1102,13 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   const span = recover && !pending && !input.nativeControlRecovery && input.inputSource === 'native-input-event' &&
     ((['status', 'pause', 'read-native-input'].includes(request.op) || revision && window?.seal) && checkpointCursor ||
       (sameTurn || adjacent && nextBasis) && extension.cursor);
-  return nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
+  // A review before the first checkpoint can be the only full read of the
+  // original settings. Never create a witness from later, unsealed bytes.
+  const reviewed = !selectedProof && review?.cursor && retained === review.cursor ? review.originOpening : undefined;
+  if (reviewed !== undefined && !validOpening(reviewed, reviewProof(basis, review))) {
+    return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: []};
+  }
+  const evidence = nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
     captured: capturedForScan(entries.slice(start)),
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
@@ -1105,13 +1119,19 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
     coverage: reviewedRecords(input, state, selectedProof?.cursor),
     readPart, nextBasis, bindAppendRetry,
-    originOpening: originState?.originOpening,
+    originOpening: originState?.originOpening ?? reviewed,
     permissionBaseline: originState?.originPermissions?.digest ?? null,
     restartSha256: originState?.originPermissions?.restartSha256 ?? null,
     rotationCursor: retainedRoot && nextBasis ? extension.cursor : null,
     verifiedSpan: span && (window?.seal?.cursor ?? span),
     growthSeal: span ? window?.seal ?? (sameTurn ? {epoch: extension.hookEpoch, cursor: span} : null) : null,
     ...(pending ? {renewedSourceSize: pending.observedSize} : {})});
+  if (reviewed && evidence.state === 'observed' && !evidence.rotatedBasis &&
+      ['sourceId', 'headSha256', 'anchorOffset'].every(k => evidence.cursor?.[k] === retained[k])) {
+    const {proofSha256, ...pairedOpening} = reviewed;
+    return {...evidence, pairedOpening};
+  }
+  return evidence;
 }
 function projectInputEvidence(evidence) {
   let remaining = 4000;
@@ -1148,7 +1168,8 @@ function turnProofBasis(input, request, evidence, state = null) {
       .map(item => item.promptSha256),
     sourceScan: {anchorHash: basis.promptSha256, expectedCursor: evidence.cursor,
       retainedCursor: retainedOriginCursor(input, request, state),
-      originOpening: basis === state?.nativeInputOriginProof?.inputBasis ? state.originOpening : undefined,
+      originOpening: basis === state?.nativeInputOriginProof?.inputBasis ? state.originOpening :
+        input.nativeInputReconciliation?.cursor && !evidence.rotatedBasis ? evidence.pairedOpening : undefined,
       permissionBaseline: basis === state?.nativeInputOriginProof?.inputBasis && state.originPermissions?.digest || null,
       recoveredControl: input.nativeControlRecovery,
       coverage: reviewedRecords(input, state, evidence.cursor),
@@ -1697,6 +1718,11 @@ function reconciledReceipt(raw, input, checked, basis) {
           ...(Number.isSafeInteger(item.sourceOrdinal) ? {sourceOrdinal: item.sourceOrdinal} : {}),
           ...(item.goalControl ? {goalControl: item.goalControl} : {}),
           ...(item.goalState ? {goalState: item.goalState} : {})} : {})}}))]};
+  if (checked.pairedOpening && !checked.rotatedBasis) {
+    const review = receipt.nativeInputReconciliation;
+    review.originOpening = {...checked.pairedOpening,
+      proofSha256: openingDigest(reviewProof(receipt.nativeInputBasis, review), checked.pairedOpening)};
+  }
   delete receipt.reviewedMultipartRecords;
   for (const flag of ['needsNativeReplay', 'needsResumeReconciliation', 'interrupted']) {
     if (input[flag] === true) receipt[flag] = true;
@@ -2368,7 +2394,10 @@ function operate(request, inspectionOptions) {
         const after = readInput(where), raw = readReceipt(where);
         if (canonical(after) !== canonical(currentInput)) fail('latest-user-input-not-reconciled');
         const checked = inputEvidence(after, request, request.evidenceCursor, null, prior);
-        if (checked.state !== 'observed') fail('native-input-evidence-changed');
+        // The cursor starts at turn_context, after the opening it qualifies.
+        if (checked.state !== 'observed' || canonical(checked.pairedOpening) !== canonical(evidence.pairedOpening)) {
+          fail('native-input-evidence-changed');
+        }
         if (canonical(readInput(where)) !== canonical(after)) fail('latest-user-input-not-reconciled');
         const receipt = reconciledReceipt(raw, after, checked, selectedInputOrigin(after, request, prior).basis);
         publishInput(where, receipt);
