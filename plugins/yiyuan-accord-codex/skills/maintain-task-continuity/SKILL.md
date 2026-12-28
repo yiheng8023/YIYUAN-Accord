@@ -44,22 +44,17 @@ Keep replay and lock recovery separate.
 Set it to false for necessary user or external input. Preserve the task, its
 unmet conditions and later inputs. A false value alone changes no task lifecycle.
 
-Recover missing reply spans from the original before dependent action. Read
-captured Hook inputs with `read_task_input` or `read-native-input`. Follow
-`next` at its `expectedReceiptEpoch`. Reconcile receipt changes before joining
-pages. Reads preserve loss, resume and interruption flags. Replay requires the
-recovery token and the actual retained input.
+Recover missing spans before dependent action. Read captured Hook inputs via
+`read_task_input` or `read-native-input`. Follow `next` at `expectedReceiptEpoch`.
+Recheck changes before joining pages. Loss, resume and interruption flags
+persist. Replay needs the recovery token and original input.
 
-Full reconciliation needs an observed read and complete evidence cursor. Beyond
-32 MiB, `includeNativeInputs` may return `recentCapturedInput`. Read `inputIndex`
-at `receiptEpoch` and verify its digest. Check all other inputs, pauses, authority,
-effects and writer against their sources. An unknown read leaves coverage unknown.
-Keep unmet duties and continue work with independent evidence.
-
-Before the first checkpoint, Codex can locate a long Desktop turn by its
-first Hook receipt. Match each original input, completion and receipt
-in order. Check attachments separately. A gap, a lone receipt or an
-unchecked part leaves recovery open. Keep the source available.
+Before first save, match Desktop inputs, completions and Hook receipts in order.
+Check attachments. Full coverage needs an observed read and complete evidence
+cursor. Beyond 32 MiB, `includeNativeInputs` may return `recentCapturedInput`.
+Verify `inputIndex` at `receiptEpoch` by digest. Check other inputs, pauses,
+authority, effects and writer against originals. Keep recovery open for gaps
+and continue independent work.
 
 A same-turn rebind can return attachment locators in `nativeInputEvidence.enrichments`.
 Page with `read_task_input(reviewPage)` at the same epoch. Read the required
