@@ -10,6 +10,7 @@ from scripts import build_antigravity_plugin as antigravity
 from tests.product.git_fixture import owned_git_environment
 from yiyuan_accord.admission import (
     admission_contract_errors, assess_development_evidence, declaration_case_binding_summary,
+    obligation_sources,
 )
 
 
@@ -22,6 +23,20 @@ def bindings(policy):
     return {(a["id"], o["id"], *scopes[o["scope"]], o["scope"], o["claim"], o["pointer"],
              o["source"]["path"], o["source"]["anchor"])
             for a in policy["acceptanceRequirements"] for o in a["outcomeObligations"]}
+
+
+def results_without_direct_checks(policy):
+    """Missing from case expectations, not a judgment about observed outcomes."""
+    cases = {c["id"]: c for c in policy["cases"]}
+    missing = set()
+    for requirement in policy["acceptanceRequirements"]:
+        for row in requirement["outcomeObligations"]:
+            if not any(c["scope"] == row["scope"] and row["claim"] in c["claims"]
+                       and row["source"]["path"] in c["oracleFiles"] for c in cases.values()):
+                raise AssertionError(f"No case citing the criterion for {row['id']}")
+            if not obligation_sources(cases, cases, row, {}, {})[0]:
+                missing.add(row["id"])
+    return missing
 
 
 class FormalHostTests(unittest.TestCase):
@@ -38,6 +53,10 @@ class FormalHostTests(unittest.TestCase):
         self.assertEqual(admission_contract_errors(original), [])
         before = original["acceptance"]["admission"]
         self.assertFalse(bindings(before) - bindings(self.policy))
+        # Preserve direct checks. A new or changed review-only route needs
+        # its own justification, not a silent loss of the case assertion.
+        self.assertFalse(results_without_direct_checks(self.policy)
+                         - results_without_direct_checks(before))
 
         def links(contract):
             return {(row["id"], duty) for row in contract["environmentControl"]["adaptationScenarios"]
