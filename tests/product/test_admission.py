@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import patch
 
 import tests.product.test_development as development_fixtures
+from tests.product.git_fixture import scoped_environment
 from yiyuan_accord import admission
 from yiyuan_accord.admission import _definition, _reuse_definition, admission_contract_errors, bind_evidence_execution
 from yiyuan_accord.control import verify_product
@@ -140,7 +141,6 @@ class OwnedGitFixtureRoutingTests(unittest.TestCase):
                     staged_package_digest('.', 'package')
 
     def test_fixture_mutations_and_history_restore_ignore_other_owned_repository(self):
-        import os
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             protected, target = root / 'protected', root / 'target'
@@ -158,8 +158,8 @@ class OwnedGitFixtureRoutingTests(unittest.TestCase):
                 pass
             OwnedFixture.root = target
             (target / 'payload.txt').write_text('first')
-            with patch.dict(os.environ, {**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
-                                        'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True):
+            with scoped_environment({**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
+                                     'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True):
                 self.assertEqual(development_fixtures.historical_development(), historical)
                 OwnedFixture.git('add', '.')
                 OwnedFixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',

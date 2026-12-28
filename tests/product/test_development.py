@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.product.git_fixture import owned_git_environment
+from tests.product.git_fixture import owned_git_environment, scoped_environment
 from yiyuan_accord.guardrails import package_builder, projection_package
 
 from yiyuan_accord import admission, control, development
@@ -99,7 +99,7 @@ class WorkingTreeOverlayTests(unittest.TestCase):
                 if routing == 'work-tree': routes = {'GIT_WORK_TREE': routes['GIT_WORK_TREE']}
                 if routing == 'index': routes = {'GIT_INDEX_FILE': routes['GIT_INDEX_FILE']}
                 before = self.protected_bytes(protected)
-                with patch.dict(os.environ, {**clean, **routes}, clear=True), patch(__name__ + '.ROOT', source):
+                with scoped_environment({**clean, **routes}, clear=True), patch(__name__ + '.ROOT', source):
                     overlay_current_tree(clone)
                 self.assertEqual(self.protected_bytes(protected), before)
                 self.assertEqual((clone / 'keep.txt').read_text(), 'current')
@@ -111,8 +111,8 @@ class WorkingTreeOverlayTests(unittest.TestCase):
             protected = Path(temporary).resolve() / 'protected'
             clean = self.protected_repository(protected)
             before = self.protected_bytes(protected)
-            with patch.dict(os.environ, {**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
-                                        'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True):
+            with scoped_environment({**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
+                                     'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True):
                 self.test_deleted_sources_are_not_restored_by_a_clone_overlay()
             self.assertEqual(self.protected_bytes(protected), before)
 
@@ -132,8 +132,8 @@ class WorkingTreeOverlayTests(unittest.TestCase):
             class OwnedClone(DevelopmentDeliveryTests):
                 pass
             try:
-                with patch.dict(os.environ, {**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
-                                            'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True), \
+                with scoped_environment({**clean, 'GIT_DIR': str(protected / '.git'), 'GIT_WORK_TREE': str(protected),
+                                         'GIT_INDEX_FILE': str(protected / '.git/index')}, clear=True), \
                         patch(__name__ + '.ROOT', source):
                     OwnedClone.setUpClass()
                 self.assertEqual(OwnedClone.contract, {'fixture': 'owned-clone'})
@@ -190,8 +190,8 @@ class ImmutableGitReadTests(unittest.TestCase):
                 git('replace', original[kind], replacement[kind])
                 self.assertEqual(git('show', locator), b'replacement source\n')
                 self.assertEqual(git('--no-replace-objects', 'show', locator), b'original source\n')
-                with patch.dict(os.environ, {'GIT_NO_REPLACE_OBJECTS': '0',
-                                             'GIT_REPLACE_REF_BASE': 'refs/foreign-replacements'}):
+                with scoped_environment({'GIT_NO_REPLACE_OBJECTS': '0',
+                                         'GIT_REPLACE_REF_BASE': 'refs/foreign-replacements'}):
                     before = dict(os.environ)
                     reads = {
                         'bounded': identity._bounded_git_bytes(root, ['show', locator]),

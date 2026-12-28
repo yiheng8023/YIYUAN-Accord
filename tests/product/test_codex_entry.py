@@ -17,6 +17,12 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+if __package__:
+    from tests.product.git_fixture import scoped_environment
+else:
+    from git_fixture import scoped_environment
+
+
 def read_json(path, encoding=None):
     return json.loads(path.read_text(encoding=encoding))
 
@@ -81,7 +87,7 @@ def with_observation_root(test):
 
 
 def isolated_codex_home(root):
-    return patch.dict(os.environ, {"CODEX_HOME": str(root / "home")})
+    return scoped_environment({"CODEX_HOME": str(root / "home")})
 
 
 def run_prepared_observation(manifest):
@@ -250,7 +256,7 @@ class EntryTests(unittest.TestCase):
         shared = root / "shared"
         shared.mkdir()
         (shared / "config.toml").write_text("model = 'offline'\n", encoding="utf-8")
-        with patch.dict(os.environ, {"CODEX_HOME": str(shared)}), \
+        with scoped_environment({"CODEX_HOME": str(shared)}), \
                 patch.object(entry, "WindowsJob") as job, \
                 patch.object(entry.subprocess, "Popen", side_effect=OSError("offline fixture")), \
                 patch.object(entry, "inspect", side_effect=ValueError("business evidence unreadable")):
@@ -821,7 +827,7 @@ class EntryTests(unittest.TestCase):
             self.assertEqual(kwargs['cwd'], manifest['workspace'])
             return process
         observation = {'state':'observed','sha256':'offline'}
-        with patch.dict(os.environ, {'CODEX_HOME':str(root/'isolated-home')}), \
+        with scoped_environment({'CODEX_HOME':str(root/'isolated-home')}), \
                 patch.object(entry, 'shared_config_snapshot', return_value=observation), \
                 patch.object(entry, 'inspect', return_value={'runtimeStateResidue':[]}), \
                 patch.object(entry.subprocess, 'CREATE_NO_WINDOW', 0, create=True), \
@@ -838,7 +844,7 @@ class EntryTests(unittest.TestCase):
         for mode in ('native', 'installed'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve(); one, _, _ = self.control_skills(root)
-                with patch.dict(os.environ, {'CODEX_HOME': str(root/'home')}):
+                with scoped_environment({'CODEX_HOME': str(root/'home')}):
                     manifest = self.prepared_persistent(root, native_hooks=mode=='native', installed=mode=='installed',
                         controls={'exclude_skill':[str(one)], 'project_doc_max_bytes':11})
                 for stage in (0,1):
@@ -1070,7 +1076,7 @@ class EntryTests(unittest.TestCase):
     def test_installed_retained_inspection_requires_linked_complete_native_receipts(self):
         for mutation in (None, 'missing', 'extra', 'swapped', 'live-process', 'auth-override', 'config-change'):
             with self.subTest(mutation=mutation), temporary_observation_root() as root:
-                with patch.dict(os.environ, {'CODEX_HOME':str(root/'home')}):
+                with scoped_environment({'CODEX_HOME':str(root/'home')}):
                     manifest = self.prepared_persistent(root, installed=True)
                 binding = manifest['installedPlugin']
                 stages = [{'stage':1, 'installedBefore':binding, 'installedAfter':binding, 'entryObservation':{'valid':True}}]
@@ -1621,7 +1627,7 @@ class EntryTests(unittest.TestCase):
         def no_auth_read(path, *args, **kwargs):
             self.assertNotEqual(Path(path).name, "auth.json")
             return ordinary_read(path, *args, **kwargs)
-        with patch.dict(os.environ, {"CODEX_HOME": str(shared)}), \
+        with scoped_environment({"CODEX_HOME": str(shared)}), \
                 patch.object(entry, "_run_persistent_stage", side_effect=execute), \
                 patch.object(entry, "read_regular", side_effect=no_auth_read):
             result = run_prepared_observation(manifest)
@@ -3778,7 +3784,7 @@ class EntryTests(unittest.TestCase):
                         patch.object(entry, "_close_processes", return_value=cleanup) as close, \
                         patch.object(entry.subprocess, "Popen", return_value=process), \
                         patch.object(entry.time, "sleep"), \
-                        patch.dict(os.environ, {"CODEX_HOME": str(root / "isolated-home")}):
+                        scoped_environment({"CODEX_HOME": str(root / "isolated-home")}):
                     if persistent:
                         record = entry._run_persistent_stage(manifest, 0, None, {}, time.monotonic()+10)
                         path = evidence / "native-receipt-1.json"
@@ -4088,7 +4094,7 @@ class ResourceExecutionBindingTests(unittest.TestCase):
                     observations.append((manifest['resourceController'], manifest['resourceEvidenceScope'],
                                          (root / 'evidence').exists()))
                     return {'case': 'synthetic-resource-binding'}
-                with patch.dict(os.environ, {'CODEX_HOME': str(root / 'home')}), \
+                with scoped_environment({'CODEX_HOME': str(root / 'home')}), \
                         patch.object(entry, '_entry_guide', return_value='Accord task entry: synthetic'), \
                         patch.object(entry, '_composition_binding' if composition else '_admission_binding', side_effect=bind):
                     manifest = EntryTests().prepared_persistent(root, installed=True, controls={'node': PYTHON},
@@ -4251,7 +4257,7 @@ for event in events: print(json.dumps(event), flush=True)
                 child = real_popen([PYTHON, '-B', '-c', 'print("{}")'], **options)
                 children.append(child)
                 return child
-            with patch.dict(os.environ, {'CODEX_HOME': str(root / 'isolated-home')}), \
+            with scoped_environment({'CODEX_HOME': str(root / 'isolated-home')}), \
                     patch.object(entry.subprocess, 'Popen', side_effect=spawn):
                 result = entry.run(argparse.Namespace(evidence=manifest['evidence']))
             self.assert_reaped_group(children[0], result['process'])

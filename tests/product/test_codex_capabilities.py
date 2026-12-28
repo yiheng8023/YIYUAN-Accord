@@ -10,7 +10,6 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.observe_codex_lifecycle import _new_controller, _wait_job
+from tests.product.git_fixture import scoped_environment
 from tests.product.test_native_state_mcp import NativeStateMcpFixture
 
 
@@ -241,7 +241,7 @@ catch (error) { console.log(error.code); }"""
                 self.assertEqual((result.returncode, result.stdout.strip()), (0, str(expected)), result.stderr)
 
     def test_inventory_is_native_cwd_scoped_projected_and_closed(self):
-        with patch.dict(os.environ, GIT_ALLOW_PROTOCOL='https'):
+        with scoped_environment(GIT_ALLOW_PROTOCOL='https'):
             result = self.inventory(mode='transport')
         self.assertTrue(os.path.samefile(result['cwd'], self.root))
         self.assertEqual(result['skills'], [{'name': 'sample', 'path': str(self.skill), 'enabled': True, 'scope': 'user'}])

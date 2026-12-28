@@ -3,7 +3,7 @@ from collections import Counter
 import copy, hashlib, inspect, json, os, re, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
-from tests.product.git_fixture import owned_git_environment
+from tests.product.git_fixture import owned_git_environment, scoped_environment
 from yiyuan_accord.closure import reconcile_closure
 import yiyuan_accord.control as product_control
 from yiyuan_accord.control import (
@@ -1156,7 +1156,7 @@ class ProductControlTests(unittest.TestCase):
 
     def test_historical_evidence_uses_the_selected_repository(self):
         with _indexed() as root:
-            with patch.dict(os.environ, {'GIT_DIR': str(root / 'absent-git-dir')}):
+            with scoped_environment({'GIT_DIR': str(root / 'absent-git-dir')}):
                 report = verify_product(root)
         self.assertTrue(report['valid'], report['errors'])
 

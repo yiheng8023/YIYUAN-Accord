@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.product import test_product_control as fixtures
-from tests.product.git_fixture import owned_git_environment
+from tests.product.git_fixture import owned_git_environment, scoped_environment
 
 
 class SnapshotCheckTests(unittest.TestCase):
@@ -159,7 +159,7 @@ class SnapshotCheckTests(unittest.TestCase):
             return {'valid': True, 'errors': []}
         routes = {'GIT_DIR': str(foreign / '.git'), 'GIT_WORK_TREE': str(foreign),
                   'GIT_INDEX_FILE': str(foreign / '.git/index')}
-        with patch.dict(os.environ, routes):
+        with scoped_environment(routes):
             report = self.run_check(checks=(real_history_check,
                                           lambda *a: {'valid': True, 'errors': []},
                                           lambda *a: {'valid': True, 'errors': []}))
@@ -270,7 +270,56 @@ class SnapshotCheckTests(unittest.TestCase):
         self.assertFalse(report['valid']);self.assertFalse(report['snapshotStable'])
 
 
+def _probe_environment():
+    case = unittest.TestCase()
+    base, other = map(Path, sys.argv[1:])
+    initial = dict(os.environ)
+
+    def git(*args, env=None):
+        return subprocess.check_output(['git', '-C', str(base), *args],
+                                       timeout=10, env=env, text=True).strip()
+
+    def restored():
+        case.assertTrue(dict(os.environ) == initial)
+        for env in (None, dict(os.environ)):
+            case.assertEqual(git('config', '--get', 'accord.empty', env=env), '')
+            case.assertEqual(Path(git('rev-parse', '--absolute-git-dir', env=env)), base / '.git')
+        subprocess.run([sys.executable, '-B', '-c',
+                        "import os, sys; sys.exit(os.environ.get('ACCORD_EMPTY_CONTROL') != '')"],
+                       check=True, timeout=10)
+
+    restored()
+    with scoped_environment(ACCORD_SAMPLE='temporary'):
+        os.environ['ACCORD_TRANSIENT'] = 'discard'
+        # A Windows assignment can change the native block even when
+        # Python sees the same empty string both before and after.
+        os.environ['ACCORD_EMPTY_CONTROL'] = ''
+    restored()
+    with case.assertRaisesRegex(RuntimeError, 'unwind'):
+        with scoped_environment(dict(owned_git_environment(), GIT_DIR=str(other / '.git')), clear=True):
+            case.assertEqual(Path(git('rev-parse', '--absolute-git-dir')), other / '.git')
+            case.assertEqual(git('config', '--get', 'gc.autoDetach'), 'false')
+            raise RuntimeError('unwind')
+    restored()
+
+
 class GitFixtureIsolationTests(unittest.TestCase):
+    def test_scoped_environment_preserves_native_blanks_and_routes_real_children(self):
+        with tempfile.TemporaryDirectory(prefix='accord-scoped-git-') as tmp:
+            base, other = (Path(tmp).resolve() / name for name in ('base', 'other'))
+            self.repository(base)
+            self.repository(other)
+            before = self.protected_bytes(other)
+            environment = dict(owned_git_environment(), GIT_CONFIG_KEY_0='accord.empty',
+                               GIT_CONFIG_VALUE_0='', ACCORD_EMPTY_CONTROL='')
+            # Pass empty strings in a fresh environment block. Assigning them
+            # through the Windows CRT can delete them before the test starts.
+            probe = 'from tests.product.test_git_fixture import _probe_environment; _probe_environment()'
+            subprocess.run([sys.executable, '-B', '-c', probe, str(base), str(other)],
+                           cwd=Path(__file__).resolve().parents[2], env=environment,
+                           check=True, timeout=60)
+            self.assertEqual(self.protected_bytes(other), before)
+
     def test_pinned_history_reads_ignore_an_unrelated_repository_route(self):
         from tests.product import test_codex_lifecycle as lifecycle_tests
         from tests.product.test_admission import CurrentDevelopmentEvidenceTests
@@ -284,7 +333,7 @@ class GitFixtureIsolationTests(unittest.TestCase):
             routes = {'GIT_DIR': str(protected / '.git'),
                       'GIT_WORK_TREE': str(protected),
                       'GIT_INDEX_FILE': str(protected / '.git/index')}
-            with patch.dict(os.environ, {**owned_git_environment(), **routes}, clear=True):
+            with scoped_environment({**owned_git_environment(), **routes}, clear=True):
                 with self.subTest(reader='lifecycle-pinned-helper'):
                     self.assertEqual(lifecycle_tests.legacy_close_helper_sources(
                         lifecycle_tests.lifecycle.ROOT), expected)
@@ -346,7 +395,7 @@ class GitFixtureIsolationTests(unittest.TestCase):
                     routes = {'GIT_WORK_TREE': routes['GIT_WORK_TREE']}
                 elif routing == 'index':
                     routes = {'GIT_INDEX_FILE': routes['GIT_INDEX_FILE']}
-                with patch.dict(os.environ, {**owned_git_environment(), **routes}, clear=True):
+                with scoped_environment({**owned_git_environment(), **routes}, clear=True):
                     fixtures._git(owned, 'config', 'fixture.owner', 'owned')
                     fixtures._git(owned, 'add', 'keep.txt')
                     fixtures._commit(owned, 'Owned update')
@@ -380,7 +429,7 @@ class GitFixtureIsolationTests(unittest.TestCase):
                 callbacks = []
                 def register_cleanup(callback, *args, **kwargs):
                     callbacks.append((callback, args, kwargs))
-                with patch.dict(os.environ, {**owned_git_environment(), **routes}, clear=True), \
+                with scoped_environment({**owned_git_environment(), **routes}, clear=True), \
                         patch.object(fixtures, 'ROOT', source), \
                         patch.object(fixtures.unittest, 'addModuleCleanup', register_cleanup):
                     with fixtures._indexed(revision) as owned:

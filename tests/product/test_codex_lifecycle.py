@@ -16,7 +16,7 @@ import time
 import textwrap
 
 from scripts import observe_codex_lifecycle as lifecycle
-from tests.product.git_fixture import owned_git_environment
+from tests.product.git_fixture import owned_git_environment, scoped_environment
 from tests.product.test_codex_entry import read_json, with_observation_root
 
 
@@ -204,7 +204,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 if command[:2] == ['git', 'init']:
                     targets.append((Path(command[-1]) / '.git').is_dir())
                 return result
-            with patch.dict(os.environ, {**clean, 'GIT_DIR': str(protected / '.git')}, clear=True), \
+            with scoped_environment({**clean, 'GIT_DIR': str(protected / '.git')}, clear=True), \
                     patch.object(subprocess, 'run', side_effect=observe):
                 self.test_legacy_fixture_missing_history_reports_prerequisite_without_native_execution()
             self.assertEqual(snapshot(), before)
@@ -388,8 +388,8 @@ class CodexLifecycleTests(unittest.TestCase):
                             raise KeyboardInterrupt('close interruption')
                         return self._close_record
 
-                with patch.dict(os.environ, {'ACCORD_LEGACY_CLOSE_BINARY': str(binary),
-                                             'ACCORD_LEGACY_CLOSE_EVIDENCE': str(evidence)}), \
+                with scoped_environment({'ACCORD_LEGACY_CLOSE_BINARY': str(binary),
+                                         'ACCORD_LEGACY_CLOSE_EVIDENCE': str(evidence)}), \
                         patch.object(lifecycle, '_App', App), \
                         patch.object(lifecycle, 'ROOT', frozen_helpers), \
                         patch.object(lifecycle, '_codex_version', return_value='codex-cli 0.144.0-alpha.4'), \
@@ -523,7 +523,7 @@ class CodexLifecycleTests(unittest.TestCase):
                 (evidence / "admission-bindings.json").write_text(json.dumps({
                     "manifestSha256": hashlib.sha256(raw).hexdigest(), "bindings": saved}), encoding="utf-8")
                 version = execution["codexVersion"] + ("-drift" if mode == "changed-version" else "")
-                with patch.dict(os.environ, {"ACCORD_CASE_ROOT": tmp, "ACCORD_CASE_CODEX_VERSION": version}), \
+                with scoped_environment({"ACCORD_CASE_ROOT": tmp, "ACCORD_CASE_CODEX_VERSION": version}), \
                         patch("yiyuan_accord.admission.bind_evidence_execution", side_effect=binding), \
                         patch("subprocess.run") as dispatch, \
                         patch.object(sys, "path", list(sys.path)), \
