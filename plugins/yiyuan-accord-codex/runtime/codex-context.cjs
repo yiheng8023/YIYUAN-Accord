@@ -7810,6 +7810,17 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       }
       if (completed) openCompactions.delete(event.item.id);
     }
+    // A bound start can precede its context, including in the retained
+    // lookbehind. Outside that context require the explicit thread and turn.
+    const inputItem = (payloadType === 'item_started' || payloadType === 'item_completed') &&
+      event.item?.type === 'UserMessage';
+    const inTurn = currentTurn === binding.turnId;
+    if (inputItem && (inTurn || event.thread_id === binding.sessionId && event.turn_id === binding.turnId) &&
+        executionIdsMatch(event, binding.sessionId, binding.turnId, inTurn ? currentRoot : binding.turnId)) {
+      const id = boundedText(event.item.id, 200) ? event.item.id : null;
+      if (payloadType === 'item_started') openInputs.add(id);
+      else if (id !== null) openInputs.delete(id);
+    }
     if (beforeAnchor) continue;
     if (line.type === 'turn_context') {
       const payload = line.payload;
@@ -7820,11 +7831,6 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
           !currentCwd || !samePath(currentCwd, payload.cwd)) {
         lastCompactionId = null;
         sawEarlierCompaction = false;
-      }
-      // A same-turn rebuild cannot finish an in-flight input.
-      if (currentTurn !== payload.turn_id) {
-        openInputs.clear();
-        latestInputAt = 0;
       }
       currentTurn = payload.turn_id;
       currentModel = payload.model;
@@ -7852,15 +7858,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const responseType = line.type === 'response_item' ? line.payload?.type : null;
     // Additional input may arrive without a fresh turn_context or receipt.
     // A report from before the input cannot be paired across that boundary.
-    const inputItem = (payloadType === 'item_started' || payloadType === 'item_completed') &&
-      event.item?.type === 'UserMessage';
     if ((inputItem || payloadType === 'user_message' || responseType === 'message' && line.payload.role === 'user') &&
         executionIdsMatch(line.payload, binding.sessionId, currentTurn, currentRoot)) {
-      if (inputItem) {
-        const id = boundedText(event.item.id, 200) ? event.item.id : null;
-        if (payloadType === 'item_started') openInputs.add(id);
-        else if (id !== null) openInputs.delete(id);
-      }
       latestToken = null;
       typedUsage = null;
       const inputAt = Date.parse(line.timestamp);
@@ -7987,7 +7986,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
   if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
   if (openInputs.size) return empty('user-input-in-progress');
-  if (missingTurnPrefix && (latestToken || typedUsage || options.compactHook)) {
+  // A cursor-backed diagnostic may still show the paired report. Its caller
+  // keeps the input range failure and forbids source release.
+  if (missingTurnPrefix && !capacitySourceCursor && (latestToken || typedUsage || options.compactHook)) {
     return empty('current-turn-prefix-not-in-bounded-tail');
   }
   if (options.compactHook) {

@@ -443,6 +443,18 @@ class CodexContextTests(unittest.TestCase):
         self.write(self.meta(), huge, self.context("previous"), self.context(), self.usage())
         self.assertEqual(self.observe()['state'], 'observed')
 
+    def test_pending_input_tracks_its_owner_across_interleaved_contexts(self):
+        item = {"type": "UserMessage", "id": "arriving"}
+        def notify(turn, kind):
+            return self.line(rollout_event(kind, turn_id=turn, thread_id=SESSION, item=item))
+        opened = notify(TURN, "item_started")
+        earlier = self.context("previous")
+        for prefix in ([earlier, opened], [self.context(), opened, earlier]):
+            self.write(self.meta(), *prefix, notify("previous", "item_completed"), self.context(), self.usage())
+            self.assertEqual(self.observe()['reason'], 'user-input-in-progress')
+        self.write(self.meta(), earlier, notify("previous", "item_started"), self.context(), self.usage())
+        self.assertEqual(self.observe()['state'], 'observed')
+
     def test_long_turn_extends_read_without_losing_its_generation_or_usage(self):
         self.write(*self.sample_rows())
         before = self.observe()

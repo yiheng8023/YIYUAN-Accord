@@ -2313,6 +2313,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     item={'type': 'ContextCompaction', 'id': 'in-flight'})
         start = ('event_msg', dict(item, type='item_started'))
         done = ('event_msg', dict(item, type='item_completed'))
+        message = {'type': 'UserMessage', 'id': 'arriving'}
+        opened = ('event_msg', dict(start[1], item=message))
+        closed = ('event_msg', dict(done[1], item=message))
         world = ('world_state', {})
         for history, expected in [
             ([('event_msg', {'type': 'task_started'}), world], 'observed'),
@@ -2322,6 +2325,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             ([start, ('response_item', {'type': 'message'}), world], 'unknown'),
             ([start, done, world], 'observed'),
             ([('event_msg', dict(start[1], turn_id='other')), world], 'observed'),
+            ([opened, world], 'user-input-in-progress'),
+            ([opened, closed, world], 'observed'),
+            ([('event_msg', dict(opened[1], turn_id='other')), world], 'observed'),
         ]:
             with self.subTest(history=history):
                 self.setUp()
@@ -2329,11 +2335,11 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 self.append_origin_padding(17*1024*1024)
                 self.append_usage(4200)
                 result = self.command('observe-context', currentHost=self.native_host)
-                self.assertEqual(result['state'], expected, result)
+                self.assertEqual(result['state'], 'observed' if expected == 'observed' else 'unknown', result)
                 if expected == 'observed':
                     self.assertEqual(result['lastResponseTokens'], 4200)
                 else:
-                    self.assertEqual(result['reason'], 'compaction-in-progress')
+                    self.assertEqual(result['reason'], 'compaction-in-progress' if expected == 'unknown' else expected)
 
     def test_native_origin_proof_rejects_forgery_stale_basis_and_cross_task(self):
         checkpoint, receipt = self.origin_bound_task()
