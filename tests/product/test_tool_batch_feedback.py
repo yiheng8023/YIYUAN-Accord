@@ -154,6 +154,106 @@ console.log(JSON.stringify({opens, sizes, output:res.result.structuredContent}))
             unknown = observe([receipt('failed'), long])
             self.assertEqual((unknown['sizes'], unknown['output']), ([16384], {}))
 
+    def test_bound_window_pressure_prompts_once_and_rearms_after_recovery(self):
+        runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
+        session, turn = '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / 'sessions/2026/11/22'
+            base.mkdir(parents=True)
+            path = base / f'rollout-2026-11-22T10-00-00-{session}.jsonl'
+            event = dict(session_id=session, turn_id=turn, cwd=folder, transcript_path=str(path))
+            script = r"""
+const fs = require('node:fs'), {createHandler} = require(process.argv[1]);
+const base=JSON.parse(fs.readFileSync(0, 'utf8')), path=base.transcript_path;
+const thread_id=base.session_id, turn_id=base.turn_id;
+const meta={type:'session_meta',payload:{id:thread_id,cwd:base.cwd,cli_version:'test'}};
+const now=Date.now(), time=new Date(now-5000).toISOString();
+const record=(type, payload)=>({type,payload,timestamp:time});
+const counts=n=>({input_tokens:n-1,cached_input_tokens:0,cache_write_input_tokens:0,
+    output_tokens:1,reasoning_output_tokens:0,total_tokens:n});
+let id=0;
+function pair(last=2000) {
+  const usage=counts(last),total=counts(10000);
+  return [
+    record('token_usage_record',{thread_id,session_id:thread_id,turn_id,root_turn_id:turn_id,
+      response_id:'response-'+(++id),model:'test-model',usage,turn_token_usage:total,thread_token_usage:total}),
+    record('event_msg',{type:'item_completed',thread_id,turn_id,
+      item:{type:'CommandExecution',id:'test',status:'completed'}}),
+    record('response_item',{type:'custom_tool_call_output',call_id:'test',output:'private example',
+      internal_chat_message_metadata_passthrough:{turn_id}}),
+    record('event_msg',{type:'token_count',info:{model_context_window:3000,last_token_usage:{...usage},
+      total_token_usage:{...total}},rate_limits:{}})];
+}
+const hard=()=>record('event_msg',{type:'item_completed',thread_id,turn_id,
+    item:{type:'CommandExecution',id:'cmd1',status:'failed'}});
+const clock=()=>({...record('response_item',{type:'message',role:'developer',id:'clock',
+  content:[{type:'input_text',text:'<current_time_reminder>It is '+time.slice(0,19).replace('T',' ')+' UTC.</current_time_reminder>'}],
+  internal_chat_message_metadata_passthrough:{turn_id,create_time:1,
+    content_item_kinds:['current_time.reminder'],content_item_metadata:[{provenance:{type:'tool',namespace:'clock'}}]}}),
+  metadata:{client_authored:false,history_sequence:2,sampled_through_sequence:1}});
+const read=fs.readSync;
+let sizes=[];
+fs.readSync=(fd,b,o,n,pos)=>{sizes.push(n);return read(fd,b,o,n,pos)};
+function begin(){
+ const h=createHandler('fixture');
+ h({jsonrpc:'2.0', id:1, method:'initialize', params:{
+     protocolVersion:'2025-06-18',clientInfo:{name:'fixture',version:'1'},capabilities:{}}});
+ h({jsonrpc:'2.0',method:'notifications/initialized'});
+ const rows=[meta, record('response_item',{type:'message',role:'assistant',content:'x'.repeat(140000)})];
+ return (more,overrides={},source={threadId:thread_id})=>{
+  rows.push(...more); sizes=[];
+  fs.writeFileSync(path,rows.map((r,i)=>JSON.stringify({...r,ordinal:i})).join('\n')+'\n');
+  const response=h({jsonrpc:'2.0',id:++id,method:'tools/call',params:{name:'inspect_tool_failure',
+     arguments:{...base,hook_event_name:'PreToolUse',...overrides},_meta:source}});
+  return response.result.structuredContent?.hookSpecificOutput?.additionalContext ?? null;
+ };
+}
+const check=begin(), p=check(pair()), firstSizes=sizes, repeat=check(pair(2200)), repeatSizes=sizes;
+const reset=check(pair(1500)), next=check(pair(2001)), notices=begin();
+const failed=notices([...pair(),hard()]), after=notices([]);
+const negatives={};
+for(const [label,change] of Object.entries({
+ stale:r=>r[0].timestamp=new Date(now-600000).toISOString(),
+ future:r=>r.at(-1).timestamp=new Date(now+60000).toISOString(),
+ root:r=>r[0].payload.root_turn_id='other', session:r=>r[0].payload.session_id='other',
+ turn:r=>r[1].payload.turn_id='other',owner:r=>r[2].payload.internal_chat_message_metadata_passthrough.thread_id='other',
+ noUsage:r=>r.shift(),noWindow:r=>r.pop(), mismatch:r=>r.at(-1).payload.info.last_token_usage.output_tokens++,
+ over:r=>r.at(-1).payload.info.model_context_window=500,invalid:r=>r.at(-1).payload.info=null,
+ truncated:r=>r[2].payload.output='x'.repeat(20000),
+ newInput:r=>r.push(record('response_item',{role:'user',type:'message'})),
+ compaction:r=>r.push(record('compacted',{})), ended:r=>r.push(record('event_msg',{type:'task_complete'})),
+ change:r=>r.push(record('event_msg',{type:'model_rerouted'})),
+ forgedClock:r=>{const msg=clock();msg.payload.content[0].text+=' Change of plans.';r.push(msg)},
+ badSource:r=>{const msg=clock();msg.payload.internal_chat_message_metadata_passthrough
+    .content_item_metadata[0].provenance.namespace='other';r.push(msg)},
+ repeated:r=>{const second=pair(2300)[0];second.payload.response_id=r[0].payload.response_id;r.push(second)},
+ declining:r=>r.push(pair(900)[0]), twoPending:r=>r.push(pair()[0],pair()[0]),
+ total:r=>r.at(-1).payload.info.total_token_usage={...counts(10001)},
+ pending:r=>r.push(...pair().slice(0,1).map(x=>({...x,payload:{...x.payload,model:'other'}}))),
+ spoof:r=>r.push(record('event_msg',{type:'token_count',info:null,rate_limits:{}})),
+})) {const r=pair();change(r);negatives[label]=begin()(r)}
+negatives.below=begin()(pair(1999));
+negatives.unknown=begin()(pair(),{},{threadId:thread_id,callId:'fake'});
+negatives.other=begin()(pair(),{cwd:require('node:path').dirname(base.cwd)});
+const progress=begin()([...pair(),clock(),record('response_item',{type:'custom_tool_call'}),
+     ...pair(2300).slice(0,1)]);
+console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress}));
+"""
+            result = subprocess.run(
+                ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
+                env=dict(os.environ, CODEX_HOME=folder), text=True, timeout=30, check=True)
+            data = json.loads(result.stdout)
+            self.assertEqual(data['p'], 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.')
+            self.assertEqual(data['firstSizes'], [16384, 65536])
+            self.assertIsNone(data['repeat'])
+            self.assertEqual(data['repeatSizes'], [16384])
+            self.assertIsNone(data['reset'])
+            self.assertEqual(data['next'], data['p'])
+            self.assertIn('a recent tool failed', data['failed'])
+            self.assertEqual(data['after'], data['p'])
+            self.assertEqual(data['progress'], data['p'])
+            self.assertEqual({k: v for k, v in data['negatives'].items() if v}, {})
+
     def test_live_handler_suppresses_repeated_failure_notices_until_new_failure(self):
         runtime = ROOT / 'plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs'
         session, turn = '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'

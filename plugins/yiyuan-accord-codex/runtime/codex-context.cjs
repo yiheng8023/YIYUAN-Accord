@@ -895,7 +895,7 @@ function hostInstructionMessage(line, turnId, kinds, updated = false, toolRecove
           kind !== 'tools.deferred_namespaces' && isNonHookHostAttribution([origin]);
       }
       if (updated && kind === 'hooks.additional_context') return isHookHostAttribution([origin]) ||
-        toolRecovery && canonical(origin) === canonical({provenance: {type: 'tool'}}) && value.content?.[index]?.text === TOOL_RECOVERY_NOTICE;
+        toolRecovery && canonical(origin) === canonical({provenance: {type: 'tool'}}) && toolNotice(value.content?.[index]?.text);
       return type ? canonical(origin) === canonical({provenance: {type}}) : isNonHookHostAttribution([origin]);
     }) &&
     Array.isArray(value.content) && value.content.length === kinds.length && value.content.every(item =>
@@ -2532,7 +2532,7 @@ function isSessionInputHook(line, sessionId) {
   // hooks.additional_context 消息只能包含单一纯文本与单一 kind 标记，其余混合/伪造形态一律视作未核销。
   if (!allText || p.content.length !== 1 || meta.content_item_kinds.length !== 1) return true;
   const body = texts[0];
-  if (body === TOOL_RECOVERY_NOTICE && (isHookHostAttribution(meta.content_item_metadata) ||
+  if (toolNotice(body) && (isHookHostAttribution(meta.content_item_metadata) ||
       canonical(meta.content_item_metadata) === canonical([{provenance: {type: 'tool'}}]))) return false;
   if (!isHookHostAttribution(meta.content_item_metadata)) return true;
   return !(body === SUBAGENT_HOOK_NOTICE ||
@@ -7470,6 +7470,65 @@ function observeNativeTranscript(binding, options = {}) {
 const TOOL_TAIL_BYTES = 16 * 1024;
 const TOOL_RECOVERY_NOTICE = 'Accord tool recovery: a recent tool failed. Check its result and any possible effect. Retry a safe transient failure when another attempt can help. Honor denials and reconcile unknown effects before repeating a write. If this route adds no evidence, use an authorized alternative or produce the requested work from verified material now. Identify only the missing input that limits the rest.';
 
+const WINDOW_NOTICE = 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.';
+
+function toolNotice(value) {
+  return value === TOOL_RECOVERY_NOTICE || value === WINDOW_NOTICE;
+}
+
+// On the existing short tool read, use the last complete pair only. A new
+// tool request can already have its own sample, without a window yet.
+// A reminder is advisory. It grants no basis for a capacity or handoff claim.
+function toolWindowTransition(rows, binding, previous, now) {
+  let next, report, pending;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const line = parseRow(rows[i]), p = line?.payload;
+    const at = Date.parse(line?.timestamp), ordinal = line?.ordinal;
+    if (!p || !integer(ordinal) || !integer(at) || at > now || now - at > 60000 ||
+        !rolloutUtcTime(line.timestamp) || next && (ordinal + 1 !== next.ordinal || at > next.at) ||
+        !inputOwnerMatches(line, binding.sessionId, binding.turnId)) return null;
+    next = {ordinal, at};
+    if (tokenCountEvent(line)) {
+      const info = p.info;
+      if (report || !integer(info?.model_context_window) || !info.model_context_window ||
+          ordinal <= (previous?.ordinal ?? -1)) return null;
+      report = {info, ordinal};
+      continue;
+    }
+    if (line.type === 'token_usage_record') {
+      if (!boundedText(p.model, 200) || !nativeRootUsage(line, binding, binding.turnId, p.model)) return null;
+      if (!report) {
+        if (pending) return null;
+        pending = p;
+        continue;
+      }
+      const {model_context_window: window, last_token_usage: last, total_token_usage: total} = report.info;
+      if (!last || !total || canonical(last) !== canonical(p.usage) ||
+          canonical(total) !== canonical(p.thread_token_usage) || last.total_tokens > window ||
+          last.total_tokens > total.total_tokens || pending && (pending.model !== p.model ||
+            pending.response_id === p.response_id || pending.usage.total_tokens > window ||
+            pending.thread_token_usage.total_tokens < total.total_tokens)) return null;
+      // Start a check at two thirds, well before the full window. Rearm only
+      // after a bound low reading. A pending sample must agree on direction.
+      const high = !previous?.high;
+      const matches = n => high ? n >= window * (2 / 3) : n <= window / 2;
+      return matches(last.total_tokens) && (!pending || matches(pending.usage.total_tokens))
+        ? {ordinal: report.ordinal, high} : null;
+    }
+    if (line.type === 'event_msg' && p.type === 'item_completed' &&
+        p.turn_id === binding.turnId && p.thread_id === binding.sessionId &&
+        ['CommandExecution', 'McpToolCall', 'Reasoning', 'AgentMessage'].includes(p.item?.type)) continue;
+    if (livePageStatus(rows[i], line, binding) === true) continue;
+    if (line.type !== 'response_item' || !retryRecordIsBenign(rows[i], line)) return null;
+  }
+  return null;
+}
+
+function rememberTurn(cache, key, value) {
+  if (!cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value);
+  cache.set(key, value);
+}
+
 // null requests one bounded lookback when only this turn's model progress is visible.
 function recentToolFailureState(rows, binding) {
   let progress = false, latestProgressOffset = null;
@@ -7550,26 +7609,29 @@ function selectPendingToolFailure(failures, notices, delivered, commandId) {
   return candidate || null;
 }
 
-function toolRecoveryNotice(event, commandId, notifiedFailures = null) {
+function toolRecoveryNotice(event, commandId, notifiedFailures = null, windowChecks = null) {
   if (!text(event.transcript_path) || !path.isAbsolute(event.transcript_path) ||
       !text(event.cwd) || !path.isAbsolute(event.cwd)) return null;
   const binding = {transcriptPath: event.transcript_path, sessionId: event.session_id,
     turnId: event.turn_id, cwd: event.cwd, commandId};
-  const result = readNativeTranscript(binding, {toolFailure: true});
-  if (result.recentToolFailure !== true) return null;
   const turnKey = JSON.stringify([event.session_id, event.turn_id]);
+  const checkWindow = !commandId && windowChecks instanceof Map;
+  const result = readNativeTranscript(binding, {toolFailure: true, checkWindow,
+    previousWindow: checkWindow ? windowChecks.get(turnKey) : null});
+  if (!result.recentToolFailure && !result.windowTransition) return null;
   const notices = result.notices || [];
   const delivered = notifiedFailures instanceof Map ? (notifiedFailures.get(turnKey) ?? []) : [];
   const selected = selectPendingToolFailure(result.failures || [], notices, delivered, commandId);
-  if (!selected) return null;
+  if (!selected) {
+    if (!result.windowTransition) return null;
+    rememberTurn(windowChecks, turnKey, result.windowTransition);
+    return result.windowTransition.high ? WINDOW_NOTICE : null;
+  }
   if (notifiedFailures instanceof Map) {
     const afterNoticeOffset = notices.at(-1)?.offset ?? -1;
     const next = [...delivered, {key: selected.key, offset: selected.offset, afterNoticeOffset,
       progressOffset: selected.progressOffset ?? null}].slice(-64);
-    if (!notifiedFailures.has(turnKey) && notifiedFailures.size >= 32) {
-      notifiedFailures.delete(notifiedFailures.keys().next().value);
-    }
-    notifiedFailures.set(turnKey, next);
+    rememberTurn(notifiedFailures, turnKey, next);
   }
   return TOOL_RECOVERY_NOTICE;
 }
@@ -7675,17 +7737,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tailOffset = Math.max(0, size - TOOL_TAIL_BYTES);
       tail = readSlice(fd, tailOffset, size - tailOffset);
       if (hasUnterminatedRecord(tail)) return {recentToolFailure: false};
-      const inspectTail = () => recentToolFailureState(completeLines(tail, tailOffset, tailOffset > 0), binding);
-      let failure = inspectTail();
+      const rows = completeLines(tail, tailOffset, tailOffset > 0);
+      const windowTransition = options.checkWindow && tail.includes('model_context_window') &&
+        toolWindowTransition(rows, binding, options.previousWindow, Date.now());
+      let failure = recentToolFailureState(rows, binding);
       if (failure === null && tailOffset > 0) {
         const expandedOffset = Math.max(0, size - 64 * 1024);
         tail = Buffer.concat([readSlice(fd, expandedOffset, tailOffset - expandedOffset), tail]);
         tailOffset = expandedOffset;
-        failure = inspectTail();
+        failure = recentToolFailureState(completeLines(tail, tailOffset, tailOffset > 0), binding);
         if (tailOffset === 0) head = tail;
       }
-      if (!failure?.failed) return {recentToolFailure: false};
-      toolFailureState = failure;
+      if (!failure?.failed && !windowTransition) return {recentToolFailure: false};
+      toolFailureState = {...failure, windowTransition};
     }
     head ??= readSlice(fd, 0, Math.min(size, HEAD_BYTES));
     const sourceCursor = retained ?? capacitySourceCursor;
@@ -7827,7 +7891,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     return empty('session-meta-mismatch');
   }
   if (!samePath(meta.cwd, binding.cwd)) return empty('session-cwd-mismatch');
-  if (options.toolFailure) return finish({recentToolFailure: true, failures: toolFailureState.failures, notices: toolFailureState.notices});
+  if (options.toolFailure) return finish({recentToolFailure: Boolean(toolFailureState.failed),
+    failures: toolFailureState.failures, notices: toolFailureState.notices, windowTransition: toolFailureState.windowTransition});
   // v2 root rollouts can have a UUID suffix; children can be unsuffixed.
   // The shared session/tree ID must equal the bound thread, independently of
   // the filename suffix. Keep the native caller's thread/tree isolation and

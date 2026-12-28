@@ -846,6 +846,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
   let initialized = false, ready = false, recovery = null;
   const catalogWorkspaces = new Map();
   const notifiedToolFailures = new Map();
+  const windowChecks = new Map();
   const checkpointBindRecovery = new Map();
   const workspaceKey = (...identity) => JSON.stringify(identity);
   const activeIds = new Set();
@@ -963,7 +964,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
           catalogWorkspaces.set(key, prior === undefined || prior === normalized ? normalized : null);
         }
         const notice = bound && (post ? text(event.tool_use_id, 200) : hookEventName === 'PreToolUse') &&
-          toolRecoveryNotice?.(event, post ? event.tool_use_id : null, notifiedToolFailures);
+          toolRecoveryNotice?.(event, post ? event.tool_use_id : null, notifiedToolFailures, windowChecks);
         const output = notice ? {hookSpecificOutput: {hookEventName, additionalContext: notice}} : {};
         return result(id, {content: [{type: 'text', text: JSON.stringify(output)}], structuredContent: output});
       }
@@ -1010,6 +1011,7 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
   };
   handle.close = () => {
     notifiedToolFailures.clear();
+    windowChecks.clear();
     checkpointBindRecovery.clear();
     if (recovery) recovery.cancelled = true;
     return execution.close();
