@@ -432,6 +432,17 @@ class CodexContextTests(unittest.TestCase):
         result = self.observe()
         assert_fields(self, result, {'state': 'unknown', 'reason': 'current-turn-context-not-in-bounded-tail'})
 
+        # A same-turn rebuild after a truncated prefix cannot prove that a
+        # previously started input is complete. A new turn has its own scope.
+        opened = self.line(rollout_event("item_started", turn_id=TURN, thread_id=SESSION,
+                                         item={"type": "UserMessage", "id": "open"}))
+        other = self.line(rollout_event("item_completed", turn_id=TURN, thread_id=SESSION,
+                                        item={"type": "UserMessage", "id": "other"}))
+        self.write(self.meta(), self.context(), opened, huge, self.context(), other, self.usage())
+        assert_fields(self, self.observe(), {'state': 'unknown', 'reason': 'current-turn-prefix-not-in-bounded-tail'})
+        self.write(self.meta(), huge, self.context("previous"), self.context(), self.usage())
+        self.assertEqual(self.observe()['state'], 'observed')
+
     def test_long_turn_extends_read_without_losing_its_generation_or_usage(self):
         self.write(*self.sample_rows())
         before = self.observe()
@@ -499,11 +510,12 @@ class CodexContextTests(unittest.TestCase):
 
 
 class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
-    invalid = ('foreign-turn', 'wrong-completion', 'duplicate', 'foreign-session', 'without-start')
+    invalid = ('foreign-turn', 'wrong-completion', 'duplicate', 'foreign-session', 'without-start',
+               'wrong-kind', 'wrong-kind-payload', 'unknown-key')
     foreign_edges = {'foreign-close': 0, 'foreign-start': 1, 'foreign-context': 2}
 
     def test_tool_started_origin_requires_attributed_pair_and_real_user(self):
-        for variant in ('paired', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
+        for variant in ('paired', 'delegation', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
             with self.subTest(variant=variant), self.app_message_fixture() as case:
                 case.check_origin_case(variant)
 
@@ -536,7 +548,13 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 'receiver_turn_id': turn, 'receiver_message_id': data['id'],
                 'text': 'Sender history is only transport context.'}}
         done = dict(data, type='FunctionCallOutput')
-        if variant == 'wrong-completion':
+        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream'):
+            done['kind'] = 'delegation'
+        if variant == 'wrong-kind':
+            done['kind'] = 'message'
+        if variant == 'unknown-key':
+            done['extra'] = True
+        if variant in ('wrong-completion', 'wrong-kind-payload'):
             done['output'] += ' mismatched payload'
         completion = rollout_event('item_completed', thread_id=session, turn_id=turn,
                                    item=done, started_at_ms=int(at*1000), completed_at_ms=int(at*1000))

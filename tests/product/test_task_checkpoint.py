@@ -2176,12 +2176,20 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         self.assert_decision(old, "preserve-recovery")
 
     def test_input_in_progress_survives_same_turn_context_rebuild(self):
+        self.check_inflight_rebuild(0)
+
+    def test_input_in_progress_before_the_last_tail_chunk(self):
+        self.check_inflight_rebuild(2 * 1024 * 1024)
+
+    def check_inflight_rebuild(self, padding):
         self.native_transcript()
         item = dict(type="UserMessage", id="still-arriving")
         def notify(event, value):
             self.append_native("event_msg", dict(type=event, thread_id=self.session,
                                                  turn_id="native-turn", item=value))
         notify("item_started", item)
+        if padding:
+            self.append_native("response_item", dict(type="message", role="assistant", content="x" * padding))
         self.append_native("turn_context", dict(turn_id="native-turn", cwd=str(self.work), model="fixture-model"))
         notify("item_completed", dict(type="UserMessage", id="other"))
         self.append_usage(4000)
@@ -2192,6 +2200,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                          "user-input-awaiting-usage")
         self.append_usage(7000)
         current = self.command("observe-context", currentHost=self.native_host)
+        self.assertEqual(current["lastResponseTokens"], 7000)
         self.assert_decision(self.transcript_request(current), "preserve-recovery")
 
     def test_late_counter_created_before_an_input_cannot_restore_capacity(self):

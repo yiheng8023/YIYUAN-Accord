@@ -630,20 +630,16 @@ function rebuiltSampleOffset(rows, endIndex, binding, completion, origin = 0) {
 }
 
 function contextTailReady(rows, binding) {
-  if (!rows.some(row => parseRow(row)?.type === 'turn_context')) return false;
-  // Only seek farther for a still-current sample with an otherwise plausible
-  // rebuild sequence cut off by the initial tail. The normal byte cap applies.
+  // A repeated context (or start) for this turn cannot close an earlier
+  // UserMessage. Include the whole turn, up to the anonymous read limit.
+  let found = false;
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]);
-    if (completedCompaction(line, binding.sessionId, binding.turnId)) {
-      return rebuiltSampleOffset(rows, i, binding, line) !== 'prefix-missing';
-    }
-    if (line?.type === 'event_msg' && line.payload?.type === 'token_count') {
-      return rebuiltSampleOffset(rows, i + 1, binding) !== 'prefix-missing';
-    }
-    if (line?.type === 'turn_context') break;
+    if (line?.type !== 'turn_context') continue;
+    if (line.payload?.turn_id === binding.turnId) found = true;
+    else if (found && text(line.payload?.turn_id)) return true;
   }
-  return true;
+  return false;
 }
 
 // A delayed call can still match its old Hook receipt. Require the latest
@@ -1905,7 +1901,8 @@ function originMatcher(line, prior, binding, promptHash, retainedEnd = 0, restar
         value.thread_id === binding.sessionId && value.turn_id === binding.turnId &&
         executionIdsMatch(value, binding.sessionId, binding.turnId, root) &&
         integer(value.started_at_ms) && integer(value.completed_at_ms) && value.started_at_ms <= value.completed_at_ms &&
-        item?.type === 'FunctionCallOutput' && producerKeys(item, ['type', 'id', 'namespace', 'name', 'output']) &&
+        item?.type === 'FunctionCallOutput' && producerKeys(item, ['type', 'id', 'namespace', 'name', 'output'], ['kind']) &&
+        (!Object.hasOwn(item, 'kind') || item.kind === 'delegation') &&
         ['id', 'namespace', 'name', 'output'].every(key => item[key] === sent.payload[key]) ? null : false;
     }
     if (candidate?.type === 'response_item' && nativeTaskOutput(value)) {
@@ -7520,6 +7517,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let head;
   let tail;
   let tailOffset;
+  let missingTurnPrefix = false;
   let retainedOrigin = false;
   let lookbehind = 0;
   let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureState = null;
@@ -7646,7 +7644,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       // pressure. Extend only until its latest turn boundary is visible, within
       // a fixed local I/O budget and the same file snapshot.
       const found = boundedTail(fd, size, (bytes, offset) => {
-        if (offset === 0 || bytes.length === MAX_TAIL_BYTES) return true;
+        if (offset === 0) return true;
+        if (bytes.length === MAX_TAIL_BYTES && (requiredScan || retry)) return true;
         const rows = completeLines(bytes, offset, offset > 0);
         // Context after reconciliation also verifies the original input prefix.
         if (requiredScan) {
@@ -7658,6 +7657,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return boundary || null;
       });
       tail = found.bytes; tailOffset = found.offset;
+      missingTurnPrefix = found.result === null;
     }
     after = fs.fstatSync(fd, {bigint: true});
   } catch (error) {
@@ -7987,6 +7987,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
   if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
   if (openInputs.size) return empty('user-input-in-progress');
+  if (missingTurnPrefix && (latestToken || typedUsage || options.compactHook)) {
+    return empty('current-turn-prefix-not-in-bounded-tail');
+  }
   if (options.compactHook) {
     if (currentRoot !== binding.turnId || compaction?.completedAtMs == null || now - compaction.completedAtMs >= maxAgeMs)
       return empty('recent-root-compaction-unobserved');
