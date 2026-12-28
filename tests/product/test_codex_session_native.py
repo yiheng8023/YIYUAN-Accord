@@ -33,6 +33,8 @@ SCHEMA = "accord-codex-session-native-evidence/v1"
 PROVIDER_REQUESTS = 11
 COLD_PROVIDER_REQUESTS = 2
 SOURCE_PROVIDER_REQUESTS = 2
+TRANSFER_PROVIDER_REQUESTS = 5
+FORECAST_VARIANTS = ("room", "equal", "over", "transfer")
 SOURCE_FILES = (
     "tests/product/test_codex_session_native.py",
     "tests/product/codex_session_native.cjs",
@@ -236,6 +238,12 @@ def cold_provider_item(body, ordinal):
 
 def source_provider_item(body, ordinal):
     return cold_provider_item(body, ordinal)
+
+
+def transfer_provider_item(body, ordinal):
+    if not 1 <= ordinal <= TRANSFER_PROVIDER_REQUESTS:
+        raise ValueError("forecast transfer exceeds fixed sequence")
+    return source_provider_item(body, ordinal) if ordinal <= SOURCE_PROVIDER_REQUESTS else None
 
 
 def _read_json(path: Path, limit=8 * 1024 * 1024):
@@ -610,15 +618,17 @@ def _source_forecast_evidence(variant, result, received, thread_id, turn_id, ver
     # The sample excludes the unrecorded tail. Reserve both transfer legs
     # and the margin exactly once. Change only the prospective input.
     usable = window - 2 - 128 - (2048 + 2048 + 512)
-    delta = {"room": -1, "equal": 0, "over": 1}[variant]
+    transfer = variant == "transfer"
+    delta = {"room": -1, "equal": 0, "over": 1, "transfer": 0}[variant]
     future = usable - 4096 + delta
     held = delta >= 0
     trace = result.get("sourceForecast", {})
     obs = trace.get("observation", {})
     basis = trace.get("basis", {})
     conditions = obs.get("conditions", {})
-    assessment = state.get("forecast", {})
-    owner = state.get("ownerDecision", {})
+    decision_state = result["handoff"] if transfer else state
+    assessment = decision_state.get("forecast", {})
+    owner = decision_state.get("ownerDecision", {})
     sample = obs.get("observationId")
     if (future < 0 or trace.get("variant") != variant or type(trace.get("estimates")) is not int
             or trace["estimates"] != 1 or type(trace.get("prepared")) is not int
@@ -647,22 +657,158 @@ def _source_forecast_evidence(variant, result, received, thread_id, turn_id, ver
             or assessment.get("sourceReleaseAllowed") is not False
             or assessment.get("capacityFit") != ("does-not-fit" if held else "fits")
             or assessment.get("decision") != ("prepare-handoff" if held else "continue-bounded")
-            or owner.get("decision") != ("hold-source" if held else "continue-source")
+            or owner.get("decision") != ("handoff" if transfer else "hold-source" if held else "continue-source")
             or owner.get("sourceRef") != "fixture:next-work"
             or owner.get("origin") != "connection-owner"
-            or state.get("status") != ("held" if held else "ready")
-            or state.get("phase") != state.get("status") or state.get("lastTurnId") != turn_id
+            or state.get("status") != ("held" if held and not transfer else "ready")
+            or state.get("phase") != state.get("status") or not transfer and state.get("lastTurnId") != turn_id
             or state.get("scope") != result.get("scope") or state.get("transferCount") != 0
             or state.get("pendingRequest") is not None
             or run.get("sourceWritable") is not (not held)
-            or held and (owner.get("reason") != "matching-transfer-plan-unavailable" or
-                         run.get("ownerDecision") != owner)
+            or held and run.get("ownerDecision") != owner
+            or held and not transfer and owner.get("reason") != "matching-transfer-plan-unavailable"
             or any(entry.get("sourceThreadId") != thread_id or entry.get("turnId") != turn_id
                    for entry in (owner, assessment, run))):
         raise ValueError("source forecast differs from raw usage, owner or reserved work")
     return {"sourceForecast": {"variant": variant, "window": window, "usageRow": events[-1][0],
                                "anticipatedInputTokens": future, "decision": assessment["decision"],
                                "prepared": trace["prepared"], "sourceWritable": not held}}
+
+
+def _check_quiet_source(later_events, source_id):
+    # Closed fixture: no work is permitted on the source after its terminal,
+    # even if the final ledger and writer would otherwise look correct.
+    for event in later_events:
+        params = event.get("params", {})
+        if params.get("threadId") != source_id:
+            continue
+        if "id" not in event and (event.get("method") == "thread/readState/changed" or
+                event.get("method") == "thread/status/changed" and params.get("status", {}).get("type") == "idle"):
+            continue
+        raise ValueError("source changed after the forecast turn")
+
+
+def _inspect_forecast_transfer(root, manifest, result, requests, received, starts, turns, source_turn):
+    """Match the sole fresh target and the post-release turn to the raw server and durable writer."""
+    methods = [row["method"] for row in requests if "method" in row and row["method"] != "thread/read"]
+    if methods != ["initialize", "initialized", "thread/start", "turn/start", "thread/start",
+                   "turn/start", "turn/start", "thread/unsubscribe", "turn/start"]:
+        raise ValueError("unexpected forecast transfer command sequence")
+
+    def ack(request):
+        matches = [(i, row) for i, row in enumerate(received) if "method" not in row
+                   and row.get("id") == request["id"]]
+        if len(matches) != 1 or "result" not in matches[0][1] or "error" in matches[0][1]:
+            raise ValueError("forecast transfer response differs")
+        return matches[0][0], matches[0][1]["result"]
+
+    source, scope, state = result["source"], result["scope"], result["sessionState"]
+    handoff = result["handoff"]
+    adopted, proof, history = handoff["adopted"], handoff["proof"], handoff["targetHistory"]["thread"]
+    sid, tid = source["threadId"], adopted["sourceThreadId"]
+    if (not tid or tid == sid or result["run"]["target"].get("threadId") != tid or
+            result["run"]["target"].get("ownedWriter") is not True or history.get("id") != tid or
+            history.get("status", {}).get("type") != "idle" or history.get("path") == source["sessionPath"] or
+            any(row["params"].get("sandbox") != "read-only" or
+                row["params"].get("approvalPolicy") != "never" for row in starts)):
+        raise ValueError("forecast transfer target or sandbox differs")
+    _raw_source_origin(starts[1:], received, {**source, "threadId": tid},
+                       _retained_session_path(root, history["path"], manifest))
+    target_start, target_receipt = ack(starts[1])
+    if target_receipt["thread"].get("turns") != [] or target_receipt["thread"].get("forkedFromId") is not None:
+        raise ValueError("forecast transfer did not start empty")
+    unsubscribe = next(row for row in requests if row.get("method") == "thread/unsubscribe")
+    release, response = ack(unsubscribe)
+    if unsubscribe.get("params") != {"threadId": sid} or response.get("status") != "unsubscribed":
+        raise ValueError("forecast source subscription not released")
+    expected = ["Inspect current context once, then finish this original source turn.",
+                "Check the read-only task. Preserve the original. No tools or writes.",
+                "Complete the fixed read-only continuation without tools or writes.",
+                "Confirm the read-only continuation after release without tools or writes."]
+    events = [(i, row) for i, row in enumerate(received)
+              if row.get("method") in ("turn/started", "turn/completed")]
+    if len(events) != 8 or len(history["turns"]) != 3:
+        raise ValueError("forecast transfer turn count differs")
+    _check_quiet_source(received[events[1][0] + 1:], sid)
+    reads = [(i, row["params"]["threadId"], reply["thread"])
+             for row in requests if row.get("method") == "thread/read" for i, reply in [ack(row)]]
+    if (any(thread.get("id") != owner or owner not in (sid, tid) or thread["status"].get("type") != "idle"
+            for _, owner, thread in reads)
+            or not any(events[1][0] < i < target_start and owner == sid for i, owner, _ in reads)
+            or not any(events[3][0] < i < events[4][0] and owner == sid for i, owner, _ in reads)
+            or {owner for i, owner, _ in reads if events[5][0] < i < release} != {sid, tid}
+            or not any(release < i < events[6][0] and owner == tid for i, owner, _ in reads)
+            or [(owner, thread) for i, owner, thread in reads if i > events[7][0]] !=
+                [(tid, history), (sid, result["history"]["thread"])]):
+        raise ValueError("forecast idle or final history acknowledgements differ")
+    provider_rows = _json_lines(root / "retained/provider-requests.jsonl")
+    turn_ids = []
+    for index, request in enumerate(turns):
+        owner = tid if index else sid
+        ack_index, response = ack(request)
+        turn_id = response["turn"]["id"]
+        turn_ids.append(turn_id)
+        pair = events[2 * index:2 * index + 2]
+        prior = (ack(starts[0])[0], target_start, events[3][0], release)[index]
+        user = provider_rows[(0, 2, 3, 4)[index]]["request"]["input"][-1]
+        if (not turn_id or not prior < ack_index < pair[1][0] or request["params"].get("threadId") != owner
+                or user.get("role") != "user" or user.get("content") != [{"type": "input_text", "text": expected[index]}]
+                or request["params"].get("sandboxPolicy") != ({"type": "readOnly"} if index in (1, 2) else None)
+                or request["params"].get("input") != [{"type": "text", "text": expected[index]}]
+                or [e["method"] for _, e in pair] != ["turn/started", "turn/completed"]
+                or any(e["params"].get("threadId") != owner or e["params"]["turn"].get("id") != turn_id
+                       for _, e in pair)
+                or pair[1][1]["params"]["turn"].get("status") != "completed"):
+            raise ValueError("forecast transfer raw turn identity or input differs")
+        if index:
+            items = history["turns"][index - 1]["items"]
+            reply = _read_json(root / f"retained/provider-response-{index + 2}.json")["response"]["output"][0]
+            if ([item["type"] for item in items] != ["userMessage", "agentMessage"]
+                    or items[0]["content"][0].get("text") != expected[index]
+                    or items[1].get("text") != reply["content"][0].get("text")
+                    or pair[1][1]["params"]["turn"]["items"][-1].get("text") != items[1].get("text")):
+                raise ValueError("forecast target message differs")
+    if (len(set(turn_ids)) != 4 or turn_ids[0] != source_turn
+            or not events[1][0] < target_start < events[2][0] < events[5][0] < release < events[6][0]
+            or [t["id"] for t in history["turns"] if t.get("status") == "completed"] != turn_ids[1:]
+            or proof.get("terminal") != {"method": "turn/completed", "params": events[-1][1]["params"]}
+            or proof.get("sourceWritable") is not True or proof.get("sourceThreadId") != tid
+            or proof.get("turnId") != turn_ids[-1] or proof.get("status") != "completed"):
+        raise ValueError("forecast continuation did not survive release")
+
+    scopes, records = _read_retained_session_ledger(root, include_transfer_state=True)
+    transfer_id = "native-forecast-transfer"
+    if scopes != [("native-source-scope", tid, None, scope["token"])] or len(records) != 1:
+        raise ValueError("forecast transfer durable scope differs")
+    key, scope_ref, revision, payload, settled = records[0]
+    record = json.loads(payload)
+    if (key != transfer_id or scope_ref != "native-source-scope" or settled != 1 or revision <= 0
+            or handoff["record"].get("settled") is not True or handoff["record"].get("revision") != revision
+            or handoff["record"].get("state") != record or result["run"]["record"]["state"] != record
+            or record.get("ownerDecision") != handoff["ownerDecision"]
+            or record.get("phase") != "source-subscription-released" or record.get("pendingEffect") is not None
+            or record.get("source") != {"threadId": sid} or record.get("target") != {"threadId": tid}
+            or record.get("sourceRecovery") != "retained" or record.get("nativeHistoryRetained") is not True
+            or record.get("subscriptionRelease") != {"threadId": sid, "observed": True}
+            or record.get("writer") != "target" or record.get("writerThreadId") != tid
+            or record.get("authorityRef") != source["authorityRef"] or record.get("stateRef") != source["stateRef"]
+            or record.get("intakeTurn") != {"threadId": tid, "turnId": turn_ids[1]}
+            or record.get("continuationTurn") != {"threadId": tid, "turnId": turn_ids[2]}):
+        raise ValueError("forecast transfer durable record differs")
+    if (handoff["verifyStages"] != ["prepare", "quiesced", "target-created", "accepted", "continue",
+                                    "continued", "release", "adopt-target"]
+            or adopted.get("status") != "adopted" or adopted.get("transferId") != transfer_id
+            or adopted.get("scope") != scope or adopted.get("settle", {}).get("revision") != revision
+            or scope.get("writerThreadId") != tid or state.get("sourceThreadId") != tid
+            or state.get("lastTurnId") != proof["turnId"] or state.get("lastSafeReceipt") != proof["terminal"]
+            or state["ownerDecision"].get("decision") != "continue-source"
+            or state["forecast"].get("observationId") != handoff["followup"].get("observationId")
+            or state["forecast"].get("decision") != "continue-bounded"
+            or len(state["transfers"]) != 1 or state["transfers"][0].get("settled") is not True
+            or state["transfers"][0].get("settleRevision") != revision):
+        raise ValueError("forecast receipt, final authority or adoption differs")
+    return {"forecastTransfer": {"sourceWritable": False, "targetThreadId": tid, "targetTurns": 3,
+                                 "releasedBeforeLastTurn": True, "settled": True}}
 
 
 def _inspect_source_start(root: Path, manifest: dict, post: dict,
@@ -672,14 +818,19 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
     thread_id = source.get("threadId")
     scope = result.get("scope", {})
     variant = manifest.get("sourceForecast")
+    transfer = variant == "transfer"
+    count = TRANSFER_PROVIDER_REQUESTS if transfer else SOURCE_PROVIDER_REQUESTS
     if (("sourceForecast" in manifest or "sourceForecast" in config) and
-            (variant not in ("room", "equal", "over") or variant != config.get("sourceForecast"))):
+            (variant not in FORECAST_VARIANTS or variant != config.get("sourceForecast"))):
         raise ValueError("source forecast configuration differs")
+    if ("handoff" in result) != transfer:
+        raise ValueError("source forecast authority differs")
     if (manifest.get("mode") != "source-start" or
             result.get("binding") != config.get("binding") or
             config.get("binding", {}).get("hostVersion") != manifest["identities"]["codex"]["version"] or
             result.get("identities") != manifest.get("identities") or
-            manifest.get("providerRequests") != SOURCE_PROVIDER_REQUESTS or
+            manifest.get("providerRequests") != count or post.get("providerRequests") != count or
+            result.get("providerRequestsExpected") != count or
             config.get("mode") != "source-start" or
             config.get("schema") != "accord-codex-session-native-config/v1" or
             envelope.get("success") is not True or envelope.get("failure") is not None or
@@ -689,11 +840,12 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
             source.get("authorityRef") != "native-source-authority" or
             source.get("stateRef") != "native-source-state" or
             scope.get("scopeRef") != "native-source-scope" or
-            scope.get("writerThreadId") != thread_id or
+            not transfer and scope.get("writerThreadId") != thread_id or
             scope.get("activeTransferId") is not None or
-            result.get("sessionState", {}).get("transfers") != [] or
-            result.get("sessionState", {}).get("turnCount") != 1 or
-            result.get("run", {}).get("status") != ("held" if variant in ("equal", "over") else "completed") or
+            not transfer and result.get("sessionState", {}).get("transfers") != [] or
+            result.get("sessionState", {}).get("turnCount") != (2 if transfer else 1) or
+            result.get("run", {}).get("status") != (
+                "transferred" if transfer else "held" if variant in ("equal", "over") else "completed") or
             result.get("run", {}).get("sourceThreadId") != thread_id or
             len(result.get("history", {}).get("thread", {}).get("turns", [])) != 1 or
             result["history"]["thread"]["turns"][0].get("status") != "completed"):
@@ -720,7 +872,7 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
     session_hashes = _tree_hashes(sessions)
     relative = result.get("nativeSession", {}).get("relativePath")
     session_path = _retained_session_path(root, source.get("sessionPath", ""), manifest)
-    if (len(session_hashes) != 1 or session_hashes != post["nativeSessions"].get("hashes") or
+    if (len(session_hashes) != (2 if transfer else 1) or session_hashes != post["nativeSessions"].get("hashes") or
             session_hashes != _read_json(root / "retained/native-sessions-sha256.json") or
             session_path.relative_to(sessions).as_posix() != relative or
             result.get("history", {}).get("thread", {}).get("path") != source.get("sessionPath") or
@@ -729,10 +881,13 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
         raise ValueError("original source retained session differs")
     requests = _json_lines(root / "native/app-server/requests.jsonl")
     received = _json_lines(root / "native/app-server/stdout.jsonl")
-    proof = _raw_source_origin(requests, received, source, session_path)
     starts = [row for row in requests if row.get("method") == "thread/start"]
     turns = [row for row in requests if row.get("method") == "turn/start"]
-    if (len(turns) != 1 or turns[0].get("params", {}).get("threadId") != thread_id or
+    if len(starts) != (2 if transfer else 1) or len(turns) != (4 if transfer else 1):
+        raise ValueError("unexpected source thread or turn count")
+    proof = _raw_source_origin(starts[:1], received, source, session_path)
+    if (turns[0].get("params", {}).get("threadId") != thread_id or
+            not transfer and
             any(row.get("method") in {"thread/resume", "thread/fork", "thread/archive",
                                       "thread/delete", "thread/unsubscribe"} for row in requests)):
         raise ValueError("original source raw native method sequence differs")
@@ -745,16 +900,21 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
                  row.get("params", {}).get("turn", {}).get("status") == "completed"]
     if (not turn_id or len(terminals) != 1 or
             result["history"]["thread"]["turns"][0].get("id") != turn_id or
-            result["run"].get("terminal") != {"method": "turn/completed", "params": terminals[0]["params"]}):
+            not transfer and result["run"].get("terminal") != {"method": "turn/completed", "params": terminals[0]["params"]}):
         raise ValueError("original source terminal differs")
-    _inspect_source_context_exchange(root, thread_id, turn_id, SOURCE_PROVIDER_REQUESTS)
-    scopes, transfers = _read_retained_session_ledger(root)
-    if scopes != [("native-source-scope", thread_id, None, scope.get("token"))] or transfers:
-        raise ValueError("original source durable scope differs")
+    _inspect_source_context_exchange(root, thread_id, turn_id, count)
+    receipt = {}
+    if transfer:
+        receipt = _inspect_forecast_transfer(root, manifest, result, requests, received, starts, turns, turn_id)
+        received = received[:received.index(terminals[0]) + 1]
+    else:
+        scopes, transfers = _read_retained_session_ledger(root)
+        if scopes != [("native-source-scope", thread_id, None, scope.get("token"))] or transfers:
+            raise ValueError("original source durable scope differs")
     return {"valid": True, "mode": "source-start", "threadId": thread_id,
             **_source_forecast_evidence(variant, result, received, thread_id, turn_id,
                                         config["binding"]["hostVersion"], proof["requestId"]),
-            "sourceOrigin": proof, "providerRequests": SOURCE_PROVIDER_REQUESTS,
+            "sourceOrigin": proof, "providerRequests": count, **receipt,
             "claimLimit": "Read-only original source protocol inspection; no model judgment or product acceptance."}
 
 
@@ -774,7 +934,8 @@ def _inspect_source_context_exchange(root, thread_id, turn_id, count):
                  for n in range(1, count + 1)]
     if (len(provider_rows) != count or len(responses) != count or
             _provider_tool(responses[0]["response"]["output"][0]) != "accord_inspect_context" or
-            _provider_tool(responses[1]["response"]["output"][0]) is not None or
+            any(len(row["response"]["output"]) != 1 or
+                _provider_tool(row["response"]["output"][0]) is not None for row in responses[1:]) or
             any(row.get("transportStatus") != "completed" for row in responses)):
         raise ValueError("source fixed provider receipts differ")
     items = provider_rows[1].get("request", {}).get("input", [])
@@ -1429,7 +1590,7 @@ def inspect_evidence(value):
 
 def native_integration(codex_value, evidence_value, restore_from=None,
                        source_start=False, restore_source_from=None, source_forecast=None):
-    if source_forecast is not None and (not source_start or source_forecast not in ("room", "equal", "over")):
+    if source_forecast is not None and (not source_start or source_forecast not in FORECAST_VARIANTS):
         raise ValueError("source forecast requires an original source start and a supported budget")
     if source_start and (restore_from is not None or restore_source_from is not None):
         raise ValueError("source start cannot restore prior evidence")
@@ -1458,6 +1619,7 @@ def native_integration(codex_value, evidence_value, restore_from=None,
     codex_hash, node_hash = digest(codex), digest(node)
     shared_before = _shared_config_observation()
     provider_requests = (COLD_PROVIDER_REQUESTS if restore_mode else
+                         TRANSFER_PROVIDER_REQUESTS if source_forecast == "transfer" else
                          SOURCE_PROVIDER_REQUESTS if source_start else PROVIDER_REQUESTS)
     manifest = {"schema": SCHEMA, "evidence": str(root), "codex": str(codex), "node": str(node),
         "ownedRoots": {name: str(root / name) for name in ("home", "workspace", "state", "temp")},
@@ -1487,7 +1649,8 @@ def native_integration(codex_value, evidence_value, restore_from=None,
     manifest["identities"] = {"codex": {"path": str(codex), "sha256": codex_hash, "version": version},
                               "node": {"path": str(node), "sha256": node_hash, "version": node_version}}
     save(root / "manifest.json", manifest)
-    fixture = _Fixture(manifest, (source_provider_item if source_restore or source_start else
+    fixture = _Fixture(manifest, (transfer_provider_item if source_forecast == "transfer" else
+                                  source_provider_item if source_restore or source_start else
                                   cold_provider_item if restore_mode else fixed_provider_item))
     app = None
     resource = None
@@ -1582,6 +1745,20 @@ def native_integration(codex_value, evidence_value, restore_from=None,
 
 
 class CodexSessionNativeOfflineTests(unittest.TestCase):
+
+    def test_completed_source_remains_quiet_until_the_end_of_the_trace(self):
+        idle = {"method": "thread/status/changed", "params": {"threadId": "s", "status": {"type": "idle"}}}
+        pause = {"method": "item/completed", "params": {"threadId": "s",
+                 "item": {"type": "userMessage", "content": [{"type": "text", "text": "pause"}]}}}
+        _check_quiet_source([idle, {**pause, "params": {**pause["params"], "threadId": "elsewhere"}}], "s")
+        for method in ("item/completed", "rawResponseItem/completed", "turn/started", "thread/settings/updated",
+                       "thread/tokenUsage/updated", "thread/compacted", "model/rerouted", "item/tool/call"):
+            with self.subTest(method=method), self.assertRaisesRegex(ValueError, "source changed"):
+                _check_quiet_source([idle, {**pause, "method": method}], "s")
+        with self.assertRaises(ValueError):
+            _check_quiet_source([{**idle, "id": "unexpected-request"}], "s")
+        with self.assertRaises(ValueError):
+            transfer_provider_item({}, TRANSFER_PROVIDER_REQUESTS + 1)
 
     def test_matching_token_counts_do_not_authorize_replaying_the_first_report(self):
         source = {"threadId": "s", "connectionId": "c"}
@@ -1975,7 +2152,7 @@ if __name__ == "__main__":
         parser.add_argument("--evidence", required=True)
         parser.add_argument("--restore-from")
         parser.add_argument("--source-start", action="store_true")
-        parser.add_argument("--source-forecast", choices=("room", "equal", "over"))
+        parser.add_argument("--source-forecast", choices=FORECAST_VARIANTS)
         parser.add_argument("--restore-source-from")
         args = parser.parse_args()
         native_integration(args.native_codex, args.evidence, args.restore_from,

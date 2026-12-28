@@ -112,7 +112,7 @@ function validateConfig(raw) {
   const mode = raw.mode ?? 'hot';
   const keys = ['restore', 'source-restore'].includes(mode) ? [...baseKeys, 'mode', 'restore'] :
     mode === 'source-start' ? [...baseKeys, 'mode',
-      ...(['room', 'equal', 'over'].includes(raw.sourceForecast) ? ['sourceForecast'] : [])] : baseKeys;
+      ...(['room', 'equal', 'over', 'transfer'].includes(raw.sourceForecast) ? ['sourceForecast'] : [])] : baseKeys;
   if (Object.keys(raw).sort().join('|') !== keys.sort().join('|') ||
       raw.schema !== (['restore', 'source-restore'].includes(mode) ?
         'accord-codex-session-native-config/v2' : 'accord-codex-session-native-config/v1') ||
@@ -233,34 +233,52 @@ function sourceOriginProof(priorRoot, source, scope, sessionsRoot) {
     tools: session.tools};
 }
 
-async function runSourceStart(config, connection, recorder, mono, wall) {
+async function runSourceStart(config, connection, recorder, mono, wall, verifier, verifyStages) {
   const scopeRef = 'native-source-scope';
   const source = {connectionId: config.binding.connectionId,
     authorityRef: 'native-source-authority', stateRef: 'native-source-state'};
   // These are prospective budgets. The fixture sends only one short input.
-  // Do not create another thread or confer transfer authority for the probe.
-  const variant = config.sourceForecast, hold = variant && variant !== 'room';
+  // Only the explicit fixture plan allows a single fresh receiver.
+  const variant = config.sourceForecast, transfer = variant === 'transfer';
+  const hold = !transfer && variant && variant !== 'room';
+  let adoptedId, originalId, followup;
   const trace = {variant, prepared: 0, estimates: 0};
   const options = variant ? {sourceForecast: {
     maxAgeMs: 30000,
     estimate({sourceThreadId, turnId, scope, signal, observation}) {
       if (signal.aborted || !scope.token || scope.writerThreadId !== sourceThreadId ||
-          observation.conditions?.turnId !== turnId || ++trace.estimates !== 1)
+          observation.conditions?.turnId !== turnId)
         throw new Error('completed forecast scope differs');
+      if (adoptedId) {
+        if (sourceThreadId !== adoptedId || followup) throw new Error('unexpected adopted turn');
+        followup = {...trace.basis, sourceRef: 'fixture:adopted', observationId: observation.observationId,
+          estimates: {...trace.basis.estimates, anticipatedInputTokens: 32}};
+        return followup;
+      }
+      if (++trace.estimates !== 1) throw new Error('unexpected repeated estimate');
+      originalId = sourceThreadId;
       const anticipated = observation.windowTokens - observation.occupancy - 128 - 4096 - 2048 - 2048 - 512;
       trace.observation = observation;
       trace.basis = {sourceRef: 'fixture:next-work', observationId: observation.observationId,
         paused: false, integrity: 'verified', authorityRef: source.authorityRef, stateRef: source.stateRef,
         estimates: {sourceRef: 'fixture:estimates', contextTailUpperBoundTokens: 128,
           nextWorkTokens: 4096, handoffTokens: 2048, recoveryTokens: 2048, safetyMarginTokens: 512,
-          anticipatedInputTokens: anticipated + {room: -1, equal: 0, over: 1}[variant]}};
+          anticipatedInputTokens: anticipated + {room: -1, equal: 0, over: 1, transfer: 0}[variant]}};
       return trace.basis;
     },
-    prepare({forecast, observation}) {
+    prepare({forecast, observation, deadlineMs, sourceThreadId}) {
       if (forecast.decision !== 'prepare-handoff' || forecast.observationId !== observation.observationId)
         throw new Error('unexpected preparation');
-      trace.prepared++;
-      return null;
+      if (++trace.prepared !== 1 || sourceThreadId !== originalId) throw new Error('unexpected second preparation');
+      if (!transfer) return null;
+      return {transferId: 'native-forecast-transfer', scopeRef,
+        authorityRef: source.authorityRef, stateRef: source.stateRef,
+        source: {threadId: sourceThreadId},
+        target: {cwd: config.workspace, model: 'fixture-no-model', modelProvider: 'accord_fixture'},
+        handoffText: 'Check the read-only task. Preserve the original. No tools or writes.',
+        continuation: {input: 'Complete the fixed read-only continuation without tools or writes.',
+          sandboxPolicy: {type: 'readOnly'}},
+        deadlineMs: deadlineMs - 4000, recoveryDeadlineMs: deadlineMs};
     }
   }} : {};
   const session = createCodexSourceSession({connection, recorder, scopeRef,
@@ -268,7 +286,13 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
     threadStart: {cwd: config.workspace, model: 'fixture-no-model',
       modelProvider: 'accord_fixture', sandbox: 'read-only', approvalPolicy: 'never'},
     planResolver() { throw new Error('ordinary source must not plan a handoff'); },
-    verify() { throw new Error('ordinary source must not invoke transfer verifier'); },
+    verify(stage, facts, until) {
+      const decision = facts.ownerDecision;
+      if (!transfer || decision?.origin !== 'connection-owner' || decision.decision !== 'handoff' ||
+          decision.sourceThreadId !== originalId || decision.turnId !== trace.observation.conditions.turnId ||
+          decision.sourceRef !== trace.basis.sourceRef) throw new Error('unmatched source forecast decision');
+      return verifier(stage, facts, until);
+    },
     current(context) {
       const scope = recorder.readScope(scopeRef);
       return {scopeRef, authorityRef: source.authorityRef, stateRef: source.stateRef,
@@ -278,24 +302,48 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
   const run = await session.run({input: 'Inspect current context once, then finish this original source turn.',
     deadlineMs: wall()});
   const threadId = run.sourceThreadId;
+  let handoff;
+  if (transfer) {
+    const beforeAdoption = session.snapshot();
+    if (run.status !== 'transferred' || run.sourceWritable !== false || trace.prepared !== 1 ||
+        beforeAdoption.forecast?.decision !== 'prepare-handoff') throw new Error('expected forecast transfer');
+    const adopted = await session.adoptTarget({deadlineMs: wall()});
+    adoptedId = adopted.sourceThreadId;
+    if (!adoptedId || adoptedId === threadId || adoptedId !== run.target.threadId)
+      throw new Error('adopted target differs');
+    const proof = await session.run({input: 'Confirm the read-only continuation after release without tools or writes.',
+      deadlineMs: wall()});
+    const targetHistory = await connection.transport.request('thread/read',
+      {threadId: adoptedId, includeTurns: true}, mono());
+    if (!followup || proof.status !== 'completed' || proof.sourceThreadId !== adoptedId ||
+        !idleThread(targetHistory, adoptedId) || targetHistory.thread.turns?.length !== 3 ||
+        targetHistory.thread.turns.some(turn => turn.status !== 'completed'))
+      throw new Error('adopted continuation did not survive release');
+    handoff = {forecast: beforeAdoption.forecast, ownerDecision: beforeAdoption.ownerDecision,
+      adopted, proof, targetHistory, verifyStages, followup, record: recorder.read('native-forecast-transfer', scopeRef)};
+  }
   const history = await connection.transport.request('thread/read',
     {threadId, includeTurns: true}, mono());
   const scope = recorder.readScope(scopeRef);
   const nativeSession = sessionFileEvidence(history?.thread?.path,
     path.join(config.evidence, 'home', 'sessions'), threadId);
   const state = session.snapshot();
-  if (run.status !== (hold ? 'held' : 'completed') || !idleThread(history, threadId) ||
+  if (run.status !== (transfer ? 'transferred' : hold ? 'held' : 'completed') ||
+      !(transfer ? ['notLoaded', 'idle'].includes(history?.thread?.status?.type) &&
+        history.thread.id === threadId : idleThread(history, threadId)) ||
       history.thread.turns?.length !== 1 || history.thread.turns[0].status !== 'completed' ||
-      state.status !== (hold ? 'held' : 'ready') || state.turnCount !== 1 || state.transfers.length !== 0 ||
-      variant && (trace.estimates !== 1 || trace.prepared !== Number(hold) ||
+      state.status !== (hold ? 'held' : 'ready') || state.turnCount !== (transfer ? 2 : 1) ||
+      state.transfers.length !== Number(transfer) || transfer && state.transfers[0].settled !== true ||
+      variant && (trace.estimates !== 1 || trace.prepared !== Number(hold || transfer) ||
         state.forecast?.decision !== (hold ? 'prepare-handoff' : 'continue-bounded') ||
         state.ownerDecision?.decision !== (hold ? 'hold-source' : 'continue-source')) ||
-      scope.writerThreadId !== threadId || scope.activeTransferId !== null ||
+      scope.writerThreadId !== (adoptedId || threadId) || scope.activeTransferId !== null ||
       canonical(nativeSession.tools) !== canonical(['accord_request_handoff', 'accord_inspect_context'])) {
     throw new Error('original ordinary source or native persistence differs');
   }
   return {schema: 'accord-codex-session-native-source-start-result/v1', success: true,
     ...(variant ? {sourceForecast: trace} : {}),
+    ...(handoff ? {handoff} : {}),
     binding: config.binding, source: {...source, threadId, cwd: config.workspace,
       sessionPath: nativeSession.path}, run, history, scope, sessionState: state,
     nativeSession: {path: nativeSession.path, relativePath: nativeSession.relativePath,
@@ -303,8 +351,8 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
     identities: {node: {path: config.identities.node.path, sha256: sha256(process.execPath),
       version: process.version}, codex: {path: config.argv[0], sha256: sha256(config.argv[0]),
       version: config.binding.hostVersion}}, keepSha256: sha256(config.keepPath),
-    providerRequestsExpected: 2,
-    claimLimit: 'Fixed original source and real native protocol only; no model judgment, transfer, crash or product acceptance.'};
+    providerRequestsExpected: transfer ? 5 : 2,
+    claimLimit: 'Fixed responses and native protocol only. No model judgment, shared Desktop control or product acceptance.'};
 }
 
 async function runSourceRestore(config, connection, recorder, mono, wall, claimRequests, claimReceipts) {
@@ -764,14 +812,6 @@ async function run(rawConfig) {
       capabilities: {experimentalApi: true}}, mono());
     await connection.transport.notify('initialized', {}, mono());
 
-    if (config.mode === 'source-start') {
-      result = await runSourceStart(config, connection, recorder, mono, wall);
-    } else if (config.mode === 'source-restore') {
-      result = await runSourceRestore(config, connection, recorder, mono, wall,
-        claimRequests, claimReceipts);
-    } else if (config.mode === 'restore') {
-      result = await runRestore(config, connection, recorder, mono, wall, claimRequests, claimReceipts);
-    } else {
     function verifier(stage, facts, deadline) {
       if (!Number.isFinite(deadline) || performance.now() >= deadline) throw new Error('verifier deadline exceeded');
       if (sha256(config.keepPath) !== config.keepSha256) throw new Error('protected keep input changed');
@@ -800,7 +840,10 @@ async function run(rawConfig) {
         if (facts.sourceRead?.thread?.id !== sourceId || plan.target.cwd !== config.workspace) throw new Error('prepare evidence differs');
         verdict.targetInitializationSafe = true;
       } else if (stage === 'quiesced') {
-        if (!idleThread(facts.sourceReadAfter, sourceId) || !completed(facts.sourceTerminal, sourceId, plan.source.turnId)) throw new Error('quiesced evidence differs');
+        const afterTurn = config.sourceForecast === 'transfer' && facts.ownerDecision?.decision === 'handoff';
+        if (!idleThread(facts.sourceReadAfter, sourceId) || (afterTurn
+          ? plan.source.turnId !== undefined || facts.sourceTerminal != null
+          : !completed(facts.sourceTerminal, sourceId, plan.source.turnId))) throw new Error('quiesced evidence differs');
         verdict.quiesced = true; verdict.noOtherWriters = true;
       } else if (stage === 'target-created') {
         const names = dynamicNames(facts.requestedSettings?.dynamicTools);
@@ -825,6 +868,14 @@ async function run(rawConfig) {
       return verdict;
     }
 
+    if (config.mode === 'source-start') {
+      result = await runSourceStart(config, connection, recorder, mono, wall, verifier, verifyStages);
+    } else if (config.mode === 'source-restore') {
+      result = await runSourceRestore(config, connection, recorder, mono, wall,
+        claimRequests, claimReceipts);
+    } else if (config.mode === 'restore') {
+      result = await runRestore(config, connection, recorder, mono, wall, claimRequests, claimReceipts);
+    } else {
     const session = createCodexSourceSession({connection, recorder, scopeRef: 'native-session-scope',
       threadStart: {cwd: config.workspace, model: 'fixture-no-model', modelProvider: 'accord_fixture',
         sandbox: 'read-only', approvalPolicy: 'never'},
