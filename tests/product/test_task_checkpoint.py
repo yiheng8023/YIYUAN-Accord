@@ -2092,6 +2092,120 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             self.assertFalse(answer["sourceReleaseAllowed"])
         self.assert_unchanged(before)
 
+    def test_reserve_for_a_likely_input_can_change_without_changing_the_window(self):
+        self.bind()
+        before = self.state_snapshot()
+        for request, boundary in ((self.context_request(), 500), (self.native_remaining_context_request(4000), 1500)):
+            estimates = request["assessment"]["estimates"]
+            for extra, expected in ((boundary - 1, "continue-bounded"), (boundary, "prepare-handoff"),
+                                    (boundary + 1, "prepare-handoff"), (0, "continue-bounded"),
+                                    (-1, "unknown"), (None, "unknown"), (True, "unknown"), (2**53 - 1, "unknown")):
+                with self.subTest(boundary=boundary, extra=extra):
+                    estimates["anticipatedInputTokens"] = extra
+                    answer = self.invoke(request)
+                    self.assertEqual(answer["decision"], expected)
+                    self.assertFalse(answer["sourceReleaseAllowed"])
+        self.assert_unchanged(before)
+
+    def test_same_turn_steer_retires_usage_before_hook_receipt_or_new_report(self):
+        self.bind()
+        request = self.native_remaining_context_request(4000)
+        signals = request["signals"]
+        events = signals["events"]
+        at = events[-1]["receivedAtMs"]
+
+        def emit(method, item, thread="thread", turn="turn"):
+            events.append(dict(receivedAtMs=at, event=dict(method=method, params=dict(
+                threadId=thread, turnId=turn, item=item))))
+
+        item = dict(type="userMessage", id="extra", content=[dict(type="text", text="unreported-input")])
+        emit("item/started", item, thread="other")
+        emit("item/completed", item, turn="other")
+        self.assert_decision(request, "continue-bounded")
+        emit("item/started", item)
+        self.assert_decision(request, "reassess")
+        events.append(deepcopy(events[1]))
+        emit("item/completed", dict(type="userMessage", id="other"))
+        events.append(deepcopy(events[1]))
+        self.assert_unknown_signals(signals)
+        emit("item/completed", item)
+        self.assert_unknown_signals(signals)
+        events.append(deepcopy(events[1]))
+        fresh = self.signals(signals)
+        self.assertEqual(fresh["state"], "window-observed")
+        self.assertIsNone(fresh["remainingTokens"])
+        self.assertNotIn("unreported-input", json.dumps(fresh))
+        self.assertNotEqual(fresh["conditions"]["contextGeneration"], request["conditions"]["contextGeneration"])
+        self.assert_decision(request, "reassess")
+
+    def test_completion_alone_and_raw_user_message_invalidate_same_turn_usage(self):
+        for method, item in (("item/completed", dict(type="userMessage", id="arrival")),
+                             ("rawResponseItem/completed", dict(type="message", role="user"))):
+            with self.subTest(method=method):
+                signals = self.signal_request()
+                events = signals["events"]
+                events.append(dict(receivedAtMs=events[-1]["receivedAtMs"], event=dict(
+                    method=method, params=dict(threadId="thread", turnId="turn", item=item))))
+                self.assert_unknown_signals(signals)
+                events.append(deepcopy(events[1]))
+                self.assertEqual(self.signals(signals)["state"], "window-observed")
+
+    def test_transcript_steer_cannot_reuse_an_old_estimate_after_usage_resumes(self):
+        self.native_transcript()
+        def observe():
+            return self.command("observe-context", currentHost=self.native_host)
+
+        baseline = observe()
+        old = self.transcript_request(baseline)
+        self.append_native("event_msg", dict(type="user_message", turn_id="other"))
+        self.assert_decision(old, "continue-bounded")
+        for kind, payload in (("event_msg", dict(type="user_message", message="changed")),
+                              ("event_msg", dict(type="item_completed", item=dict(type="UserMessage", id="m"))),
+                              ("response_item", dict(type="message", role="user", content=[input_text("changed")]))):
+            with self.subTest(kind=kind, event=payload["type"]):
+                self.append_native(kind, payload)
+                self.assertEqual(observe()["reason"], "user-input-awaiting-usage")
+                self.assert_decision(old, "reassess")
+                self.append_usage(4000)
+                fresh = observe()
+                self.assertNotEqual(fresh["conditions"], old["conditions"])
+                self.assert_decision(old, "reassess")
+                old = self.transcript_request(fresh)
+                self.assert_decision(old, "continue-bounded")
+        self.append_usage(9500)
+        self.assert_decision(old, "preserve-recovery")
+
+    def test_input_in_progress_survives_same_turn_context_rebuild(self):
+        self.native_transcript()
+        item = dict(type="UserMessage", id="still-arriving")
+        def notify(event, value):
+            self.append_native("event_msg", dict(type=event, thread_id=self.session,
+                                                 turn_id="native-turn", item=value))
+        notify("item_started", item)
+        self.append_native("turn_context", dict(turn_id="native-turn", cwd=str(self.work), model="fixture-model"))
+        notify("item_completed", dict(type="UserMessage", id="other"))
+        self.append_usage(4000)
+        self.assertEqual(self.command("observe-context", currentHost=self.native_host)["reason"],
+                         "user-input-in-progress")
+        notify("item_completed", item)
+        self.assertEqual(self.command("observe-context", currentHost=self.native_host)["reason"],
+                         "user-input-awaiting-usage")
+        self.append_usage(7000)
+        current = self.command("observe-context", currentHost=self.native_host)
+        self.assert_decision(self.transcript_request(current), "preserve-recovery")
+
+    def test_late_counter_created_before_an_input_cannot_restore_capacity(self):
+        self.native_transcript()
+        old_report = self.transcript.read_bytes().splitlines(keepends=True)[-1]
+        self.append_native("event_msg", dict(type="user_message", message="additional material"))
+        with self.transcript.open("ab") as stream:
+            stream.write(old_report)
+        self.assertEqual(self.command("observe-context", currentHost=self.native_host)["reason"],
+                         "user-input-awaiting-usage")
+        self.append_usage(9400)
+        current = self.command("observe-context", currentHost=self.native_host)
+        self.assert_decision(self.transcript_request(current), "preserve-recovery")
+
     def native_transcript(self, before_context=()):
         self.session = '11111111-2222-4333-8444-555555555555'
         self.native_host = dict(threadId=self.session, turnId='native-turn', model='fixture-model',

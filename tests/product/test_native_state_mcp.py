@@ -4865,6 +4865,10 @@ process.stdout.write(JSON.stringify({inspected,bound,scans,holds,inspectMs,bindM
             next_action='Continue', can_continue=True)
         self.assert_mcp_success(bound)
         self.include_context()
+        self.assert_unknown(self.inspect()['value']['context'], 'user-input-awaiting-usage')
+        usage = self.response_usage_record(meta['turn_id'], 4200)
+        self.append_rollout(transcript, {'timestamp': utc_stamp(), **usage})
+        self.append_context_usage(4200, usage['payload']['usage'])
         assessment = self.context_assessment(self.inspect()['value'])
         context = self.read_rollout(transcript)[1]
         with transcript.open('ab') as stream:
@@ -6202,6 +6206,21 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertNotEqual(grown['observationId'], observation['observationId'])
         self.assertFalse(grown['sourceReleaseAllowed'])
         self.assert_unchanged(state_before)
+
+    def test_context_assessment_separates_expected_input_from_existing_tail(self):
+        self.native_context()
+        assessment = self.current_assessment()
+        self.params['arguments'] = {'cwd': str(self.work), 'contextAssessment': assessment}
+        before = self.state_snapshot()
+        # 12,000 window less 4,000 reported, 500 tail, 1,000 work and 1,500 protected.
+        for extra, expected in ((4999, 'continue-bounded'), (5000, 'prepare-handoff'), (5001, 'prepare-handoff')):
+            with self.subTest(extra=extra):
+                assessment['estimates']['anticipatedInputTokens'] = extra
+                result = self.inspect()['value']['contextAssessment']
+                self.assertEqual(result['decision'], expected)
+                self.assertEqual(result['capacityFit'], 'fits' if extra < 5000 else 'does-not-fit')
+                self.assertFalse(result['sourceReleaseAllowed'])
+        self.assert_unchanged(before)
 
     def test_context_assessment_preserves_stale_input_generation_pause_and_missing_identity(self):
         self.native_context()

@@ -7779,13 +7779,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let requiresPairedUsage = Boolean(capacitySourceCursor || options.compactHook);
   let rebuildPending = false;
   let responseSpanBytes = 0;
+  let latestInputAt = 0;
   let pendingGeneration = null;
   let compaction = null;
   let precedingWindowReport = null;
   let lastCompactionId = null;
   let sawEarlierCompaction = false;
   const generationEvents = [];
-  const openCompactions = new Set();
+  const openCompactions = new Set(), openInputs = new Set();
   const contextRows = beforeOrigin.length ? beforeOrigin.concat(tailRows) : tailRows;
 
   for (const [index, row] of contextRows.entries()) {
@@ -7820,6 +7821,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         lastCompactionId = null;
         sawEarlierCompaction = false;
       }
+      // A same-turn rebuild cannot finish an in-flight input.
+      if (currentTurn !== payload.turn_id) {
+        openInputs.clear();
+        latestInputAt = 0;
+      }
       currentTurn = payload.turn_id;
       currentModel = payload.model;
       currentCwd = payload.cwd;
@@ -7844,6 +7850,25 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       continue;
     }
     const responseType = line.type === 'response_item' ? line.payload?.type : null;
+    // Additional input may arrive without a fresh turn_context or receipt.
+    // A report from before the input cannot be paired across that boundary.
+    const inputItem = (payloadType === 'item_started' || payloadType === 'item_completed') &&
+      event.item?.type === 'UserMessage';
+    if ((inputItem || payloadType === 'user_message' || responseType === 'message' && line.payload.role === 'user') &&
+        executionIdsMatch(line.payload, binding.sessionId, currentTurn, currentRoot)) {
+      if (inputItem) {
+        const id = boundedText(event.item.id, 200) ? event.item.id : null;
+        if (payloadType === 'item_started') openInputs.add(id);
+        else if (id !== null) openInputs.delete(id);
+      }
+      latestToken = null;
+      typedUsage = null;
+      const inputAt = Date.parse(line.timestamp);
+      if (integer(inputAt)) latestInputAt = Math.max(latestInputAt, inputAt);
+      pendingGeneration = 'user-input-awaiting-usage';
+      generationEvents.push({kind: 'user-input', offset: row.offset});
+      continue;
+    }
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
@@ -7881,6 +7906,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       pendingGeneration = 'reroute';
       generationEvents.push({kind: 'reroute', offset: row.offset, toModel: line.payload?.to_model ?? null});
       if (text(line.payload?.to_model)) currentModel = line.payload.to_model;
+      continue;
+    }
+    // Arrival order cannot make an older measurement cover newer input.
+    if ((line.type === 'token_usage_record' || payloadType === 'token_count') &&
+        Date.parse(line.timestamp) < latestInputAt) {
+      if (line.type === 'token_usage_record') requiresPairedUsage = true;
       continue;
     }
     if (line.type === 'token_usage_record') {
@@ -7955,6 +7986,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
   if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
+  if (openInputs.size) return empty('user-input-in-progress');
   if (options.compactHook) {
     if (currentRoot !== binding.turnId || compaction?.completedAtMs == null || now - compaction.completedAtMs >= maxAgeMs)
       return empty('recent-root-compaction-unobserved');

@@ -1269,7 +1269,7 @@ function observeContext(request, now = Date.now()) {
   let turn = null, nextModel = b.model, model = b.model, generation = sha(canonical(b)), usage = null, observed = null;
   let remaining = null, remainingObserved = null;
   let remainingCalls = new Set();
-  const startedTurns = new Set(), openCompactions = new Set();
+  const startedTurns = new Set(), openCompactions = new Set(), openInputs = new Set();
   let active = false, lastTime = -1;
   const invalidate = (kind, identity) => {
     generation = sha(canonical({generation, kind, identity})); usage = null; observed = null;
@@ -1303,12 +1303,22 @@ function observeContext(request, now = Date.now()) {
       // A replayed start must not reopen a finished turn or undo a reroute.
       if (startedTurns.has(p.turn.id)) continue;
       startedTurns.add(p.turn.id);
-      turn = p.turn.id; model = nextModel; active = true; openCompactions.clear();
+      turn = p.turn.id; model = nextModel; active = true; openCompactions.clear(); openInputs.clear();
       invalidate('turn-start', {turn, sequence});
     } else if (event.method === 'turn/completed' && p.turn?.id === turn) {
       active = false; invalidate('turn-completed', {turn, sequence});
     } else if (active && p.turnId === turn) {
-      if (event.method === 'model/rerouted') {
+      // A steer need not start a turn. Retire both reports and pending calls
+      // even if the Hook receipt has not advanced. Keep no message content.
+      if (['item/started', 'item/completed'].includes(event.method) && p.item?.type === 'userMessage') {
+        const item = text(p.item.id) ? p.item.id : null;
+        if (event.method === 'item/started') openInputs.add(item);
+        else if (item !== null) openInputs.delete(item);
+        invalidate('user-input', sequence);
+      } else if (event.method === 'rawResponseItem/completed' &&
+          p.item?.type === 'message' && p.item.role === 'user') {
+        invalidate('user-input', sequence);
+      } else if (event.method === 'model/rerouted') {
         if (!text(p.toModel)) return unknown('unknown-rerouted-model');
         model = p.toModel; invalidate('model-rerouted', {model, sequence});
       } else if (['item/started', 'item/completed'].includes(event.method) && p.item?.type === 'contextCompaction') {
@@ -1343,7 +1353,7 @@ function observeContext(request, now = Date.now()) {
         }
       } else if (event.method === 'thread/compacted') {
         invalidate('legacy-compaction-notification', sequence);
-      } else if (event.method === 'thread/tokenUsage/updated' && !openCompactions.size) {
+      } else if (event.method === 'thread/tokenUsage/updated' && !openCompactions.size && !openInputs.size) {
         const window = p.tokenUsage?.modelContextWindow;
         // A newer response boundary invalidates earlier remaining-budget evidence.
         remaining = null; remainingObserved = null; remainingCalls = new Set();
@@ -1361,6 +1371,7 @@ function observeContext(request, now = Date.now()) {
   result.conditions = {threadId: b.threadId, turnId: turn, hostVersion: b.hostVersion,
     model, contextGeneration: generation};
   if (openCompactions.has(null)) return unknown('invalid-compaction-item');
+  if (openInputs.size) return unknown('user-input-in-progress');
   if (openCompactions.size || !usage) return unknown('fresh-post-change-usage-unavailable');
   const validUntil = Math.min(observed.at + request.maxAgeMs,
     remainingObserved ? remainingObserved.at + request.maxAgeMs : Number.MAX_SAFE_INTEGER);
@@ -1462,8 +1473,13 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
       estimate.handoffTokens === 0 || estimate.recoveryTokens === 0 || estimate.safetyMarginTokens === 0) {
     return stop('unknown', 'sourced-work-transfer-recovery-estimates-required');
   }
+  // Input expected before the next safe stop belongs to that span, never to
+  // the protected transfer reserve or the already-arrived context tail.
+  const anticipated = Object.hasOwn(estimate, 'anticipatedInputTokens') ? estimate.anticipatedInputTokens : 0;
+  if (!count(anticipated)) return stop('unknown', 'invalid-anticipated-input-estimate');
+  const nextSpan = estimate.nextWorkTokens + anticipated;
   const transferReserve = estimate.handoffTokens + estimate.recoveryTokens + estimate.safetyMarginTokens;
-  if (!Number.isSafeInteger(transferReserve + estimate.nextWorkTokens)) return stop('unknown', 'forecast-overflow');
+  if (!Number.isSafeInteger(transferReserve + nextSpan)) return stop('unknown', 'forecast-overflow');
   const efficiency = estimate.efficiencyCeilingTokens;
   if (efficiency != null && (!count(efficiency) || efficiency === 0 || !text(estimate.efficiencySourceRef))) {
     return stop('unknown', 'efficiency-range-not-evidenced');
@@ -1480,19 +1496,19 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
     if (count(responseBasis) && estimate.contextUpperBoundTokens < responseBasis) {
       return stop('reassess', 'context-forecast-below-observed-response-basis');
     }
-    if (!Number.isSafeInteger(estimate.contextUpperBoundTokens + transferReserve + estimate.nextWorkTokens)) {
+    if (!Number.isSafeInteger(estimate.contextUpperBoundTokens + transferReserve + nextSpan)) {
       return stop('unknown', 'forecast-overflow');
     }
   }
   if (nativeRemaining != null) {
-    result.capacityFit = transferReserve + estimate.nextWorkTokens < nativeRemaining ? 'fits' : 'does-not-fit';
+    result.capacityFit = transferReserve + nextSpan < nativeRemaining ? 'fits' : 'does-not-fit';
     result.remainingAfterReserves = nativeRemaining - transferReserve;
     if (efficiency != null) {
       const efficiencyRemaining = Math.min(window, efficiency) - estimate.contextUpperBoundTokens - transferReserve;
       result.remainingAfterReserves = Math.min(result.remainingAfterReserves, efficiencyRemaining);
     }
     if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
-    if (estimate.nextWorkTokens >= result.remainingAfterReserves) {
+    if (nextSpan >= result.remainingAfterReserves) {
       return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
     }
     return stop('continue-bounded', efficiency == null
@@ -1502,11 +1518,11 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   const limit = efficiency == null ? window : Math.min(window, efficiency);
   const reserve = estimate.contextUpperBoundTokens + transferReserve;
   // Capacity fits do not override the stricter sourced efficiency range.
-  result.capacityFit = reserve + estimate.nextWorkTokens < window ? 'fits' : 'does-not-fit';
+  result.capacityFit = reserve + nextSpan < window ? 'fits' : 'does-not-fit';
   result.remainingAfterReserves = limit - reserve;
   if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
   if (transcript?.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
-  if (estimate.nextWorkTokens >= result.remainingAfterReserves) return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
+  if (nextSpan >= result.remainingAfterReserves) return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
   const pressure = inputWindowPressure(transcript);
   if (pressure) return stop('prepare-handoff', pressure);
   // Efficiency and the native compaction threshold can remain unknown without

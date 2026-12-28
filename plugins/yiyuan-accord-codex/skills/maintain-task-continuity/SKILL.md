@@ -25,9 +25,10 @@ identifies the caller. A shared session gives descendants no parent write right.
 For long work request `includeContext: true`. `recordedHostVersion` is historical.
 For `contextAssessment` (`assess-context`), supply the observed `epoch`,
 `expectedRevision` and `contextGeneration`, original observation and expiry, integrity evidence and
-sourced tail, work, handoff, recovery and safety estimates. The helper rereads
-counters. Reassess on input, revision or generation changes. Set `contextMaxAgeMs`
-for the work and account for the unobserved tail. A fit grants no authority.
+sourced tail, work, handoff, recovery and safety estimates. Count likely
+extra input once in `anticipatedInputTokens`. On arrival, reassess with
+current counters and any unmeasured tail. Reassess revision or generation
+changes. Set `contextMaxAgeMs` for the work. A fit grants no authority.
 
 Use `manage_task_state` with current authority and the inspected epoch/revision.
 Preserve baselines, output predicates, pauses and unmet duties. Supply revision
@@ -69,10 +70,12 @@ failure watermarks. Recover sufficient evidence through an authorized host.
 
 With or without a workspace, trace the task through authorized sources.
 A shared folder or recent chat cannot establish a handoff.
-If repeated recovery blocks authorized work, preserve state before loss.
-When a fresh receiver can resolve it and local recovery cannot, initiate
-the supported transfer within authority without waiting for a prompt.
-Keep recovery until a verified sole writer continues after the switch.
+When yielding unfinished work, preserve recovery before input can surge.
+Allow for likely input and recheck on arrival. If recovery stalls or the
+next span risks losing work, prefer adequate local recovery. When only
+a fresh receiver can help, initiate authorized handoff from this active
+task or conversation without waiting for a prompt. Trace the request to
+that receiver and keep recovery until a verified sole writer takes over.
 Check what reached the recipient and revisit linked earlier chats for
 later corrections or withdrawals. Keep unaffected commitments and pauses.
 Hold only actions that depend on missing or conflicting evidence.
@@ -92,11 +95,10 @@ recovery nor remote durability.
 
 ## Context capacity and handoff
 
-Before large reads or long work, use available native signals and sourced forecasts
-to reserve verification, handoff, takeover and failure-recovery capacity. Distinguish
-current occupancy, cumulative usage, configured window and compaction threshold.
-Unknown signals require smaller useful spans and earlier state preservation, not
-guessed percentages. Reassess material host/model/context changes and stale signals.
+Before large reads or long work, reserve verification, handoff, takeover and
+recovery with native signals and sourced estimates. Distinguish occupancy,
+cumulative usage, window and compaction threshold. On unknowns, shorten
+spans and preserve state early. Recheck stale signals and host/model changes.
 For an actual gap, `observe-context` reads the Hook-bound transcript; `assess-context`
 with `nativeContext: true` re-reads counters with sourced tail/work/reserve forecasts.
 App Server callers may supply bound signals through `--context-signals`. These

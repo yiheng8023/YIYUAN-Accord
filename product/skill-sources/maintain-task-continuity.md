@@ -11,10 +11,12 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 
 With or without a workspace, trace the task through authorized sources.
 A shared folder or recent chat cannot establish a handoff.
-If repeated recovery blocks authorized work, preserve state before loss.
-When a fresh receiver can resolve it and local recovery cannot, initiate
-the supported transfer within authority without waiting for a prompt.
-Keep recovery until a verified sole writer continues after the switch.
+When yielding unfinished work, preserve recovery before input can surge.
+Allow for likely input and recheck on arrival. If recovery stalls or the
+next span risks losing work, prefer adequate local recovery. When only
+a fresh receiver can help, initiate authorized handoff from this active
+task or conversation without waiting for a prompt. Trace the request to
+that receiver and keep recovery until a verified sole writer takes over.
 Check what reached the recipient and revisit linked earlier chats for
 later corrections or withdrawals. Keep unaffected commitments and pauses.
 Hold only actions that depend on missing or conflicting evidence.

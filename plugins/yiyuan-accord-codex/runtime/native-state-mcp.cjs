@@ -39,7 +39,7 @@ const CONTEXT_ASSESSMENT = Object.freeze({
     expectedRevision: {...TOKEN_BOUND,
       description: 'Exact checkpoint revision returned by the same prior inspection; a later revision requires reassessment.'},
     contextGeneration: {...SHA256_SCHEMA,
-      description: 'Exact context generation returned by the prior native context observation. Turn, model, host and compaction changes invalidate it.'},
+      description: 'Exact context generation returned by the prior native context observation. Input, turn, model, host and compaction changes invalidate it.'},
     observedAtMs: {...TOKEN_BOUND, description: 'Original observation time for the caller evidence; never restamped.'},
     validUntilMs: {...TOKEN_BOUND, description: 'Original exclusive expiry for the caller evidence; never extended.'},
     sourceRef: {type: 'string', minLength: 1, maxLength: 2048,
@@ -51,7 +51,8 @@ const CONTEXT_ASSESSMENT = Object.freeze({
         description: 'Inspectible source or derivation for every token estimate below.'},
       contextTailUpperBoundTokens: {...TOKEN_BOUND,
         description: 'Upper bound for unaccounted context after the latest native response boundary.'},
-      nextWorkTokens: {...TOKEN_BOUND, description: 'Upper bound for the next bounded work span.'},
+      nextWorkTokens: {...TOKEN_BOUND, description: 'Upper bound for work until the next safe stop, excluding separately forecast input.'},
+      anticipatedInputTokens: {...TOKEN_BOUND, description: 'Additional likely input before that stop. Count once and replace the forecast on arrival.'},
       handoffTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
         description: 'Reserve for handoff preparation and takeover verification.'},
       recoveryTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
@@ -167,6 +168,10 @@ function validContextAssessment(value) {
     'recoveryTokens', 'safetyMarginTokens', 'sourceRef'];
   const count = n => Number.isSafeInteger(n) && n >= 0;
   const estimates = value?.estimates;
+  if (record(estimates) && own(estimates, 'anticipatedInputTokens')) {
+    if (!count(estimates.anticipatedInputTokens)) return false;
+    estimateKeys.unshift('anticipatedInputTokens');
+  }
   return record(value) && Object.keys(value).sort().join(',') === keys.join(',')
     && text(value.epoch, 256) && /^[a-f0-9]{64}$/.test(value.contextGeneration)
     && count(value.expectedRevision) && count(value.observedAtMs) && count(value.validUntilMs)
