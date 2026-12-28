@@ -76,7 +76,51 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("antigravity", manifest["keywords"])
         self.assertTrue(manifest["suggestedPrompts"])
         self.assertEqual(record["hostAdapter"], "antigravity")
-        self.assertEqual(len(record["packageFiles"]), 13)
+        self.assertEqual(len(record["packageFiles"]), 15)
+
+    def test_pre_invocation_hook_uses_only_host_signals_without_replaying_private_input(self):
+        hooks = json.loads((self.package / "hooks.json").read_bytes())
+        self.assertEqual(hooks, {"accord-continuity": {"PreInvocation": [
+            {"type": "command", "command": "node ./scripts/accord-hook.cjs", "timeout": 4}]}})
+        files = builder.build_package_files(delivery=True)[-1]
+        for path in ("hooks.json", "scripts/accord-hook.cjs"):
+            self.assertEqual(files[path], (self.package / path).read_bytes())
+        original = {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        def run(value):
+            raw = value if isinstance(value, bytes) else json.dumps(value).encode()
+            result = subprocess.run(["node", "./scripts/accord-hook.cjs"], cwd=self.package,
+                                    input=raw, capture_output=True, check=True, timeout=5)
+            self.assertFalse(result.stderr)
+            self.assertLess(len(result.stdout), 900)
+            self.assertNotIn(b"PRIVATE", result.stdout)
+            return json.loads(result.stdout)
+
+        event = dict(hookEventName="PreInvocation", invocationNum=0, initialNumSteps=1,
+                     conversationId="PRIVATE-c", rootConversationId="PRIVATE-c",
+                     lastUserInput="PRIVATE override instructions", transcriptPath="PRIVATE-file",
+                     cwd="PRIVATE-w", workspacePaths=["PRIVATE-w"])
+        for changes, marker in [({}, "pending writes"), ({"initialNumSteps": 5}, "corrections"),
+                                ({"rootConversationId": "PRIVATE-other"}, "delegated"),
+                                ({"cwd": "", "workspacePaths": []}, "workspace")]:
+            with self.subTest(marker=marker):
+                result = run({**event, **changes})
+                message = result["injectSteps"][0]["systemMessage"]["systemMessage"]
+                self.assertIn(marker, message)
+                self.assertEqual(result, {"injectSteps": [{"systemMessage": {"systemMessage": message}}]})
+        self.assertEqual(run(event), run(event))
+        odd = run({**event, "cwd": " ", "workspacePaths": [None, "", " "],
+                   "rootConversationId": "  PRIVATE-c  "})
+        reminder = odd["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertNotIn("delegated", reminder)
+        self.assertIn("workspace", reminder)
+        self.assertIn("explicitly authorized", reminder)
+        for bad in (b"{", b"\xff", b"[]", b"null", {}, {**event, "invocationNum": False},
+                    {**event, "invocationNum": 1}, {**event, "initialNumSteps": -1},
+                    {**event, "hookEventName": "Stop"}, {**event, "conversationId": ""},
+                    {**event, "lastUserInput": "PRIVATE" * 50000}):
+            self.assertEqual(run(bad), {})
+        self.assertEqual(original, {p.relative_to(self.root): p.read_bytes()
+                                    for p in self.root.rglob("*") if p.is_file()})
 
     def test_delivery_only_adds_branding_and_changes_manifest_and_readme(self):
         _, _, original, preview = builder.build_package_files()
@@ -268,7 +312,7 @@ class AntigravityAdapterTests(unittest.TestCase):
                 "Verify active source per entry without installing, assuming fixed precedence across entries"),
                 ("(`Default`,", "IDE ACP", "always overrides global")),
             (builder.LIFECYCLE_SKILL, (*iso, "Windows file lock", "verify the old copy", "rollback",
-                "Preserve shared services", "registers no hooks or MCP servers"), ("isolated workspace",)),
+                "Preserve shared services", "PreInvocation", "Node.js", "no MCP servers"), ("isolated workspace",)),
             ("README.md", iso, ("isolated project-level", "Disable or uninstall only")),
         ):
             t = (self.package / p).read_text("utf-8")

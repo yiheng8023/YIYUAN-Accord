@@ -788,7 +788,9 @@ def admission_contract_errors(contract, *, historical=False):
                 if cycle.get("targetVersion") in DUAL_HOST_TARGETS:
                     for row in projections:
                         if builder := package_builder(projection_package(row)):
-                            builder.validate_admission(policy, entries, target=cycle.get("targetVersion"))
+                            builder.validate_admission(
+                                policy, entries, target=cycle.get("targetVersion"),
+                                historical_without_mechanisms=historical and row.get("mechanismFiles") == [])
                 if cycle.get("targetVersion") == "3.3.25":
                     return _formal_host_errors(contract, policy)
         except ValueError as error:

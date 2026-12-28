@@ -214,6 +214,32 @@ class FormalHostTests(unittest.TestCase):
                     with self.subTest(remove=remove):
                         self.assertIn(field, str(admission_contract_errors(changed)))
 
+    def test_ag_hook_must_be_bound_to_each_current_entry(self):
+        rows = [c for c in self.policy["cases"] if c["host"] == "antigravity"]
+        self.assertEqual(len({c["scope"] for c in rows}), 9)
+        for row in rows:
+            with self.subTest(case=row["id"]):
+                effect = row["expected"]["effect"]
+                field, = [k for k in effect if k.startswith("preInvocation")]
+                self.assertIs(effect[field], True)
+                self.assertIn("scripts/antigravity_hook.cjs", row["oracleFiles"])
+                candidate = deepcopy(self.contract)
+                case = next(c for c in candidate["acceptance"]["admission"]["cases"] if c["id"] == row["id"])
+                del case["expected"]["effect"][field]
+                self.assertTrue(admission_contract_errors(candidate))
+
+    def test_pre_hook_declaration_remains_readable_only_as_history(self):
+        for c in self.policy["cases"]:
+            if c["host"] == "antigravity":
+                c["oracleFiles"].remove("scripts/antigravity_hook.cjs")
+                effect = c["expected"]["effect"]
+                del effect[next(k for k in effect if k.startswith("preInvocation"))]
+        self.assertTrue(admission_contract_errors(self.contract, historical=True))
+        ag = next(h for h in self.contract["delivery"]["hostProjections"] if h["id"] == "antigravity")
+        ag["mechanismFiles"] = []
+        self.assertEqual(admission_contract_errors(self.contract, historical=True), [])
+        self.assertTrue(admission_contract_errors(self.contract))
+
     def test_ag_cannot_inherit_codex_automatic_transfer(self):
         self.a05["outcomeObligations"] = [
             o for o in self.a05["outcomeObligations"] if self.scopes[o["scope"]]["host"] != "antigravity"]

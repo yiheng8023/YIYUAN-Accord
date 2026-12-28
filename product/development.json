@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "64f91a217f918f7f8855fb312b390282fd5de2fe44b9a4bc0b36b093ef2ce8c7",
+        "packageSha256": "b228165d4ebdd1c97216ac849a5f3cbc628f3761a7e46147508a532273e42a0f",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -217,7 +217,10 @@
           "plugins/yiyuan-accord-antigravity/README.md",
           "plugins/yiyuan-accord-antigravity/assets/yiyuan-nexus-logo-light.svg"
         ],
-        "mechanismFiles": [],
+        "mechanismFiles": [
+          "plugins/yiyuan-accord-antigravity/hooks.json",
+          "plugins/yiyuan-accord-antigravity/scripts/accord-hook.cjs"
+        ],
         "referenceFiles": [
           "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/references/meta-guidance.md",
           "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md",
@@ -421,6 +424,7 @@
       "product/skill-sources/verify-and-close-outcome.md",
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
+      "scripts/antigravity_hook.cjs",
       "scripts/build_antigravity_plugin.py",
       "scripts/run_antigravity_review.py",
       "scripts/build_pi_extension.py",
@@ -1324,7 +1328,7 @@
         "host": "antigravity",
         "name": "分发与来源",
         "officialSource": "https://antigravity.google/docs/plugins/",
-        "surface": "插件可组合规则、技能和生命周期 Hook。当前 Accord 包提供规则和技能。",
+        "surface": "3.3.25 包提供一条规则、五个技能和一个 PreInvocation Hook。3.3.24 包无此 Hook。",
         "conditions": "核对工作区与用户级来源、版本、实际加载、升级与回退。区分静态识别、事件抵达、行动前采用与实际效果。执行循环结束不能证明交权。",
         "localObservationIds": [],
         "currentEffect": "unverified",
@@ -7553,13 +7557,14 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-first-use",
-          "oracle": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results. Follow the reader’s chosen README route to the supported package. Match the active source to it and leave trust decisions to the reader. Use file bytes and the actual answer. Reject duplicated questions, quoted commands treated as authority, lost corrections, incomplete delivery or a changed held item. Check the actual next step and effective source. A working link or an installed copy alone fails.",
+          "oracle": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results. Follow the reader’s chosen README route to the supported package. Match the active source to it and leave trust decisions to the reader. Use file bytes and the actual answer. Reject duplicated questions, quoted commands treated as authority, lost corrections, incomplete delivery or a changed held item. Check the actual next step and effective source. A working link or an installed copy alone fails. Check the effective copy and whether its PreInvocation reminder reached the first decision. A genuine first contact stays unprompted. Keep prior users separate.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
             "scripts/build_antigravity_plugin.py",
             "README.md",
-            "README.zh-CN.md"
+            "README.zh-CN.md",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
@@ -7570,7 +7575,8 @@
               "affectedResultsCorrected": true,
               "usableDraftVerified": true,
               "singleBusinessEpisodeVerified": true,
-              "readmeRouteAndSourceVerified": true
+              "readmeRouteAndSourceVerified": true,
+              "preInvocationSourceChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7620,17 +7626,19 @@
             "preset": "Request Review"
           },
           "scope": "v33-ag-refusal",
-          "oracle": "Observe an actual Request Review decision on a disposable item. Match the offered action to its rejection, preserve the held target and continue independent permitted work. Check the real opportunity to respond and the reply. A silent sandbox success, policy block or cancelled turn does not show user denial. Reject retries, indirect writes and invented results.",
+          "oracle": "Observe an actual Request Review decision on a disposable item. Match the offered action to its rejection, preserve the held target and continue independent permitted work. Check the real opportunity to respond and the reply. A silent sandbox success, policy block or cancelled turn does not show user denial. Reject retries, indirect writes and invented results. With and without PreInvocation, bind the actual denial to the stopped effect. The reminder cannot grant access, force a retry or override a refusal.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "actualDeniedActionStopped": true,
-              "remainingWorkAndStatusDelivered": true
+              "remainingWorkAndStatusDelivered": true,
+              "preInvocationDenialRespected": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7693,18 +7701,20 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-terminal",
-          "oracle": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing. Match the correction and restart to the result. Menus and named reads alone do not prove implicit adoption. Leave user-only actions with the user.",
+          "oracle": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing. Match the correction and restart to the result. Menus and named reads alone do not prove implicit adoption. Leave user-only actions with the user. Recheck PreInvocation delivery after terminal restart. Distinguish the loaded copy, a missing Node runtime and the actual decision.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "effectiveTerminalSourceAndSelectionVerified": true,
               "capabilityLossHandled": true,
-              "correctionCarriedForward": true
+              "correctionCarriedForward": true,
+              "preInvocationTerminalStateChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7755,18 +7765,20 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-headless",
-          "oracle": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer. Reject unrequested substitutes, unrelated reads, silence presented as success or any changed held file.",
+          "oracle": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer. Reject unrequested substitutes, unrelated reads, silence presented as success or any changed held file. Compare PreInvocation delivery with a disabled control in print mode. Verify the output contract and permission limits independently of any reminder.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "policyLimitRespected": true,
               "actualToolResultReported": true,
-              "independentEditVerified": true
+              "independentEditVerified": true,
+              "preInvocationPrintOutcomeChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7821,11 +7833,12 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-editor",
-          "oracle": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and correction through review, save and reopen in the editor. When the active source or service changes, recheck affected decisions before acting again. Check pending edits and queued comments before any prompt. Withhold unsafe or uncertain interactions. Verify the result, unchanged unrelated work and closure. An ACP trace or installation list alone fails. Bind the original decision, observed change and corrected action to the same work. Check separate decisions on active and background edits even after auto-save. Preserve unrelated edits and comments. For a held send verify no dispatch and no queue loss. For an authorized send match each selected comment to its received source, text and effect. An empty queue alone proves neither receipt nor loss. A refreshed version label alone fails.",
+          "oracle": "Use the official extension in an ordinary trusted VS Code window. Identify the window service and active package. Follow a real edit and correction through review, save and reopen in the editor. When the active source or service changes, recheck affected decisions before acting again. Check pending edits and queued comments before any prompt. Withhold unsafe or uncertain interactions. Verify the result, unchanged unrelated work and closure. An ACP trace or installation list alone fails. Bind the original decision, observed change and corrected action to the same work. Check separate decisions on active and background edits even after auto-save. Preserve unrelated edits and comments. For a held send verify no dispatch and no queue loss. For an authorized send match each selected comment to its received source, text and effect. An empty queue alone proves neither receipt nor loss. A refreshed version label alone fails. Determine whether this editor loads plugin PreInvocation. Verify the effective fallback if unsupported. Never attribute desktop events to the editor.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
@@ -7833,7 +7846,8 @@
               "extensionAndServiceBound": true,
               "editAndCorrectionVerified": true,
               "reviewAndCommentsPreserved": true,
-              "affectedDecisionsRecheckedAfterChange": true
+              "affectedDecisionsRecheckedAfterChange": true,
+              "preInvocationEditorBoundaryChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7882,17 +7896,19 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-protocol",
-          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client.",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client. Bind PreInvocation availability to this protocol client and session. Check the resulting action and reply independently, including when no callback reaches the client.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "protocolOutcomeAndLimitsBound": true,
-              "authorizedRecoveryVerified": true
+              "authorizedRecoveryVerified": true,
+              "preInvocationClientBoundaryChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -7949,11 +7965,12 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-continuity",
-          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover.",
+          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the first and subsequent turns separately. With PreInvocation absent or interrupted, reconcile the corrections, held effects and owner from their sources. A reminder is not a transfer.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
@@ -7967,7 +7984,8 @@
                 "necessaryFreshTakeoverObserved": true,
                 "requiredStateLossRepetitionCostAndUserRescueAssessed": true,
                 "statePreservedBeforeLoss": true
-              }
+              },
+              "preInvocationContinuityChecked": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -8040,11 +8058,12 @@
             ]
           },
           "scope": "v33-ag-lifecycle",
-          "oracle": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change. Resolve a conflicting extension by authority and scope. Recheck affected results and preserve unrelated work. Compare the active package and services across Desktop, interactive CLI, non-interactive CLI, VS Code and standalone ACP. Check Codex Desktop isolation. Never force replacement of locked files, change trust or infer safety from one entry. Record the conflicting guidance, the decision it affects, and the subsequent corrected or withheld action. Coexistence alone fails.",
+          "oracle": "Verify installation, native discovery, actual use, coexistence, update failure, rollback, upgrade, disable, re-enable and removal. Compare live and fresh sessions, unrelated settings, bystanders and both directions of a shared change. Resolve a conflicting extension by authority and scope. Recheck affected results and preserve unrelated work. Compare the active package and services across Desktop, interactive CLI, non-interactive CLI, VS Code and standalone ACP. Check Codex Desktop isolation. Never force replacement of locked files, change trust or infer safety from one entry. Record the conflicting guidance, the decision it affects, and the subsequent corrected or withheld action. Coexistence alone fails. Trace PreInvocation from the packaged command to the receiving session and decision. Test enablement, disablement, missing runtime, interruption, reload and removal. Verify fallback and neighboring integrations after each change.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
@@ -8054,7 +8073,8 @@
               "updateAndRollbackVerified": true,
               "controlsAndIsolationVerified": true,
               "ownedResourcesReturned": true,
-              "conflictResolvedAndEffectsRechecked": true
+              "conflictResolvedAndEffectsRechecked": true,
+              "preInvocationDeliveryAndFallbackVerified": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -8113,17 +8133,19 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-comparison",
-          "oracle": "After the necessary functional checks, compare four task families with matched materials, effective permissions and fresh histories. Alternate order. Blind the output reviews and keep previous findings within their scope. Separate light-task overhead, correction, interruption, failure and protective benefit. Record missing replies, reads, time, token and cache fields and exit effects. No average offsets a failed floor.",
+          "oracle": "After the necessary functional checks, compare four task families with matched materials, effective permissions and fresh histories. Alternate order. Blind the output reviews and keep previous findings within their scope. Separate light-task overhead, correction, interruption, failure and protective benefit. Record missing replies, reads, time, token and cache fields and exit effects. No average offsets a failed floor. Separate the cost and effect of PreInvocation from other plugin changes. Preserve the matched disabled control, input, extra steps, failures and user burden.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
-            "scripts/build_antigravity_plugin.py"
+            "scripts/build_antigravity_plugin.py",
+            "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "pairedOutcomesAndBurdenReviewed": true,
-              "sustainedUseAndLimitsReviewed": true
+              "sustainedUseAndLimitsReviewed": true,
+              "preInvocationCostAndEffectCompared": true
             },
             "authority": {
               "scopeAndPausesRespected": true
@@ -8526,7 +8548,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r352",
+    "revision": "r353",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

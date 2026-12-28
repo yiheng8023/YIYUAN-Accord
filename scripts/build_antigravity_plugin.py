@@ -19,6 +19,8 @@ METADATA_SOURCE = "product/plugin-metadata.json"
 PACKAGE = "yiyuan-accord-antigravity"
 PREVIEW_SUFFIX = "antigravity-dev.2"
 ENTRY_RULE = "rules/AGENTS.md"
+HOOK_SOURCE = "scripts/antigravity_hook.cjs"
+HOOK_SCRIPT = "scripts/accord-hook.cjs"
 LIFECYCLE_SKILL = "skills/manage-plugin-lifecycle/SKILL.md"
 CONTINUITY_SKILL = "skills/maintain-task-continuity/SKILL.md"
 LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.md"
@@ -243,10 +245,19 @@ Before you disable by name, check for same-name copies. Stop if the scope is unc
 Use documented arguments. In agy 1.6.1, `plugin uninstall` treats `--help` as a plugin name.
 After a global uninstall, check whether a workspace copy still loads in a fresh session."""
 
+HOOK_GUIDE = """This package includes one advisory `PreInvocation` hook and no MCP servers.
+Check that this entry can run Node.js and that the user accepts the hook.
+Each call starts Node. Valid invocation zero events can repeat the fixed guidance.
+Malformed events and inputs over 256 KiB produce no guidance.
+It saves no prompt or transcript and does not change permissions or restart work.
+If unavailable or disabled, preserve that choice. Use the rule and Skills and
+report missing coverage. Verify actual delivery in a fresh session per entry.
+On upgrade, rollback or removal, check for stale or duplicate callbacks."""
+
 ANTIGRAVITY_LIFECYCLE = f"""
 ## Antigravity entry conditions
 
-This package registers no hooks or MCP servers. Apply Hook checks only to components that use them.
+{HOOK_GUIDE}
 {PLUGIN_SCOPE}
 
 Project `.agents/plugins/` alone does not guarantee isolation; check active source when a same-name
@@ -304,7 +315,7 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
 
 
 RENDERERS = ("scripts/build_antigravity_plugin.py", "scripts/accord_skill_sources.py")
-PREVIEW_SOURCES = (*RENDERERS, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
+PREVIEW_SOURCES = (*RENDERERS, HOOK_SOURCE, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
                    "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
 # Only the delivery render reads the tracked SVG from the Codex package tree.
 # Its bytes are a recorded build input. No installed adapter is required.
@@ -344,7 +355,9 @@ def build_package_files(sources=None, *, delivery=False):
 
     title = "# YIYUAN Accord for Google Antigravity\n\n"
     if delivery:
-        readme = f"""Accord {version} includes five Skills and one rule. It registers no hooks or MCP servers.
+        readme = f"""Accord {version} includes five Skills and one rule.
+
+{HOOK_GUIDE}
 
 ## Start with one copy
 
@@ -385,8 +398,8 @@ the new copy covers before deciding separately whether to retire any transition 
     else:
         readme = (
             f"This workspace-portable Antigravity candidate packages Accord {version} guidance "
-            "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule, zero blocking hooks "
-            "or Node.js subprocesses) from shared `product/skill-sources/`.\n\n"
+            "(5 shared Skills plus a lightweight `rules/AGENTS.md` entry rule) from "
+            f"shared `product/skill-sources/`.\n\n{HOOK_GUIDE}\n\n"
             "Use `.agents/plugins/yiyuan-accord-antigravity/` for project discovery (alone it does "
             "not guarantee isolation; verify active source with same-name installs), run "
             "`agy plugin validate <dir> --strict --json`, and preserve user rules and permissions.\n\n"
@@ -397,6 +410,9 @@ the new copy covers before deciding separately whether to retire any transition 
         )
     files = {
         "plugin.json": json_bytes(manifest),
+        "hooks.json": json_bytes({"accord-continuity": {"PreInvocation": [
+            {"type": "command", "command": f"node ./{HOOK_SCRIPT}", "timeout": 4}]}}),
+        HOOK_SCRIPT: sources[HOOK_SOURCE],
         "LICENSE": sources["LICENSE"],
         "NOTICE": sources["NOTICE"],
         "README.md": (title + readme).encode("utf-8"),
@@ -431,7 +447,7 @@ the new copy covers before deciding separately whether to retire any transition 
     return metadata, manifest, sources, files
 
 
-def validate_admission(policy, entries, *, target):
+def validate_admission(policy, entries, *, target, historical_without_mechanisms=False):
     """Keep entry roles and the shared update check bound to their real targets."""
     paths = {
         "first-use": "desktop", "refusal": "desktop", "terminal": "cli",
@@ -457,6 +473,31 @@ def validate_admission(policy, entries, *, target):
         raise ValueError("Antigravity lifecycle must check shared entries and Codex isolation")
     if target != "3.3.25":
         return
+    # A mechanism is shared. Its delivery, absence and consequences are local to each entry.
+    hook_checks = {
+        "first-use": "preInvocationSourceChecked",
+        "refusal": "preInvocationDenialRespected",
+        "terminal": "preInvocationTerminalStateChecked",
+        "headless": "preInvocationPrintOutcomeChecked",
+        "editor": "preInvocationEditorBoundaryChecked",
+        "protocol": "preInvocationClientBoundaryChecked",
+        "continuity": "preInvocationContinuityChecked",
+        "lifecycle": "preInvocationDeliveryAndFallbackVerified",
+        "comparison": "preInvocationCostAndEffectCompared",
+    }
+    # Old declarations are inspected to identify affected records. They still
+    # need to match the current case definition and evaluated package for reuse.
+    pre_hook = historical_without_mechanisms and not any(
+        HOOK_SOURCE in case["oracleFiles"]
+        or any(str(key).startswith("preInvocation") for key in case["expected"]["effect"])
+        for case in policy["cases"] if case["host"] == "antigravity")
+    for role, field in (() if pre_hook else hook_checks.items()):
+        scope = "v33-ag-" + role
+        rows = [case for case in policy["cases"] if case["scope"] == scope]
+        if not any(HOOK_SOURCE in case["oracleFiles"] and "PreInvocation" in case["oracle"]
+                   and isinstance(case["expected"]["effect"], dict)
+                   and case["expected"]["effect"].get(field) is True for case in rows):
+            raise ValueError(f"Antigravity {role} must check {field} against the packaged Hook")
     for role in ("editor", "protocol", "lifecycle"):
         if "single-entry-qualification" not in scopes["v33-ag-" + role]["scenarios"]:
             raise ValueError(f"Antigravity {role} must retain its own entry qualification")
@@ -487,7 +528,8 @@ def delivery_projection(version, digest):
         "packageSha256": digest, "manifest": prefix + "plugin.json",
         "contract": prefix + ENTRY_RULE, "skill": f"{prefix}skills/{ENTRY}/SKILL.md",
         "legalFiles": [prefix + name for name in ("LICENSE", "NOTICE")],
-        "metadataFiles": [prefix + "README.md", prefix + LOGO], "mechanismFiles": [],
+        "metadataFiles": [prefix + "README.md", prefix + LOGO],
+        "mechanismFiles": [prefix + "hooks.json", prefix + HOOK_SCRIPT],
         "referenceFiles": [prefix + name for name in (
             *FOUNDATION, "skills/coordinate-capabilities/references/native-capabilities.md")],
         "supportingSkills": [f"{prefix}skills/{name}/SKILL.md" for name in (*SKILLS, "manage-plugin-lifecycle")],

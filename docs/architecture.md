@@ -447,6 +447,16 @@ Its README covers installation and recovery. A GitHub source archive omits
 the generated package. Validation leaves the host unchanged. Check
 [each entry](operations/ACCEPTANCE-v3.3.md#r315-3322) separately.
 
+The 3.3.25 build adds `hooks.json` and `scripts/accord-hook.cjs`.
+Confirm that the host can run Node.js from this plugin directory and that
+the user accepts the hook. Each `PreInvocation` starts a process, including
+calls that return no guidance. The process only reads its bounded input and
+writes a JSON response. It does not persist events or deduplicate redelivery.
+Invocation zero can inject a short reminder. Later invocations return an
+empty object. Check what happens on the next user turn in the same entry.
+Record host failure or fallback separately if the command is unavailable.
+The 3.3.24 distribution has no such callback.
+
 ### Local Antigravity preview
 
 From the repository root, use a new directory for a standalone plugin.

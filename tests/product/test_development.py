@@ -2685,7 +2685,7 @@ class DevelopmentDeliveryTests(unittest.TestCase):
     def test_current_cost_includes_runtime_copies_and_node_test_fixtures(self):
         python_bytes = sum(p.stat().st_size for folder in ("yiyuan_accord", "tests/product")
                            for p in (self.root / folder).rglob("*.py"))
-        runtime_bytes = sum(p.stat().st_size for folder in ("runtime", "plugins", "tests/product")
+        runtime_bytes = sum(p.stat().st_size for folder in ("runtime", "plugins", "scripts", "tests/product")
                             for p in (self.root / folder).rglob("*")
                             if p.suffix in (".js", ".mjs", ".cjs") and p.is_file())
         self.assertGreater(runtime_bytes, 0)
