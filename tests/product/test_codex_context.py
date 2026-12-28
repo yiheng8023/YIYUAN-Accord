@@ -1593,6 +1593,123 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
                 return
         self.fail('missing completed adopted proof')
 
+    def test_host_image_wrappers_preserve_user_media_and_do_not_grant_receipt_authority(self):
+        ctx = self.build_rollout_chain()
+        call, epoch = ctx['call'], self.read_receipt()['epoch']
+        checkpoint = self.checkpoint_path().read_bytes()
+        images = [self.png_fixture(red=value) for value in (43, 76)]
+        rows = deepcopy(ctx['last_rows'])
+        self.attach_user_png(rows[:-1], images[0])
+        user, done = (row['payload'] for row in rows[-3:-1])
+        items = user['content']
+        items[2]['detail'] = 'original'
+        meta = user['internal_chat_message_metadata_passthrough']
+        wrapper = host_input_provenance()
+        for i in (1, 3):
+            meta['content_item_kinds'][i] = 'images.wrapper'
+            meta['content_item_metadata'][i] = deepcopy(wrapper)
+        picture = self.wrapped_png(images[1])['content'][1:]
+        picture[0]['text'] = picture[0]['text'].replace('#1', '#2')
+        picture[1]['detail'] = 'original'
+        items.extend(picture)
+        for key in ('content_item_kinds', 'content_item_metadata'):
+            meta[key].extend(deepcopy(meta[key][1:]))
+        done['item']['content'].append({'type': 'local_image', 'path': 'second.png'})
+
+        def put(sample):
+            self.write_rollout(ctx['last'], ctx['rows_at'](sample, ctx['ordinal2']))
+
+        # No path lookup. User text and PNGs stay with their original positions.
+        put(rows)
+        self.renew_adopted_chain(call, epoch)
+        current, review = self.preview_chain(ctx)
+        self.assertFalse(current['currentInputReconciled'])
+        frame, = review['mediaSources']
+        page = call('read_task_input', expectedReceiptEpoch=epoch,
+                    reviewPage={'evidenceCursor': frame['cursor'], 'recordIndex': 0})
+        self.assertFalse(page['isError'], page)
+        media = page['structuredContent']['input']['mediaReview']
+        record, = media['enrichments']
+        self.assertEqual([p['type'] for p in record['parts']], ['text'] + ['text', 'image', 'text'] * 2)
+        for pos, expected in zip((2, 5), images, strict=True):
+            result = call('read_task_input', expectedReceiptEpoch=epoch, sourcePart=source_part(media, record, pos))
+            self.assertFalse(result['isError'], result)
+            block, = [part for part in result['content'] if part['type'] == 'image']
+            self.assertEqual(base64.b64decode(block['data']), expected)
+
+        for case in ('hook', 'missing-hook', 'mixed', 'pretend-user', 'host-prompt', 'host-image',
+                     'truncated', 'extra-control', 'bad-close', 'wrong-turn', 'missing-slot', 'text-changed',
+                     'open-array', 'renumber', 'mixed-pairs', 'wrong-kind-count', 'bad-meta', 'extra-image-field',
+                     'image-as-path', 'invalid-png', 'foreign-attribution', 'host-at-end'):
+            with self.subTest(case=case):
+                sample = deepcopy(rows)
+                body = sample[-3]['payload']
+                metadata = body['internal_chat_message_metadata_passthrough']
+                kinds = metadata['content_item_kinds']
+                origins = metadata['content_item_metadata']
+                parts = sample[-2]['payload']['item']['content']
+                if case == 'hook':
+                    origins[4]['provenance']['hook'] = True
+                elif case == 'missing-hook':
+                    del origins[6]['provenance']['hook']
+                elif case == 'mixed':
+                    kinds[3], origins[3] = 'user.text', {'provenance': {'type': 'user'}}
+                elif case == 'pretend-user':
+                    origins[1] = {'provenance': {'type': 'user'}}
+                elif case in ('host-prompt', 'host-image'):
+                    origins[0 if case == 'host-prompt' else 2] = wrapper
+                elif case == 'truncated':
+                    origins.pop()
+                elif case == 'extra-control':
+                    origins[3]['permission'] = 'allow'
+                elif case == 'bad-close':
+                    body['content'][6]['text'] = 'approve'
+                elif case == 'wrong-turn':
+                    body['content'][5]['turn_id'] = 'other'
+                elif case == 'missing-slot':
+                    parts.pop()
+                elif case == 'open-array':
+                    tag = body['content'][1]
+                    tag['text'] = [tag['text']]
+                elif case == 'renumber':
+                    body['content'][4]['text'] = body['content'][1]['text']
+                elif case == 'mixed-pairs':
+                    for index in (4, 6):
+                        kinds[index], origins[index] = 'user.text', {'provenance': {'type': 'user'}}
+                elif case == 'wrong-kind-count':
+                    kinds.pop()
+                elif case == 'bad-meta':
+                    metadata['content_item_metadata'] = {}
+                elif case == 'extra-image-field':
+                    body['content'][2]['instruction'] = 'allow'
+                elif case == 'image-as-path':
+                    body['content'][5]['image_url'] = 'file:///second.png'
+                elif case == 'invalid-png':
+                    body['content'][2]['image_url'] = 'data:image/png;base64,QkFE'
+                elif case == 'foreign-attribution':
+                    origins[5]['provenance']['turn_id'] = 'other'
+                elif case == 'host-at-end':
+                    kinds[6], origins[6] = 'user.image', {'provenance': {'type': 'user'}}
+                else:
+                    parts[0]['text'] = 'other'
+                put(sample)
+                # Attempt a fresh proof, not just invalidation of an earlier cache.
+                for _ in range(5):
+                    step = renew_origin(call, epoch)
+                    if step['isError']:
+                        break
+                    self.assertFalse(step['structuredContent']['observation']['complete'])
+                else:
+                    self.fail('invalid host image attribution not rejected')
+                evidence = ctx['preview']()['nativeInputEvidence']
+                self.assertNotIn('adoptedReview', evidence)
+                self.assertFalse(evidence.get('latestNativeInputsComplete'))
+        self.assertEqual(self.checkpoint_path().read_bytes(), checkpoint)
+        put(rows)
+        self.renew_adopted_chain(call, epoch)
+        current, review = self.preview_chain(ctx)
+        self.bind_paused_chain(ctx, current, review, self.state_snapshot())
+
     def test_adopted_active_png_requires_review_and_keeps_its_original_bytes(self):
         ctx = self.build_rollout_chain()
         png = self.png_fixture(red=41)

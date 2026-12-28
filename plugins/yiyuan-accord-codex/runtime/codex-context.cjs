@@ -259,8 +259,8 @@ function wrappedImage(content) {
   if (!Array.isArray(content) || content.length < 4 || (content.length - 1) % 3 ||
       content[0]?.type !== 'input_text' || typeof content[0].text !== 'string') return false;
   for (let index = 1; index < content.length; index += 3) {
-    if (content[index]?.type !== 'input_text' ||
-        !/^<image name=\[Image #[1-9]\d*\] path="[^"\u0000-\u001f]+">$/u.test(content[index].text || '') ||
+    if (content[index]?.type !== 'input_text' || typeof content[index].text !== 'string' ||
+        !/^<image name=\[Image #[1-9]\d*\] path="[^"\u0000-\u001f]+">$/u.test(content[index].text) ||
         content[index + 1]?.type !== 'input_image' || content[index + 2]?.type !== 'input_text' ||
         content[index + 2].text !== '</image>') return false;
   }
@@ -2228,11 +2228,31 @@ function inputOwnerMatches(line, session, turn, root = turn) {
 
 // A Hook can match plain text without part metadata. Any supplied attribution
 // must still describe this input, including inputs split into multiple parts.
-function declaredUserPartsMatch(payload, owned) {
+function declaredUserPartsMatch(payload, owned = () => true) {
   const {content, internal_chat_message_metadata_passthrough: meta} = payload;
   const {content_item_kinds: kinds, content_item_metadata: origins} = meta ?? {};
-  return Array.isArray(content) && content.every(owned) &&
-    (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
+  if (!Array.isArray(content) || !content.every(part =>
+    part && typeof part === 'object' && !Array.isArray(part) && owned(part))) return false;
+  // Some Desktop builds attribute only the paired display tags to the host.
+  // Keep the full record for review. No tag or displayed path grants access.
+  if (Array.isArray(kinds) && kinds.includes('images.wrapper')) {
+    return wrappedImage(content) && kinds.length === content.length &&
+      Array.isArray(origins) && origins.length === content.length &&
+      content.every((part, i) => {
+        if (i === 0 || i % 3 === 2) {
+          const body = i === 0 ? producerKeys(part, ['type', 'text']) :
+            producerKeys(part, ['type', 'image_url'], ['detail']) &&
+            (!Object.hasOwn(part, 'detail') || part.detail === 'original');
+          return body && kinds[i] === (i === 0 ? 'user.text' : 'user.image') &&
+            producerKeys(origins[i], ['provenance']) && producerKeys(origins[i].provenance, ['type']) &&
+            origins[i].provenance.type === 'user';
+        }
+        return kinds[i] === 'images.wrapper' && producerKeys(part, ['type', 'text']) &&
+          (i % 3 === 0 || part.text.startsWith(`<image name=[Image #${(i + 2) / 3}]`)) &&
+          isNonHookHostAttribution([origins[i]]);
+      });
+  }
+  return (kinds === undefined || Array.isArray(kinds) && kinds.length === content.length &&
       kinds.every((kind, i) => kind === 'user.text' && content[i]?.type === 'input_text' ||
         kind === 'user.image' && content[i]?.type === 'input_image')) &&
     (origins === undefined || Array.isArray(origins) && origins.length === content.length &&
@@ -2664,14 +2684,13 @@ function typedHumanInput(payload, turnId) {
     meta.content_item_metadata.every(item => item?.provenance?.type === 'user');
 }
 
-// 图文输入：每个部分都来自用户，种类与内容逐项对应。
+// Receipt matching requires complete attribution, including both tags around every image.
 function capturedMediaInput(payload, turnId) {
   const meta = payload?.internal_chat_message_metadata_passthrough, content = payload?.content;
   return boundedText(turnId, 200) && payload?.type === 'message' && payload.role === 'user' && boundedText(payload.id, 200) &&
     meta?.turn_id === turnId && Array.isArray(content) && content.some(item => item?.type === 'input_image') &&
-    canonical(meta.content_item_kinds) === canonical(content.map(item => ({input_text: 'user.text', input_image: 'user.image'})[item?.type] ?? null)) &&
-    Array.isArray(meta.content_item_metadata) && meta.content_item_metadata.length === content.length &&
-    meta.content_item_metadata.every(item => item?.provenance?.type === 'user');
+    Array.isArray(meta.content_item_kinds) && Array.isArray(meta.content_item_metadata) &&
+    declaredUserPartsMatch(payload);
 }
 
 // The UI completion omits the image wrappers. The path is display metadata,
@@ -6360,7 +6379,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 13});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 14});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {

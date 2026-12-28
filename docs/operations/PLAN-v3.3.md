@@ -20,6 +20,8 @@
 
 **分工与进度。** Codex 负责共享层、接续排查、独立核对和集成。Antigravity 负责独立反例、入口差异和交叉复核。双方核过放行条件、自动交接和研究边界。隔离检查复现并修正了压缩通知错配、待核动作或新更正误算重投的问题。已补查两个宿主分开承担的结果，范围和案例一起删掉交权要求也须报错。不能由此推断长任务发生了漏交接。[两对真实维护任务](../../research/evaluations/continuity-3325.md#maintenance-3325)保留了找出关键反例、缺答与误报冲突。旧页缺证与中途省略已分开验证。[独立 ACP 复核](../../research/evaluations/continuity-3325.md#effects-3325)确认拒绝后无改动、无正文，回答机会仍未知。[长路径压力测试](../../research/evaluations/continuity-3325.md#continuity-3325)已核对压缩提示的字节上限。[交接核验](../../research/evaluations/continuity-3325.md#receiver-3325)补上了接收端漏掉更正仍能过检的缺口。
 
+**本次输入与旧回合分开核。** [同一条图文的只读对照](../../research/evaluations/continuity-3325.md#image-wrapper-3325)找到了图片标签来源变化导致的漏认。识别出本次回执后，旧回合协作模式的历史依据仍不够。检查新保存如何保留当时可核的依据，旧记录不补写。
+
 **接收和采用分开看。** [接班对照](../../research/evaluations/continuity-3325.md#handover-readback-3325)中，两组都分清了同号异场的更正。Codex 在受控连接完成两次交权与重启续作。两者仍缺自主发起到实际接管的连续证据。[编辑器复核](../../research/evaluations/continuity-3325.md#editor-readback-3325)区分暂不发送和按选择送达，服务变更后的重核仍待实测。沿[系统图](#稳定关系与动态方法)和[工序图](#工序与依赖)追到同一失效机制的所有使用方。单个样本有缺口，只暂停依赖该证据的结论。
 
 **研究如何反过来改进维护。** [同一更正的两种写法](../../research/evaluations/continuity-3325.md#symbiosis-3325)算对了数字，仍可能误认出处。已修正离线图清理时丢掉暂停所需关联的问题。[Pi 维护对照和追加诊断](../../research/evaluations/continuity-3325.md#discovery-3325)表明读过技能也可能没有交付。[跨学科复核](../../research/evaluations/continuity-3325.md#disciplines-3325)给出能区分解释的观察。先用已有记录核实，不增加每轮必读内容。
