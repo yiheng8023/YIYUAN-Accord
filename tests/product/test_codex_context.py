@@ -823,10 +823,11 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
 const fs = require('node:fs'), bridge = require(process.argv[1]);
 const params = JSON.parse(fs.readFileSync(0, 'utf8')), source = process.argv[2];
 const open = fs.openSync;
-let locks = 0, changed = false;
+let sawSource = false, changed = false;
 fs.openSync = function (file, mode, ...args) {
   const fd = open.call(this, file, mode, ...args);
-  if (mode === 'wx' && String(file).endsWith('.input.json.lock') && ++locks === 2) {
+  if (mode === 'r' && String(file) === source) sawSource = true;
+  if (sawSource && !changed && mode === 'wx' && String(file).endsWith('.input.json.lock')) {
     const data = fs.readFileSync(source, 'utf8');
     const other = data.replace('prior policy', 'other policy');
     if (other !== data) { fs.writeFileSync(source, other); changed = true; }

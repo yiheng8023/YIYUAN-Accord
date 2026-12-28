@@ -248,15 +248,26 @@ async function runSeq(steps) {
             self.assertEqual(out['reversePostPersist'], [True, False, True, False, False])
 
     def test_current_and_retained_packages_keep_separate_hook_registration(self):
+        from scripts import build_antigravity_plugin
         from yiyuan_accord.guardrails import hook_repository_entry
         development = json.loads((ROOT / 'product/development.json').read_bytes())
-        self.assertEqual([p['id'] for p in development['delivery']['hostProjections'] if p['mechanismFiles']],
-                         ['codex'])
+        active = {p['id']: p['mechanismFiles']
+                  for p in development['delivery']['hostProjections'] if p['mechanismFiles']}
+        self.assertEqual(set(active), {'codex', 'antigravity'})
+        self.assertIn('plugins/yiyuan-accord-codex/hooks/hooks.json', active['codex'])
         canonical = (ROOT / 'runtime/accord-hook.cjs').read_bytes()
         package = ROOT / 'plugins/yiyuan-accord-codex'
         self.assertEqual(hook_repository_entry((package / 'runtime/accord-hook.cjs').read_bytes()), canonical)
         hooks = json.loads((package / 'hooks/hooks.json').read_bytes())['hooks']
         self.assertNotIn('PostToolBatch', hooks)
+        # The Antigravity package is rendered from sources, not checked in.
+        prefix = 'plugins/yiyuan-accord-antigravity/'
+        self.assertEqual(active['antigravity'], [prefix + 'hooks.json', prefix + 'scripts/accord-hook.cjs'])
+        files = build_antigravity_plugin.build_package_files(delivery=True)[3]
+        self.assertEqual(json.loads(files['hooks.json']), {'accord-continuity': {'PreInvocation': [{
+            'type': 'command', 'command': 'node ./scripts/accord-hook.cjs', 'timeout': 4,
+        }]}})
+        self.assertEqual(files['scripts/accord-hook.cjs'], (ROOT / 'scripts/antigravity_hook.cjs').read_bytes())
         self.assertFalse((ROOT / 'plugins/yiyuan-accord-claude').exists())
 
         # Retain the previous adapter's regression on its immutable subject;
