@@ -5187,6 +5187,23 @@ try {
         )
         self.at(_lacks(admitted, 'superseded identity'))
 
+    def test_python_identity_preserves_walk_and_literal_limits(self):
+        from yiyuan_accord import identity
+
+        def scan(text):
+            return identity._python_ref(text, "retired")
+
+        with patch.object(identity, "_PYTHON_AST_NODE_LIMIT", 3):
+            self.af(scan("pass; pass"))
+            self.at(scan("pass; x='retired'"))
+            with self.assertRaisesRegex(identity._IdentityScanUnknown, "Python AST"):
+                scan("x='retired'; pass")
+        with patch.object(identity, "_LITERAL_PART_LIMIT", 3):
+            self.at(scan("x=b're'+(b'ti'+b'red')"))
+            self.af(scan("x=('re'+'tired')+'ly'"))
+            with self.assertRaisesRegex(identity._IdentityScanUnknown, "literal expression"):
+                scan("x=('re'+'ti')+('r'+'ed')")
+
     def test_retired_identity_static_surfaces_are_rejected(self):
         deep_retired = (
             'value = (' + "'safe ' + " * 999

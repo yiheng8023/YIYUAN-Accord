@@ -532,18 +532,23 @@ def _python_ref(source, module, exact_tokens=(), *, locator=None):
             "Python source is outside the shared 3.10 grammar"
         ) from exc
 
-    pending, nodes = [(tree, None)], []
+    pending = [(tree, None)]
+    visited = 0
+    additions = []
     while pending:
-        if len(nodes) >= _PYTHON_AST_NODE_LIMIT:
+        if visited >= _PYTHON_AST_NODE_LIMIT:
             raise _IdentityScanUnknown("Python AST exceeds scan budget")
+        visited += 1
         current, ancestors = pending.pop()
-        nodes.append(current)
+        if isinstance(current, ast.BinOp) and isinstance(current.op, ast.Add):
+            additions.append(current)
         parent_link = (current, ancestors)
-        pending.extend((child, parent_link) for child in ast.iter_child_nodes(current))
-
         for _field, value in ast.iter_fields(current):
             candidates = value if isinstance(value, (list, tuple)) else (value,)
             for candidate in candidates:
+                if isinstance(candidate, ast.AST):
+                    pending.append((candidate, parent_link))
+                    continue
                 visible = text_value(candidate)
                 if visible is not None and mentions(visible):
                     if (_codex_provenance_literal(source, current, ancestors, module, locator)
@@ -552,19 +557,16 @@ def _python_ref(source, module, exact_tokens=(), *, locator=None):
                         continue
                     return True
 
-    static = {}
-    for current in reversed(nodes):
-        if isinstance(current, ast.Constant) and isinstance(
-            current.value, (str, bytes)
-        ):
-            static[id(current)] = (type(current.value), 1, len(current.value))
-            continue
-        if not (
-            isinstance(current, ast.BinOp) and isinstance(current.op, ast.Add)
-        ):
-            continue
-        left = static.get(id(current.left))
-        right = static.get(id(current.right))
+    # Parents precede their children in the walk. Fold inner additions first.
+    static, nested = {}, set()
+
+    def literal(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            return type(node.value), 1, len(node.value)
+        return static.get(id(node))
+
+    for current in reversed(additions):
+        left, right = literal(current.left), literal(current.right)
         if left is None or right is None or left[0] is not right[0]:
             continue
         parts = left[1] + right[1]
@@ -574,25 +576,12 @@ def _python_ref(source, module, exact_tokens=(), *, locator=None):
                 "Python literal expression exceeds scan budget"
             )
         static[id(current)] = (left[0], parts, length)
+        for child in (current.left, current.right):
+            if id(child) in static:
+                nested.add(id(child))
 
-    nested_static_adds = {
-        id(child)
-        for current in nodes
-        if id(current) in static
-        and isinstance(current, ast.BinOp)
-        and isinstance(current.op, ast.Add)
-        for child in (current.left, current.right)
-        if id(child) in static
-        and isinstance(child, ast.BinOp)
-        and isinstance(child.op, ast.Add)
-    }
-    for current in nodes:
-        if not (
-            id(current) in static
-            and isinstance(current, ast.BinOp)
-            and isinstance(current.op, ast.Add)
-            and id(current) not in nested_static_adds
-        ):
+    for current in additions:
+        if id(current) not in static or id(current) in nested:
             continue
         leaves, pending = [], [current]
         while pending:
