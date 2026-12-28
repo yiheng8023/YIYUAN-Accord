@@ -125,7 +125,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 
 **下一条消息会占满余量时怎么办？** 在未完任务交还用户输入前，先保留目标、更正、暂停、在途效果和下一步。用 `assess-context` 或 MCP 的 `contextAssessment` 评估当前这一段。以各自的 `estimates.sourceRef` 说明估算依据。
 
-- `contextTailUpperBoundTokens` 只计最新响应边界之后已到但尚未计量的增长。原生剩余量已经涵盖的部分不再扣除。
+- 使用转录记录时，`contextTailUpperBoundTokens` 只计最新响应边界之后已到但尚未计量的增长。
+- 直接使用通知流时，`contextUpperBoundTokens` 表示含尾部的总占用上界。它与宿主余量都有效时，取“窗口减上界”和宿主余量中较小的值，只扣一次保护余量。已有可靠宿主余量且未另设效率上限时，无需补造估算。传入的上界不合法或低于已核用量时，先补依据或重估。[计算示例](../research/evaluations/continuity-3325.md#combined-budget-3325)
 - `nextWorkTokens` 计到下个安全停点的工作量。另有可预见的输入时，可用 `anticipatedInputTokens` 单列增量，例如用户准备补的一份长表。已计入工作量的部分不重复预留。省略只表示没有单列，无法预测时缩短工作段、提早保存。
 - 先保留交接、核验接管、失败恢复和安全余量。若工作与预计输入恰好用尽或超过剩下的空间，提前准备交接。连保留部分都已受威胁时，先保护恢复依据。软预算不能扩大宿主硬上限。
 

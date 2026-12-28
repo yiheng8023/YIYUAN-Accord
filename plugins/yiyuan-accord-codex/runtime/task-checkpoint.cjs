@@ -1486,43 +1486,32 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   }
   result.efficiencyCeilingTokens = efficiency ?? null;
   const responseBasis = transcript ? transcript.lastResponseTokens : native.params.tokenUsage?.last?.totalTokens;
-  // Only a supplied efficiency constraint needs its own context basis.
-  if (nativeRemaining == null || efficiency != null) {
-    if (!count(estimate.contextUpperBoundTokens)) {
-      return stop('unknown', nativeRemaining == null
-        ? 'sourced-context-upper-bound-required-without-native-remaining-budget'
-        : 'sourced-context-upper-bound-required-for-efficiency-range');
+  // Native remaining and a supplied occupancy bound cover the same window.
+  // Use the tighter room once. A stricter efficiency range can shorten the
+  // work span without changing whether the span fits physical capacity.
+  const hasUpper = Object.hasOwn(estimate, 'contextUpperBoundTokens');
+  const upper = hasUpper ? estimate.contextUpperBoundTokens : null;
+  if (nativeRemaining == null || efficiency != null || hasUpper) {
+    if (!count(upper)) {
+      if (nativeRemaining == null) return stop('unknown', 'sourced-context-upper-bound-required-without-native-remaining-budget');
+      if (efficiency != null) return stop('unknown', 'sourced-context-upper-bound-required-for-efficiency-range');
+      return stop('unknown', 'invalid-supplied-context-upper-bound');
     }
-    if (count(responseBasis) && estimate.contextUpperBoundTokens < responseBasis) {
+    if (count(responseBasis) && upper < responseBasis) {
       return stop('reassess', 'context-forecast-below-observed-response-basis');
     }
-    if (!Number.isSafeInteger(estimate.contextUpperBoundTokens + transferReserve + nextSpan)) {
-      return stop('unknown', 'forecast-overflow');
-    }
+    if (!Number.isSafeInteger(upper + transferReserve + nextSpan)) return stop('unknown', 'forecast-overflow');
   }
-  if (nativeRemaining != null) {
-    result.capacityFit = transferReserve + nextSpan < nativeRemaining ? 'fits' : 'does-not-fit';
-    result.remainingAfterReserves = nativeRemaining - transferReserve;
-    if (efficiency != null) {
-      const efficiencyRemaining = Math.min(window, efficiency) - estimate.contextUpperBoundTokens - transferReserve;
-      result.remainingAfterReserves = Math.min(result.remainingAfterReserves, efficiencyRemaining);
-    }
-    if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
-    if (nextSpan >= result.remainingAfterReserves) {
-      return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
-    }
-    return stop('continue-bounded', efficiency == null
-      ? 'forecast-fits-native-remaining-budget-recheck-before-next-span'
-      : 'forecast-fits-native-budget-and-sourced-range-recheck-before-next-span');
-  }
-  const limit = efficiency == null ? window : Math.min(window, efficiency);
-  const reserve = estimate.contextUpperBoundTokens + transferReserve;
-  // Capacity fits do not override the stricter sourced efficiency range.
-  result.capacityFit = reserve + nextSpan < window ? 'fits' : 'does-not-fit';
-  result.remainingAfterReserves = limit - reserve;
+  const capacity = Math.min(nativeRemaining ?? window, window - (upper ?? 0));
+  result.capacityFit = transferReserve + nextSpan < capacity ? 'fits' : 'does-not-fit';
+  const usable = efficiency == null ? capacity : Math.min(capacity, efficiency - upper);
+  result.remainingAfterReserves = usable - transferReserve;
   if (result.remainingAfterReserves <= 0) return stop('preserve-recovery', 'transfer-reserve-already-at-risk');
   if (transcript?.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
   if (nextSpan >= result.remainingAfterReserves) return stop('prepare-handoff', 'next-span-would-consume-transfer-reserve');
+  if (nativeRemaining != null) return stop('continue-bounded', efficiency == null
+    ? 'forecast-fits-native-remaining-budget-recheck-before-next-span'
+    : 'forecast-fits-native-budget-and-sourced-range-recheck-before-next-span');
   const pressure = inputWindowPressure(transcript);
   if (pressure) return stop('prepare-handoff', pressure);
   // Efficiency and the native compaction threshold can remain unknown without

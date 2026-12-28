@@ -2902,6 +2902,45 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 self.assertEqual(answer["reasons"], ["efficiency-range-not-evidenced"])
                 self.assertFalse(answer["sourceReleaseAllowed"])
 
+    def test_native_remaining_and_context_upper_bound_constrain_the_same_span_once(self):
+        # Window 10000. The last response used 4000. Host remaining and the
+        # supplied upper bound overlap. Neither is a delta from the other.
+        before = self.state_snapshot()
+        for native, upper, extra, ceiling, left, decision, fit in (
+                (5500, 7900, 99, None, 600, "continue-bounded", "fits"),
+                (5500, 7900, 100, None, 600, "prepare-handoff", "does-not-fit"),
+                (5500, 7900, 101, 11000, 600, "prepare-handoff", "does-not-fit"),
+                (5500, 8500, 0, None, 0, "preserve-recovery", "does-not-fit"),
+                (2600, 6000, 599, None, 1100, "continue-bounded", "fits"),
+                (2600, 6000, 600, None, 1100, "prepare-handoff", "does-not-fit"),
+                (2600, 6000, 100, 8100, 600, "prepare-handoff", "fits")):
+            with self.subTest(native=native, upper=upper, extra=extra, ceiling=ceiling):
+                request = self.native_remaining_context_request(native)
+                estimates = request["assessment"]["estimates"]
+                estimates.update(contextUpperBoundTokens=upper, nextWorkTokens=500,
+                                 anticipatedInputTokens=extra)
+                if ceiling is not None:
+                    estimates.update(efficiencyCeilingTokens=ceiling, efficiencySourceRef="bound-range")
+                result = self.invoke(request)
+                assert_fields(self, result, {
+                    "decision": decision, "capacityFit": fit, "remainingAfterReserves": left,
+                    "sourceReleaseAllowed": False,
+                })
+        self.assert_unchanged(before)
+
+    def test_native_remaining_does_not_hide_an_invalid_supplied_context_bound(self):
+        before = self.state_snapshot()
+        for upper, decision in ((3999, "reassess"), (-1, "unknown"), (None, "unknown"),
+                                (False, "unknown"), (2**53 - 1, "unknown")):
+            with self.subTest(upper=upper):
+                request = self.native_remaining_context_request(4000)
+                request["assessment"]["estimates"]["contextUpperBoundTokens"] = upper
+                result = self.invoke(request)
+                assert_fields(self, result, {
+                    "decision": decision, "capacityFit": "unknown", "sourceReleaseAllowed": False,
+                })
+        self.assert_unchanged(before)
+
     def test_native_remaining_respects_a_supplied_sourced_efficiency_range(self):
         # Independent arithmetic: native3200 minus three100 reserves leaves2900;
         # efficiency4500 minus context4000 and those reserves leaves200.
