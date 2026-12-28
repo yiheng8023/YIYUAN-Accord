@@ -1706,6 +1706,22 @@ class SuccessorDevelopmentTests(ContractTestCase):
         super().setUp()
         self.contract = json.loads((ROOT / DEVELOPMENT_FILE).read_text(encoding="utf-8"))
 
+    def test_development_grant_and_withdrawal_move_intent_but_never_readiness(self):
+        contract = self.contract
+        self._check_release_projection(contract, frozen=False)
+        release = contract["authority"]["conditionalRelease"]
+        claims = contract["claimCeiling"]
+        for field in ("ready", "candidateEligible", "functionalCompletion"):
+            with self.subTest(field=field), self.rejected_change() as changed:
+                (changed["authority"]["conditionalRelease"] if field == "ready"
+                 else changed["claimCeiling"])[field] = True
+        release["decision"] = "not-authorized"
+        self.assertTrue(self.errors(contract))
+        claims["releaseIntent"] = "not-authorized"
+        self.assertEqual(self.errors(contract), [])
+        release["decision"] = "user-authorized-after-acceptance"
+        self.assertTrue(self.errors(contract))
+
     def test_reviewed_formats_do_not_set_authority_or_relax_historical_budgets(self):
         self.assertEqual(admission.DUAL_HOST_TARGETS, DUAL_PATCHES)
         self.assertEqual(development._QUALIFICATION_TARGETS, QUALIFICATION_PATCHES)

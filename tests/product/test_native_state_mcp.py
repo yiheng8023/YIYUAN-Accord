@@ -4203,11 +4203,16 @@ process.stdout.write(JSON.stringify({result,changed}));
         self.append_native_message(text='Inspect the current conditions.', id='same-turn-steer')
         pending = self.native_input_preview()
         self.assert_preview_reconciled(pending, 2)
-        self.assert_latest_context('same-turn-short-control')
+        self.include_context()
+        self.assert_unknown(self.inspect()['value']['context'], 'user-input-awaiting-usage')
+        self.append_context_usage(4200)
+        short = self.assert_latest_context('same-turn-short-control')
+        self.assertEqual(short['context']['lastResponseTokens'], 4200)
         self.append_long_tail_and_repeated_context()
         saved = self.stored_status(meta['session_id'])
         assert_fields(self, saved, {'mode': 'paused', 'checkpoint.reason': 'User pause remains effective'})
-        self.assert_latest_context('same-turn-long-rollout')
+        rebuilt = self.assert_latest_context('same-turn-long-rollout')
+        self.assertEqual(rebuilt['context']['lastResponseTokens'], 4500)
 
     def test_retained_recovery_long_rollout_context(self):
         self.native_context()

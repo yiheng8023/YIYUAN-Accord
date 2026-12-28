@@ -32,8 +32,12 @@ flowchart TD
     Clarify -->|New information| Goal
     Shared -->|Personal choice| Ask["Prepare the<br/>specific decision"]
     Ask -->|User decides| Adapter
-    Shared -->|Useful and authorized| Run(["Use the<br/>supported route"])
-    Shared -->|Unresolved| Hold["Hold this action"]
+    Shared -->|Conditional grant| Check["Verify prerequisites<br/>for this action"]
+    Check -->|Met| Run(["Use the<br/>supported route"])
+    Check -->|Missing evidence| Hold["Hold this action"]
+    Check -->|Scope changed| Goal
+    Shared -->|Useful and authorized| Run
+    Shared -->|Unresolved| Hold
     Shared -->|Denied| Denied["Do not retry"]
     Shared -->|Cancelled| Closed["Keep it closed"]
     Hold -->|New evidence or authority| Adapter
@@ -101,7 +105,10 @@ first safe action and continued exclusive ownership after the source steps back.
 the receiver's evidence. Check the work against the latest decision, including
 any change that arrived during the transfer. If an entry lacks a required
 operation, keep the original recoverable and leave the unsupported part
-open. Record user-directed transfers separately.
+open. Record user-directed transfers separately. A host can deliver a message
+without a corresponding plugin receipt. Verify what reached each recipient
+and what the new writer acted on. A partial withdrawal limits only the
+affected actions. Recheck ownership before either side resumes them.
 
 One input can start several paths. A mention may identify a file, address a
 recipient or select a rule. Use the host's actual events to tell them apart.
