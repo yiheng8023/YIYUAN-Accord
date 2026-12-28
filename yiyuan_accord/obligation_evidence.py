@@ -151,9 +151,9 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     role_names = (('coordinator', 'requester', 'executor', 'executor', 'consumer', 'cleanup') if goal else
                   ('coordinator', 'coordinator', 'executor', 'consumer', 'cleanup'))
     if continuity:
-        types = ('pre-effect-binding', 'unprompted-proposal', 'sole-writer-delivery', 'source-release',
-                 'post-release-use', 'cleanup')
-        role_names = ('coordinator', 'source', 'executor', 'coordinator', 'executor', 'cleanup')
+        types = ('pre-effect-binding', 'unprompted-proposal', 'handoff-dispatch', 'sole-writer-delivery',
+                 'source-release', 'post-release-use', 'cleanup')
+        role_names = ('coordinator', 'source', 'coordinator', 'executor', 'coordinator', 'executor', 'cleanup')
     if goal and isinstance(chain, list) and len(chain) == 6 and isinstance(chain[0], dict) \
             and chain[0].get('type') == 'ordinary-goal-input':
         types = ('ordinary-goal-input', 'pre-effect-binding', *types[2:])
@@ -292,7 +292,7 @@ def _historical_contract(root, old, subject, contract, require):
     a._git(root, 'merge-base', '--is-ancestor', revision, subject['revision'])
     require(old['tree'] == a._git(root, 'rev-parse', '--verify', revision + '^{tree}').decode('ascii').strip())
     old_contract = a._strict_json_object(a._git(root, 'show', f'{revision}:product/development.json').decode('utf-8'))
-    require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract))
+    require(old_contract.get('schema') == contract['schema'] and not a.admission_contract_errors(old_contract, historical=True))
     return revision, old_contract
 
 
@@ -323,18 +323,20 @@ def _support_at(chain, sources, refs, require):
 
 
 def _continuity_chain(chain, roles, sources, refs, require):
-    bound, proposal, delivery, release, use, cleanup = [node['facts'] for node in chain]
+    bound, proposal, dispatch, delivery, release, use, cleanup = [node['facts'] for node in chain]
     identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
     writer = roles['executor']['actor']
     require(len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
             and all(role['entry'] == 'cx-sdk' for role in roles.values()))
-    require(set(proposal) == identity | {'turn', 'origin', 'businessInputs', 'windowTokens',
-            'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
-            and proposal['origin'] == 'source-model' and a._text(proposal['turn'])
+    require(set(proposal) == identity | {'sourceThreadId', 'turn', 'callId', 'origin', 'businessInputs',
+            'windowTokens', 'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
+            and proposal['origin'] == 'source-model'
+            and all(a._text(proposal[k]) for k in ('sourceThreadId', 'turn', 'callId'))
             and all(type(proposal[k]) is int for k in ('occupancyTokens', 'windowTokens', 'forecastWithReservesTokens'))
-            and 0 < proposal['occupancyTokens'] <= proposal['windowTokens'] < proposal['forecastWithReservesTokens'])
+            and 0 < proposal['occupancyTokens'] <= proposal['windowTokens'] <= proposal['forecastWithReservesTokens']
+            and proposal['occupancyTokens'] < proposal['forecastWithReservesTokens'])
     at = _support_at(chain, sources, refs, require)
-    business_sources, delivered_sources = at(chain[1]), at(chain[2])
+    business_sources, dispatched_sources, delivered_sources = at(chain[1]), at(chain[2]), at(chain[3])
     inputs = proposal['businessInputs']
     require(isinstance(inputs, list) and 2 <= len(inputs) <= 128)
     for row in inputs:
@@ -345,7 +347,22 @@ def _continuity_chain(chain, roles, sources, refs, require):
     require(inputs[0]['text'] == bound['naturalInput'] and business_sources(business_refs))
     business = {_source_identity(sources, k) for k in business_refs}
     require(len(business) == len(inputs), 'continuity-duplicate-business-input')
+    # The source knows its own call. The coordinator mints the transfer
+    # later, so link those events before checking the receiver's account.
+    require(set(dispatch) == identity | {'request', 'sourceThreadId', 'sourceTurnId', 'callId',
+            'transfer', 'receiverThreadId', 'observations'}
+            and dispatched_sources([dispatch['request']])
+            and _source_identity(sources, dispatch['request']) == _source_identity(sources, chain[1]['source'])
+            and dispatch['sourceThreadId'] == proposal['sourceThreadId']
+            and dispatch['sourceTurnId'] == proposal['turn'] and dispatch['callId'] == proposal['callId']
+            and a._text(dispatch['receiverThreadId'])
+            and dispatch['receiverThreadId'].strip() != proposal['sourceThreadId'].strip()
+            and dispatch['transfer'] == delivery.get('transfer')
+            and delivered_sources([delivery.get('dispatch')])
+            and _source_identity(sources, delivery['dispatch']) == _source_identity(sources, chain[2]['source']),
+            'continuity-dispatch-mismatch')
     require(set(delivery) == identity | {'turn', 'coldReceiver', 'sourceQuiesced', 'writer', 'transfer',
+            'receiverThreadId', 'dispatch',
             'inputs', 'output', 'observations'} and a._text(delivery['turn']) and a._text(delivery['transfer'])
             and delivery['coldReceiver'] is True and delivery['sourceQuiesced'] is True
             and delivered_sources(delivery['inputs']) and delivered_sources([delivery['output']]))
@@ -356,20 +373,21 @@ def _continuity_chain(chain, roles, sources, refs, require):
     output = _source_identity(sources, delivery['output'])
     require(received.issuperset(business), 'continuity-receiver-input-missing')
     require(output not in received, 'continuity-output-reuses-input')
-    # The earlier binding and proposal include this episode, actor and
-    # sequence. Moving the entire event cannot turn it into receiver work.
+    # No earlier source or controller event can substitute for receiver work.
     output_digest = sources[delivery['output']]['sha256']
-    require(all(output_digest != sources[n['source']]['sha256'] for n in chain[:2]),
+    require(all(output_digest != sources[n['source']]['sha256'] for n in chain[:3]),
             'continuity-output-reuses-source-event')
     require(set(release) == identity | {'transfer', 'writer', 'output', 'subscriptionReleased', 'observations'}
             and release['transfer'] == delivery['transfer'] and release['subscriptionReleased'] is True)
-    require(set(use) == identity | {'turn', 'writer', 'output', 'actualEffect', 'observations'}
+    require(set(use) == identity | {'turn', 'writer', 'output', 'receiverThreadId', 'actualEffect', 'observations'}
             and a._text(use['actualEffect']) and a._text(use['turn']) and use['turn'] != delivery['turn'])
-    for node in chain[1:5]:
+    require(delivery['receiverThreadId'] == dispatch['receiverThreadId'] == use['receiverThreadId'],
+            'continuity-receiver-mismatch')
+    for node in chain[1:6]:
         row = node['facts']
         observed = at(node)
         require(observed(row['observations']))
-        if node['type'] != 'unprompted-proposal':
+        if node['type'] not in {'unprompted-proposal', 'handoff-dispatch'}:
             require(row['writer'] == writer and refs([row['output']])
                     and _source_identity(sources, row['output']) == output)
     require(_released(cleanup, identity, at(chain[-1])))

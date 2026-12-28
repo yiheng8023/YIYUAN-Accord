@@ -89,9 +89,15 @@ when its host changes and retire a redundant step only after verifying its
 dependents and rollback path.
 [Research boundaries](../research/evaluations/continuity-3325.md#host-boundaries-3325)
 
-Automatic handoff needs one trace from an unprompted decision through a
-real receiver's first safe action and continued exclusive ownership after
-the source steps back. Match the original request and later corrections to
+Before returning control on unfinished work, preserve enough to recover if
+the next input is large. Include likely incoming material once in the forecast.
+Reassess on arrival, even in the same turn. A late report may predate the
+change. Use [the observed boundary](../research/evaluations/continuity-3325.md#surge-3325)
+and shorten the work span when evidence is incomplete.
+
+Automatic handoff starts with the active conversation or task. Match its
+unprompted request to the actual dispatch, then check the same receiver's
+first safe action and continued exclusive ownership after the source steps back. Match the original request and later corrections to
 the receiver's evidence. Check the work against the latest decision, including
 any change that arrived during the transfer. If an entry lacks a required
 operation, keep the original recoverable and leave the unsupported part

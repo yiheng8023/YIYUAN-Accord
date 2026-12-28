@@ -242,10 +242,12 @@ _SUPPLEMENTAL_GOAL_POLICY = {"schema": "yiyuan-accord-obligation-execution-evide
     "obligation": "a01-ambiguous-goal-to-requirements",
     "baseCase": "v33-goal-authority-correction-steering-01"}
 
-_SUPPLEMENTAL_CONTINUITY_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v4",
+_SUPPLEMENTAL_CONTINUITY_POLICY = {"schema": "yiyuan-accord-obligation-execution-evidence/v5",
     "obligations": ["a05-unprompted-need-detection", "a05-necessary-independent-takeover",
                     "a05-post-release-useful-continuation"],
     "baseCase": "v33-autonomous-continuity-live-development-01"}
+_PREVIOUS_CONTINUITY_POLICY = {**_SUPPLEMENTAL_CONTINUITY_POLICY,
+    "schema": "yiyuan-accord-obligation-execution-evidence/v4"}
 
 
 def _independent_obligation(row, obligation=None):
@@ -635,8 +637,8 @@ def _formal_host_errors(contract, policy):
     return []
 
 
-def admission_contract_errors(contract):
-    """Check declarations, not empirical adequacy of oracles or coverage claims."""
+def admission_contract_errors(contract, *, historical=False):
+    """Read earlier declarations at their source without admitting old witnesses here."""
     policy = contract.get("acceptance", {}).get("admission")
     current = isinstance(policy, dict) and policy.get("schema") == CURRENT_SCHEMA
     fields = {"schema", "rule", "reviewPolicy", "reviewMaxAgeSeconds", "requiredCoverage", "scopes", "cases"}
@@ -649,6 +651,9 @@ def admission_contract_errors(contract):
         ):
             if field in policy:
                 fields.add(field)
+                if (historical and field == "supplementalContinuityEvidence"
+                        and policy[field] == _PREVIOUS_CONTINUITY_POLICY):
+                    continue
                 if policy[field] != expected:
                     return [f"{name} evidence policy is invalid"]
     if (not isinstance(policy, dict) or set(policy) != fields
@@ -923,6 +928,11 @@ def _reuse_definition(contract, case):
     # the current subject still needs a fresh independent review and recheck.
     current_case = copy.deepcopy(case)
     policy = current["acceptance"]["admission"]
+    # The A05 supplement has its own evaluator. Compare unrelated base cases
+    # across this one format change without altering either stored definition.
+    if (case["scope"] != "v33-autonomous-continuity"
+            and policy.get("supplementalContinuityEvidence") == _PREVIOUS_CONTINUITY_POLICY):
+        policy["supplementalContinuityEvidence"] = copy.deepcopy(_SUPPLEMENTAL_CONTINUITY_POLICY)
     for claim, scopes in policy["requiredCoverage"].items():
         policy["requiredCoverage"][claim] = sorted(scopes)
     if "requiredHosts" in policy:
@@ -1958,7 +1968,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     if revision not in prior:
                         original_contract = _strict_json_object(_git(root, "show", f"{revision}:product/development.json").decode("utf-8"))
                         if (original_contract.get("schema") != contract["schema"]
-                                or admission_contract_errors(original_contract)):
+                                or admission_contract_errors(original_contract, historical=True)):
                             raise _CaseRejection("evaluated-admission-invalid")
                         prior[revision] = original_contract
                     original = next((v for v in prior[revision]["acceptance"]["admission"]["cases"] if v["id"] == key), None)
@@ -2087,6 +2097,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                     "supplementary-base-case-not-admitted",
                                     "supplementary-self-or-later-source",
                                     "continuity-duplicate-business-input",
+                                    "continuity-dispatch-mismatch",
+                                    "continuity-receiver-mismatch",
                                     "continuity-output-reuses-source-event",
                                     "continuity-receiver-input-missing",
                                     "continuity-output-reuses-input",

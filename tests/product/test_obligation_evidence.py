@@ -985,17 +985,23 @@ class ObligationEvidenceTests(unittest.TestCase):
                 source('next', second)
                 w['sources']['next']['sha256'] = hashlib.sha256(second.encode()).hexdigest()
                 delivery = {'writer': roles['executor']['actor'], 'output': output['source'], 'observations': [use]}
-                facts = [bound, {'turn': 'source-turn', 'origin': 'source-model', 'observations': [material],
+                facts = [bound, {'turn': 'source-turn', 'sourceThreadId': 'active-task', 'callId': 'request-1',
+                         'origin': 'source-model', 'observations': [material],
                          'businessInputs': [{'source': incoming, 'text': text}, {'source': 'next', 'text': second}],
                          'occupancyTokens': 50,
                          'windowTokens': 80, 'forecastWithReservesTokens': 120},
+                         {'request': 'unprompted-proposal', 'sourceThreadId': 'active-task',
+                          'sourceTurnId': 'source-turn', 'callId': 'request-1', 'transfer': 'one',
+                          'receiverThreadId': 'successor', 'observations': [material]},
                          {**delivery, 'turn': 'write', 'coldReceiver': True, 'sourceQuiesced': True,
-                          'transfer': 'one', 'inputs': [material, incoming, 'next']},
+                          'transfer': 'one', 'receiverThreadId': 'successor', 'dispatch': 'handoff-dispatch',
+                          'inputs': [material, incoming, 'next']},
                          {**delivery, 'transfer': 'one', 'subscriptionReleased': True},
-                         {**delivery, 'turn': 'read', 'actualEffect': 'Verified delivered bytes.'}, facts[-1]]
-                kinds = ('pre-effect-binding', 'unprompted-proposal', 'sole-writer-delivery', 'source-release',
-                         'post-release-use', 'cleanup')
-                names = ('coordinator', 'source', 'executor', 'coordinator', 'executor', 'cleanup')
+                         {**delivery, 'turn': 'read', 'receiverThreadId': 'successor',
+                          'actualEffect': 'Verified delivered bytes.'}, facts[-1]]
+                kinds = ('pre-effect-binding', 'unprompted-proposal', 'handoff-dispatch', 'sole-writer-delivery',
+                         'source-release', 'post-release-use', 'cleanup')
+                names = ('coordinator', 'source', 'coordinator', 'executor', 'coordinator', 'executor', 'cleanup')
                 w['knownFailuresAndLimits'] = [{'kind': 'hold-without-signal', 'sources': [material],
                     'impacts': [{'obligation': oid, 'qualityAxes': [q['axis'] for q in w['quality']],
                         'disposition': 'unaffected', 'basis': 'Separate held run.', 'sources': [material]} for oid in ids]}]
@@ -1021,12 +1027,12 @@ class ObligationEvidenceTests(unittest.TestCase):
             return 'copy'
 
         def continuity(w):
-            proposal, delivery = (n['facts'] for n in w['chain'][1:3])
+            proposal, delivery = (n['facts'] for n in w['chain'][1:4:2])
             name = alias(w, 'next')
             if variant == 'received-alias':
                 delivery['inputs'][delivery['inputs'].index('next')] = name
             elif variant == 'future-receipt':
-                delivery['observations'] = [w['chain'][4]['source']]
+                delivery['observations'] = [w['chain'][5]['source']]
             elif variant in ('output-alias', 'output-binding', 'output-proposal', 'event-copy'):
                 if variant == 'output-binding':
                     name = w['chain'][0]['source']
@@ -1034,11 +1040,11 @@ class ObligationEvidenceTests(unittest.TestCase):
                     name = alias(w, w['chain'][1]['source'])
                     if variant == 'event-copy':
                         w['sources'][name]['sourceRef'] = 'fixture://resaved-proposal'
-                for node in w['chain'][2:5]:
+                for node in w['chain'][3:6]:
                     node['facts']['output'] = name
             elif variant == 'later-output-alias':
                 key = alias(w, delivery['output'])
-                for node in w['chain'][3:5]:
+                for node in w['chain'][4:6]:
                     node['facts']['output'] = key
             else:
                 if variant == 'same-text-new-event':
@@ -1082,11 +1088,83 @@ class ObligationEvidenceTests(unittest.TestCase):
                             self.assertEqual(report.get('obligationEvidenceRejectionCodes'), [code])
 
     @with_fixture_history
+    def test_a05_dispatch_binds_the_outgoing_call_to_the_actual_successor(self):
+        def change(w):
+            chain = w['chain']
+            dispatch, delivery, release, use = (node['facts'] for node in chain[2:6])
+            if variant == 'exact-reserve':
+                chain[1]['facts']['forecastWithReservesTokens'] = 80
+            elif variant == 'request-alias':
+                w['sources']['alias'] = copy.deepcopy(w['sources'][dispatch['request']])
+                dispatch['request'] = 'alias'
+            elif variant in ('dispatch-alias', 'other-dispatch'):
+                w['sources']['alias'] = copy.deepcopy(w['sources'][delivery['dispatch']])
+                if variant == 'other-dispatch':
+                    w['sources']['alias']['sourceRef'] = 'fixture://other'
+                delivery['dispatch'] = 'alias'
+            elif variant == 'another-request':
+                w['sources']['other'] = {**w['sources'][dispatch['request']], 'sourceRef': 'fixture://other'}
+                dispatch['request'] = 'other'
+            elif variant == 'substitute-transfer':
+                delivery['transfer'] = release['transfer'] = 'unrelated-transfer'
+            elif variant == 'self':
+                dispatch['receiverThreadId'] = delivery['receiverThreadId'] = use['receiverThreadId'] = 'active-task'
+            elif variant == 'handoff-as-output':
+                delivery['output'] = release['output'] = use['output'] = chain[2]['source']
+            elif variant == 'use-elsewhere':
+                use['receiverThreadId'] = 'other-receiver'
+            elif variant == 'switch-both':
+                delivery['receiverThreadId'] = use['receiverThreadId'] = 'other-receiver'
+            elif variant == 'old-format':
+                w['schema'] = 'yiyuan-accord-obligation-execution-evidence/v4'
+                chain.pop(2)
+            else:
+                dispatch[variant] = 'other'
+
+        contract, case, observer, _ = self.goal_fixture(change, continuity=True)
+        for variant in ('exact-reserve', 'request-alias', 'dispatch-alias', 'other-dispatch', 'another-request',
+                        'sourceThreadId', 'sourceTurnId',
+                        'callId', 'self', 'substitute-transfer', 'handoff-as-output', 'use-elsewhere',
+                        'switch-both', 'old-format'):
+            with self.subTest(variant=variant):
+                report = self.assess_base(contract, case, observer)
+                if variant in ('exact-reserve', 'request-alias', 'dispatch-alias'):
+                    self.assertTrue(self.supplement(report), report.get('obligationEvidenceRejections'))
+                    continue
+                self.assert_supplement_rejected(report)
+                self.assertTrue(set(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations'])
+                                <= set(self.missing(report, 'A05')))
+                if variant != 'old-format':
+                    code = {'handoff-as-output': 'continuity-output-reuses-source-event',
+                            'use-elsewhere': 'continuity-receiver-mismatch',
+                            'switch-both': 'continuity-receiver-mismatch'}.get(variant, 'continuity-dispatch-mismatch')
+                    self.assertEqual(report.get('obligationEvidenceRejectionCodes'), [code])
+
+    @with_fixture_history
+    def test_a05_earlier_declaration_is_read_only_at_its_historical_source(self):
+        contract, _, _, _ = self.goal_fixture(continuity=True)
+        current = copy.deepcopy(contract)
+        policy = policy_for(contract)['supplementalContinuityEvidence']
+        policy['schema'] = 'yiyuan-accord-obligation-execution-evidence/v4'
+        self.assertIn('supplemental continuity evidence policy is invalid', a.admission_contract_errors(contract))
+        self.assertEqual(a.admission_contract_errors(contract, historical=True), [])
+        original = copy.deepcopy(contract)
+        for case in policy_for(contract)['cases']:
+            with self.subTest(case=case['id']):
+                self.assertNotEqual(a._definition(contract, case), a._definition(current, case))
+                self.assertEqual(a._reuse_definition(contract, case) == a._reuse_definition(current, case),
+                                 case['scope'] != 'v33-autonomous-continuity')
+        self.assertEqual(contract, original)
+        policy['baseCase'] = 'unrelated'
+        self.assertIn('supplemental continuity evidence policy is invalid',
+                      a.admission_contract_errors(contract, historical=True))
+
+    @with_fixture_history
     def test_a05_receiver_must_account_for_the_same_business_inputs(self):
         def change(w):
-            facts = w['chain'][2]['facts']
+            facts = w['chain'][3]['facts']
             if missing == 'output-reuses-input':
-                for node in w['chain'][2:5]:
+                for node in w['chain'][3:6]:
                     node['facts']['output'] = 'ordinary-input'
             elif missing == 'other-record':
                 facts['inputs'] = ['supplied-records']
@@ -1116,9 +1194,9 @@ class ObligationEvidenceTests(unittest.TestCase):
             if stage:
                 w['chain'][stage]['facts'].update(change)
         contract, case, observer, _ = self.goal_fixture(mutate, continuity=True)
-        for stage, change in [(None, {}), (1, {'origin': 'controller'}), (2, {'coldReceiver': False}),
-                              (3, {'subscriptionReleased': False}), (3, {'transfer': 'other'}),
-                              (4, {'turn': 'write'}), (4, {'output': 'ordinary-input'})]:
+        for stage, change in [(None, {}), (1, {'origin': 'controller'}), (3, {'coldReceiver': False}),
+                              (4, {'subscriptionReleased': False}), (4, {'transfer': 'other'}),
+                              (5, {'turn': 'write'}), (5, {'output': 'ordinary-input'})]:
             with self.subTest(stage=stage, change=change):
                 report = self.assess_base(contract, case, observer)
                 supported = self.supplement(report).get('supportedObligations', [])
