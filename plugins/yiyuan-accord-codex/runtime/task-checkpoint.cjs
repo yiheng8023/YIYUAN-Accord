@@ -736,7 +736,10 @@ function currentRootInputBasis(input) {
 // Private checkpoint evidence is only a locator for the existing bounded
 // verifier. It never adopts input, renews authority, or moves the origin anchor.
 function checkpointOriginProof(input, request, state, {historical = false, proof = state?.nativeInputOriginProof} = {}) {
-  if (proof === undefined) return null;
+  if (proof === undefined) {
+    if (state?.originOpening !== undefined) fail('invalid-native-input-origin-proof');
+    return null;
+  }
   const cursor = proof?.cursor, basis = proof?.inputBasis, source = basis?.source;
   const keys = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort().join(',') : '';
   if (state.schema !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 1 ||
@@ -769,6 +772,12 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
       !['prefixSha256', 'signalsSha256'].every(k => /^[a-f0-9]{64}$/.test(seal.cursor[k])))) {
     fail('invalid-native-input-origin-proof');
   }
+  const opening = state.originOpening;
+  if (opening !== undefined && (keys(opening) !== 'offset,proofSha256,sha256' ||
+      !Number.isSafeInteger(opening.offset) || opening.offset <= 0 || opening.offset >= saved.anchorOffset ||
+      saved.anchorOffset - opening.offset >= 65536 ||
+      typeof opening.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(opening.sha256) ||
+      opening.proofSha256 !== openingDigest(state.nativeInputOriginProof, opening))) fail('invalid-native-input-origin-proof');
   const baseline = state.originPermissions;
   const restart = baseline?.restartSha256;
   if (baseline !== undefined && (keys(baseline) !== (restart === undefined ? 'digest,proofSha256' : 'digest,proofSha256,restartSha256') ||
@@ -924,6 +933,14 @@ function selectedInputOrigin(input, request, state) {
   const basis = proof?.inputBasis ?? (pending ? historicalOriginProof(input, request, state)?.inputBasis : null) ?? inputBasis(input);
   return {proof, basis, pending: pending ? renewal : null};
 }
+// Historical selection may use a later locator in the same file. It does
+// not inherit the checkpoint's evidence about the earlier turn.
+function openingFor(state, proof) {
+  return proof && proof === state?.nativeInputOriginProof ? state.originOpening : undefined;
+}
+function openingDigest(proof, {offset, sha256}) {
+  return sha(canonical(['paired-opening/v1', proof, offset, sha256]));
+}
 function baselineDigest(proof, permissions, restart) {
   return sha(canonical(restart ? [proof, permissions, restart] : [proof, permissions]));
 }
@@ -948,8 +965,13 @@ function originProofForCommit(input, request, cursor, prior, cwd, basis = null, 
   }
   // Preserve only the comparison digest for this exact origin, never a permission grant.
   const old = prior?.nativeInputOriginProof;
-  const retained = old && canonical(old.inputBasis) === canonical(proof.inputBasis) &&
-    ['sourceId','headSha256','anchorOffset'].every(k => old.cursor[k] === proof.cursor[k]) && prior.originPermissions;
+  const sameOrigin = old && canonical(old.inputBasis) === canonical(proof.inputBasis) &&
+    ['sourceId','headSha256','anchorOffset'].every(k => old.cursor[k] === proof.cursor[k]);
+  // Only a new capture can attest its adjacent opening. Rebinding an old
+  // checkpoint must not turn previously unsealed bytes into historical proof.
+  const opening = sameOrigin ? prior.originOpening : origin?.pairedOpening;
+  if (opening) fields.originOpening = {...opening, proofSha256: openingDigest(proof, opening)};
+  const retained = sameOrigin && prior.originPermissions;
   const digest = origin?.permissionBaseline ?? retained?.digest;
   const restart = origin?.permissionBaseline ? origin.restartSha256 : retained?.restartSha256;
   if (digest) fields.originPermissions = {digest, ...(restart && {restartSha256: restart}),
@@ -998,7 +1020,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
       const rotatedBasis = capturedInputBasis(input);
       const joined = nativeRolloutRotation(basis.source, source,
         {anchorHash: basis.promptSha256, captured: capturedForScan(entries.slice(start, boundIndex + 1)),
-          retainedCursor: prior.cursor, coverage: reviewedRecords(input, state, prior.cursor),
+          retainedCursor: prior.cursor, originOpening: openingFor(state, prior), coverage: reviewedRecords(input, state, prior.cursor),
           discardedReceipt: abandoned ? {epoch: abandoned.epoch, turnId: abandoned.turnId,
             promptSha256: abandoned.promptSha256, inputIndex: boundIndex + 1} : null,
           reviewedDiscardedInputSha256: request.reviewedDiscardedInputSha256},
@@ -1080,6 +1102,7 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
     recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
     coverage: reviewedRecords(input, state, selectedProof?.cursor),
     readPart, nextBasis, bindAppendRetry,
+    originOpening: originState?.originOpening,
     permissionBaseline: originState?.originPermissions?.digest ?? null,
     restartSha256: originState?.originPermissions?.restartSha256 ?? null,
     rotationCursor: retainedRoot && nextBasis ? extension.cursor : null,
@@ -1122,6 +1145,7 @@ function turnProofBasis(input, request, evidence, state = null) {
       .map(item => item.promptSha256),
     sourceScan: {anchorHash: basis.promptSha256, expectedCursor: evidence.cursor,
       retainedCursor: retainedOriginCursor(input, request, state),
+      originOpening: basis === state?.nativeInputOriginProof?.inputBasis ? state.originOpening : undefined,
       permissionBaseline: basis === state?.nativeInputOriginProof?.inputBasis && state.originPermissions?.digest || null,
       recoveredControl: input.nativeControlRecovery,
       coverage: reviewedRecords(input, state, evidence.cursor),
@@ -1160,11 +1184,12 @@ function requireNativeTurn(request, input, expectedCursor = null, stage = 'initi
   return evidence;
 }
 
-function currentEpoch(where, epoch, request = null, expectedInput = null, expectedCursor = null, state = null, rotationParent = null) {
+function currentEpoch(where, epoch, request = null, expectedInput = null, expectedCursor = null, state = null, rotationParent = null, opening = null) {
   const input = readInput(where);
   if (input?.epoch !== epoch) fail('latest-user-input-not-reconciled');
   const evidence = requireNativeTurn(request, input, expectedCursor, 'commit-recheck', state);
-  if (rotationParent && canonical(evidence?.rotationParent) !== canonical(rotationParent)) {
+  if (opening && canonical(evidence?.pairedOpening) !== canonical(opening) ||
+      rotationParent && canonical(evidence?.rotationParent) !== canonical(rotationParent)) {
     failNativeInput('commit-recheck', 'native-input-evidence-changed');
   }
   // Failure watermarks deliberately publish outside the input lock. Re-read
@@ -1717,7 +1742,7 @@ function recoverAdoptedInput(request, where, {input, state, inputHash, stateHash
   const reviewable = receipts.every(item => item.source === 'native-input-event' || item.recordSha256);
   return nativeRolloutAncestor(proof.inputBasis.source, source,
     {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
-      retainedCursor: proof.cursor, expectedCursor: selectedCursor,
+      retainedCursor: proof.cursor, originOpening: openingFor(state, proof), expectedCursor: selectedCursor,
       readPart: selected, coverage: reviewedRecords(input, state, proof.cursor), recover: check,
       ...(reviewable ? {adoptedReceipts: receipts} : {}),
       ...(adoptedProof ? {adoptedProof, stateHash} : {})},
@@ -1892,7 +1917,7 @@ async function renewAdoptedChain(request, where, {input, state, inputHash, state
   const cacheDigest = () => fs.existsSync(where.adoptedProof) ? sha(regular(where.adoptedProof, ADOPTED_PROOF_LIMIT)) : null;
   return advanceAdoptedChainProof(proof.inputBasis.source, source,
     {anchorHash: proof.inputBasis.promptSha256, captured: capturedForScan(entries.slice(from)),
-      retainedCursor: proof.cursor, coverage: reviewedRecords(input, state, proof.cursor), recover: check,
+      retainedCursor: proof.cursor, originOpening: openingFor(state, proof), coverage: reviewedRecords(input, state, proof.cursor), recover: check,
       adoptedReceipts: receipts, stateHash},
     {host: request.currentHost, recentReceipt: {epoch: last.epoch, promptSha256: last.promptSha256,
       inputIndex: entries.length - 1}},
@@ -2001,6 +2026,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     }) : (first >= 0 && last > first && entries[last].source === 'native-input-event' ? entries.slice(first, last + 1) : null);
     if (!sealed) fail('native-input-recovery-basis-required');
     const evidence = nativeInputReader(proof.inputBasis.source, {renewOrigin: root, retainedCursor: proof.cursor,
+      originOpening: prior.originOpening,
       rolloutEnd: proof.cursor.endOffset, anchorHash: proof.inputBasis.promptSha256, recover: check,
       ...(reviewed ? {sealedByOffset: true} : {}),
       captured: capturedForScan(sealed), coverage: coverage?.filter(row => row.recordOffset < proof.cursor.endOffset)});
@@ -2014,12 +2040,14 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
           entry.promptSha256 !== origin.promptSha256) fail('native-input-origin-unavailable');
       verify();
       const nextBasis = {source: origin.source, anchorEpoch: entry.epoch, promptSha256: entry.promptSha256};
-      const {nextNativeInputOrigin: retiredLocator, adoptedRootMedia, originPermissions, originWindow, ...checkpoint} = prior;
+      const {nextNativeInputOrigin: retiredLocator, adoptedRootMedia, originPermissions, originWindow, originOpening, ...checkpoint} = prior;
       const media = adoptedMedia(prior, origin.cursor);
       const next = {...checkpoint, revision: prior.revision + 1,
         nativeInputOriginProof: {...proof, inputBasis: nextBasis, cursor: origin.cursor},
         ...(media.length ? {adoptedRootMedia: media} : {}),
         originRenewal: {previousCheckpointSha256: stateHash, previousProof: proof, inputBasis: nextBasis, observedSize: origin.observedSize}};
+      if (origin.pairedOpening) next.originOpening = {...origin.pairedOpening,
+        proofSha256: openingDigest(next.nativeInputOriginProof, origin.pairedOpening)};
       const checkStable = () => {
         check();
         if (sha(regular(where.state, STATE_LIMIT)) !== stateHash || sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash ||
@@ -2056,7 +2084,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     const reviewed = boundOrigin && !request.inputRevisions?.length;
     const outputs = request.outputs;
     if (reviewed && prior.mode === 'active' && prior.canContinue &&
-        beyondRetainedRange?.(boundOrigin.cursor, boundOrigin.cursor.endOffset, prior.originPermissions?.digest) &&
+        beyondRetainedRange?.(boundOrigin.cursor, boundOrigin.cursor.endOffset, prior.originPermissions?.digest || prior.originOpening) &&
         text(request.revisionReason) && request.revisionReason.length <= 2048 &&
         Array.isArray(outputs) && outputs.length === prior.outputs.length) {
       refresh = outputs.some((o, i) => o?.sha256 !== prior.outputs[i].sha256) && outputs.every((o, i) => {
@@ -2212,7 +2240,7 @@ function recoverLongExecutionSource(request, check) {
 }
 
 function operate(request, inspectionOptions) {
-  if (['nativeInputOriginProof', 'nextNativeInputOrigin', 'originRenewal', 'adoptedRootMedia', 'originPermissions', 'originWindow'].some(key => Object.hasOwn(request, key))) {
+  if (['nativeInputOriginProof', 'nextNativeInputOrigin', 'originRenewal', 'adoptedRootMedia', 'originPermissions', 'originWindow', 'originOpening'].some(key => Object.hasOwn(request, key))) {
     fail('caller-native-origin-proof-not-accepted');
   }
   const reviewsDiscardedInput = Object.hasOwn(request, 'reviewedDiscardedInputSha256');
@@ -2367,11 +2395,12 @@ function operate(request, inspectionOptions) {
         const next = nativeEvidence?.nextOrigin;
         const fields = next?.permissionBaseline
           ? originProofForCommit(currentInput, request, next.cursor, prior, where.root, next.inputBasis, next)
-          : originProofForCommit(currentInput, request, nativeCursor, prior, where.root, nativeEvidence?.rotatedBasis);
+          : originProofForCommit(currentInput, request, nativeCursor, prior, where.root, nativeEvidence?.rotatedBasis,
+            {pairedOpening: nativeEvidence?.pairedOpening});
         const bound = {...state, ...fields};
         if (next && !next.permissionBaseline) bound.nextNativeInputOrigin = next;
         publishCheckpoint(where.state, bound,
-          () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent));
+          () => currentEpoch(where, currentInput.epoch, request, currentInput, nativeCursor, prior, nativeEvidence?.rotationParent, nativeEvidence?.pairedOpening));
         return afterBinding(where, observation);
       });
     }

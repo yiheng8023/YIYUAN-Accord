@@ -6892,6 +6892,10 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
                 rebuild(ctx, rows[2])
         contract = output_contract('Keep the result', 'Review the original', unresolved=['Unknown effect'])
         self.assert_bound_and_paused(self.receipt_epoch(), contract, reason='Wait')
+        if split:
+            self.assertIn('originOpening', self.read_checkpoint())
+        else:
+            self.assertNotIn('originOpening', self.read_checkpoint())
         call = self.direct_state_caller(timeout=25)
         if not short:
             append_assistant_padding(transcript, 135)
@@ -6990,8 +6994,23 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         self.assert_mcp_success(result)
         self.assertEqual(self.read_checkpoint()['mode'], 'paused')
         self.assertIn('Unknown effect', self.read_checkpoint()['unresolved'])
+        current = self.read_checkpoint()
+        proof = current['nativeInputOriginProof']
+        if split and proof['inputBasis']['source']['turnId'] == turn:
+            opening = current['originOpening']
+            self.assertGreater(opening['offset'], start)
+            size = proof['cursor']['anchorOffset'] - opening['offset']
+            with transcript.open('rb') as stream:
+                stream.seek(opening['offset'])
+                self.assertEqual(hashlib.sha256(stream.read(size)).hexdigest(), opening['sha256'])
+            pos = start + original.index(b'b' * 40)
+            saved = self._rw_at(transcript, pos, b'c')
+            try:
+                self.assert_incomplete_inputs(self.input_snapshot(call)['nativeInputEvidence'])
+                self.assertEqual(self.read_checkpoint(), current)
+            finally:
+                self._rw_at(transcript, pos, saved)
         if split and not short:
-            proof = self.read_checkpoint()['nativeInputOriginProof']
             self.assertEqual(proof['inputBasis']['source']['turnId'], turn)
             status = self._sc(call('inspect_task_state', includeNativeInputs=True, includeContext=True))
             self.assertEqual(status['context']['lastResponseTokens'], 888)
@@ -7008,6 +7027,21 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
         observed = self.input_snapshot(call)
         ev = observed['nativeInputEvidence']
         self.assert_complete_inputs(ev)
+        if split and short:
+            # The next Hook may select a saved locator without moving the
+            # checkpoint. Only the old cursor owns the old opening.
+            locator = current['nextNativeInputOrigin']
+            self.assertNotIn('pairedOpening', locator)
+            self.assertEqual(locator['inputBasis']['source']['turnId'], turn)
+            next_turn = 'later-root'
+            later = dict(ctx, turn_id=next_turn, root_turn_id=next_turn, collaboration_mode=applied['collaboration_mode'])
+            self.submit_turn(next_turn, 'Keep the pause.', [
+                *self.ordinary_root_boundary(turn, next_turn, applied, 2),
+                rollout_record('turn_context', later), rollout_text_message('Keep the pause.')])
+            self.assertEqual(self.read_checkpoint(), current)
+            evidence = self.input_snapshot(call)['nativeInputEvidence']
+            self.assert_complete_inputs(evidence)
+            self.assertEqual(evidence['cursor']['anchorOffset'], locator['cursor']['anchorOffset'])
 
     def check_successor_rebuild(self, transcript, evidence, turn, settings):
         size, ordinal = transcript.stat().st_size, self.next_ordinal

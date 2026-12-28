@@ -1350,7 +1350,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
     def rollout_page_path(self, old, timestamp, page):
         return old.with_name(old.name.replace('00-00-00', timestamp).replace(self.OLD_PAGE, page))
 
-    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None, prefix=None, omit_old_mode=False):
+    def _init_bound_old(self, contract, *, reason='Preserve the original pause', calls=(('manage_task_state', 'call-bind'),), close_old=True, with_perm=True, crossing=False, old_effort=None, prefix=None, omit_old_mode=False, opening_padding=None):
         self.native_context(v2=True)
         meta, old = self.turn_metadata, self.rollout_path()
         session, old_turn = meta['session_id'], meta['turn_id']
@@ -1366,6 +1366,19 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
             old_ctx['collaboration_mode']['settings']['reasoning_effort'] = old_effort
         if omit_old_mode:
             old_ctx.pop('collaboration_mode')
+        if opening_padding is not None:
+            old_ctx.pop('collaboration_mode', None)
+            old_ctx['effort'] = 'persistent'
+            start_settings = deepcopy(settings)
+            start_settings['reasoning_effort'] = 'persistent'
+            start_settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+            budget = self.host_notice_row(old_turn, 'Updated', 'persistent_mode.turn_budget')
+            delta = rollout_record('world_state', {'full': False, 'state': {
+                'persistent_turn_budget': {'instructions': 'a' * 40, 'deadline': 'b' * 40}}})
+            old_rows[1:2] = [applied_settings(session, start_settings), started_root(old_turn, 'composer', 1), budget, delta]
+            if opening_padding:
+                old_rows.insert(1, rollout_item('message', role='assistant',
+                                content=[{'type': 'output_text', 'text': 'x' * opening_padding}]))
         applied, perm = applied_settings(session, settings), self._perm_snap()
         old_rows.extend([applied, *([perm] if with_perm else []), *(rollout_item('function_call', namespace='mcp__accord_state', name=n, call_id=c,
             internal_chat_message_metadata_passthrough={'turn_id': old_turn}) for n, c in calls)])
@@ -1396,13 +1409,13 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
 
     def build_rollout_chain(self, *, mid_tail=None, zero_pages=0, zero_settings=2, bulk=0, bulk_lines=0, meter=False,
                             old_effort=None, zero_tail=False, old_unsealed=None, retry_turn=None, sealed_calls=1,
-                            mid_media=None, prefix=None, omit_old_mode=False):
+                            mid_media=None, prefix=None, omit_old_mode=False, opening_padding=None):
         """Build three rollout pages and capture their Hook receipts."""
         contract = output_contract('Continue the approved work', 'Keep the output contract', unresolved=['Verify the earlier effect'])
         meta, old, session, old_turn, _, rows_at, settings, applied, perm, old_rows, close, next_old_ordinal, _ = self._init_bound_old(
             contract, calls=(('manage_task_state', 'call-bind'), *(
                 ('inspect_task_state', 'call-read' if i == 0 else f'call-read-{i}') for i in range(sealed_calls))), close_old=False,
-            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort, prefix=prefix, omit_old_mode=omit_old_mode)
+            crossing=old_unsealed in ('paired-across-cut', 'unanswered-completion'), old_effort=old_effort, prefix=prefix, omit_old_mode=omit_old_mode, opening_padding=opening_padding)
         permission_snapshot = lambda: deepcopy(perm)
         if old_unsealed in ('extra-turn', 'late-then-extra', 'overload-then-extra'):
             old_t2, old_v2 = 'old-unsealed-root', 'Verify the retained baseline before paging.'
@@ -2946,6 +2959,68 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         before = self.state_snapshot()
         self.assert_chain_refused(ctx, self.INCOMPLETE_SUCCESSOR, before)
 
+    def test_paired_origin_outside_first_block_survives_page_rotation(self):
+        ctx = self.build_rollout_chain(opening_padding=72 * 1024, zero_pages=1)
+        old = self.read_checkpoint()
+        cursor = old['nativeInputOriginProof']['cursor']
+        self.assertGreater(cursor['anchorOffset'], 64 * 1024)
+        current, review = self.preview_chain(ctx)
+        self.assertFalse(current['currentInputReconciled'])
+        # The exact same settings, model and mode do not excuse a changed opening.
+        prior = ctx['old_bytes']
+        changed = prior.replace(b'b' * 40, b'c' * 40, 1)
+        offset = cursor['anchorOffset']
+        opening = old['originOpening']
+        self.assertEqual(set(opening), {'offset', 'sha256', 'proofSha256'})
+        fragment = prior[opening['offset']:offset]
+        self.assertLess(len(fragment), 64 * 1024)
+        self.assertEqual(opening['sha256'], hashlib.sha256(fragment).hexdigest())
+        self.assertEqual(json.loads(fragment.splitlines()[0])['payload']['type'], 'thread_settings_applied')
+        self.assertNotEqual(changed[:offset], prior[:offset])
+        self.assertEqual(changed[offset:], prior[offset:])
+        ctx['old'].write_bytes(changed)
+        before = self.state_snapshot()
+        self.assertIsNotNone(self.chain_reason(ctx))
+        self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
+        self.assert_unchanged(before)
+        ctx['old'].write_bytes(prior)
+        current, review = self.preview_chain(ctx)
+        self.bind_paused_chain(ctx, current, review, self.state_snapshot())
+
+    def test_missing_or_corrupt_paired_origin_cannot_be_replaced_by_latest_settings(self):
+        ctx = self.build_rollout_chain(opening_padding=72 * 1024)
+        saved = self.checkpoint_path().read_bytes()
+        for condition in ('legacy', 'offset', 'sha256', 'proofSha256', 'extra', 'array', 'range'):
+            with self.subTest(condition=condition):
+                old = json.loads(saved)
+                if condition == 'legacy':
+                    del old['originOpening']
+                elif condition in ('array', 'range'):
+                    proof, pin = old['nativeInputOriginProof'], old['originOpening']
+                    if condition == 'array':
+                        pin['sha256'] = [pin['sha256']]
+                    else:
+                        pin['offset'] = proof['cursor']['anchorOffset'] - 65536
+                    fields = ['paired-opening/v1', proof, pin['offset'], pin['sha256']]
+                    pin['proofSha256'] = hashlib.sha256(json.dumps(
+                        fields, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+                else:
+                    old['originOpening'][condition] = 0 if condition == 'offset' else '0' * 64
+                self.checkpoint_path().write_bytes(json.dumps(old).encode())
+                before = self.state_snapshot()
+                res = ctx['call']('inspect_task_state', includeNativeInputs=True)
+                checkpoint = res['structuredContent']['checkpoint']
+                if condition == 'legacy':
+                    evidence = checkpoint['snapshot']['nativeInputEvidence']
+                    self.assertNotIn('adoptedReview', evidence)
+                    self.assertEqual(self.chain_reason(ctx), 'native-input-control-needs-reconciliation')
+                else:
+                    self.assertEqual(checkpoint.get('reason'), 'invalid-native-input-origin-proof')
+                self.assertTrue(renew_origin(ctx['call'], self.read_receipt()['epoch'])['isError'])
+                self.assert_unchanged(before)
+        self.checkpoint_path().write_bytes(saved)
+        self.preview_chain(ctx)
+
     def test_later_settings_cannot_establish_the_previous_turn_mode(self):
         # The original context omitted its mode before capture. All later
         # settings and the next turn agree, but cannot vouch for the old one.
@@ -4051,10 +4126,11 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         return o
 
     def _build_stepwise_chain(self, spec, *, overload_first=False, tail_last_mid=False, old_pads=(),
-                              resume_first=False, edit_parent=None):
+                              resume_first=False, edit_parent=None, opening_padding=None):
         """Build a customizable multi-page chain for stepwise renew-input-origin tests."""
         contract = output_contract('Continue multi-page stepwise work', 'Keep output contract', unresolved=['Keep existing unresolved'])
-        meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(contract, reason='Preserve original pause')
+        meta, old, session, _, stamp, _, settings, applied, perm, old_rows, _, ord_cur, _ = self._init_bound_old(
+            contract, reason='Preserve original pause', opening_padding=opening_padding)
         for index, pad in enumerate(old_pads):
             ot, ov = f'old-root-{index}', f'Retained baseline work {index} before paging.'
             meta['turn_id'] = ot
@@ -4118,6 +4194,36 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         lrows.append(self.hook_msg_row(lt, 'h-last', self.prompt_context(lv, last, meta)))
         self._write_bulk_rows(last, cut_ord, stamp, lrows)
         return dict(contract=contract, old=old, pages=pages, last=last, lrows=lrows, cut_ord=cut_ord, stamp=stamp, base_row=base_row, meta=meta, session=session, settings=settings, applied=applied, perm=perm)
+
+    def test_stepwise_parent_reuses_paired_origin_only_with_original_opening(self):
+        ctx = self._build_stepwise_chain([[0]], opening_padding=72 * 1024, old_pads=[850, 850])
+        saved = self.checkpoint_path().read_bytes()
+        epoch = self.read_receipt()['epoch']
+        call = self.direct_state_caller(timeout=30)
+        self.assertGreater(ctx['old'].stat().st_size - 72 * 1024, 96 << 20)
+        self.renew_adopted_chain(call, epoch)
+        ctx.update(call=call, preview=lambda: self._snap(call))
+        self.assertEqual(self.checkpoint_path().read_bytes(), saved)
+        current, review = self.preview_chain(ctx)
+        self.assertFalse(current['currentInputReconciled'])
+        with ctx['old'].open('r+b') as f:
+            start = f.read(80 * 1024).index(b'b' * 40)
+            f.seek(start)
+            f.write(b'c')
+        before = self.state_snapshot()
+        self.assertIsNotNone(self.chain_reason(ctx))
+        self.assertTrue(self.review_chain(ctx, current, review['sha256'])['isError'])
+        self.assert_unchanged(before)
+        with ctx['old'].open('r+b') as f:
+            f.seek(start)
+            f.write(b'b')
+        self.renew_adopted_chain(call, epoch)
+        current, review = self.preview_chain(ctx)
+        self.assert_chain_bound(ctx, current, review)
+        state, prior = self.read_checkpoint(), json.loads(saved)
+        for key in ('mode', 'reason', 'unresolved'):
+            self.assertEqual(state[key], prior[key])
+        self.assertNotIn('originOpening', state)
 
     def test_adopted_stepwise_parent_preserves_pause(self):
         from tests.product.test_task_checkpoint import WorkspaceGuidanceFixture
@@ -4841,7 +4947,7 @@ fs.closeSync = fd => { const was = tracked.delete(fd), hit = expireMode === 'pos
         host = self.params['_meta']['x-codex-turn-metadata']
         legacy = dict(threadId=host['thread_id'], turnId=host['turn_id'],
                       model=host['model'], hostVersion=host['codex_version'])
-        for old_policy in (legacy, dict(legacy, policyVersion=9), dict(legacy, policyVersion=11)):
+        for old_policy in (legacy, dict(legacy, policyVersion=9), dict(legacy, policyVersion=11), dict(legacy, policyVersion=14)):
             legacy_hash = hashlib.sha256(json.dumps(old_policy, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             legacy_proof = corrupt_copy(lambda o: o.update(hostHash=legacy_hash))
             proof_path.write_bytes(legacy_proof)

@@ -3168,8 +3168,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if ((stream || pairedStart) && index === start && !prior) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
       if (stream) matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
+      if (checkUnsealed && splitModeContext(line) && !scan.originOpening) {
+        return empty('native-input-control-needs-reconciliation');
+      }
       if (stream?.openingRows || pairedStart) {
         const root = sealedRootStart(header, line, binding);
+        if (scan.originOpening && (!splitModeContext(line) || root?.settingsOffset !== scan.originOpening.offset)) {
+          return empty('native-input-evidence-changed');
+        }
         if (root?.conflict || root && retainedRestart) return empty('native-input-current-turn-conflict');
         if (root) {
           taskStart = root.start;
@@ -4226,9 +4232,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
             [null, 'composer'].some(trigger => ordinaryRootStart(taskStart.payload, binding, {mode: turnMode}, trigger)) &&
             boundedText(payload.model, 200)) {
           const next = {...binding, turnId: payload.turn_id, model: payload.model};
-          // Prove the next origin without depending on records before this context.
+          // Prove the input at the context and preserve any split mode separately.
           if (adjacent) stream.startRoot();
-          renewalCandidate = {origin: {source: next, promptSha256: nextHook.promptSha256, offset: row.offset},
+          renewalCandidate = {origin: {source: next, promptSha256: nextHook.promptSha256, offset: row.offset,
+              ...(splitModeContext(line) ? {openingContext: line} : {})},
             match: originMatcher(line, null, next, nextHook.promptSha256, scan.retainedCursor.endOffset)};
         }
         turn = payload.turn_id;
@@ -4691,6 +4698,12 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       parseRow(rows[nextIndex]), next.source);
   const advancePermissions = opening?.settings && opening.start.payload.turn_attribution?.turn_trigger === 'composer' &&
     hookSettings === sha(composerSettingsIdentity(opening.settings));
+  const pairAt = (i, source) => capturePairedOpening(
+    rows.slice(Math.max(0, i - MAX_OPENING_ROWS - 1), i), parseRow(rows[i]), source,
+    tail.subarray(0, rows[i].offset - tailOffset), rows[i].offset);
+  const firstPair = !stream && !scan.retainedCursor && !scan.adoptedReceipts && !withDirectory &&
+    start >= 2 && pairAt(start, binding);
+  const nextPair = advancePermissions && pairAt(nextIndex, next.source);
   if (pendingDirectory) return empty('native-adopted-permission-delta-unverified');
   if (ancestor?.segmented && adoptedBoundary) {
     if (permissionBody) adoptedBoundary.permissionBodyHash = permissionBody;
@@ -4705,9 +4718,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     ...(rotate ? {independentOrigin: {...independentOrigin,
       ...(stream?.startRoot && !permissionsChanged && permissionsHash ? {permissionBaseline: permissionsHash} : {}),
       signalsSha256: sha(signals.filter(([offset]) => offset >= independentOrigin.offset))}, sealedInputs: inputIndex} : {}),
+    ...(firstPair ? {pairedOpening: firstPair} : {}),
     ...(scan.collectSignals ? {signals} : {}),
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
       ...(advancePermissions ? {permissionBaseline: hookPermissions} : {}),
+      ...(nextPair ? {pairedOpening: nextPair} : {}),
       cursor: cursorAt(nextOffset, signals.filter(([offset]) => offset >= nextOffset))}} : {}),
     ...(resumes.length ? {recoveredControl: {resumes, cursor}, recoveredInterruptOffsets} : {}),
     ...(selectedPart ? {selectedPart} : {}),
@@ -4764,7 +4779,35 @@ function sealedRootStart(rows, context, binding) {
     }
     if (!edge.complete) return null;
   }
-  return {start, offset: rows[i].offset, settings: prev};
+  return {start, offset: rows[i].offset, settings: prev, settingsOffset: prev ? rows[i - 1].offset : null};
+}
+
+// A persistent Desktop turn may put its mode only in the settings/start
+// pair before turn_context. Keep the v1 input cursor at the context and
+// bind only that opening (including intervening notices and line endings).
+function splitModeContext(line) {
+  return line?.type === 'turn_context' && line.payload?.effort === 'persistent' &&
+    !Object.hasOwn(line.payload, 'collaboration_mode');
+}
+
+function capturePairedOpening(records, context, binding, bytes, anchor) {
+  if (!splitModeContext(context)) return null;
+  const root = sealedRootStart(records, context, binding);
+  const offset = root?.settingsOffset;
+  const digest = openingBytesDigest(bytes, anchor, offset);
+  return digest ? {offset, sha256: digest} : null;
+}
+
+function openingBytesDigest(bytes, anchor, offset) {
+  const size = anchor - offset;
+  // Include the preceding LF in the read budget, not in the opening.
+  if (!integer(offset) || !offset || !integer(size) || !size || size >= HEAD_BYTES ||
+      size >= bytes.length || bytes.at(-size - 1) !== 10 || bytes.at(-1) !== 10) return null;
+  return sha256(bytes.subarray(-size));
+}
+
+function matchesOpening(bytes, anchor, pin) {
+  return typeof pin.sha256 === 'string' && openingBytesDigest(bytes, anchor, pin.offset) === pin.sha256;
 }
 
 async function verifyLongInput(source, publish) {
@@ -4828,7 +4871,13 @@ async function verifyLongInput(source, publish) {
     const readHeader = () => readSlice(fd, from, tailOffset - from);
     const startRoot = () => { nextDigest = crypto.createHash('sha256'); };
     const stream = {rows: readRows, hashAt: end => hashes.get(end), extendRange,
-      openingRows: () => (header = readHeader()).at(-1) === 10 ? completeLines(header, from, from > 0) : [],
+      openingRows: () => {
+        header = readHeader();
+        if (scan.originOpening && !matchesOpening(header, tailOffset, scan.originOpening)) {
+          throw new Error('native-input-evidence-changed');
+        }
+        return header.at(-1) === 10 ? completeLines(header, from, from > 0) : [];
+      },
       rotationCursor, startRoot: eligible && startRoot, mustAdvance: split && eligible,
       restartRoot: eligible && scan.verifiedSpan && (() => { stream.mustAdvance = true; startRoot(); })};
     const scanRows = scanInputRows(null, {length: size - tailOffset}, tailOffset, binding, scan, identity, headHash, sourceRef, stream);
@@ -4876,6 +4925,16 @@ async function verifyLongInput(source, publish) {
     const origin = evidence.independentOrigin;
     const advance = eligible && origin;
     if (origin && Number(identity.size) - origin.offset > MAX_LONG_BYTES) throw new Error('native-input-recovery-range-exceeded');
+    // Only the selected new root can need this bounded lookbehind. Its
+    // entire opening is already inside the prefix rehashed below.
+    if (origin?.openingContext) {
+      const begin = Math.max(tailOffset, origin.offset - HEAD_BYTES);
+      const bytes = readSlice(fd, begin, origin.offset - begin);
+      const opening = capturePairedOpening(completeLines(bytes, begin, true),
+        origin.openingContext, origin.source, bytes, origin.offset);
+      delete origin.openingContext;
+      if (opening) origin.pairedOpening = opening;
+    }
     let suffixHash = origin && crypto.createHash('sha256');
     function rehash(position, count) {
       const bytes = readSlice(fd, position, count);
@@ -4900,6 +4959,7 @@ async function verifyLongInput(source, publish) {
     let nextOrigin;
     if (advance) {
       nextOrigin = {inputBasis: scan.nextBasis, permissionBaseline: origin.permissionBaseline, restartSha256: origin.restartSha256,
+        ...(origin.pairedOpening ? {pairedOpening: origin.pairedOpening} : {}),
         cursor: {...evidence.cursor, anchorOffset: origin.offset,
         signalsSha256: origin.signalsSha256, prefixSha256: nextDigest.digest('hex')}};
       delete evidence.independentOrigin;
@@ -6246,7 +6306,7 @@ async function rolloutPageChain(previous, current, next, head, parent, scan, ste
       const cursor = scan.retainedCursor;
       if (child.base.end_byte_offset < cursor.endOffset) throw new Error('native-input-evidence-changed');
       if (!stepwise && child.base.end_byte_offset - cursor.anchorOffset > MAX_LONG_BYTES) {
-        const {oldSnap} = readOldSnapshotHead(previous, next, pages, child.base, cursor);
+        const {oldSnap} = readOldSnapshotHead(previous, next, pages, child.base, cursor, scan.originOpening);
         verifySnapshotsUnchanged(oldSnap, next, pages);
         throw new Error('native-adopted-parent-step-required');
       }
@@ -6364,9 +6424,10 @@ function verifySnapshotsUnchanged(oldSnap, next, pages) {
   }
 }
 
-function readOldSnapshotHead(previous, next, pages, base, cursor) {
+function readOldSnapshotHead(previous, next, pages, base, cursor, opening) {
   const oldSnap = {};
-  const oldHeadRead = readNativeTranscript(previous, {now: Date.now(), maxAgeMs: 1, pageSnapshot: true}, oldSnap);
+  const oldHeadRead = readNativeTranscript(previous, {now: Date.now(), maxAgeMs: 1, pageSnapshot: true,
+    pageOpening: opening, anchor: cursor.anchorOffset}, oldSnap);
   const oldFirst = oldHeadRead?.pageSnapshot ? completeLines(oldSnap.head, 0, false)[0] : null;
   const oldHead = oldFirst ? parseRow(oldFirst) : null;
   const ok = Boolean(oldHeadRead?.pageSnapshot && oldHead?.payload?.history_mode === 'paginated' &&
@@ -6379,7 +6440,7 @@ function readOldSnapshotHead(previous, next, pages, base, cursor) {
 
 function adoptedHostHash({threadId, turnId, model, hostVersion}) {
   // Reuse completed evidence only under the same input-classification rules.
-  return sha({threadId, turnId, model, hostVersion, policyVersion: 14});
+  return sha({threadId, turnId, model, hostVersion, policyVersion: 15});
 }
 
 function cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, receiptsHash, hostHash) {
@@ -6447,7 +6508,7 @@ async function readNativeRolloutAncestorMetered(previous, current, scan, nextSca
   const {next, nextWitness, pages, base, nextHeadSha, successorSource} =
     await initAdoptedChain(previous, current, scan, nextScan, allowCache, allowCache && cached.recentCapturedInput);
   if (allowCache) {
-    const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base, scan.retainedCursor);
+    const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base, scan.retainedCursor, scan.originOpening);
     const specs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, cut: p.cut})),
       {snapshot: next, headSha256: nextHeadSha, cut: null}];
     if (cachedBaseMatches(cached, oldSnap, oldHeadSha, base, scan, sha(scan.adoptedReceipts), adoptedHostHash(nextScan.host)) &&
@@ -6618,7 +6679,8 @@ async function advanceParent(previous, snapshot, headSha256, base, scan, prior) 
     {...scan, captured: receipts, yieldEvery: 256,
       coverage: discarded ? scan.coverage : scan.coverage?.filter(row => row.recordOffset < endOffset),
       adoptedAncestor: {endOrdinalExclusive: endOrdinal, segmented: true, partial: !discarded}},
-    identity, headSha256, sourceRef, {rows: () => rows, hashAt, parent: prior});
+    identity, headSha256, sourceRef, {rows: () => rows, hashAt, parent: prior,
+      ...(!prior && snapshot.openingRows ? {openingRows: () => snapshot.openingRows} : {})});
   if (evidence.state !== 'observed') throw new Error(evidence.reason);
   const {records, boundary} = validateAdoptedParentReceipts(evidence, discarded, receipts, !discarded);
   if (!discarded && boundary.ordinal !== endOrdinal - 1) throw new Error('native-adopted-parent-inputs-incomplete');
@@ -6647,7 +6709,7 @@ async function advanceAdoptedChainProofMetered(previous, current, scan, nextScan
   const read = (binding, inputScan, snapshot) => readNativeTranscript(binding, {now: Date.now(), maxAgeMs: 1, inputScan}, snapshot);
   const {next, nextWitness, head, pages, base: base0, nextHeadSha, successorSource} =
     await initAdoptedChain(previous, current, scan, nextScan, true, cachedProof?.recentCapturedInput);
-  const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base0, scan.retainedCursor);
+  const {oldSnap, oldHeadSha} = readOldSnapshotHead(previous, next, pages, base0, scan.retainedCursor, scan.originOpening);
   const chainSpecs = [...pages.map(p => ({snapshot: p.snapshot, headSha256: p.headSha256, base: p.base, cut: p.cut, final: false})),
     {snapshot: next, headSha256: nextHeadSha, base: head.payload.history_base, cut: null, final: true}];
   const receiptsHash = sha(scan.adoptedReceipts), hostHash = adoptedHostHash(nextScan.host);
@@ -7408,7 +7470,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const maxAgeMs = options.maxAgeMs;
   if (!options.toolFailure && (!integer(now) || !integer(maxAgeMs) || maxAgeMs === 0)) return empty('observation-time-invalid');
   const proofOnly = Object.hasOwn(options, 'retryHost');
-  const readHeader = !inputScan && !proofOnly || (inputScan ?? options.retryInputScan)?.permissionBaseline;
+  const openingPin = (inputScan ?? options.retryInputScan)?.originOpening;
+  const readHeader = !inputScan && !proofOnly || openingPin || (inputScan ?? options.retryInputScan)?.permissionBaseline;
   const accepted = options.acceptedExecution;
   if (Object.hasOwn(options, 'acceptedExecution') && (!accepted || typeof accepted !== 'object' || Array.isArray(accepted) ||
       Object.keys(accepted).sort().join(',') !== 'model,turnId' ||
@@ -7521,7 +7584,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return empty('native-input-evidence-changed');
       }
     }
-    const exceedsRetainedRange = retained && beyondRetainedRange(retained, size, inputScan?.permissionBaseline);
+    const exceedsRetainedRange = retained && beyondRetainedRange(retained, size, inputScan?.permissionBaseline || openingPin);
     if (inputScan?.renewedSourceSize !== undefined && (!integer(inputScan.renewedSourceSize) || physicalSize < inputScan.renewedSourceSize)) {
       return empty('native-input-evidence-changed');
     }
@@ -7562,6 +7625,16 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tail = readSlice(fd, tailOffset, size - tailOffset, TAIL_BYTES);
       retainedOrigin = true;
     } else if (options.pageSnapshot) {
+      // Check the old opening even when a cached parent skips parsing.
+      const {anchor, pageOpening} = options;
+      if (pageOpening) {
+        const start = pageOpening.offset - 1;
+        if (!snapshot || !integer(anchor) || !integer(start) || anchor > size || anchor <= start ||
+            anchor - start > HEAD_BYTES) return empty('native-input-evidence-changed');
+        const block = anchor <= head.length ? head.subarray(start, anchor) : readSlice(fd, start, anchor - start);
+        if (!matchesOpening(block, anchor, pageOpening)) return empty('native-input-evidence-changed');
+        snapshot.openingRows = completeLines(block, start, true);
+      }
       // 只读页快照：仅取得头部、文件身份与路径围栏，正文由调用方按页边界分块读取。
       tailOffset = size;
       tail = Buffer.alloc(0);
@@ -7615,6 +7688,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     tailOffset += lookbehind;
     const prior = tailOffset <= head.length ? head.subarray(0, tailOffset) : tail.subarray(0, lookbehind);
     tail = tail.subarray(lookbehind);
+    if (openingPin && !matchesOpening(prior, tailOffset, openingPin)) return empty('native-input-evidence-changed');
     if (prior.at(-1) === 10) {
       const start = tailOffset - prior.length;
       beforeOrigin = completeLines(prior, start, start > 0);
