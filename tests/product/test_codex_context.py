@@ -561,6 +561,18 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
     def test_delegation_rebuild_requires_the_original_permissions_usage_and_opening(self):
         self.check_origin_case('rebuild')
 
+    def test_regular_turn_reuses_latest_usage_when_compaction_has_its_own_id(self):
+        self.native_context()
+        path = self.rollout_path()
+        header, context, user, _ = self.read_rollout(path)
+        turn, model = (context['payload'][k] for k in ('turn_id', 'model'))
+        context['payload'].update(root_turn_id=turn,
+            collaboration_mode={'mode': 'default', 'settings': {'model': model}})
+        stamp = context['timestamp']
+        begin = started_root(turn, 'composer', int(dt.datetime.fromisoformat(stamp).timestamp()))
+        begin['payload']['model_context_window'] = 258400
+        self.check_hook_rebuild(path, [header, begin, context, user], stamp, composer=True)
+
     def test_delegation_reconciliation_before_first_bind_preserves_the_opening(self):
         self.check_origin_case('review-before-bind')
 
@@ -627,7 +639,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
         else:
             selected.extend(rows[2:])
         if variant in ('rebuild', 'review-before-bind'):
-            self.check_delegation_rebuild(transcript, selected, stamp, variant == 'review-before-bind')
+            self.check_hook_rebuild(transcript, selected, stamp, variant == 'review-before-bind')
             return
         self.write_rollout(transcript, [dict(row, timestamp=stamp, ordinal=i)
                                         for i, row in enumerate(selected)])
@@ -709,7 +721,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(self.receipt_path().read_bytes(), before_receipt)
 
 
-    def check_delegation_rebuild(self, path, rows, stamp, review=False):
+    def check_hook_rebuild(self, path, rows, stamp, review=False, composer=False):
         thread, model = self.turn_metadata['session_id'], self.turn_metadata['model']
         context = rows[2]['payload']
         turn, root = context['turn_id'], context['root_turn_id']
@@ -726,6 +738,9 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
         later = deepcopy(settings)
         observed = later['payload']['thread_settings']
         observed['reasoning_effort'] = observed['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        if composer:
+            context['effort'] = 'persistent'
+            settings = deepcopy(later)
         usage = self.response_usage_record(turn)
         usage['payload'].update(root_turn_id=root, model=model)
         initial_world = deepcopy(world)
@@ -745,6 +760,108 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.write_rollout(path, [dict(row, timestamp=stamp, ordinal=i) for i, row in enumerate(records)])
         def evidence():
             return self.native_input_preview()['nativeInputEvidence']
+        if composer:
+            extra = 'Leave the notification paused.'
+            extension = typed_user_text(turn, 'last-correction', extra)
+            self.submit_native_prompt(extra, path, self.turn_metadata)
+            before = self.state_snapshot()
+
+            def inspect(items):
+                write(items + [extension])
+                check = evidence()
+                self.assertEqual(self.state_snapshot(), before)
+                return check
+
+            failed = rollout_event('item_completed', thread_id=thread, turn_id=turn,
+                started_at_ms=millis, completed_at_ms=millis, item=dict(
+                    type='CommandExecution', id='command', process_id='124', command=['probe'],
+                    cwd='other', parsed_cmd=[], source='unified_exec_startup', status='failed',
+                    aggregated_output='', exit_code=1, duration=dict(secs=0, nanos=0)))
+            output = rollout_item('custom_tool_call_output', call_id='response', output='Failed',
+                internal_chat_message_metadata_passthrough={'turn_id': turn})
+            adjacent = [failed, output, frames[4]]
+            fresh = self.response_usage_record(turn, 2)
+            fresh['payload']['model'] = model
+            second = deepcopy(frames)
+            second[0]['payload'].update(latest_token_usage_record=fresh['payload'],
+                                        compaction_response_id='another-compaction')
+            second[5]['payload']['item']['id'] = 'second-rebuild'
+            for checks in (prefix + frames + [fresh] + second, prefix + frames, prefix + adjacent + frames):
+                independent = inspect(checks)
+                self.assertEqual(independent['state'], 'observed', independent)
+                self.assertEqual(len(independent['records']), 2)
+                self.assertTrue(independent['latestNativeInputsComplete'])
+                self.assertTrue(independent['latestInputReconciled'])
+            for change in ('missing', 'mismatch', 'stale', 'replay', 'wrong-session', 'foreign-command',
+                           'foreign-output', 'approval', 'late', 'no-completion', 'model', 'empty-id',
+                           'changed-permissions', 'cross-session', 'cross-root', 'sample-replay',
+                           'replayed-pair', 'repeated-marker'):
+                with self.subTest(change=change):
+                    opening, body = deepcopy(prefix), deepcopy(frames)
+                    if change == 'missing':
+                        opening.pop()
+                    elif change == 'mismatch':
+                        body[0]['payload']['latest_token_usage_record']['usage']['total_tokens'] += 1
+                    elif change == 'stale':
+                        opening.append(self.response_usage_record(turn, 2))
+                    elif change == 'replay':
+                        opening.extend(frames)
+                    elif change == 'wrong-session':
+                        opening[-1]['payload']['session_id'] = 'foreign'
+                    elif change == 'foreign-command':
+                        opening.append(deepcopy(failed))
+                        opening[-1]['payload']['turn_id'] = 'other'
+                    elif change == 'foreign-output':
+                        opening.append(deepcopy(output))
+                        opening[-1]['payload']['internal_chat_message_metadata_passthrough']['turn_id'] = 'other'
+                    elif change == 'approval':
+                        body[2]['payload']['approval_policy'] = 'never'
+                    elif change == 'late':
+                        body[5]['payload']['started_at_ms'] += 500
+                    elif change == 'no-completion':
+                        body.pop()
+                    elif change == 'model':
+                        opening[-1]['payload']['model'] = 'other'
+                    elif change == 'empty-id':
+                        body[0]['payload']['compaction_response_id'] = ''
+                    elif change == 'changed-permissions':
+                        opening.insert(-1, deepcopy(world))
+                        body[1]['payload']['state']['permissions']['instructions'] = 'different'
+                    elif change in ('cross-session', 'cross-root'):
+                        opening.append(deepcopy(output))
+                        field = 'thread_id' if change == 'cross-session' else 'root_turn_id'
+                        opening[-1]['payload']['internal_chat_message_metadata_passthrough'][field] = 'other'
+                    elif change == 'sample-replay':
+                        opening.extend([fresh, usage])
+                    elif change == 'replayed-pair':
+                        opening.extend(frames + [usage])
+                        body[0]['payload']['compaction_response_id'] = 'another-compaction'
+                    elif change == 'repeated-marker':
+                        opening.extend(frames + [fresh])
+                        body[0]['payload']['latest_token_usage_record'] = fresh['payload']
+                    self.assertEqual(inspect(opening + body)['state'], 'unknown')
+            write(prefix + adjacent + frames + [extension])
+            preview = self.native_input_preview()
+            self.assert_bound(preview['epoch'], 0, **output_contract('Preserve corrections', 'Keep sending paused'))
+            reread = evidence()
+            self.assertEqual(reread['state'], 'observed', reread)
+            self.assertTrue(reread['latestInputReconciled'])
+            self.assertEqual(reread['cursor'], independent['cursor'])
+            saved = prefix + adjacent + frames + [extension]
+            for change in ('fresh', 'replay', 'foreign', 'reused-marker'):
+                with self.subTest(bound=change):
+                    growth = deepcopy([fresh, output] + second)
+                    if change == 'replay':
+                        growth[0] = usage
+                        growth[2]['payload']['latest_token_usage_record'] = usage['payload']
+                    elif change == 'foreign':
+                        growth[1]['payload']['internal_chat_message_metadata_passthrough']['session_id'] = 'other'
+                    elif change == 'reused-marker':
+                        growth[2]['payload']['compaction_response_id'] = 'separate-response'
+                    write(saved + growth)
+                    result = evidence()
+                    self.assertEqual(result['state'], 'observed' if change == 'fresh' else 'unknown', result)
+            return
         expected = ['actual-human']
         if review:
             expected.append('early-steer')

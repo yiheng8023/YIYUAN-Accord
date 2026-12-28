@@ -1797,7 +1797,9 @@ function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, prev
         !edge.complete && (line.ordinal !== edge.ordinal + 1 || at < edge.at || sha(usage) !== edge.usageHash) ||
         (edge.delegationRoot ? !boundedText(p.compaction_response_id, 200) ||
           usage.response_id === p.compaction_response_id || sha(usage) !== edge.delegatedUsageHash :
-          usage.response_id !== p.compaction_response_id) || !permissionsHash && !edge.firstPermissions ||
+          usage.response_id !== p.compaction_response_id &&
+            !(edge.composerUsage && boundedText(p.compaction_response_id, 200) &&
+              edge.composerUsage === sha(usage))) || !permissionsHash && !edge.firstPermissions ||
         !Object.entries(p.resume_metadata.previous_turn_settings).every(([key, value]) =>
           Object.hasOwn(original, key) && canonical(original[key]) === canonical(value))) return false;
   } else if (n === 1) {
@@ -1848,6 +1850,36 @@ function adoptedPreContextCompaction(rows, index, binding, {turn, previousContex
 function nativeRootUsage(line, binding, turn, model, root = turn) {
   return line?.type === 'token_usage_record' && nativeExecutionRecord(line, binding, turn, root, model) &&
     (!Object.hasOwn(line.payload, 'model') || line.payload.model === model);
+}
+
+// A composer can compact just after a tool returns. Carry the exact sample
+// across consecutive outputs only. Neither response ID may be recycled later
+// in the retained turn, including across the checkpoint cursor.
+function composerRebuildUsage(prior, seen, row, line, binding, turn, model, hookAt) {
+  const {type, payload, ordinal} = line;
+  const usage = type === 'token_usage_record', marker = type === 'compacted';
+  if (!prior && !usage && !marker) return null;
+  if (usage || marker) {
+    const id = usage ? payload?.response_id : payload?.compaction_response_id;
+    if (!boundedText(id, 200) || seen.has(id)) return null;
+    seen.add(id);
+  }
+  const at = rolloutUtcTime(line.timestamp);
+  if (!at || !integer(ordinal)) return null;
+  if (usage) {
+    return at >= hookAt && nativeRootUsage(line, binding, turn, model)
+      ? {at, ordinal, hash: sha(payload)} : null;
+  }
+  if (!prior || at < prior.at || ordinal !== prior.ordinal + 1) return null;
+  const output = type === 'response_item' &&
+    ['function_call_output', 'custom_tool_call_output'].includes(payload?.type) &&
+    boundedText(payload.call_id, 200) && retryRecordIsBenign(row, line) &&
+    payload.internal_chat_message_metadata_passthrough?.turn_id === turn &&
+    inputOwnerMatches(line, binding.sessionId, turn);
+  if (marker || tokenCountEvent(line) || output || commandResult(line, binding.sessionId, turn)) {
+    return {at, ordinal, hash: prior.hash};
+  }
+  return null;
 }
 
 function rolloutUtcTime(value) {
@@ -2923,9 +2955,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   // Adopted pages validate every opening before scanning their inputs.
   const checkHookEdges = !scan.adoptedReceipts;
   const matchedTurns = new Set();
+  const composerResponses = new Set();
   let openingWitness = null, compactedAt = null, restoredAt = null;
   let hookRebuild = null, hookPermissions, hookSettings;
-  let delegationPin = null, delegatedUsageHash = null;
+  let delegationPin = null, delegatedUsageHash = null, composerUsage = null;
   let openingStart = null, canReopen = true;
   const fromHeader = stream && tailOffset === 0;
   if (fromHeader) header = [];
@@ -3937,6 +3970,10 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     if (delegation && line.type === 'token_usage_record') {
       delegatedUsageHash = nativeRootUsage(line, binding, turn, model, hookRoot) ? sha(payload) : null;
     }
+    if (checkHookEdges && !freshRoot && turn === binding.turnId && hookRoot === turn &&
+        matchedTurns.has(turn)) {
+      composerUsage = composerRebuildUsage(composerUsage, composerResponses, row, line, binding, turn, model, hookAt);
+    } else composerUsage = null;
     // A Hook can be the last input before a rebuild on either side of
     // the retained cursor. Check the *prior* permissions and settings and
     // the complete ordered sequence even in the short reader.
@@ -3949,7 +3986,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       const permissions = hookRebuild.permissions;
       const next = nextCheckpointRebuild(prior, line, binding, edge, permissions, previousContext);
-      if (next === false && (edge.delegationRoot || prior.step >= 3)) matchedConflict = true;
+      if (next === false && (edge.delegationRoot || edge.composerUsage || prior.step >= 3)) matchedConflict = true;
       if (prior.step === 2 && next) rebuildingContext = true;
       hookRebuild = next ? {...hookRebuild, prior: next} : null;
     } else if (checkHookEdges && !freshRoot && line.type === 'world_state' &&
@@ -3981,12 +4018,14 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           const edge = {turnId: turn, candidateModel: model, context: previousContext, settings,
             mode: turnMode ?? view.collaboration_mode?.mode, attribution: attr, complete: true};
           if (delegation) Object.assign(edge, {delegationRoot: root, delegatedUsageHash, mode});
+          else if (attr.turn_trigger === 'composer') edge.composerUsage = composerUsage?.hash;
           const permissions = hookPermissions === undefined ? permissionsHash : hookPermissions;
           edge.firstPermissions = hookPermissions === undefined && !permissions && !permissionsChanged &&
             turn === binding.turnId && view !== previousContext && !scan.permissionBaseline;
           const prior = nextCheckpointRebuild(null, line, binding, edge, permissions, previousContext);
           if (prior) hookRebuild = {edge, permissions, prior};
         }
+        composerUsage = null;
         if (delegation) {
           if (!hookRebuild) matchedConflict = true;
           delegatedUsageHash = null;
@@ -4695,7 +4734,8 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   if (ancestor && previousOrdinal !== ancestor.endOrdinalExclusive - 1) return empty('native-input-evidence-changed');
   // A genuine pending input still needs to be shown. It prevents saving and
   // its own reconciliation rechecks the conflicting edge before acceptance.
-  if ((matchedConflict || hookRebuild?.edge.delegationRoot || hookRebuild?.prior.step >= 3) && !pendingInputs.length) {
+  if ((matchedConflict || hookRebuild?.edge.delegationRoot || hookRebuild?.edge.composerUsage ||
+      hookRebuild?.prior.step >= 3) && !pendingInputs.length) {
     return empty('native-input-control-unrecognized');
   }
   if (extension && !prefixTurnMatched || !ancestor && ((scan.sealedByOffset ? !inputIndex || !seenTurnContexts.has(hooks[inputIndex - 1].turnId) ||
@@ -7373,6 +7413,12 @@ function retryNonControlAppend(row, binding, onlyType = null) {
 }
 
 function completedCommand(line, thread, turn) {
+  return line.payload?.item?.status === 'completed' && commandResult(line, thread, turn);
+}
+
+// For usage continuity a failed command is still output. Never treat it as a
+// successful execution, or take the command's cwd as a new task workspace.
+function commandResult(line, thread, turn) {
   const p = line.payload;
   if (line.type !== 'event_msg' || !producerKeys(p,
       ['type', 'thread_id', 'turn_id', 'item', 'started_at_ms', 'completed_at_ms']) ||
@@ -7384,7 +7430,7 @@ function completedCommand(line, thread, turn) {
     item.type === 'CommandExecution' && boundedText(item.id, 200) && boundedText(item.process_id, 200) &&
     Array.isArray(item.command) && item.command.length > 0 && item.command.every(text) &&
     text(item.cwd) && Array.isArray(item.parsed_cmd) &&
-    item.source === 'unified_exec_startup' && item.status === 'completed' &&
+    item.source === 'unified_exec_startup' && ['completed', 'failed'].includes(item.status) &&
     typeof item.aggregated_output === 'string' && Number.isSafeInteger(item.exit_code) &&
     producerKeys(item.duration, ['secs', 'nanos']) && integer(item.duration.secs) &&
     integer(item.duration.nanos) && item.duration.nanos < 1000000000;
