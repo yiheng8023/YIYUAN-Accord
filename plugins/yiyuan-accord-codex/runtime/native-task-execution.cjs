@@ -650,6 +650,8 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
+    supplementSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
+      description: 'After a supplement, commit requires latestSupplementSha256 here and freshly reviewed continuation and postRelease instructions.'},
     deadlineMs: {type: 'integer', minimum: 1}, authoritySourceRef: string, quiescenceSourceRef: string,
     sandbox: {type: 'string', enum: ['read-only', 'workspace-write']},
     writeScope: {type: 'object', additionalProperties: false, properties: {authoritySourceRef: string,
@@ -925,6 +927,8 @@ function createNativeTaskExecution(options) {
       target: view?.target || null, writer: view?.writer || 'source',
       sourceRecovery: view?.sourceRecovery || 'retained',
       intakeSupplementCount: view?.intakeSupplements?.length ?? 0,
+      ...(view?.intakeSupplements?.length ? {latestSupplementSha256:
+        view.intakeSupplements.at(-1)?.supplementBinding?.receipt?.inputSha256} : {}),
       pendingEffect: view?.pendingEffect ? {kind: view.pendingEffect.kind, method: view.pendingEffect.method || null,
         requestRef: view.pendingEffect.requestRef || null} : null,
       nativeClosed: view?.nativeClosed || null, failure: slot.failure || view?.failure?.code || null,
@@ -1378,7 +1382,8 @@ function createNativeTaskExecution(options) {
       inventory: ['skillQuery', 'semanticOffset'], 'prepare-skill': ['skillRequest'],
       prepare: ['epoch', 'expectedRevision', 'scopeRef', 'model', 'effort', 'intake', 'continuation', 'postRelease', 'deadlineMs', 'authoritySourceRef', 'quiescenceSourceRef', 'skillRequest', 'skillRequests', 'sandbox', 'writeScope'],
       inspect: ['operationId', 'applicationGraph'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
-      'supplement-intake': ['operationId', 'intake', 'sourceRef'], commit: ['operationId'], release: ['operationId'],
+      'supplement-intake': ['operationId', 'intake', 'sourceRef'],
+      commit: ['operationId', 'supplementSha256', 'continuation', 'postRelease'], release: ['operationId'],
       review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
@@ -1848,7 +1853,9 @@ function createNativeTaskExecution(options) {
       if (args.action === 'supplement-intake' || args.action === 'commit' || args.action === 'release') {
         if (slot.recovery) fail('operation-not-executable');
         const run = args.action === 'supplement-intake' ? () => slot.engine.supplement({input: args.intake, sourceRef: args.sourceRef})
-          : () => slot.engine[args.action]({requestedByCall: source.callId});
+          : () => slot.engine[args.action]({requestedByCall: source.callId,
+              ...Object.fromEntries(['supplementSha256', 'continuation', 'postRelease']
+                .filter(key => Object.hasOwn(args, key)).map(key => [key, args[key]]))});
         const value = launch(slot, run);
         registerRequest(requestId, slot);
         return {isError: false, value};

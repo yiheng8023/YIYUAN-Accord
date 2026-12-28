@@ -1159,6 +1159,9 @@ async function observe(requestId, corruption) {
         self.assertEqual(len(turns),3)
         self.assertTrue(all(t['sandboxPolicy']=={'type':'readOnly'} for t in turns[:2]))
         self.assertEqual(r['verdicts'].count('accepted'),2)
+        self.assertEqual(turns[-1]['input'][0]['text'],
+                         'Inspect the earlier submission only. Leave the original unchanged.')
+        self.assertEqual(r['snapshots'][-1]['continuationRevision']['intakeTurnId'], 'turn-2')
         r=self.run_case('bad-extra-context')
         self.assertIsNotNone(r['error'])
         self.assertEqual(sum(c['method']=='turn/start' for c in r['calls']),1)
@@ -1166,6 +1169,29 @@ async function observe(requestId, corruption) {
         r=self.run_case('reuse-first-intake')
         self.assertIsNotNone(r['error'])
         self.assert_no_calls(r, 'thread/unsubscribe')
+
+    def test_supplement_needs_reviewed_work_before_transferring_the_writer(self):
+        for revision in ('missing', 'stale', 'wrong-input', 'blank', 'policy'):
+            with self.subTest(revision=revision):
+                result = self.run_case('extra-context', extraReview=revision)
+                self.assertIsNotNone(result['error'])
+                self.assertEqual(sum(c['method']=='turn/start' for c in result['calls']), 2)
+                self.assertTrue(all(s['writer'] == 'source' for s in result['snapshots']))
+                self.assert_no_calls(result, 'thread/unsubscribe')
+
+    def test_receipt_recovery_uses_the_reviewed_action_after_supplement(self):
+        for mode in ('success', 'original-after-review'):
+            with self.subTest(mode=mode):
+                result = self.run_case('lost-continuation-ack', extraReview='revised', reconcile=mode,
+                    rpcFailureRef={'connectionId':'test-connection','hostVersion':'fixture-host',
+                        'requestId':'reviewed-continuation','method':'turn/start'})
+                recovery = result['reconciled']['first']
+                if mode == 'success':
+                    self.assertEqual(recovery['result']['status'], 'continuation-reconciled')
+                else:
+                    self.assertEqual(recovery['error']['code'], 'RECOVERY_NATIVE_MISMATCH')
+                self.assertEqual(sum(c['method']=='turn/start' for c in result['calls']), 3)
+                self.assert_no_calls(result['reconciled'], 'turn/start', 'thread/unsubscribe')
 
     def test_same_scope_concurrent_transfers_cannot_both_dispatch(self):
         r=self.run_case('same-scope-concurrent')
@@ -3264,6 +3290,10 @@ def native_integration(codex, evidence, scenario=None):
                                     if scenario=='extra-context' and intake_reviews==1:
                                         value.update(decision='request-context',additionalInput='Additional fixed context: preserve keep.txt; no tools or writes are required.')
                                         value.pop('accepted')
+                                    elif scenario=='extra-context':
+                                        latest=facts['intakeTurns'][-1]
+                                        value['revisedContinuation']=dict(intakeTurnId=latest['turnId'],
+                                            intakeDigest=latest['inputDigest'],input=plan['continuation']['input'])
                             else: raise ValueError('unknown caller operation')
                             reply={'id':message['id'],'result':value}
                         except Exception as error: reply={'id':message['id'],'error':str(error)}

@@ -7569,6 +7569,56 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
     test_reviewed_image_keeps_the_renewed_origin_for_binding = attachment_case('renew-image')
     test_over_budget_origin_rejects_an_unanswered_call_at_the_only_cut = attachment_case('renew-unanswered')
 
+    def test_remote_opening_and_review_consume_the_same_retained_capacity(self):
+        transcript, turn, _, settings = self.reviewed_origin()
+        _, rows = self.read_current_rollout()
+        rows[2]['payload'].pop('collaboration_mode')
+        rows[2]['payload']['effort'] = 'persistent'
+        settings['reasoning_effort'] = settings['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        # Move an intact, verifiable opening beyond the initial header.
+        rows[1:2] = [rollout_item('message', role='assistant', content='x' * 70000),
+                     applied_settings(self.turn_metadata['thread_id'], settings),
+                     started_root(turn, 'composer', 1)]
+        self.write_rollout(transcript, [dict(row, ordinal=i, timestamp=rows[0]['timestamp'])
+                                         for i, row in enumerate(rows)])
+        contract = output_contract('Keep the result', 'Review the original')
+        self.assert_bound(self.receipt_epoch(), 0, **contract)
+        state = self.read_checkpoint()
+        anchor = state['nativeInputOriginProof']['cursor']['anchorOffset']
+        self.assertGreater(state['originOpening']['offset'], 64 * 1024)
+        self.assertGreater(anchor, state['originOpening']['offset'])
+        limit = anchor + (32 << 20) - (128 << 10)
+        # A small last response would otherwise appear to fit in the
+        # 128 KiB already reserved for the header and the opening.
+        self.append_origin_padding(limit - transcript.stat().st_size - 4096, transcript)
+        self.append_context_usage(4100)
+        self.append_context_usage(4200)
+        self.append_origin_padding(limit - transcript.stat().st_size - 1, transcript)
+        call = self.direct_state_caller(timeout=25)
+        before = self.state_snapshot()
+        def inspect(**opts):
+            return self._sc(call('inspect_task_state', includeContext=True, **opts))
+        near = inspect()
+        self.assertLess(near['context']['responseSpanSourceBytes'], 128 * 1024)
+        assessment = self.context_assessment(near)
+        for remaining, decision, reason in (
+            (1, 'prepare-handoff', 'response-span-would-exhaust-input-verification-window'),
+            (0, 'preserve-recovery', 'input-verification-window-full'),
+            (-1, 'preserve-recovery', 'native-input-recovery-range-exceeded'),
+        ):
+            with self.subTest(remaining=remaining):
+                view = inspect(contextAssessment=assessment)
+                context = view['context']
+                result = view['contextAssessment']
+                self.assertEqual((result['decision'], result['reasons']), (decision, [reason]))
+                if remaining < 0:
+                    self.assertEqual(context['reason'], reason)
+                else:
+                    self.assertEqual(context['inputVerificationRemainingBytes'], remaining)
+                self.assertFalse(result['sourceReleaseAllowed'])
+            with transcript.open('ab') as stream: stream.write(b'\n')
+        self.assert_unchanged(before)
+
     def reviewed_origin(self):
         self.native_context(v2=True)
         self.next_ordinal = 200

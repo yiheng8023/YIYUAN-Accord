@@ -1050,6 +1050,8 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     let intakeTurnId = null;
     let sourceReadAccepted = null;
     let accepted = null;
+    let continuationInput = plan.continuation.input;
+    let continuationRevision;
     let nextIntakeInput = plan.handoffText;
     while (true) {
       stage = 'intake';
@@ -1115,7 +1117,26 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       idleThread(sourceReadAccepted, stage, transferId);
       intakeVerificationSourceRefs.push(accepted.sourceRef);
       verificationSourceRefs[`accepted:${intakeTurns.length}`] = accepted.sourceRef;
-      if (accepted.decision === 'allow') break;
+      if (accepted.decision === 'allow') {
+        if (intakeTurns.length > 1) {
+          // A read-only correction can invalidate an initially safe action.
+          // Require the reviewer to select it again before moving the lease.
+          const current = intakeTurns.at(-1), revision = accepted.revisedContinuation;
+          if (!plainObject(revision) || Object.keys(revision).sort().join(',') !== 'input,intakeDigest,intakeTurnId' ||
+              revision.intakeTurnId !== current.turnId || revision.intakeDigest !== current.inputDigest ||
+              typeof revision.input !== 'string' || !revision.input.trim() || revision.input.length > MAX_TEXT) {
+            fail('SUPPLEMENT_REVIEW_REQUIRED', 'review the continuation against the latest intake', {
+              stage, transferId, reconciliationRequired: true,
+            });
+          }
+          continuationInput = revision.input;
+          continuationRevision = immutable({intakeTurnId: current.turnId, intakeDigest: current.inputDigest,
+            inputDigest: digest(continuationInput), sourceRef: accepted.sourceRef});
+        } else if (Object.hasOwn(accepted, 'revisedContinuation')) {
+          fail('UNEXPECTED_CONTINUATION_REVISION', 'no additional intake was requested', {stage, transferId});
+        }
+        break;
+      }
       nextIntakeInput = accepted.additionalInput;
       await record({...recordState, phase: 'context-requested', intakeTurns,
         intakeTerminals, sourceRead: summarizeThread(sourceReadAccepted),
@@ -1125,6 +1146,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
           accepted: [...intakeVerificationSourceRefs]}});
     }
     await record({...recordState, phase: 'target-accepted', intakeTurns,
+      ...(continuationRevision ? {continuationRevision} : {}),
       intakeTerminals, pendingEffect: null, sourceRead: summarizeThread(sourceReadAccepted),
       verification: {...recordState.verification,
         accepted: [...intakeVerificationSourceRefs]}});
@@ -1136,6 +1158,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
 
     stage = 'continue';
     const continueVerdict = await verifyStage('continue', {
+      continuationInput,
       connectionId: transport.connectionId,
       hostVersion: transport.hostVersion,
       source: plan.source,
@@ -1152,7 +1175,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     stage = 'continuation';
     const continuationParams = immutable({
       threadId: targetThreadId,
-      input: [{type: 'text', text: plan.continuation.input}],
+      input: [{type: 'text', text: continuationInput}],
       ...(Object.hasOwn(plan.target, 'effort') ? {effort: plan.target.effort} : {}),
       sandboxPolicy: plan.continuation.sandboxPolicy,
     });
@@ -1823,7 +1846,25 @@ async function reconcileContinuation(rawInput, dependencies) {
     const already = state.phase === 'continuation-reconciled';
     const pending = already ? state.reconciliation?.originalPendingEffect : state.pendingEffect;
     const reference = nativeRequestReference({rpcRequest: input.receipt.requestRef}, 'turn/start', state.connection || {});
-    const expectedParams = {threadId: targetId, input: [{type: 'text', text: plan.continuation.input}],
+    // Reconciliation compares the actual dispatched text with the recorded
+    // acceptance. Older, unrevised transfers still bind the initial plan.
+    let continuationInput = plan.continuation.input;
+    if (Object.hasOwn(state, 'continuationRevision')) {
+      const revision = state.continuationRevision;
+      const last = Array.isArray(state.intakeTurns) && state.intakeTurns.at(-1);
+      const reviewed = state.verification?.accepted;
+      continuationInput = pending?.params?.input?.[0]?.text;
+      if (!last || state.intakeTurns.length < 2 || last.threadId !== targetId ||
+          !plainObject(revision) || revision.intakeTurnId !== last.turnId ||
+          typeof last.input !== 'string' || last.inputDigest !== digest(last.input) ||
+          revision.intakeDigest !== last.inputDigest || !Array.isArray(reviewed) ||
+          reviewed.length !== state.intakeTurns.length || revision.sourceRef !== reviewed.at(-1) ||
+          typeof continuationInput !== 'string' || !continuationInput.trim() || continuationInput.length > MAX_TEXT ||
+          revision.inputDigest !== digest(continuationInput)) {
+        reject('INVALID_RECOVERY_STATE', 'reviewed continuation does not match the final intake');
+      }
+    }
+    const expectedParams = {threadId: targetId, input: [{type: 'text', text: continuationInput}],
       ...(Object.hasOwn(plan.target, 'effort') ? {effort: plan.target.effort} : {}), sandboxPolicy: plan.continuation.sandboxPolicy};
     if ((!already && state.phase !== 'reconciliation-required') || state.continuationTurn !== null ||
         state.failure?.code !== 'NATIVE_EFFECT_UNKNOWN' || state.failure?.stage !== 'continuation:turn-start' ||
@@ -1872,7 +1913,7 @@ async function reconcileContinuation(rawInput, dependencies) {
     const inputs = Array.isArray(observedTurn.items) ? observedTurn.items.filter(i => i.type === 'userMessage') : [];
     if (![undefined, 'full'].includes(observedTurn.itemsView) ||
         inputs.length !== 1 || inputs[0].content?.length !== 1 || inputs[0].content[0]?.type !== 'text' ||
-        inputs[0].content[0].text !== plan.continuation.input) {
+        inputs[0].content[0].text !== continuationInput) {
       reject('RECOVERY_NATIVE_MISMATCH', 'native continuation input does not match the bound action');
     }
     const verdict = await call('verify', ['continuation-reconcile', immutable({input, ledger: current,

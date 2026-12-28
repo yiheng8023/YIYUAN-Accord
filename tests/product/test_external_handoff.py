@@ -655,6 +655,7 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
 
     def test_execution_supplements_same_target_before_transfer(self):
         plan = self.execution_contract()
+        plan.update(continuation='Retry the first submission.', postRelease='Submit the next item.')
         _, _, _, call = self.start_execution_wire()
         operation = self.execution_intake(call, plan)
         before = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
@@ -670,23 +671,89 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             intake='Recheck the missing dependency before taking over.', sourceRef='intake finding: dependency effect requires review')
         self.assertTrue(duplicate['isError'])
         self.assertEqual(duplicate['structuredContent']['reason'], 'INTAKE_SUPPLEMENT_ALREADY_RECEIVED')
-        self.assertFalse(call('commit', operationId=operation)['isError'])
+        # A first review can be in flight when another omission is found.
+        # A delayed commit must not use either an earlier review or the old plan.
+        previous = basis['intakeSupplements'][0]['inputSha256']
+        self.assert_mcp_success(call('supplement-intake', operationId=operation,
+            intake='A peer only checks spelling. An earlier submission is unresolved. Do not repeat it.',
+            sourceRef='observed earlier request and missing receipt'))
+        last = self.execution_until(call, operation, lambda row:
+            row['phase'] == 'awaiting-intake-review' and row['intakeSupplementCount'] == 2 and not row['busy'])
+        updated = dict(continuation='Check the existing request without submitting anything.',
+                       postRelease='Report the outstanding decision. Keep both submissions paused.')
+        for fields in ({}, {**updated, 'supplementSha256': previous}):
+            rejected = call('commit', operationId=operation, **fields)
+            self.assert_mcp_failure(rejected)
+            self.assertEqual(rejected['structuredContent']['reason'], 'SUPPLEMENT_REVIEW_REQUIRED')
+        latest = last['latestSupplementSha256']
+        self.assertNotEqual(latest, previous)
+        for fields in ({'continuation': 'one only'}, {'postRelease': 'two only'},
+                       {**updated, 'postRelease': ' '}, {**updated, 'continuation': 'x' * 32769}):
+            rejected = call('commit', operationId=operation, supplementSha256=latest, **fields)
+            self.assert_mcp_failure(rejected)
+            self.assertEqual(rejected['structuredContent']['reason'], 'SUPPLEMENT_REVIEW_REQUIRED')
+        retained = call('inspect', operationId=operation)['structuredContent']
+        self.assertEqual((retained['phase'], retained['writer']), ('awaiting-intake-review', 'source'))
+        self.assertIsNone(retained['reviewRequest'])
+        self.assertEqual(sum(r['method'] == 'turn/start' for r in self.execution_wire()), 3)
+        self.assert_mcp_success(call('commit', operationId=operation, supplementSha256=latest, **updated))
         self.execution_accept(call, operation, 'commit')
         continued = self.execution_at_phase(call, operation, 'awaiting-release-review')
         self.assertEqual(continued['writer'], 'target')
+        self.assert_mcp_success(call('release', operationId=operation))
+        for stage in ('release', 'result', 'closed'):
+            self.execution_accept(call, operation, stage)
+        final = self.execution_state(self.execution_at_phase(call, operation, 'completed'))
+        released = final['postReleaseTurn']
+        self.assertEqual(released['receipt'], released['intakeContinuation']['receipt'])
+        self.assertEqual(final['workReview']['supplementSha256'], latest)
         turns = [r['params'] for r in self.execution_wire() if r['method'] == 'turn/start']
-        self.assertEqual(len(turns), 3)
+        self.assertEqual(len(turns), 5)
         self.assertTrue(all(r['sandboxPolicy'] == {'type': 'readOnly'} for r in turns))
-        trace = json.loads(turns[-1]['input'][0]['text'].split('\n')[-1])
-        self.assertEqual(trace['latestSupplementReceipt']['itemId'], basis['intakeSupplements'][0]['itemId'])
+        for turn, work in zip(turns[-2:], ('continuation', 'postRelease')):
+            self.assertEqual(turn['input'][-1]['text'], updated[work])
+            self.assertNotIn(plan[work], json.dumps(turn['input']))
+            trace = json.loads(turn['input'][0]['text'].split('\n')[-1])
+            self.assertEqual(trace['latestSupplementReceipt']['inputSha256'], latest)
+
+    def test_supplement_retains_writer_and_policy_until_updated_work_is_reviewed(self):
+        call, operation, _ = self.start_write_intake()
+        supplied = self._supplement_intake(call, operation)
+        latest = supplied['latestSupplementSha256']
+        work = dict(continuation='Write the revised local review only.',
+                    postRelease='Finish the revised local review. Keep publication paused.')
+        self.assert_mcp_failure(call('commit', operationId=operation, **work))
+        self.assertNotIn('thread/resume', [r['method'] for r in self.execution_wire()])
+        self.assert_mcp_success(call('commit', operationId=operation, supplementSha256=latest, **work))
+        waiting = self.execution_accept(call, operation, 'write-prepare')
+        self.assertEqual(waiting['writer'], 'source')
+        self.assertFalse((self.work / 'review.json').exists())
+        self.execution_accept(call, operation, 'commit')
+        self.execution_at_phase(call, operation, 'awaiting-release-review')
+        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 3)
+        self.assert_mcp_success(call('release', operationId=operation))
+        for stage in ('release', 'result', 'closed'):
+            self.execution_accept(call, operation, stage)
+        final = self.execution_at_phase(call, operation, 'completed')
+        self.assertTrue(final['nativeClosed']['closed'])
+        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 4)
+        turns = [r['params'] for r in self.execution_wire() if r['method'] == 'turn/start']
+        self.assertEqual([r['sandboxPolicy']['type'] for r in turns], ['readOnly']*2 + ['workspaceWrite']*2)
+        for turn, key in zip(turns[-2:], ('continuation', 'postRelease')):
+            self.assertEqual(turn['input'][-1]['text'], work[key])
+            trace = json.loads(turn['input'][1]['text'].split('\n')[-1])
+            self.assertEqual(trace['latestSupplementReceipt']['inputSha256'], latest)
+            self.assertEqual('writerAssignment' in trace, key == 'continuation')
 
     def _reconcile_stopped_with_long_source(self, *, target):
         plan = self.execution_write_contract() if target else self.execution_contract()
         _, _, _, call = self.start_execution_wire(peer_mode='policy-readonly' if target else None)
         if target:
             operation = self.execution_intake(call, plan)
-            self._supplement_intake(call, operation)
-            self.assertFalse(call('commit', operationId=operation)['isError'])
+            supplied = self._supplement_intake(call, operation)
+            self.assert_mcp_success(call('commit', operationId=operation,
+                supplementSha256=supplied['latestSupplementSha256'],
+                continuation=plan['continuation'], postRelease=plan['postRelease']))
             self.execution_accept(call, operation, 'write-prepare')
             held = self.execution_at_phase(call, operation, 'held')
         else:

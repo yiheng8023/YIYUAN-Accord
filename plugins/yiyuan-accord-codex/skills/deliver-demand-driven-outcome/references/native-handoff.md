@@ -111,7 +111,14 @@ current MCP identity or write ownership.
    the needed context in `intake` and the gap's actual `sourceRef`. The same
    receiver reads it under the original authorization. The source keeps the
    writer. Check the new `intakeSupplementCount` and read the exact updated
-   evidence before allowing commit. A supplemental request can be at most
+   evidence before allowing commit. Recheck roles, work order, corrections,
+   pauses and outstanding effects. If the scope and authority still hold,
+   send the observed `latestSupplementSha256` as `supplementSha256` on
+   `commit` with both reviewed texts, `continuation` and `postRelease`.
+   Reuse unchanged text only after review. Without supplements, omit all
+   three fields. A stale or missing review leaves the original writer in
+   place. Inspect the same operation and review the latest evidence.
+   A supplemental request can be at most
    32,768 characters. Up to four verified rounds fit one operation. The same
    text and source reference are accepted once. When a round's effect is
    uncertain, preserve it and use the stopped-operation checks.
@@ -824,6 +831,13 @@ Only at `accepted`, the verifier may instead return `decision: "request-context"
 with sourced `additionalInput`, all common reference/recovery fields,
 `sourceIdle: true` and `intakeEffectsVerified: true`. The module runs another
 read-only intake within the original budgets, retaining the source writer.
+After additional intake, a final `allow` must also supply
+`revisedContinuation: {intakeTurnId, intakeDigest, input}`. Take the ID
+and digest from the last verified `intakeTurns` entry's `turnId` and
+`inputDigest`. Select the bounded next action after reconciling the full
+sequence. Keep the original sandbox and scope. At `continue`, verify
+`continuationInput` against the approved action. If a receipt is lost,
+use the reviewed action with the original request, never replay the old plan.
 Unresolved acceptance otherwise denies the transfer.
 
 Filesystem read-only does not constrain every Hook, MCP, network or host effect.

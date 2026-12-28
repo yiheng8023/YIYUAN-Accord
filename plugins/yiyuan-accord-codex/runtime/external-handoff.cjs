@@ -65,6 +65,7 @@ function createExternalHandoff(options) {
   let activeTurn = null, recordCertain = true, sequence = 0, stopping = false;
   let deadlineTimer = null, nativeStartPending = false, lateNativeClosed = null;
   let skillPreparationPending = false;
+  let reviewedWork = null;
   const startCancellation = new AbortController();
   const seenTurns = new Set();
   const inspect = () => copy({...state, revision, busy, cancelRequested: cancelled,
@@ -138,9 +139,10 @@ function createExternalHandoff(options) {
       (readOnlyIntake ? 'The current intake is read-only. ' : '') +
       'Workspace sandbox capability does not authorize other effects. Preserve immutable inputs and follow the current reviewed delegation.\n' +
       JSON.stringify(plan.writeScope)}] : [];
-    const intakeBinding = purpose === 'first-continuation' ? state.intake.coldBinding : null;
+    const intakeBinding = purpose === 'first-continuation' || (purpose === 'post-release' && reviewedWork)
+      ? state.intake.coldBinding : null;
     let writerAssignment = null;
-    if (intakeBinding && plan.writeScope) {
+    if (intakeBinding && plan.writeScope && purpose === 'first-continuation') {
       const target = state.target.threadId;
       const {commit, writePrepare} = state.verification ?? {};
       if (state.writer !== 'target' || state.writerThreadId !== target ||
@@ -166,6 +168,7 @@ function createExternalHandoff(options) {
         JSON.stringify(supplementBinding)}]
       : continuation ? [{type: 'text', text: (writerAssignment
         ? 'The recorder confirms the approved assignment of the sole writer to this target. Carry out the authorized work for the outputs in the bound task write scope. '
+        : purpose === 'post-release' ? 'Continue the verified assignment after source duty release. '
         : 'Continuation of the reviewed read-only intake. ') +
         'Follow only the authorized scope and preserve outstanding limits.\n' + JSON.stringify(continuation)}] : [];
     const nativeInput = [...copy(skillInput), ...scopeInput, ...bindingInput, {type: 'text', text: input}];
@@ -214,7 +217,7 @@ function createExternalHandoff(options) {
     if (coldBinding) observation.coldBinding = {...coldBinding, receipt};
     else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
     else if (continuation) observation.intakeContinuation = {...continuation, receipt};
-    else observation.receipt = receipt;
+    if (purpose === 'post-release') observation.receipt = receipt;
     activeTurn = null;
     if (supplementBinding) {
       record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
@@ -282,9 +285,10 @@ function createExternalHandoff(options) {
     await guard('native-started');
     record({connection: {connectionId: native.connectionId, hostVersion: native.hostVersion}, pendingEffect: null});
   }
-  async function prepareWritePolicy() {
+  async function prepareWritePolicy(revisionInput) {
     if (plan.sandbox !== 'workspace-write') return;
     const evidenceRef = await review('write-prepare', {writeScope: plan.writeScope,
+      ...(revisionInput ? {revisedWork: revisionInput} : {}),
       claimLimit: 'Review current task authorization, output baselines, immutable inputs and single writer before any permission transition. Native policy is checked separately after cold resume.'});
     record({phase: 'write-policy-transition', pendingEffect: {kind: 'owned-native-close'}});
     const closed = await closeNative(), priorConnection = state.connection;
@@ -416,14 +420,29 @@ function createExternalHandoff(options) {
   }
   function commit(supplied) {
     if (state.phase !== 'awaiting-intake-review') return Promise.reject(Object.assign(new Error('INTAKE_REVIEW_NOT_READY'), {code: 'INTAKE_REVIEW_NOT_READY'}));
+    // Resolve omissions on the same target. An earlier commit may be delayed
+    // until after a later supplement was received. Reject it before any change
+    // of policy or writer, leaving the source free to review the latest facts.
+    const latest = state.intakeSupplements?.at(-1)?.supplementBinding.receipt;
+    const request = copy(supplied ?? null);
+    const work = latest ? {supplementSha256: request?.supplementSha256,
+      continuation: request?.continuation, postRelease: request?.postRelease} : null;
+    if (work ? work.supplementSha256 !== latest.inputSha256 ||
+        ![work.continuation, work.postRelease].every(item => text(item) && item.length <= 32768)
+        : ['supplementSha256', 'continuation', 'postRelease'].some(key => Object.hasOwn(request ?? {}, key))) {
+      reject('SUPPLEMENT_REVIEW_REQUIRED');
+    }
     return execute(async () => {
       if (!state.intake?.coldBinding) reject('COLD_TARGET_BINDING_REQUIRED');
       await prepareSkill();
-      await prepareWritePolicy();
-      const evidenceRef = await review('commit', supplied);
+      await prepareWritePolicy(work);
+      const evidenceRef = await review('commit', request);
+      reviewedWork = work;
       record({phase: 'writer-transferred', writer: 'target', writerThreadId: state.target.threadId,
+        ...(work ? {workReview: {supplementSha256: work.supplementSha256,
+          continuationSha256: digest(work.continuation), postReleaseSha256: digest(work.postRelease)}} : {}),
         verification: {...state.verification, commit: evidenceRef}});
-      await turn(plan.continuation, 'first-continuation');
+      await turn((reviewedWork ?? plan).continuation, 'first-continuation');
       record({phase: 'awaiting-release-review'});
     });
   }
@@ -431,12 +450,12 @@ function createExternalHandoff(options) {
     if (state.phase !== 'awaiting-release-review') return Promise.reject(Object.assign(new Error('RELEASE_REVIEW_NOT_READY'), {code: 'RELEASE_REVIEW_NOT_READY'}));
     return execute(async () => {
       await prepareSkill();
-      const evidenceRef = await review('release', supplied);
+      const evidenceRef = await review('release', reviewedWork ? {request: supplied, revisedWork: reviewedWork} : supplied);
       record({phase: 'external-source-duty-released', sourceRecovery: 'controller-owned',
         release: {kind: 'cooperative-duty-release', sourceThreadId: source.threadId, callId: source.callId,
           epoch: basis.epoch, evidenceRef, sequence: ++sequence},
         verification: {...state.verification, release: evidenceRef}});
-      await turn(plan.postRelease, 'post-release');
+      await turn((reviewedWork ?? plan).postRelease, 'post-release');
       const idle = await request('thread/read', {threadId: state.target.threadId});
       if (idle?.thread?.id !== state.target.threadId || idle.thread.ephemeral !== false || idle.thread.status?.type !== 'idle') reject('TARGET_NOT_IDLE');
       const resultEvidence = await review('result', {postReleaseTurn: state.postReleaseTurn, idle});

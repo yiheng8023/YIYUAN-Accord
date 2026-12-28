@@ -13,11 +13,14 @@ const MAX_TAIL_BYTES = 16 * TAIL_BYTES;
 // budget. It is neither an anonymous history search nor model capacity.
 const MAX_LONG_BYTES = 96 * TAIL_BYTES;
 const MAX_RETAINED_BYTES = 32 * TAIL_BYTES;
-function beyondRetainedRange(cursor, end = cursor.endOffset, permissionBaseline = null) {
+function retainedRemainingBytes(cursor, end, opening) {
   // When the opening precedes a promoted anchor outside the header, reserve
-  // both bounded reads. Use the same boundary for a later digest revision.
-  const overhead = permissionBaseline && cursor.anchorOffset > HEAD_BYTES ? 2 * HEAD_BYTES : 0;
-  return end - cursor.anchorOffset + overhead > MAX_RETAINED_BYTES;
+  // both bounded reads. The model-facing forecast must use this same limit.
+  const overhead = opening && cursor.anchorOffset > HEAD_BYTES ? 2 * HEAD_BYTES : 0;
+  return MAX_RETAINED_BYTES - overhead - (end - cursor.anchorOffset);
+}
+function beyondRetainedRange(cursor, end = cursor.endOffset, permissionBaseline = null) {
+  return retainedRemainingBytes(cursor, end, permissionBaseline) < 0;
 }
 const MAX_NATIVE_MEDIA_BYTES = 8 * 1024 * 1024; // Existing native-input/receipt byte budget.
 // 多页续绑上限：保留页之后最多 16 个物理页，累计校验字节不超过 256 MiB；
@@ -7588,6 +7591,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tailOffset;
   let missingTurnPrefix = false;
   let retainedOrigin = false;
+  let remainingBytes;
   let lookbehind = 0;
   let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureState = null;
   const rolloutRef = `codex-rollout:${relative.split(path.sep).join('/')}`;
@@ -7651,7 +7655,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         return empty('native-input-evidence-changed');
       }
     }
-    const exceedsRetainedRange = retained && beyondRetainedRange(retained, size, inputScan?.permissionBaseline || openingPin);
+    if (retained) remainingBytes = retainedRemainingBytes(retained, size, requiredScan.permissionBaseline || openingPin);
+    const exceedsRetainedRange = retained && remainingBytes < 0;
     if (inputScan?.renewedSourceSize !== undefined && (!integer(inputScan.renewedSourceSize) || physicalSize < inputScan.renewedSourceSize)) {
       return empty('native-input-evidence-changed');
     }
@@ -8120,7 +8125,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const observationId = sha({conditions, identity, latestToken: sample, sourceRef,
     recordedHostVersion: meta.cli_version, hostSourceRef: liveHost.host?.sourceRef ?? null});
   const basis = {conditions, observationId, sourceRef, observedAtMs, validUntilMs, ...(compaction ? {compaction} : {}),
-    ...(retainedOrigin ? {inputVerificationRemainingBytes: MAX_RETAINED_BYTES - tail.length,
+    ...(retainedOrigin ? {inputVerificationRemainingBytes: remainingBytes,
       responseSpanSourceBytes: Math.max(pendingUsage ? typedUsage.offset - typedUsage.spanStart : responseSpanBytes,
         tailOffset + tail.length - (pendingUsage ? typedUsage.offset : latestToken.offset))} : {})};
   if (unpaired) return finish({...empty('native-window-report-pending'), pendingUsage, ...(retainedOrigin ? basis : {})});

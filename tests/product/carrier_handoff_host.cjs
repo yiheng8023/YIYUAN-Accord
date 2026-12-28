@@ -403,7 +403,7 @@ async function run(config) {
         if (turn === 2 && config.beforeContinuationDelayMs) {
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config.beforeContinuationDelayMs);
         }
-        if (scenario === 'lost-continuation-ack' && turn === 2) {
+        if (scenario === 'lost-continuation-ack' && turn === (config.extraReview ? 3 : 2)) {
           const error = new Error('continuation response lost');
           if (Object.hasOwn(config,'rpcFailureRef')) error.rpcRequest=clone(config.rpcFailureRef);
           if (config.inheritedRpcRef) {
@@ -477,11 +477,20 @@ async function run(config) {
     if (scenario === 'wrong-authority') verdict.authorityRef = 'stale';
     if (scenario === 'invalid-settings' && stage === 'target-created') verdict.targetSettingsMatch = false;
     if (scenario === 'missing-effects' && stage === 'continued') delete verdict.effectsVerified;
-    if (['extra-context','bad-extra-context','reuse-first-intake'].includes(scenario) && stage === 'accepted' && verdicts.filter(s=>s==='accepted').length===1) {
+    if ((['extra-context','bad-extra-context','reuse-first-intake'].includes(scenario) || config.extraReview)
+        && stage === 'accepted' && verdicts.filter(s=>s==='accepted').length===1) {
       verdict.decision='request-context';
       verdict.additionalInput='Additional already-authorized context: keep the original unchanged.';
       if (scenario==='bad-extra-context') verdict.authorityRef='unrelated-authority';
       delete verdict.accepted;
+    } else if (stage === 'accepted' && facts.intakeTurns.length > 1 && config.extraReview !== 'missing') {
+      const latest = facts.intakeTurns.at(-1);
+      verdict.revisedContinuation = {intakeTurnId: latest.turnId, intakeDigest: latest.inputDigest,
+        input: 'Inspect the earlier submission only. Leave the original unchanged.'};
+      if (config.extraReview === 'stale') verdict.revisedContinuation.intakeTurnId = facts.intakeTurns[0].turnId;
+      if (config.extraReview === 'wrong-input') verdict.revisedContinuation.intakeDigest = facts.intakeTurns[0].inputDigest;
+      if (config.extraReview === 'policy') verdict.revisedContinuation.sandboxPolicy = {type:'workspaceWrite'};
+      if (config.extraReview === 'blank') verdict.revisedContinuation.input = ' ';
     }
     if (scenario === 'clock-jump' && stage === 'prepare') { const old=Date.now; Date.now=()=>old()+1000000; }
     if (scenario === 'late-verifier' && stage === 'prepare') fixtureNow = deadline + 1;
@@ -612,11 +621,14 @@ async function run(config) {
   let reconciled=null;
   if(config.reconcile){
     const mode=config.reconcile, originalState=clone(state), originalNow=Date.now;
+    const continuedTurnId = config.extraReview ? 'turn-3' : 'turn-2';
+    const continuedText = config.extraReview && mode !== 'original-after-review'
+      ? 'Inspect the earlier submission only. Leave the original unchanged.' : plan.continuation.input;
     Date.now=()=>originalNow()+10000; // Original transfer deadlines are now expired.
     const requestRef=state.pendingEffect?.requestRef;
     const input={transferId:plan.transferId,scopeRef:plan.scopeRef,authorityRef:plan.authorityRef,stateRef:plan.stateRef,
       deadlineMs:Date.now()+2000,receipt:{requestRef,request:{id:requestRef?.requestId,method:'turn/start',params:clone(state.pendingEffect.params)},
-        response:{id:requestRef?.requestId,result:{turn:{id:'turn-2',status:'inProgress'}}}}};
+        response:{id:requestRef?.requestId,result:{turn:{id:continuedTurnId,status:'inProgress'}}}}};
     const recoveryCalls=[];let reads=0,commits=0,checks=0,finalFaultUsed=false;
     const finalMode=config.finalize || null;
     const nativeFinal=finalMode?.startsWith('same')||
@@ -636,7 +648,7 @@ async function run(config) {
         return {status:'unsubscribed'};
       }
       const turns=[...state.intakeTurns.map(t=>({id:t.turnId,status:'completed',items:[]})),
-        {id:'turn-2',status:'completed',items:[{type:'userMessage',content:[{type:'text',text:plan.continuation.input}]}]}];
+        {id:continuedTurnId,status:'completed',items:[{type:'userMessage',content:[{type:'text',text:continuedText}]}]}];
       turns.forEach(t=>t.itemsView='full');
       if(['summary','notLoaded','invalid-view'].includes(mode))turns[turns.length-1].itemsView=mode;
       if(mode==='extra-turn')turns.push({id:'other-turn',status:'completed',items:[]});
