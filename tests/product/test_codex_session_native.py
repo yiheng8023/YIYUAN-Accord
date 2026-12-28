@@ -364,6 +364,7 @@ def _prepare_restore_inputs(prior_value, root: Path, source_mode=False) -> dict:
     if source_mode:
         if (inspection.get("valid") is not True or inspection.get("mode") != "source-start"
                 or prior_manifest.get("mode") != "source-start"
+                or "sourceForecast" in prior_manifest
                 or not isinstance(source, dict)
                 or not isinstance(expected_scope, dict)
                 or expected_scope.get("scopeRef") != "native-source-scope"
@@ -534,13 +535,150 @@ def _raw_source_origin(requests, received, source, session_path: Path):
             "tools": names, "sessionRows": len(rows)}
 
 
+def _source_sample(received, end, raw_start_id, source, version, turn_id, obs):
+    """Both responses report two tokens. Only the second notification is current."""
+    def fingerprint(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                          separators=(",", ":")).encode()).hexdigest()
+
+    starts = [i for i, frame in enumerate(received) if "method" not in frame
+              and frame.get("id") == raw_start_id and frame.get("result", {}).get("model") == "fixture-no-model"]
+    if (len(starts) != 1 or starts[0] >= end or type(obs.get("observedAtMs")) is not int
+            or obs.get("validUntilMs") != obs["observedAtMs"] + 30000):
+        raise ValueError("source forecast start or validity differs")
+    thread = source["threadId"]
+    generation = fingerprint({"connectionId": source["connectionId"], "threadId": thread,
+                              "hostVersion": version, "model": "fixture-no-model"})
+    invalidations, reports = [], []
+    notices = (row for row in received[starts[0]+1:end] if row.get("method") and "id" not in row)
+    for sequence, event in enumerate(notices):
+        p, method = event.get("params", {}), event["method"]
+        if method in ("model/rerouted", "thread/compacted") or p.get("item", {}).get("type") == "contextCompaction":
+            raise ValueError("unexpected source forecast model or compaction")
+        if p.get("threadId") != thread:
+            continue
+        if method == "turn/started" and p.get("turn", {}).get("id") == turn_id:
+            kind, value = "turn-start", {"turn": turn_id, "sequence": sequence}
+        elif p.get("turnId") != turn_id:
+            continue
+        elif method in ("item/started", "item/completed") and p.get("item", {}).get("type") == "userMessage":
+            kind, value = "user-input", sequence
+        elif method == "thread/tokenUsage/updated":
+            reports.append(sequence)
+            continue
+        else:
+            continue
+        invalidations.append(kind)
+        generation = fingerprint({"generation": generation, "kind": kind, "identity": value})
+    if (invalidations != ["turn-start", "user-input", "user-input"] or len(reports) != 2
+            or generation != obs.get("conditions", {}).get("contextGeneration")):
+        raise ValueError("source forecast generation differs")
+    return fingerprint({"generation": generation, "usage": obs["usageEvent"],
+                        "observed": {"at": obs["observedAtMs"], "sequence": reports[-1]},
+                        "remaining": None, "remainingObserved": None})
+
+
+def _source_forecast_evidence(variant, result, received, thread_id, turn_id, version, raw_start_id):
+    """Check the budget independently against the server stream, not the controller verdict."""
+    state = result["sessionState"]
+    run = result["run"]
+    if not variant:
+        if ("sourceForecast" in result or "forecast" in state or "ownerDecision" in state
+                or state.get("status") != "ready"):
+            raise ValueError("unexpected source forecast")
+        return {}
+    events = [(i, row.get("params", {})) for i, row in enumerate(received)
+              if row.get("method") == "thread/tokenUsage/updated"]
+    ends = [i for i, row in enumerate(received) if row.get("method") == "turn/completed"]
+    begins = [i for i, row in enumerate(received) if row.get("method") == "turn/started"]
+    if (len(events) != 2 or len(ends) != 1 or len(begins) != 1
+            or not begins[0] < events[0][0] < events[1][0] < ends[0]
+            or received[begins[0]]["params"].get("threadId") != thread_id
+            or received[begins[0]]["params"].get("turn", {}).get("id") != turn_id
+            or any(p.get("threadId") != thread_id or p.get("turnId") != turn_id
+                   for _, p in events)):
+        raise ValueError("source forecast usage order or identity differs")
+    for i, (_, params) in enumerate(events, 1):
+        usage = params.get("tokenUsage", {})
+        if (type(usage.get("last", {}).get("totalTokens")) is not int or
+                type(usage.get("total", {}).get("totalTokens")) is not int or
+                usage.get("last", {}).get("totalTokens") != 2 or
+                usage.get("total", {}).get("totalTokens") != 2 * i or
+                type(usage.get("modelContextWindow")) is not int):
+            raise ValueError("unexpected fixture usage")
+    window = usage["modelContextWindow"]
+    # The sample excludes the unrecorded tail. Reserve both transfer legs
+    # and the margin exactly once. Change only the prospective input.
+    usable = window - 2 - 128 - (2048 + 2048 + 512)
+    delta = {"room": -1, "equal": 0, "over": 1}[variant]
+    future = usable - 4096 + delta
+    held = delta >= 0
+    trace = result.get("sourceForecast", {})
+    obs = trace.get("observation", {})
+    basis = trace.get("basis", {})
+    conditions = obs.get("conditions", {})
+    assessment = state.get("forecast", {})
+    owner = state.get("ownerDecision", {})
+    sample = obs.get("observationId")
+    if (future < 0 or trace.get("variant") != variant or type(trace.get("estimates")) is not int
+            or trace["estimates"] != 1 or type(trace.get("prepared")) is not int
+            or trace["prepared"] != int(held) or not sample
+            or type(obs.get("observedAtMs")) is not int
+            or not (obs["observedAtMs"] - 30000 < received[events[-1][0]]["emittedAtMs"]
+                    <= received[ends[0]]["emittedAtMs"] < obs["observedAtMs"] + 30000)
+            or obs.get("state") != "window-observed" or obs.get("sourceReleaseAllowed") is not False
+            or obs.get("remainingTokens") is not None or obs.get("windowTokens") != window
+            or obs.get("occupancy") != 2 or conditions.get("model") != "fixture-no-model"
+            or conditions.get("threadId") != thread_id or conditions.get("turnId") != turn_id
+            or conditions.get("hostVersion") != version
+            or obs.get("usageEvent") != {"method": "thread/tokenUsage/updated", "params": {
+                "threadId": thread_id, "turnId": turn_id,
+                "tokenUsage": {"modelContextWindow": window, "last": {"totalTokens": 2}}}}
+            or sample != _source_sample(received, ends[0], raw_start_id,
+                                        result["source"], version, turn_id, obs)
+            or basis != {"sourceRef": "fixture:next-work", "observationId": sample, "paused": False,
+                         "integrity": "verified", "authorityRef": "native-source-authority",
+                         "stateRef": "native-source-state", "estimates": {
+                             "sourceRef": "fixture:estimates", "contextTailUpperBoundTokens": 128,
+                             "nextWorkTokens": 4096, "handoffTokens": 2048, "recoveryTokens": 2048,
+                             "safetyMarginTokens": 512, "anticipatedInputTokens": future}}
+            or assessment.get("observationId") != sample or assessment.get("windowTokens") != window
+            or assessment.get("remainingAfterReserves") != usable
+            or assessment.get("sourceReleaseAllowed") is not False
+            or assessment.get("capacityFit") != ("does-not-fit" if held else "fits")
+            or assessment.get("decision") != ("prepare-handoff" if held else "continue-bounded")
+            or owner.get("decision") != ("hold-source" if held else "continue-source")
+            or owner.get("sourceRef") != "fixture:next-work"
+            or owner.get("origin") != "connection-owner"
+            or state.get("status") != ("held" if held else "ready")
+            or state.get("phase") != state.get("status") or state.get("lastTurnId") != turn_id
+            or state.get("scope") != result.get("scope") or state.get("transferCount") != 0
+            or state.get("pendingRequest") is not None
+            or run.get("sourceWritable") is not (not held)
+            or held and (owner.get("reason") != "matching-transfer-plan-unavailable" or
+                         run.get("ownerDecision") != owner)
+            or any(entry.get("sourceThreadId") != thread_id or entry.get("turnId") != turn_id
+                   for entry in (owner, assessment, run))):
+        raise ValueError("source forecast differs from raw usage, owner or reserved work")
+    return {"sourceForecast": {"variant": variant, "window": window, "usageRow": events[-1][0],
+                               "anticipatedInputTokens": future, "decision": assessment["decision"],
+                               "prepared": trace["prepared"], "sourceWritable": not held}}
+
+
 def _inspect_source_start(root: Path, manifest: dict, post: dict,
                           envelope: dict, config: dict):
     result = envelope.get("result", {})
     source = result.get("source", {})
     thread_id = source.get("threadId")
     scope = result.get("scope", {})
+    variant = manifest.get("sourceForecast")
+    if (("sourceForecast" in manifest or "sourceForecast" in config) and
+            (variant not in ("room", "equal", "over") or variant != config.get("sourceForecast"))):
+        raise ValueError("source forecast configuration differs")
     if (manifest.get("mode") != "source-start" or
+            result.get("binding") != config.get("binding") or
+            config.get("binding", {}).get("hostVersion") != manifest["identities"]["codex"]["version"] or
+            result.get("identities") != manifest.get("identities") or
             manifest.get("providerRequests") != SOURCE_PROVIDER_REQUESTS or
             config.get("mode") != "source-start" or
             config.get("schema") != "accord-codex-session-native-config/v1" or
@@ -555,7 +693,7 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
             scope.get("activeTransferId") is not None or
             result.get("sessionState", {}).get("transfers") != [] or
             result.get("sessionState", {}).get("turnCount") != 1 or
-            result.get("run", {}).get("status") != "completed" or
+            result.get("run", {}).get("status") != ("held" if variant in ("equal", "over") else "completed") or
             result.get("run", {}).get("sourceThreadId") != thread_id or
             len(result.get("history", {}).get("thread", {}).get("turns", [])) != 1 or
             result["history"]["thread"]["turns"][0].get("status") != "completed"):
@@ -605,13 +743,17 @@ def _inspect_source_start(root: Path, manifest: dict, post: dict,
                  row.get("params", {}).get("threadId") == thread_id and
                  row.get("params", {}).get("turn", {}).get("id") == turn_id and
                  row.get("params", {}).get("turn", {}).get("status") == "completed"]
-    if len(terminals) != 1:
+    if (not turn_id or len(terminals) != 1 or
+            result["history"]["thread"]["turns"][0].get("id") != turn_id or
+            result["run"].get("terminal") != {"method": "turn/completed", "params": terminals[0]["params"]}):
         raise ValueError("original source terminal differs")
     _inspect_source_context_exchange(root, thread_id, turn_id, SOURCE_PROVIDER_REQUESTS)
     scopes, transfers = _read_retained_session_ledger(root)
     if scopes != [("native-source-scope", thread_id, None, scope.get("token"))] or transfers:
         raise ValueError("original source durable scope differs")
     return {"valid": True, "mode": "source-start", "threadId": thread_id,
+            **_source_forecast_evidence(variant, result, received, thread_id, turn_id,
+                                        config["binding"]["hostVersion"], proof["requestId"]),
             "sourceOrigin": proof, "providerRequests": SOURCE_PROVIDER_REQUESTS,
             "claimLimit": "Read-only original source protocol inspection; no model judgment or product acceptance."}
 
@@ -1286,7 +1428,9 @@ def inspect_evidence(value):
 
 
 def native_integration(codex_value, evidence_value, restore_from=None,
-                       source_start=False, restore_source_from=None):
+                       source_start=False, restore_source_from=None, source_forecast=None):
+    if source_forecast is not None and (not source_start or source_forecast not in ("room", "equal", "over")):
+        raise ValueError("source forecast requires an original source start and a supported budget")
     if source_start and (restore_from is not None or restore_source_from is not None):
         raise ValueError("source start cannot restore prior evidence")
     if restore_from is not None and restore_source_from is not None:
@@ -1331,6 +1475,8 @@ def native_integration(codex_value, evidence_value, restore_from=None,
     if restore_mode or source_start:
         manifest["mode"] = ("source-restore" if source_restore else
                             "restore" if restore_mode else "source-start")
+    if source_forecast:
+        manifest["sourceForecast"] = source_forecast
     if restore_mode:
         manifest["restore"] = restore_inputs
     env = _owned_environment(manifest)
@@ -1374,6 +1520,8 @@ def native_integration(codex_value, evidence_value, restore_from=None,
                 "expectedScope": restore_inputs["expectedScope"]})
         elif source_start:
             config["mode"] = "source-start"
+            if source_forecast:
+                config["sourceForecast"] = source_forecast
         save(root / "retained/controller-config.json", config)
         caller = snapshot / "tests/product/codex_session_native.cjs"
         resource_name = "codex-session-restore-controller" if restore_mode else "codex-session-controller"
@@ -1434,6 +1582,39 @@ def native_integration(codex_value, evidence_value, restore_from=None,
 
 
 class CodexSessionNativeOfflineTests(unittest.TestCase):
+
+    def test_matching_token_counts_do_not_authorize_replaying_the_first_report(self):
+        source = {"threadId": "s", "connectionId": "c"}
+        def digest(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        def event(method, **data):
+            return {"method": method, "params": {"threadId": "s", "turnId": "t", **data}}
+        report = event("thread/tokenUsage/updated", tokenUsage={"last": {"totalTokens": 2}})
+        rows = [{"id": "create", "result": {"model": "fixture-no-model"}},
+                event("turn/started", turn={"id": "t"}),
+                event("item/started", item={"type": "userMessage"}),
+                event("item/completed", item={"type": "userMessage"}), report, report]
+        generation = digest({**source, "hostVersion": "v", "model": "fixture-no-model"})
+        for kind, identity in (("turn-start", {"turn": "t", "sequence": 0}),
+                               ("user-input", 1), ("user-input", 2)):
+            generation = digest({"generation": generation, "kind": kind, "identity": identity})
+        obs = {"observedAtMs": 10, "validUntilMs": 30010, "usageEvent": report,
+               "conditions": {"contextGeneration": generation}}
+        def sample(events=rows, binding=source, observation=obs):
+            return _source_sample(events, len(events), "create", binding, "v", "t", observation)
+        def expected(index):
+            return digest({"generation": generation, "usage": report, "observed": {"at": 10, "sequence": index},
+                           "remaining": None, "remainingObserved": None})
+        self.assertEqual(sample(), expected(4))
+        self.assertNotEqual(sample(), expected(3))
+        for changed in (rows[:-1], rows + [event("model/rerouted")],
+                        rows + [event("thread/compacted")], rows + [rows[2]]):
+            with self.assertRaises(ValueError):
+                sample(changed)
+        with self.assertRaises(ValueError):
+            sample(binding={**source, "connectionId": "foreign"})
+        with self.assertRaises(ValueError):
+            sample(observation={**obs, "validUntilMs": 30011})
 
     def test_source_inventory_covers_shared_dependencies_and_keeps_full_copy_history(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1639,6 +1820,9 @@ for (const [actual, expected, matches] of JSON.parse(fs.readFileSync(0, 'utf8'))
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_source_restore_cli_modes_cannot_be_combined(self):
+        for args in (dict(source_forecast="room"), dict(source_forecast="other", source_start=True)):
+            with self.assertRaisesRegex(ValueError, "source forecast requires"):
+                native_integration("unused", "unused", **args)
         with self.assertRaisesRegex(ValueError, "select one restore"):
             native_integration("unused", "unused", restore_from="old",
                                restore_source_from="source")
@@ -1791,10 +1975,11 @@ if __name__ == "__main__":
         parser.add_argument("--evidence", required=True)
         parser.add_argument("--restore-from")
         parser.add_argument("--source-start", action="store_true")
+        parser.add_argument("--source-forecast", choices=("room", "equal", "over"))
         parser.add_argument("--restore-source-from")
         args = parser.parse_args()
         native_integration(args.native_codex, args.evidence, args.restore_from,
-                           args.source_start, args.restore_source_from)
+                           args.source_start, args.restore_source_from, args.source_forecast)
     elif "--inspect-evidence" in sys.argv:
         parser = argparse.ArgumentParser()
         parser.add_argument("--inspect-evidence", required=True)

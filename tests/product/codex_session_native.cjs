@@ -111,7 +111,8 @@ function validateConfig(raw) {
   if (!plain(raw)) throw new TypeError('invalid native caller config');
   const mode = raw.mode ?? 'hot';
   const keys = ['restore', 'source-restore'].includes(mode) ? [...baseKeys, 'mode', 'restore'] :
-    mode === 'source-start' ? [...baseKeys, 'mode'] : baseKeys;
+    mode === 'source-start' ? [...baseKeys, 'mode',
+      ...(['room', 'equal', 'over'].includes(raw.sourceForecast) ? ['sourceForecast'] : [])] : baseKeys;
   if (Object.keys(raw).sort().join('|') !== keys.sort().join('|') ||
       raw.schema !== (['restore', 'source-restore'].includes(mode) ?
         'accord-codex-session-native-config/v2' : 'accord-codex-session-native-config/v1') ||
@@ -236,7 +237,34 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
   const scopeRef = 'native-source-scope';
   const source = {connectionId: config.binding.connectionId,
     authorityRef: 'native-source-authority', stateRef: 'native-source-state'};
+  // These are prospective budgets. The fixture sends only one short input.
+  // Do not create another thread or confer transfer authority for the probe.
+  const variant = config.sourceForecast, hold = variant && variant !== 'room';
+  const trace = {variant, prepared: 0, estimates: 0};
+  const options = variant ? {sourceForecast: {
+    maxAgeMs: 30000,
+    estimate({sourceThreadId, turnId, scope, signal, observation}) {
+      if (signal.aborted || !scope.token || scope.writerThreadId !== sourceThreadId ||
+          observation.conditions?.turnId !== turnId || ++trace.estimates !== 1)
+        throw new Error('completed forecast scope differs');
+      const anticipated = observation.windowTokens - observation.occupancy - 128 - 4096 - 2048 - 2048 - 512;
+      trace.observation = observation;
+      trace.basis = {sourceRef: 'fixture:next-work', observationId: observation.observationId,
+        paused: false, integrity: 'verified', authorityRef: source.authorityRef, stateRef: source.stateRef,
+        estimates: {sourceRef: 'fixture:estimates', contextTailUpperBoundTokens: 128,
+          nextWorkTokens: 4096, handoffTokens: 2048, recoveryTokens: 2048, safetyMarginTokens: 512,
+          anticipatedInputTokens: anticipated + {room: -1, equal: 0, over: 1}[variant]}};
+      return trace.basis;
+    },
+    prepare({forecast, observation}) {
+      if (forecast.decision !== 'prepare-handoff' || forecast.observationId !== observation.observationId)
+        throw new Error('unexpected preparation');
+      trace.prepared++;
+      return null;
+    }
+  }} : {};
   const session = createCodexSourceSession({connection, recorder, scopeRef,
+    ...options,
     threadStart: {cwd: config.workspace, model: 'fixture-no-model',
       modelProvider: 'accord_fixture', sandbox: 'read-only', approvalPolicy: 'never'},
     planResolver() { throw new Error('ordinary source must not plan a handoff'); },
@@ -244,7 +272,7 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
     current(context) {
       const scope = recorder.readScope(scopeRef);
       return {scopeRef, authorityRef: source.authorityRef, stateRef: source.stateRef,
-        writerThreadId: scope.writerThreadId};
+        writerThreadId: scope.writerThreadId, paused: false};
     },
     ownerRequest() { throw new Error('unexpected ordinary source owner request'); }});
   const run = await session.run({input: 'Inspect current context once, then finish this original source turn.',
@@ -256,14 +284,18 @@ async function runSourceStart(config, connection, recorder, mono, wall) {
   const nativeSession = sessionFileEvidence(history?.thread?.path,
     path.join(config.evidence, 'home', 'sessions'), threadId);
   const state = session.snapshot();
-  if (run.status !== 'completed' || !idleThread(history, threadId) ||
+  if (run.status !== (hold ? 'held' : 'completed') || !idleThread(history, threadId) ||
       history.thread.turns?.length !== 1 || history.thread.turns[0].status !== 'completed' ||
-      state.status !== 'ready' || state.turnCount !== 1 || state.transfers.length !== 0 ||
+      state.status !== (hold ? 'held' : 'ready') || state.turnCount !== 1 || state.transfers.length !== 0 ||
+      variant && (trace.estimates !== 1 || trace.prepared !== Number(hold) ||
+        state.forecast?.decision !== (hold ? 'prepare-handoff' : 'continue-bounded') ||
+        state.ownerDecision?.decision !== (hold ? 'hold-source' : 'continue-source')) ||
       scope.writerThreadId !== threadId || scope.activeTransferId !== null ||
       canonical(nativeSession.tools) !== canonical(['accord_request_handoff', 'accord_inspect_context'])) {
     throw new Error('original ordinary source or native persistence differs');
   }
   return {schema: 'accord-codex-session-native-source-start-result/v1', success: true,
+    ...(variant ? {sourceForecast: trace} : {}),
     binding: config.binding, source: {...source, threadId, cwd: config.workspace,
       sessionPath: nativeSession.path}, run, history, scope, sessionState: state,
     nativeSession: {path: nativeSession.path, relativePath: nativeSession.relativePath,
@@ -291,7 +323,7 @@ async function runSourceRestore(config, connection, recorder, mono, wall, claimR
   const source = config.restore.source;
   const expectedScope = config.restore.expectedScope;
   const threadId = source.threadId;
-  if (priorManifest.mode !== 'source-start' || priorEnvelope.success !== true ||
+  if (priorManifest.mode !== 'source-start' || priorManifest.sourceForecast || priorEnvelope.success !== true ||
       priorPost.executionFailure !== null || priorPost.cleanupFailure !== null ||
       !releasedResource(priorResource, priorManifest) ||
       priorEnvelope.close?.nativeExit?.code !== 0 ||

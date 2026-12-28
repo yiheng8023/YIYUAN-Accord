@@ -16,6 +16,12 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 <a id="acp-source-3325"></a>
 
+## 在隔离的 Codex 连接里核对下一次输入的余量
+
+维护者可在[原生会话测试](../tests/product/test_codex_session_native.py)的独立证据目录下用 `--native-codex <可执行文件> --evidence <新目录> --source-start` 建立对照。另给三个新目录分别追加 `--source-forecast room`、`--source-forecast equal`、`--source-forecast over`。这三个试验仅改变预计的下一次输入量。本地固定响应提供用量，源会话只查一次上下文。只有第一组留有一个词元，另两组应停写，三组均不得派发接班任务。
+
+用 `--inspect-evidence <对应目录>` 复核宿主原始事件、版本、连接、回合、末次用量、预算、唯一写者和进程退出。带预测的试验目录不可当作冷恢复入口。结果只适用于该连接及给定估计。[方法与边界](../research/evaluations/continuity-3325.md#native-forecast-3325)。
+
 ## 让 Antigravity ACP 客户端在普通请求里保全并接续工作
 
 这条路径给已经接入 ACP 的客户端使用。桌面用户无需输入交接指令。随包的 `PreInvocation` 只作提醒，不能替客户端创建会话、控制写权或保证接班人独立存活。其他入口逐一核实。
