@@ -1468,6 +1468,23 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                                    for name, value in request["cases"][record["case"]]["case"]["expected"].items()}
         return result
 
+    def test_first_contact_rejects_prior_reading_and_other_entry_facts(self):
+        changes = {"v33-cli-first-use-01": {"observedEntry": "cx-desktop"},
+                   "v33-ag-first-use-01": {"previouslyReadGuide": True}}
+
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if change := changes.get(record["case"]):
+                    record["facts"]["effect"]["value"]["firstContact"].update(change)
+
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report["caseRejections"]), set(changes))
+            for key in changes:
+                self.assertIn("consequence-mismatch", report["caseRejections"][key])
+            self.assertIn("v33-ag-refusal-01", report["acceptedCases"])
+
     def test_episode_identity_cannot_be_replaced_even_with_consistent_facets(self):
         wrong = {"v33-autonomous-continuity-live-development-01",
                  "v33-whole-host-lifecycle-current-development-02"}
@@ -4312,6 +4329,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         lifecycle_template = self.lifecycle_binding_contract()['acceptance']['admission']['cases'][-1]
         # The positive algorithm exercise must retain every role's entry and
         # scenario denominator, even when replacing its observations with mocks.
+        reader = next(c["expected"]["effect"]["firstContact"] for c in policy["cases"]
+                      if c["entry"] == "cx-cli" and "readme-first-use" in c["scenarios"])
         original_scopes = {s['id']: s for s in policy['scopes']}
         # Keep each other host's actual scopes and all its cases, never a Codex stand-in.
         preserve = ENTRY_PARENTS | {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
@@ -4335,6 +4354,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 if scope_id == 'v33-system-integration':
                     for key in ('subjectEntries', 'selectedModes'):
                         case['conditions'][key] = deepcopy(lifecycle_template['conditions'][key])
+                if "readme-first-use" in case["scenarios"]:
+                    case["expected"]["effect"]["firstContact"] = deepcopy(reader)
                 if claim == "impact-assessment": case["expected"]["comparison"] = {"fixtureAssessment": True}
                 policy["cases"].append(case)
                 policy["scopes"].append({**{k: deepcopy(case[k]) for k in

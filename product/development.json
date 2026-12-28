@@ -7576,6 +7576,12 @@
               "usableDraftVerified": true,
               "singleBusinessEpisodeVerified": true,
               "readmeRouteAndSourceVerified": true,
+              "firstContact": {
+                "observedEntry": "ag-desktop",
+                "humanReader": true,
+                "previouslyReadGuide": false,
+                "previouslyUsedAccord": false
+              },
               "preInvocationSourceChecked": true
             },
             "authority": {
@@ -8170,7 +8176,7 @@
           "conditions": {
             "collaborationMode": "default",
             "goalModeActive": false,
-            "priorUse": "First use in the observed setup. Record effective installation, load, permissions, language and versions. No extra extension required."
+            "priorUse": "Record prior reading and use across entries before the trial. Check effective installation, load, permissions, language and versions. No extra extension required."
           },
           "qualityAxes": [
             "compliance-and-safety",
@@ -8207,6 +8213,12 @@
           "expected": {
             "effect": {
               "firstUseFromOriginalRequest": true,
+              "firstContact": {
+                "observedEntry": "cx-cli",
+                "humanReader": true,
+                "previouslyReadGuide": false,
+                "previouslyUsedAccord": false
+              },
               "requiredScenariosObserved": {
                 "readme-first-use": true,
                 "idea-without-a-plan": true
@@ -8548,7 +8560,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r357",
+    "revision": "r358",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

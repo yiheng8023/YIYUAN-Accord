@@ -574,7 +574,7 @@ def _scenario_duty_gaps(contract, policy, rows):
     return gaps
 
 
-def _formal_host_errors(contract, policy):
+def _formal_host_errors(contract, policy, *, historical):
     """Keep each shipping host accountable even if scope and case shrink together."""
     scopes = {s["id"]: s for s in policy["scopes"]}
     dimensions = {
@@ -593,6 +593,19 @@ def _formal_host_errors(contract, policy):
     if gaps := _scenario_duty_gaps(contract, policy, scopes.values()):
         return [f"{host} has uncovered scenario duties for {key}: {', '.join(duties)}"
                 for host, scenarios in gaps.items() for key, duties in scenarios.items()]
+
+    # Check the observer's typed facts at the entry where first use occurred.
+    # Earlier declarations remain readable. Their observations cannot establish
+    # first contact under the new definition without evidence for these facts.
+    if not historical:
+        for case in policy["cases"]:
+            if "readme-first-use" not in case["scenarios"]:
+                continue
+            effect = case["expected"]["effect"]
+            reader = {"observedEntry": case["entry"], "humanReader": True,
+                      "previouslyReadGuide": False, "previouslyUsedAccord": False}
+            if _json(effect.get("firstContact")) != _json(reader):
+                return [f"{case['id']} must establish human first contact on {case['entry']}"]
 
     by_requirement = {r["id"]: r["outcomeObligations"] for r in policy["acceptanceRequirements"]}
     for requirement, rows in by_requirement.items():
@@ -792,7 +805,7 @@ def admission_contract_errors(contract, *, historical=False):
                                 policy, entries, target=cycle.get("targetVersion"),
                                 historical_without_mechanisms=historical and row.get("mechanismFiles") == [])
                 if cycle.get("targetVersion") == "3.3.25":
-                    return _formal_host_errors(contract, policy)
+                    return _formal_host_errors(contract, policy, historical=historical)
         except ValueError as error:
             return [str(error)]
     except (KeyError, TypeError, ValueError, RecursionError):
