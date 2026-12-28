@@ -50,7 +50,9 @@ class FormalHostTests(unittest.TestCase):
         original = json.loads(subprocess.check_output(
             ["git", "show", BASE + ":product/development.json"], cwd=ROOT,
             env=owned_git_environment(), timeout=30))
-        self.assertEqual(admission_contract_errors(original), [])
+        self.assertEqual(admission_contract_errors(original, historical=True), [])
+        self.assertIn("supplemental continuity evidence policy is invalid",
+                      admission_contract_errors(original))
         before = original["acceptance"]["admission"]
         self.assertFalse(bindings(before) - bindings(self.policy))
         # Preserve direct checks. A new or changed review-only route needs
@@ -97,6 +99,23 @@ class FormalHostTests(unittest.TestCase):
                       for scenario in case["scenarios"] for duty in case["duties"]}
             self.assertFalse(expected - actual, host)
 
+    def copy_scope(self, scope):
+        contract = deepcopy(self.contract)
+        policy = contract["acceptance"]["admission"]
+        declaration, = (s for s in policy["scopes"] if s["id"] == scope)
+        cases = [c for c in policy["cases"] if c["scope"] == scope]
+        self.assertTrue(cases, scope)
+        return contract, declaration, cases
+
+    def check_binding_gaps(self, contract):
+        self.assertEqual(admission_contract_errors(contract), [])
+        summary = declaration_case_binding_summary(contract)
+        report = assess_development_evidence(ROOT, contract, None)
+        for key in ("caseBindingGaps", "scenarioDutyGaps"):
+            self.assertEqual(report[key], summary[key])
+        self.assertFalse(report["candidateEligible"])
+        return summary
+
     def test_a_duty_elsewhere_cannot_cover_an_unrelated_scenario(self):
         for scope_id, duty, scenario in (
             ("v33-codex-cli-ordinary-delivery", "package-lifecycle", "readme-first-use"),
@@ -106,10 +125,10 @@ class FormalHostTests(unittest.TestCase):
             ("v33-ag-lifecycle", "correction-and-evolution", "conflicting-extension"),
         ):
             with self.subTest(scope=scope_id, duty=duty):
-                contract = deepcopy(self.contract)
-                policy = contract["acceptance"]["admission"]
-                for item in policy["cases"] + policy["scopes"]:
-                    if item.get("scope", item["id"]) == scope_id and duty in item["duties"]:
+                contract, declaration, cases = self.copy_scope(scope_id)
+                self.assertIn(duty, declaration["duties"])
+                for item in [declaration, *cases]:
+                    if duty in item["duties"]:
                         item["duties"].remove(duty)
                 errors = str(admission_contract_errors(contract))
                 self.assertIn(scenario, errors)
@@ -122,33 +141,24 @@ class FormalHostTests(unittest.TestCase):
         case["duties"].remove("package-lifecycle")
         other = next(c for c in self.policy["cases"] if c["id"] == "v33-cli-catalog-migration-01")
         other["duties"].append("package-lifecycle")
-        self.assertEqual(admission_contract_errors(self.contract), [])
-        summary = declaration_case_binding_summary(self.contract)
+        summary = self.check_binding_gaps(self.contract)
         self.assertEqual(summary["caseBindingGaps"], {})
         expected = {"codex": {"readme-first-use": ["package-lifecycle"]}}
         self.assertEqual(summary["scenarioDutyGaps"], expected)
-        report = assess_development_evidence(ROOT, self.contract, None)
-        self.assertEqual(report["scenarioDutyGaps"], expected)
-        self.assertFalse(report["candidateEligible"])
 
     def test_another_entry_cannot_hide_a_missing_per_case_scenario(self):
         scenario = "single-entry-qualification"
         for entry in ("editor", "protocol"):
             with self.subTest(entry=entry):
-                contract = deepcopy(self.contract)
                 scope = "v33-ag-" + entry
-                case = next(c for c in contract["acceptance"]["admission"]["cases"]
-                            if c["scope"] == scope)
+                contract, _, cases = self.copy_scope(scope)
+                case = cases[0]
                 case["scenarios"].remove(scenario)
-                self.assertEqual(admission_contract_errors(contract), [])
-                summary = declaration_case_binding_summary(contract)
+                summary = self.check_binding_gaps(contract)
                 self.assertEqual(summary["scenarioDutyGaps"], {})  # Covered on another entry.
                 self.assertEqual(set(summary["caseBindingGaps"]), {scope})
                 gap = summary["caseBindingGaps"][scope][case["claims"][0]]
                 self.assertEqual(gap["missingDimensions"]["scenarios"], [scenario])
-                report = assess_development_evidence(ROOT, contract, None)
-                self.assertEqual(report["caseBindingGaps"], summary["caseBindingGaps"])
-                self.assertFalse(report["candidateEligible"])
 
     def test_antigravity_corrections_reach_the_observed_result_on_each_entry(self):
         for req, role, entry, scenario, duty, field in (
@@ -206,11 +216,10 @@ class FormalHostTests(unittest.TestCase):
             ("v33-ag-lifecycle", "single-entry-qualification"),
         ]:
             with self.subTest(scope=scope, scenario=scenario):
-                contract = deepcopy(self.contract)
-                policy = contract["acceptance"]["admission"]
-                self.assertIn(scenario, self.scopes[scope]["scenarios"])
-                for row in policy["scopes"] + policy["cases"]:
-                    if row.get("scope", row["id"]) == scope and scenario in row["scenarios"]:
+                contract, declaration, cases = self.copy_scope(scope)
+                self.assertIn(scenario, declaration["scenarios"])
+                for row in [declaration, *cases]:
+                    if scenario in row["scenarios"]:
                         row["scenarios"].remove(scenario)
                 self.assertTrue(admission_contract_errors(contract))
 
@@ -248,11 +257,9 @@ class FormalHostTests(unittest.TestCase):
     def test_single_entry_keeps_its_actual_host_surface(self):
         for role in ("editor", "protocol", "lifecycle"):
             with self.subTest(role=role):
-                contract = deepcopy(self.contract)
-                policy = contract["acceptance"]["admission"]
-                for row in policy["scopes"] + policy["cases"]:
-                    if row.get("scope", row["id"]) == "v33-ag-" + role:
-                        row["entry"] = "ag-print"
+                contract, declaration, cases = self.copy_scope("v33-ag-" + role)
+                for row in [declaration, *cases]:
+                    row["entry"] = "ag-print"
                 self.assertTrue(admission_contract_errors(contract))
 
     def test_shipped_guidance_reaches_the_trigger_and_keeps_the_old_writer_safe(self):
