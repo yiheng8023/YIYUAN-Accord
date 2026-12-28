@@ -67,6 +67,27 @@ class FormalHostTests(unittest.TestCase):
         self.assertFalse(links(original) - links(self.contract))
         self.assertEqual(admission_contract_errors(self.contract), [])
 
+    def test_changed_obligations_preserve_joined_business_without_reusing_closed_episodes(self):
+        prior = json.loads(subprocess.check_output(
+            ["git", "show", BASE + ":product/development.json"], cwd=ROOT,
+            env=owned_git_environment(), timeout=30))["acceptance"]["admission"]
+        current = {case["id"]: case for case in self.policy["cases"]}
+        episodes = set()
+        for binding, count in (("liveDevelopmentBinding", 3), ("currentDecisionBinding", 2)):
+            before = [case for case in prior["cases"] if binding in case["conditions"]]
+            self.assertEqual(len(before), count)
+            old = {case["conditions"][binding]["episodeId"] for case in before}
+            self.assertEqual(len(old), 1)
+            first = current[before[0]["id"]]["conditions"][binding]
+            self.assertTrue(first["episodeId"])
+            self.assertNotIn(first["episodeId"], old | episodes)
+            episodes.add(first["episodeId"])
+            for case in before:
+                replacement = current[case["id"]]
+                self.assertNotEqual(replacement["expected"], case["expected"])
+                self.assertEqual(replacement["conditions"][binding], first)
+                self.assertNotIn("3.3.0-dev.1", json.dumps(first))
+
     def test_formal_host_table_counts_match_each_requirement_and_host(self):
         guide = (ROOT / "docs/operations/ACCEPTANCE-v3.3.md").read_text(encoding="utf-8")
         section = guide.split('<a id="formal-hosts-3325"></a>', 1)[1].split('<a id="', 1)[0]

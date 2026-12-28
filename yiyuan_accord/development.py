@@ -73,6 +73,14 @@ _RELEASE_CONDITIONS = {
     "release-notes-match-exact-candidate-and-evidence": "更新日志与精确候选及证据相符",
 }
 
+# Only this decision binds these further conditions. The historical v4
+# renderer and other targets retain their own release authority.
+_RELEASE_3325 = {
+    "antigravity-review-of-same-candidate-before-pr-merge",
+    "pr-integration-and-recheck-of-integrated-revision",
+    "existing-scope-installation-and-effect-verification",
+}
+
 
 def development_is_declared(root):
     root = Path(root)
@@ -449,7 +457,8 @@ def development_contract_errors(contract, golden_task_ids):
                                             if successor else ("user-authorized-after-acceptance",))
             and release.get("ready") is False
             and _strings(release.get("conditions")) and _text(release.get("rule"))
-            and _RELEASE_CONDITIONS.keys() <= set(release["conditions"]),
+            and _RELEASE_CONDITIONS.keys() <= set(release["conditions"])
+            and (release["target"] != "3.3.25" or _RELEASE_3325 <= set(release["conditions"])),
             "conditional publication authority is not present readiness")
     cycle = section("cycle", ("id", "scopeRule", "sourceDecision"))
     target = cycle.get("targetVersion")
@@ -883,6 +892,9 @@ def _inspect_development(root):
     }
     if contract.get("schema") == V5_SCHEMA:
         report["declarationSummary"] = (declaration_case_binding_summary(contract) if not errors else None)
+        if not errors and contract["cycle"]["targetVersion"] == "3.3.25":
+            conditions = contract["authority"]["conditionalRelease"]["conditions"]
+            report["releaseChecks"] = dict.fromkeys(conditions, "not-evaluated-by-verifier")
     return report, contract
 
 

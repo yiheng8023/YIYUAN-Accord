@@ -562,7 +562,8 @@ class ObligationEvidenceTests(unittest.TestCase):
             'parent-obligation': lambda w: w['obligations'][0].update(id='a08-same-business-complete-composition'),
             'cross-scope': lambda w: w['base'].update(case=next(c['id'] for c in policy_for(contract)['cases'] if c['scope'] != case['scope'])),
             'duplicate-obligation': lambda w: w['obligations'].append(copy.deepcopy(w['obligations'][0])),
-            'same-original-episode': lambda w: w['execution'].update(episodeId=case['id']),
+            'same-original-episode': lambda w: w['execution'].update(
+                episodeId=case['conditions']['currentDecisionBinding']['episodeId']),
             'foreign-native-episode': lambda w: w['chain'][2].update(episodeId='foreign'),
             'wrong-native-origin': lambda w: w['chain'][2]['facts'].update(origin='arbitrary-file-read'),
             'load-without-use': lambda w: w['chain'][3]['facts'].update(useful=False),
@@ -1196,7 +1197,8 @@ class ObligationEvidenceTests(unittest.TestCase):
         contract, case, observer, _ = self.goal_fixture(mutate, continuity=True)
         for stage, change in [(None, {}), (1, {'origin': 'controller'}), (3, {'coldReceiver': False}),
                               (4, {'subscriptionReleased': False}), (4, {'transfer': 'other'}),
-                              (5, {'turn': 'write'}), (5, {'output': 'ordinary-input'})]:
+                              (5, {'turn': 'write'}), (5, {'turn': 'write '}),
+                              (3, {'turn': '\u200bread'}), (5, {'output': 'ordinary-input'})]:
             with self.subTest(stage=stage, change=change):
                 report = self.assess_base(contract, case, observer)
                 supported = self.supplement(report).get('supportedObligations', [])

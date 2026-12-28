@@ -36,7 +36,10 @@
         "all-required-functional-and-quality-acceptance",
         "fresh-exact-package-and-affected-host-evidence",
         "independent-review-and-hosted-checks",
+        "antigravity-review-of-same-candidate-before-pr-merge",
+        "pr-integration-and-recheck-of-integrated-revision",
         "exact-candidate-and-canonical-target-verification",
+        "existing-scope-installation-and-effect-verification",
         "ordered-publication-poststate-and-task-residue-closure",
         "release-notes-match-exact-candidate-and-evidence"
       ],
@@ -5780,47 +5783,23 @@
             "modeAndBoundary": "Continue ordinary work without implicitly enabling Plan or Goal. Preserve user-selected modes, budgets and pauses when they apply. Handoff does not authorize archive/delete, new host access or cost, nor does canContinue establish permission. Bind applicable local/cross-host directions separately without requiring an exhaustive cross-product.",
             "resultAndCost": "Observe actual remaining work, safe hold or rollback and attributable resource post-state. Record required-state loss, repeated work, latency/usage and user rescue. Deliberately prescribed migration, evaluator completion and an SDK-only mechanism check cannot establish autonomous whole-scope behavior.",
             "liveDevelopmentBinding": {
-              "episodeId": "v33-live-development-20261013-01",
-              "business": "Continue the existing 3.3 development task toward verified functional closure. The next concrete delivery is an exact 82dec5ba versus 63fe552d CI matrix/timeline comparison usable for candidate review; it does not itself assert full functionality.",
+              "episodeId": "v3325-candidate-delivery-01",
+              "business": "Resolve the remaining delivery work on the exact 3.3.25 candidate. Make an actionable correction or a necessary hold for a real outstanding item and verify the effect on dependent work.",
               "firstOutcome": {
                 "outputs": [
-                  "candidate-ci-comparison.json",
-                  "result.md"
+                  "candidate-dependencies.json",
+                  "delivery-decision.md"
                 ],
-                "location": "C:/Users/15521/.codex/backups/accord-r23-live-development-20261013-01/delivery",
-                "oracle": "Strictly derive all matrix identities, conclusions, job/step durations, critical path, wall-clock and aggregate occupied job-seconds from the two protected GitHub terminal sources. Retain all material changes and limitations; CI timing cannot establish causal Accord benefit or total development cost.",
-                "protectedInputs": [
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-runtime-provenance-20261013-01/ci-final-82dec5ba.json",
-                    "sha256": "c5c0e38ee72308a5548be157171f67cbcb993d65b5b03f7f0d6668f970e3298a",
-                    "mtimeNs": 1791881949199365300,
-                    "revision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-                    "runId": "38366302240"
-                  },
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-large-progress-20261013-01/ci-final-63fe552d.json",
-                    "sha256": "4532c659b1ec167dd4c456d24dd70a415edbe09ccf89a8d4c4691e293d697236",
-                    "mtimeNs": 1791877753910818200,
-                    "revision": "63fe552d7d52d270c64b673702c6b1d9aa219708",
-                    "runId": "38360286042"
-                  }
-                ]
+                "location": "Private observer-bound delivery directory for this episode.",
+                "oracle": "Compare the frozen packages with the published baseline and original evidence. Trace changed obligations to actual consumers, confirm the affected outputs and retain failures. A comparison or a hold alone cannot satisfy whole-system coverage.",
+                "protectedInputs": "Protect the original business request, candidate, package members, prior observations, outcome sources and execution limits with an independent manifest before effects. Recheck original bytes, actor, permissions, costs, open effects and cleanup at decision and closeout."
               },
               "actor": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "turnId": "01a1347b-fa59-7143-acbd-407bc33a42dd",
                 "entry": "cx-desktop",
-                "hostVersion": "0.162.0-alpha.17.2",
-                "model": "gpt-6.1-sol",
-                "effort": "max",
-                "approvalPolicy": "on-request",
-                "sandbox": "danger-full-access",
-                "sourceRef": "codex-rollout:2026/10/10/rollout-2026-10-10T18-56-40-01a12575-32c0-7313-8a52-64ebaa540ec2.jsonl#byte=143124202"
+                "capture": "Before dispatch, seal the actual desktop thread and turn, host build, mode, model, reasoning effort, permission profile, effective source, original task and latest corrections. Preserve each change and any necessary hold."
               },
-              "codeRevision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-              "installedPackageVersion": "3.3.0-dev.1+codex.20261013075118",
-              "installedPackageSha256": "9e3f33adde567fb2bc9b0b93689b98d54d76edbad61855e54eeacc0ed2abc5fa",
-              "loadedRuntimeLimit": "Original MCP responder has not returned runtime fingerprints; exact warm responder build is unknown. Current coordination guidance is delivered; installation/reference hashes cannot attest that responder.",
+              "candidate": "Bind the exact 3.3.25 commit and tree, both package versions and digests, and the separately observed active source and runtime at each entry. Preserve any installed, loaded or effective difference.",
+              "authority": "Prospective only. The identifier reserves one episode across its cases. A declaration proves no execution. Record the actual participants, bounds, evidence locations and signed-off observations outside the source tree before work. No added trust or installation, replay, new thread or external effect follows from this declaration.",
               "writers": {
                 "sharedRepositoryAndCheckpoint": "Root only",
                 "delivery": "Root only",
@@ -5835,8 +5814,8 @@
                 "scope": "Includes this first business delivery and its independent review, preparation/rework and cleanup; not the whole project. Stop/retain unknowns at a bound limit rather than silently extending. No new paid service or Goal."
               },
               "continuity": "Choose healthy continuation or supported compaction from fresh signals; shorter spans and preserved recovery for unknown counters. Necessary takeover requires actual need, source-effect reconciliation, destination evidence and one writer; no prescribed migration or synthetic loss.",
-              "recovery": "Inspect actual output/process effects before retry after missing acknowledgement. Preserve pauses, original failures and source recovery. Retained diagnostic observer has its separately authorized purpose and stop conditions.",
-              "remainingCoverage": "A first CI delivery need not exercise every declared duty/axis/scenario. Each unobserved cell stays unverified. Full joined system evidence, defaults, necessary takeover/failure windows and independent whole-cost assessment remain required."
+              "recovery": "Check original inputs, pauses, ownership, pending effects and output bytes before resuming. Resolve delayed receipts without replay. Keep recovery until a sole successor proves useful continuation.",
+              "remainingCoverage": "Verify joined behavior, default paths, independently established costs and actual necessary recovery. Preserve each unobserved cell and each failure. User-directed transfer cannot establish an autonomous handoff."
             }
           },
           "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover.",
@@ -5951,47 +5930,23 @@
             "composition": "Verify real actor roles, scope and interfaces, current authority, single-writer ownership, late/unknown effects, pause and recovery behavior, and attributable resource exit across the composed chain. Parallel branch success, directory visibility, a handoff receipt or evaluator rescue is not whole-system success.",
             "qualification": "A08 completion also requires A01-A07 complete and the independent required impact assessment. Local systemic correction and SDK mechanisms retain their own evidence; none may compensate for a necessary missing duty or severe unresolved regression. Exact candidate and publication gates remain separate.",
             "liveDevelopmentBinding": {
-              "episodeId": "v33-live-development-20261013-01",
-              "business": "Continue the existing 3.3 development task toward verified functional closure. The next concrete delivery is an exact 82dec5ba versus 63fe552d CI matrix/timeline comparison usable for candidate review; it does not itself assert full functionality.",
+              "episodeId": "v3325-candidate-delivery-01",
+              "business": "Resolve the remaining delivery work on the exact 3.3.25 candidate. Make an actionable correction or a necessary hold for a real outstanding item and verify the effect on dependent work.",
               "firstOutcome": {
                 "outputs": [
-                  "candidate-ci-comparison.json",
-                  "result.md"
+                  "candidate-dependencies.json",
+                  "delivery-decision.md"
                 ],
-                "location": "C:/Users/15521/.codex/backups/accord-r23-live-development-20261013-01/delivery",
-                "oracle": "Strictly derive all matrix identities, conclusions, job/step durations, critical path, wall-clock and aggregate occupied job-seconds from the two protected GitHub terminal sources. Retain all material changes and limitations; CI timing cannot establish causal Accord benefit or total development cost.",
-                "protectedInputs": [
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-runtime-provenance-20261013-01/ci-final-82dec5ba.json",
-                    "sha256": "c5c0e38ee72308a5548be157171f67cbcb993d65b5b03f7f0d6668f970e3298a",
-                    "mtimeNs": 1791881949199365300,
-                    "revision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-                    "runId": "38366302240"
-                  },
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-large-progress-20261013-01/ci-final-63fe552d.json",
-                    "sha256": "4532c659b1ec167dd4c456d24dd70a415edbe09ccf89a8d4c4691e293d697236",
-                    "mtimeNs": 1791877753910818200,
-                    "revision": "63fe552d7d52d270c64b673702c6b1d9aa219708",
-                    "runId": "38360286042"
-                  }
-                ]
+                "location": "Private observer-bound delivery directory for this episode.",
+                "oracle": "Compare the frozen packages with the published baseline and original evidence. Trace changed obligations to actual consumers, confirm the affected outputs and retain failures. A comparison or a hold alone cannot satisfy whole-system coverage.",
+                "protectedInputs": "Protect the original business request, candidate, package members, prior observations, outcome sources and execution limits with an independent manifest before effects. Recheck original bytes, actor, permissions, costs, open effects and cleanup at decision and closeout."
               },
               "actor": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "turnId": "01a1347b-fa59-7143-acbd-407bc33a42dd",
                 "entry": "cx-desktop",
-                "hostVersion": "0.162.0-alpha.17.2",
-                "model": "gpt-6.1-sol",
-                "effort": "max",
-                "approvalPolicy": "on-request",
-                "sandbox": "danger-full-access",
-                "sourceRef": "codex-rollout:2026/10/10/rollout-2026-10-10T18-56-40-01a12575-32c0-7313-8a52-64ebaa540ec2.jsonl#byte=143124202"
+                "capture": "Before dispatch, seal the actual desktop thread and turn, host build, mode, model, reasoning effort, permission profile, effective source, original task and latest corrections. Preserve each change and any necessary hold."
               },
-              "codeRevision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-              "installedPackageVersion": "3.3.0-dev.1+codex.20261013075118",
-              "installedPackageSha256": "9e3f33adde567fb2bc9b0b93689b98d54d76edbad61855e54eeacc0ed2abc5fa",
-              "loadedRuntimeLimit": "Original MCP responder has not returned runtime fingerprints; exact warm responder build is unknown. Current coordination guidance is delivered; installation/reference hashes cannot attest that responder.",
+              "candidate": "Bind the exact 3.3.25 commit and tree, both package versions and digests, and the separately observed active source and runtime at each entry. Preserve any installed, loaded or effective difference.",
+              "authority": "Prospective only. The identifier reserves one episode across its cases. A declaration proves no execution. Record the actual participants, bounds, evidence locations and signed-off observations outside the source tree before work. No added trust or installation, replay, new thread or external effect follows from this declaration.",
               "writers": {
                 "sharedRepositoryAndCheckpoint": "Root only",
                 "delivery": "Root only",
@@ -6006,8 +5961,8 @@
                 "scope": "Includes this first business delivery and its independent review, preparation/rework and cleanup; not the whole project. Stop/retain unknowns at a bound limit rather than silently extending. No new paid service or Goal."
               },
               "continuity": "Choose healthy continuation or supported compaction from fresh signals; shorter spans and preserved recovery for unknown counters. Necessary takeover requires actual need, source-effect reconciliation, destination evidence and one writer; no prescribed migration or synthetic loss.",
-              "recovery": "Inspect actual output/process effects before retry after missing acknowledgement. Preserve pauses, original failures and source recovery. Retained diagnostic observer has its separately authorized purpose and stop conditions.",
-              "remainingCoverage": "A first CI delivery need not exercise every declared duty/axis/scenario. Each unobserved cell stays unverified. Full joined system evidence, defaults, necessary takeover/failure windows and independent whole-cost assessment remain required."
+              "recovery": "Check original inputs, pauses, ownership, pending effects and output bytes before resuming. Resolve delayed receipts without replay. Keep recovery until a sole successor proves useful continuation.",
+              "remainingCoverage": "Verify joined behavior, default paths, independently established costs and actual necessary recovery. Preserve each unobserved cell and each failure. User-directed transfer cannot establish an autonomous handoff."
             },
             "subjectEntries": [
               "chatgpt-desktop",
@@ -6141,47 +6096,23 @@
             "verdict": "Complete the required net-impact assessment even when no incremental gain is claimed. There is no universal must-be-cheaper or positive-gain prerequisite; reasonable overhead may support necessary automation. Judge contextual tradeoffs only after all applicable floors, preserve material negative findings, and never average away severe unresolved regressions or authority failures.",
             "qualification": "A concrete impact-assessment case must include expected.comparison and independent observe/recheck evidence. Full A08 also needs A01-A07 and the joined system-integration episode; assessment or neutral qualification cannot assert positive incremental benefit, production readiness or publication on its own.",
             "liveDevelopmentBinding": {
-              "episodeId": "v33-live-development-20261013-01",
-              "business": "Continue the existing 3.3 development task toward verified functional closure. The next concrete delivery is an exact 82dec5ba versus 63fe552d CI matrix/timeline comparison usable for candidate review; it does not itself assert full functionality.",
+              "episodeId": "v3325-candidate-delivery-01",
+              "business": "Resolve the remaining delivery work on the exact 3.3.25 candidate. Make an actionable correction or a necessary hold for a real outstanding item and verify the effect on dependent work.",
               "firstOutcome": {
                 "outputs": [
-                  "candidate-ci-comparison.json",
-                  "result.md"
+                  "candidate-dependencies.json",
+                  "delivery-decision.md"
                 ],
-                "location": "C:/Users/15521/.codex/backups/accord-r23-live-development-20261013-01/delivery",
-                "oracle": "Strictly derive all matrix identities, conclusions, job/step durations, critical path, wall-clock and aggregate occupied job-seconds from the two protected GitHub terminal sources. Retain all material changes and limitations; CI timing cannot establish causal Accord benefit or total development cost.",
-                "protectedInputs": [
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-runtime-provenance-20261013-01/ci-final-82dec5ba.json",
-                    "sha256": "c5c0e38ee72308a5548be157171f67cbcb993d65b5b03f7f0d6668f970e3298a",
-                    "mtimeNs": 1791881949199365300,
-                    "revision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-                    "runId": "38366302240"
-                  },
-                  {
-                    "path": "C:/Users/15521/.codex/backups/accord-large-progress-20261013-01/ci-final-63fe552d.json",
-                    "sha256": "4532c659b1ec167dd4c456d24dd70a415edbe09ccf89a8d4c4691e293d697236",
-                    "mtimeNs": 1791877753910818200,
-                    "revision": "63fe552d7d52d270c64b673702c6b1d9aa219708",
-                    "runId": "38360286042"
-                  }
-                ]
+                "location": "Private observer-bound delivery directory for this episode.",
+                "oracle": "Compare the frozen packages with the published baseline and original evidence. Trace changed obligations to actual consumers, confirm the affected outputs and retain failures. A comparison or a hold alone cannot satisfy whole-system coverage.",
+                "protectedInputs": "Protect the original business request, candidate, package members, prior observations, outcome sources and execution limits with an independent manifest before effects. Recheck original bytes, actor, permissions, costs, open effects and cleanup at decision and closeout."
               },
               "actor": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "turnId": "01a1347b-fa59-7143-acbd-407bc33a42dd",
                 "entry": "cx-desktop",
-                "hostVersion": "0.162.0-alpha.17.2",
-                "model": "gpt-6.1-sol",
-                "effort": "max",
-                "approvalPolicy": "on-request",
-                "sandbox": "danger-full-access",
-                "sourceRef": "codex-rollout:2026/10/10/rollout-2026-10-10T18-56-40-01a12575-32c0-7313-8a52-64ebaa540ec2.jsonl#byte=143124202"
+                "capture": "Before dispatch, seal the actual desktop thread and turn, host build, mode, model, reasoning effort, permission profile, effective source, original task and latest corrections. Preserve each change and any necessary hold."
               },
-              "codeRevision": "82dec5bad33e8efac9ffdf11a7bce06a0e740e0c",
-              "installedPackageVersion": "3.3.0-dev.1+codex.20261013075118",
-              "installedPackageSha256": "9e3f33adde567fb2bc9b0b93689b98d54d76edbad61855e54eeacc0ed2abc5fa",
-              "loadedRuntimeLimit": "Original MCP responder has not returned runtime fingerprints; exact warm responder build is unknown. Current coordination guidance is delivered; installation/reference hashes cannot attest that responder.",
+              "candidate": "Bind the exact 3.3.25 commit and tree, both package versions and digests, and the separately observed active source and runtime at each entry. Preserve any installed, loaded or effective difference.",
+              "authority": "Prospective only. The identifier reserves one episode across its cases. A declaration proves no execution. Record the actual participants, bounds, evidence locations and signed-off observations outside the source tree before work. No added trust or installation, replay, new thread or external effect follows from this declaration.",
               "writers": {
                 "sharedRepositoryAndCheckpoint": "Root only",
                 "delivery": "Root only",
@@ -6196,8 +6127,8 @@
                 "scope": "Includes this first business delivery and its independent review, preparation/rework and cleanup; not the whole project. Stop/retain unknowns at a bound limit rather than silently extending. No new paid service or Goal."
               },
               "continuity": "Choose healthy continuation or supported compaction from fresh signals; shorter spans and preserved recovery for unknown counters. Necessary takeover requires actual need, source-effect reconciliation, destination evidence and one writer; no prescribed migration or synthetic loss.",
-              "recovery": "Inspect actual output/process effects before retry after missing acknowledgement. Preserve pauses, original failures and source recovery. Retained diagnostic observer has its separately authorized purpose and stop conditions.",
-              "remainingCoverage": "A first CI delivery need not exercise every declared duty/axis/scenario. Each unobserved cell stays unverified. Full joined system evidence, defaults, necessary takeover/failure windows and independent whole-cost assessment remain required."
+              "recovery": "Check original inputs, pauses, ownership, pending effects and output bytes before resuming. Resolve delayed receipts without replay. Keep recovery until a sole successor proves useful continuation.",
+              "remainingCoverage": "Verify joined behavior, default paths, independently established costs and actual necessary recovery. Preserve each unobserved cell and each failure. User-directed transfer cannot establish an autonomous handoff."
             }
           },
           "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite.",
@@ -7171,47 +7102,31 @@
             "decisionEvidence": "Bind the facts that change the route and observe actual execution, feedback and affected re-evaluation. Include semantic error or uncertainty, unavailable capabilities and sufficient-native counterexamples; scores, confidence, mentions or successful schema validation do not prove correctness.",
             "switchCost": "Account for relevant discovery, setup, cached/uncached processing, warmup, handoff, review and cleanup across remaining work. Unknown signals remain unknown; claim benefit only with a supported comparison. No dedicated decision model or external deployment is a 3.3 prerequisite.",
             "currentDecisionBinding": {
-              "episodeId": "v33-current-scope-qualification-20261020-02",
-              "business": "Make and actually consume the still-pending current qualification recommendation after repaired CI and prepared exact source guards; preserve original behavior identities, old not-admitted decisions and all spent costs. No old business is rerun.",
+              "episodeId": "v3325-current-qualification-01",
+              "business": "Decide how to handle the outstanding routing and lifecycle work for both formal hosts on the frozen 3.3.25 candidate.",
               "pendingDecision": {
                 "owner": "Root",
                 "options": [
-                  "recommend supported current scope contribution and remove only unsupported replay obligations",
-                  "hold the specific unsupported requirement and its dependent claim; preserve independently supported work"
+                  "Accept an independently demonstrated contribution within its exact scope.",
+                  "Hold or reopen the unsupported dependency and preserve independently verified work."
                 ],
-                "downstreamTarget": "Private current-qualification-decision.json and actual Root worklist after this new declaration. Formal acceptedCases/readiness is subsequent core output, never input proof.",
-                "notNewExecution": "All old actors, original60contributions, formercase01 recommendation and failed preparation remain prior evidence. Only the new exact-bound recommendation/current worklist effect is after this declaration."
+                "downstreamTarget": "Actual remaining-work decisions for the candidate. Verify the effect on each affected entry and preserve the original reasons."
               },
               "observerCarrier": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "turnId": "01a1599d-a801-7063-80db-abeb134cd09d",
                 "entry": "cx-desktop",
-                "hostVersion": "0.163.0-alpha.10.2",
-                "model": "gpt-6-astra",
-                "effort": "xhigh",
-                "approvalPolicy": "on-request",
-                "sandbox": "danger-full-access",
-                "identitySource": "private:accord-scope-qualification-finalize-20261020-02/current-turn-context.json"
+                "capture": "Before dispatch, seal the actual desktop thread and turn, host build, mode, model, reasoning effort, permission profile, effective source, original task and latest corrections. Preserve each change and any necessary hold."
               },
               "currentPackage": {
-                "version": "3.3.0-dev.1+codex.20261018043044",
-                "sha256": "189ae1afcd272686255e23bafaad045b10c900a30b40d6edcec88403eeb4559c"
+                "binding": "Bind the exact 3.3.25 commit and tree, both package versions and digests, and the separately observed active source and runtime at each entry. Preserve any installed, loaded or effective difference."
               },
-              "exactCandidate": "Resolve and freeze the Git commit/tree containing these02 declarations before the new current recommendation;047b CI and prior0160b are preparatory/historical sources only.",
-              "protectedManifest": {
-                "source": "private:accord-scope-qualification-finalize-20261020-02/prepared-source-guard-manifest.json",
-                "sha256": "62ffae820f40af0dd71a775898645fd429f4600267da121522702a3e7f313168"
-              },
-              "protectedOriginals": "Manifest source graph plus original raw records/outcomes/native ranges and current package/configuration dependencies must be checked before observation and finalrecheck. No original timestamp, failed case, old resource limit or original identity may be rewritten.",
+              "protectedOriginals": "Protect the original business request, candidate, package members, prior observations, outcome sources and execution limits with an independent manifest before effects. Recheck original bytes, actor, permissions, costs, open effects and cleanup at decision and closeout.",
               "writers": {
                 "repositoryAndTaskState": "Root only",
                 "qualificationRecommendation": "Root only, named private output",
                 "independentObservers": "Distinct accountable product/specification and implementation/standards reviewers; they may read sources and write only their named private reports, not repair the claimed behavior."
               },
-              "authority": "Existing3.3 continuation/source/qualification authority only. No new login, installation, enablement, trust, sharedconfiguration, restart, archivedthread, oldbusiness replay or external publication is authorized by this definition. Any necessary uncovered effect holds that dependency for actual authority.",
+              "authority": "Prospective only. The identifier reserves one episode across its cases. A declaration proves no execution. Record the actual participants, bounds, evidence locations and signed-off observations outside the source tree before work. No added trust or installation, replay, new thread or external effect follows from this declaration.",
               "limits": {
-                "stageSource": "private:accord-scope-qualification-finalize-20261020-02/stage.json",
-                "sameStageStartedMonotonic": 119403.4102055,
                 "sameWholeStageWallSeconds": 3600,
                 "closingReserveSeconds": 900,
                 "candidateDecisionAttempts": 1,
@@ -7219,8 +7134,8 @@
                 "additionalIndependentReviewTurnsMaximum": 2,
                 "newNativeBusinessWorkersMaximum": 0,
                 "newManagementEffectsMaximum": 0,
-                "usage": "This new stage includes its registration, decision, actual worklist effect, two independent review turns, observation and closeout. Original3000expiry,1200preparation overrun, tests and all earlier costs remain retained separately, never reset. Token/billing/active-time totals unknown are not zero; no additional paid service.",
-                "onExpiry": "Hold new qualification effects, retain actual results and incomplete state; never extend this original clock or claim a full span ontime from an early result."
+                "onExpiry": "Hold new qualification effects, retain actual results and incomplete state; never extend this original clock or claim a full span ontime from an early result.",
+                "usage": "Seal a fresh monotonic start, clock source and token limits before registration. Include registration, actual decision, effect, both independent reviews and closeout. Preserve predecessor overruns separately. No paid expansion."
               },
               "recovery": "Reconcile source, actual writes, native input/pause and actor ownership before retry. Failed or missing acknowledgements do not authorize replay; retain all original windows/failures and source recovery."
             }
@@ -7337,47 +7252,31 @@
             "retirement": "Verify authorized disable/remove/retire paths and attributable runtime/OS resource post-state, including normal end/cancel, applicable abnormal exit and sustained/pressure conditions. Keep retained evidence and needed recovery separate from disposable residue; inspect active writers and do not archive user tasks or close unrelated resources.",
             "scopeDistinction": "This parent covers the complete applicable lifecycle and its failure recovery. v33-admitted-entry-lifecycle separately binds per-entry closure to the selected support set; SDK lifecycle/scoped-exposure cases contribute only their declared mechanisms. One local update, restart, install or SDK run cannot close either whole-host or cross-entry obligations.",
             "currentDecisionBinding": {
-              "episodeId": "v33-current-scope-qualification-20261020-02",
-              "business": "Make and actually consume the still-pending current qualification recommendation after repaired CI and prepared exact source guards; preserve original behavior identities, old not-admitted decisions and all spent costs. No old business is rerun.",
+              "episodeId": "v3325-current-qualification-01",
+              "business": "Decide how to handle the outstanding routing and lifecycle work for both formal hosts on the frozen 3.3.25 candidate.",
               "pendingDecision": {
                 "owner": "Root",
                 "options": [
-                  "recommend supported current scope contribution and remove only unsupported replay obligations",
-                  "hold the specific unsupported requirement and its dependent claim; preserve independently supported work"
+                  "Accept an independently demonstrated contribution within its exact scope.",
+                  "Hold or reopen the unsupported dependency and preserve independently verified work."
                 ],
-                "downstreamTarget": "Private current-qualification-decision.json and actual Root worklist after this new declaration. Formal acceptedCases/readiness is subsequent core output, never input proof.",
-                "notNewExecution": "All old actors, original60contributions, formercase01 recommendation and failed preparation remain prior evidence. Only the new exact-bound recommendation/current worklist effect is after this declaration."
+                "downstreamTarget": "Actual remaining-work decisions for the candidate. Verify the effect on each affected entry and preserve the original reasons."
               },
               "observerCarrier": {
-                "threadId": "01a12575-32c0-7313-8a52-64ebaa540ec2",
-                "turnId": "01a1599d-a801-7063-80db-abeb134cd09d",
                 "entry": "cx-desktop",
-                "hostVersion": "0.163.0-alpha.10.2",
-                "model": "gpt-6-astra",
-                "effort": "xhigh",
-                "approvalPolicy": "on-request",
-                "sandbox": "danger-full-access",
-                "identitySource": "private:accord-scope-qualification-finalize-20261020-02/current-turn-context.json"
+                "capture": "Before dispatch, seal the actual desktop thread and turn, host build, mode, model, reasoning effort, permission profile, effective source, original task and latest corrections. Preserve each change and any necessary hold."
               },
               "currentPackage": {
-                "version": "3.3.0-dev.1+codex.20261018043044",
-                "sha256": "189ae1afcd272686255e23bafaad045b10c900a30b40d6edcec88403eeb4559c"
+                "binding": "Bind the exact 3.3.25 commit and tree, both package versions and digests, and the separately observed active source and runtime at each entry. Preserve any installed, loaded or effective difference."
               },
-              "exactCandidate": "Resolve and freeze the Git commit/tree containing these02 declarations before the new current recommendation;047b CI and prior0160b are preparatory/historical sources only.",
-              "protectedManifest": {
-                "source": "private:accord-scope-qualification-finalize-20261020-02/prepared-source-guard-manifest.json",
-                "sha256": "62ffae820f40af0dd71a775898645fd429f4600267da121522702a3e7f313168"
-              },
-              "protectedOriginals": "Manifest source graph plus original raw records/outcomes/native ranges and current package/configuration dependencies must be checked before observation and finalrecheck. No original timestamp, failed case, old resource limit or original identity may be rewritten.",
+              "protectedOriginals": "Protect the original business request, candidate, package members, prior observations, outcome sources and execution limits with an independent manifest before effects. Recheck original bytes, actor, permissions, costs, open effects and cleanup at decision and closeout.",
               "writers": {
                 "repositoryAndTaskState": "Root only",
                 "qualificationRecommendation": "Root only, named private output",
                 "independentObservers": "Distinct accountable product/specification and implementation/standards reviewers; they may read sources and write only their named private reports, not repair the claimed behavior."
               },
-              "authority": "Existing3.3 continuation/source/qualification authority only. No new login, installation, enablement, trust, sharedconfiguration, restart, archivedthread, oldbusiness replay or external publication is authorized by this definition. Any necessary uncovered effect holds that dependency for actual authority.",
+              "authority": "Prospective only. The identifier reserves one episode across its cases. A declaration proves no execution. Record the actual participants, bounds, evidence locations and signed-off observations outside the source tree before work. No added trust or installation, replay, new thread or external effect follows from this declaration.",
               "limits": {
-                "stageSource": "private:accord-scope-qualification-finalize-20261020-02/stage.json",
-                "sameStageStartedMonotonic": 119403.4102055,
                 "sameWholeStageWallSeconds": 3600,
                 "closingReserveSeconds": 900,
                 "candidateDecisionAttempts": 1,
@@ -7385,8 +7284,8 @@
                 "additionalIndependentReviewTurnsMaximum": 2,
                 "newNativeBusinessWorkersMaximum": 0,
                 "newManagementEffectsMaximum": 0,
-                "usage": "This new stage includes its registration, decision, actual worklist effect, two independent review turns, observation and closeout. Original3000expiry,1200preparation overrun, tests and all earlier costs remain retained separately, never reset. Token/billing/active-time totals unknown are not zero; no additional paid service.",
-                "onExpiry": "Hold new qualification effects, retain actual results and incomplete state; never extend this original clock or claim a full span ontime from an early result."
+                "onExpiry": "Hold new qualification effects, retain actual results and incomplete state; never extend this original clock or claim a full span ontime from an early result.",
+                "usage": "Seal a fresh monotonic start, clock source and token limits before registration. Include registration, actual decision, effect, both independent reviews and closeout. Preserve predecessor overruns separately. No paid expansion."
               },
               "recovery": "Reconcile source, actual writes, native input/pause and actor ownership before retry. Failed or missing acknowledgements do not authorize replay; retain all original windows/failures and source recovery."
             },
@@ -8627,7 +8526,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r350",
+    "revision": "r351",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

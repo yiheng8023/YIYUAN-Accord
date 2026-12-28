@@ -1722,6 +1722,26 @@ class SuccessorDevelopmentTests(ContractTestCase):
         release["decision"] = "user-authorized-after-acceptance"
         self.assertTrue(self.errors(contract))
 
+    def test_3325_requires_co_review_and_integration_even_with_nonempty_release_text(self):
+        for frozen in (False, True):
+            candidate = deepcopy(self.contract)
+            candidate["cycle"]["targetVersion"] = "3.3.25"
+            release = candidate["authority"]["conditionalRelease"]
+            release["target"] = "3.3.25"
+            self._check_release_projection(candidate, frozen=frozen)
+            for condition in (
+                    "independent-review-and-hosted-checks",
+                    "antigravity-review-of-same-candidate-before-pr-merge",
+                    "pr-integration-and-recheck-of-integrated-revision",
+                    "existing-scope-installation-and-effect-verification"):
+                with self.subTest(frozen=frozen, condition=condition):
+                    altered = deepcopy(candidate)
+                    rule = altered["authority"]["conditionalRelease"]
+                    rule["rule"] = "Complete release checks."
+                    rule["conditions"] = [c for c in rule["conditions"] if c != condition]
+                    self.assertIn("conditional publication authority is not present readiness",
+                                  self.errors(altered))
+
     def test_reviewed_formats_do_not_set_authority_or_relax_historical_budgets(self):
         self.assertEqual(admission.DUAL_HOST_TARGETS, DUAL_PATCHES)
         self.assertEqual(development._QUALIFICATION_TARGETS, QUALIFICATION_PATCHES)
@@ -2158,6 +2178,10 @@ class DeclarationCaseBindingTests(unittest.TestCase):
         report, as_json = emit.call_args.args
         self.assertTrue(as_json)
         self.assertTrue(report["valid"], report["errors"])
+        release = self.contract["authority"]["conditionalRelease"]
+        if release["target"] == "3.3.25":
+            self.assertEqual(report["releaseChecks"],
+                             dict.fromkeys(release["conditions"], "not-evaluated-by-verifier"))
         summary = report["declarationSummary"]
         self.assertEqual(summary["scope"], "current-v3.3-case-binding-declarations-only")
         self.assertIn("No evidence observed", summary["claimLimit"])

@@ -2058,6 +2058,13 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     conditions = (original if key in parent_materials else case)["conditions"]
                     if _json(record["conditions"]) != _json(conditions):
                         unmet.append("execution-conditions-mismatch")
+                    # Internally consistent facets can still belong to a different
+                    # business episode. Supplements have their own execution IDs.
+                    for name in ("liveDevelopmentBinding", "currentDecisionBinding"):
+                        if name in conditions and (not isinstance(conditions[name], dict)
+                                or conditions[name].get("episodeId") != record["episodeId"]):
+                            unmet.append("execution-episode-mismatch")
+                            break
                     if any(_json(facts[k]["value"]) != _json(v) for k, v in case["expected"].items()):
                         unmet.append("consequence-mismatch")
                     if unmet:

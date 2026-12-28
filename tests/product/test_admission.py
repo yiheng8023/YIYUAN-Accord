@@ -1460,9 +1460,30 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         result = DevelopmentEvidenceTests.observer(self, request)
         if request["phase"] == "observe":
             for record in result["records"]:
+                conditions = record["conditions"]
+                for binding in ("liveDevelopmentBinding", "currentDecisionBinding"):
+                    if binding in conditions:
+                        record["episodeId"] = conditions[binding]["episodeId"]
                 record["facts"] = {name: {"episodeId": record["episodeId"], "value": deepcopy(value)}
                                    for name, value in request["cases"][record["case"]]["case"]["expected"].items()}
         return result
+
+    def test_episode_identity_cannot_be_replaced_even_with_consistent_facets(self):
+        wrong = {"v33-autonomous-continuity-live-development-01",
+                 "v33-whole-host-lifecycle-current-development-02"}
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if record["case"] in wrong:
+                    record["episodeId"] = 'other-business'
+                    for fact in record["facts"].values():
+                        fact["episodeId"] = record["episodeId"]
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report['caseRejections']), wrong)
+            for key in wrong:
+                self.assertIn('execution-episode-mismatch', report['caseRejections'][key])
+            self.assertIn('v33-system-integration-live-development-01', report['acceptedCases'])
 
     def commit(self, contract):
         (self.root / DEVELOPMENT_FILE).write_text(json.dumps(contract, ensure_ascii=False), encoding="utf-8")
@@ -1950,7 +1971,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     from yiyuan_accord.admission import _definition, _hash
                     # The base capture observed both synthetic twins together.
                     other = deepcopy(record)
-                    other.update(case=twin_case['id'], episodeId=twin_case['id'],
+                    other.update(case=twin_case['id'],
                         definitionSha256=_definition(original_contract, twin_case),
                         sourceRef='fixture://episode/' + twin_case['id'])
                     for fact in other['facts'].values():
@@ -2366,7 +2387,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
     def test_parent_applicability_mixed_binding_responsibilities_preserve_actor_identity(self):
         case_id = "v33-system-integration-live-development-01"
-        with self.history():
+        # The mixed-role example refers to the original actor and clock.
+        # Keep the old binding in this fixture, never in a new execution.
+        original = json.loads(git_bytes(self.root, 'show',
+            '473ad70bae3ac81a676e9a3e14463796089004c0:product/development.json'))
+        historical_contract = deepcopy(self.contract)
+        admission_row(historical_contract, 'cases', case_id)['conditions']['liveDevelopmentBinding'] = (
+            admission_row(original, 'cases', case_id)['conditions']['liveDevelopmentBinding'])
+        with self.history(), patch.object(self, 'contract', historical_contract):
             contract, case, record, base = self.parent_fixture(case_id)
             @self.revise_parent(base, case_id)
             def mixed_root(material, result):
