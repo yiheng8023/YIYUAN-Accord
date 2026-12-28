@@ -353,7 +353,10 @@ if (mode.startsWith('binding-')) {
 }
 const storedRecorder = openCarrierRecorder({path:databasePath, create:true});
 let beginCalls = 0, peerSettleResult;
-const recorder = {...storedRecorder, beginFromScope(id, digest, initial, scope) {
+const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
+  settleCalls++;
+  return storedRecorder.settleOwnerTransfer(...args);
+}, beginFromScope(id, digest, initial, scope) {
   beginCalls++;
   if (mode === 'after-begin-race') storedRecorder.claimScope(scope.scopeRef, scope);
   return storedRecorder.beginFromScope(id, digest, initial, scope);
@@ -469,7 +472,7 @@ const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context)
 const forecasts=[];
 const budgetMode=mode.startsWith('after-budget-') ? mode.slice('after-budget-'.length) : '';
 const ownerOptions=budgetMode ? {sourceForecast:{
-  maxAgeMs:['expired','next-expire','expire-prepare'].includes(budgetMode)?200:30000,
+  maxAgeMs:['expired','next-expire','expire-prepare','expire-current','expire-final'].includes(budgetMode)?200:30000,
   async estimate({sourceThreadId,turnId,observation,scope,signal,pending}) {
     if (!signal || !scope.token || sourceThreadId!=='source-1' || turnId!=='source-turn-'+sourceTurn)
       throw Error('estimate lost source scope');
@@ -477,12 +480,13 @@ const ownerOptions=budgetMode ? {sourceForecast:{
     const estimates={sourceRef:'remaining work and reserved recovery',
       contextTailUpperBoundTokens:40,nextWorkTokens:600,handoffTokens:80,recoveryTokens:60,
       safetyMarginTokens:20,anticipatedInputTokens:budgetMode==='room'?99:budgetMode==='over'?101:100};
-    if (budgetMode==='before-settings') estimates.anticipatedInputTokens=99;
+    if (['before-settings','expire-current'].includes(budgetMode)) estimates.anticipatedInputTokens=99;
     if (budgetMode.startsWith('next-')) estimates.anticipatedInputTokens=0;
     if (pending) {
       if (pending.input[0].text!=='another input' || !pending.sha256) throw Error('pending input unavailable');
       if (budgetMode!=='next-missing-size') estimates.pendingInputTokens=
-        ['next-grown','next-lost-review','next-adopt','next-lost-adopt'].includes(budgetMode)?100:99;
+        ['next-grown','next-lost-review','next-adopt','next-lost-adopt','next-stale-final',
+          'next-prepare-entry','next-adopt-entry'].includes(budgetMode)?100:99;
       if (budgetMode==='next-change') lateNotice('queued');
       if (budgetMode==='next-paused') return {paused:true,sourceRef:'owner:paused'};
     }
@@ -503,6 +507,11 @@ const ownerOptions=budgetMode ? {sourceForecast:{
   },
   async prepare(context) {
     forecasts.push({decision:context.forecast.decision});
+    if (budgetMode==='next-prepare-entry') {
+      const reentry=await session.run({input:'nested',deadlineMs:Date.now()+3000}).then(
+        ()=>'unexpected-run',e=>e.code);
+      forecasts.push({reentry});
+    }
     if (budgetMode==='expire-prepare') await new Promise(resolve=>setTimeout(resolve,260));
     if (budgetMode.startsWith('next-') && context.pending?.input[0].text!=='another input')
       throw Error('handoff must include the pending input');
@@ -570,10 +579,14 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   },
   current(context) {
     currentCalls.push({...context, signal:undefined});
-    return {scopeRef:'fixture-scope', authorityRef:'authority-1',
+    const stale=budgetMode==='next-stale'||(budgetMode==='next-stale-final'&&context.ownerDecision);
+    const facts={scopeRef:'fixture-scope', authorityRef:'authority-1',
       ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'}:{}),
-      ...(context.pending?{pendingInputSha256:budgetMode==='next-stale'?null:context.pending.sha256}:{}),
+      ...(context.pending?{pendingInputSha256:stale?null:context.pending.sha256}:{}),
       stateRef:mode === 'after-stale-current' ? 'stale' : 'state-1', writerThreadId:context.sourceThreadId};
+    if (budgetMode==='expire-current'||(budgetMode==='expire-final'&&context.ownerDecision))
+      return new Promise(resolve=>setTimeout(()=>resolve(facts),260));
+    return facts;
   },
   ownerRequest(request, context) {
     ownerCalls.push(request);
@@ -632,7 +645,26 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
           if (budgetMode==='next-expire') await new Promise(resolve=>setTimeout(resolve,260));
           const turn=budgetMode==='next-model'?{model:'smaller-model'}:
             budgetMode==='next-profile'?{collaborationMode:{settings:{model:'new-model'}}}:{};
-          result.later=await session.run({input:'another input',turn,deadlineMs:Date.now()+20000});
+          if (budgetMode==='next-run-entry') {
+            let nested, reads=0;
+            try { await session.run({input:[],deadlineMs:Date.now()+3000}); }
+            catch (e) { result.invalid=e.name; }
+            const main=session.run({get input(){
+              if (++reads===1) nested=session.run({input:'another input',deadlineMs:Date.now()+3000})
+                .then(()=>'unexpected-run',e=>e.code);
+              return 'another input';
+            },turn,deadlineMs:Date.now()+20000});
+            try { result.later=await main; }
+            finally { result.nested=await nested; result.reads=reads; }
+          } else result.later=await session.run({input:'another input',turn,deadlineMs:Date.now()+20000});
+          if (budgetMode==='next-adopt-entry') {
+            let nested;
+            const main=session.adoptTarget({get deadlineMs(){
+              nested=session.adoptTarget({deadlineMs:Date.now()+5000}).then(()=>'unexpected-adoption',e=>e.code);
+              return Date.now()+5000;
+            }});
+            try { result.adopted=await main; } finally { result.nested=await nested; }
+          }
           if (budgetMode.endsWith('-adopt')) result.adopted=await session.adoptTarget({deadlineMs:Date.now()+5000});
         }
       }
@@ -967,9 +999,30 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     self.assertEqual(result['first']['target']['threadId'], 'target-1')
                     self.assertEqual(len(result['starts']), 2)
 
+    def test_entry_is_exclusive_before_reading_run_and_adoption_options(self):
+        for case in ('run', 'prepare', 'adopt'):
+            with self.subTest(case=case):
+                result = self.run_case('after-budget-next-' + case + '-entry')
+                if case == 'prepare':
+                    self.assertIn({'reentry': 'RUN_IN_PROGRESS'}, result['forecasts'])
+                else:
+                    self.assertEqual(result['nested'], 'RUN_IN_PROGRESS')
+                self.assertNotIn('error', result)
+                if case == 'run':
+                    self.assertEqual(result['invalid'], 'TypeError')
+                    self.assertEqual(result['reads'], 1)
+                    self.assertEqual(result['later']['status'], 'completed')
+                else:
+                    self.assertEqual(result['later']['status'], 'transferred')
+                if case == 'adopt':
+                    self.assertEqual(result['adopted']['status'], 'adopted')
+                    self.assertEqual(result['settleCalls'], 1)
+                self.assertEqual(sum(x.get('method') == 'turn/start' and x['params']['threadId'] == 'source-1'
+                                     for x in result['sent']), 2 if case == 'run' else 1)
+
     def test_source_forecast_rechecks_the_actual_input_before_the_next_dispatch(self):
         for case in ('fits', 'grown', 'model', 'gap', 'change', 'paused', 'stale', 'mismatch',
-                     'missing-size', 'lost-review', 'expire', 'profile', 'adopt', 'lost-adopt'):
+                     'missing-size', 'lost-review', 'expire', 'profile', 'adopt', 'lost-adopt', 'stale-final'):
             with self.subTest(case=case):
                 result = self.run_case('after-budget-next-' + case)
                 self.assertEqual(result['first']['status'], 'completed')
@@ -1004,7 +1057,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                      'reroute', 'compaction', 'steer', 'expired', 'other-turn', 'stale',
                      'usage', 'correction', 'late-output', 'before-settings', 'before-cleared',
                      'before-queued', 'before-disconnected', 'before-reverted', 'changed-next',
-                     'expire-prepare', 'missing-pause', 'pause-current'):
+                     'expire-prepare', 'expire-current', 'expire-final', 'missing-pause', 'pause-current'):
             with self.subTest(case=case):
                 result = self.run_case('after-budget-' + case)
                 self.assertIn(result['snapshot']['status'], ('held', 'failed'))

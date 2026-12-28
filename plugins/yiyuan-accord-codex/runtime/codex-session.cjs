@@ -705,8 +705,22 @@ function createSession(options, restoreMode = false) {
     }
   }
 
+  // Options may contain getters or proxy traps. Claim the session before the
+  // first access, including validation, and release it on every exit path.
+  function exclusive(action) {
+    return async raw => {
+      if (busy) throw new CodexSourceSessionError('RUN_IN_PROGRESS',
+        'source session already has an active operation', {phase: state.phase, state: snapshot()});
+      busy = true;
+      try {
+        return await action(raw);
+      } finally {
+        busy = false;
+      }
+    };
+  }
+
   async function run(raw) {
-    if (busy) throw new CodexSourceSessionError('RUN_IN_PROGRESS', 'source session already has an active run', {phase: state.phase, state: snapshot()});
     if (state.status === 'held') throw new CodexSourceSessionError('SOURCE_HELD',
       'source session is held for owner reconciliation', {phase: state.phase, state: snapshot()});
     if (state.status === 'restore-required') throw new CodexSourceSessionError(
@@ -717,12 +731,13 @@ function createSession(options, restoreMode = false) {
     if (!plainObject(raw)) throw new TypeError('run must be an object');
     for (const key of Object.keys(raw)) if (!['input', 'deadlineMs', 'turn'].includes(key)) throw new TypeError(`unsupported run option: ${key}`);
     const budget = toRunBudget(raw.deadlineMs);
-    const input = typeof raw.input === 'string' ? [{type: 'text', text: text(raw.input, 'run.input', 1024 * 1024)}] : immutable(raw.input);
+    const value = raw.input;
+    const input = typeof value === 'string' ? [{type: 'text', text: text(value, 'run.input', 1024 * 1024)}] : immutable(value);
     if (!Array.isArray(input) || input.length === 0) throw new TypeError('run.input must be a nonempty string or native input array');
-    if (Object.hasOwn(raw, 'turn') && !plainObject(raw.turn)) throw new TypeError('run.turn must be native turn parameters');
-    const turnOptions = cloneData(raw.turn || {});
+    const turn = Object.hasOwn(raw, 'turn') ? raw.turn : {};
+    if (!plainObject(turn)) throw new TypeError('run.turn must be native turn parameters');
+    const turnOptions = cloneData(turn);
     if (Object.hasOwn(turnOptions, 'threadId') || Object.hasOwn(turnOptions, 'input')) throw new TypeError('run.turn cannot override threadId or input');
-    busy = true;
     try {
       ensureBindings();
       const sourceThreadId = await ensureSource(budget.monotonicDeadline);
@@ -908,13 +923,10 @@ function createSession(options, restoreMode = false) {
       if (lockedFailures.has(error)) throw error;
       return lockFailure('SESSION_RUN_FAILED', 'source session run failed and requires owner reconciliation',
         error, {phase: state.phase});
-    } finally {
-      busy = false;
     }
   }
 
   async function adoptTarget(raw) {
-    if (busy) throw new CodexSourceSessionError('RUN_IN_PROGRESS', 'source session already has an active run or adoption', {phase: state.phase, state: snapshot()});
     if (state.status === 'failed') throw new CodexSourceSessionError('SESSION_FAILED', 'failed source session requires owner reconciliation', {phase: state.phase, state: snapshot(), rpcRequest: state.failure?.cause?.rpcRequest});
     if (state.status !== 'transferred') throw new CodexSourceSessionError('TARGET_ADOPTION_UNAVAILABLE', 'only this session\'s current transferred target can be adopted', {phase: state.phase, state: snapshot()});
     if (!plainObject(raw) || Object.keys(raw).some(key => key !== 'deadlineMs')) {
@@ -923,7 +935,6 @@ function createSession(options, restoreMode = false) {
     const budget = toRunBudget(raw.deadlineMs);
     const retained = state;
     let settleInvoked = false;
-    busy = true;
     state = {...state, phase: 'adopt-target-check'};
     try {
       ensureBindings();
@@ -1040,19 +1051,16 @@ function createSession(options, restoreMode = false) {
         lastAdoptionFailure: {code, message: error?.message || String(error)}};
       throw new CodexSourceSessionError(code, error?.message || 'target adoption failed', {
         cause: error, phase: state.phase, state: snapshot(), rpcRequest: error?.rpcRequest});
-    } finally {
-      busy = false;
     }
   }
 
   async function restoreExisting(raw) {
-    if (busy || state.status !== 'restore-required') throw new CodexSourceSessionError(
+    if (state.status !== 'restore-required') throw new CodexSourceSessionError(
       'RESTORE_UNAVAILABLE', 'restore requires a fresh source-session executor',
       {phase: state.phase, state: snapshot()});
     const input = validateRestoreInput(raw, scopeRef);
     const budget = toRunBudget(input.deadlineMs);
     let claimInvoked = false;
-    busy = true;
     state = {...state, status: 'restoring', phase: 'restore-read',
       restoration: {transferId: input.transferId, expectedScope: input.expectedScope,
         ...(input.source ? {source: input.source} : {}),
@@ -1254,12 +1262,11 @@ function createSession(options, restoreMode = false) {
       if (lockedFailures.has(error)) throw error;
       return lockFailure(error?.code || 'RESTORE_FAILED',
         'source-session restoration failed', error, {phase: state.phase});
-    } finally {
-      busy = false;
     }
   }
 
-  return Object.freeze({run, adoptTarget, snapshot, [RESTORE_SESSION]: restoreExisting});
+  return Object.freeze({run: exclusive(run), adoptTarget: exclusive(adoptTarget), snapshot,
+    [RESTORE_SESSION]: exclusive(restoreExisting)});
 }
 
 function createCodexSourceSession(options) {

@@ -450,6 +450,11 @@ is confirmed. Never resend on a lost receipt. Session snapshots and a digest
 alone cannot recover the input. A client must supply this policy and evidence
 on its owned connection. Installation alone supplies neither.
 
+The session admits one operation at a time. It acquires that right before
+reading options, including getters. Nested runs and adoptions fail with
+`RUN_IN_PROGRESS` even while validation or an owner callback is pending.
+Rejected arguments release the operation slot without dispatching a turn.
+
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and
 an absolute Unix millisecond deadline. `turn` carries the owner's explicit native
 turn settings; it cannot replace the source identity or input. The session
