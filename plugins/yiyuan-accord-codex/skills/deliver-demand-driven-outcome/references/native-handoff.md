@@ -46,6 +46,12 @@ A cold task with only tool-origin content and no stored input basis cannot use t
 delegation authority and a native user-input receipt are separate evidence.
 Repeating the app message does not supply the missing basis.
 
+Do not prompt the user just to seed a receipt. Before releasing the source,
+have the receiver check the authorized originals, recover roles and workflow,
+and demonstrate the next permitted action. If a required checkpoint cannot
+be established, keep the original writer and use supported in-place recovery
+or an eligible transfer route. Continue independent checks within authority.
+
 Observed native user text in a later turn can be explicitly reconciled against
 the retained input basis. Reading alone does not reconcile state, resume a pause
 or establish permission.

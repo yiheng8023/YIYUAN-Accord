@@ -554,6 +554,7 @@ class CodexContextTests(unittest.TestCase):
 
 class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
     invalid = ('foreign-turn', 'wrong-completion', 'duplicate', 'foreign-session', 'without-start',
+               'wrong-parent', 'without-delivery', 'without-completion',
                'wrong-kind', 'wrong-kind-payload', 'unknown-key')
     foreign_edges = {'foreign-close': 0, 'foreign-start': 1, 'foreign-context': 2}
 
@@ -581,7 +582,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
         context['payload']['collaboration_mode'] = {'mode': 'default', 'settings': {'model': meta['model']}}
         stamp = context['timestamp']
         at = dt.datetime.fromisoformat(stamp).timestamp()
-        begin = task_started(turn, root, 'app_tool_send_message', parent=root)
+        begin = task_started(turn, root, 'app_tool_send_message', parent='other' if variant == 'wrong-parent' else root)
         begin['payload'].update(started_at=int(at), model_context_window=258400,
                                 collaboration_mode_kind='default')
         data = dict(id='incoming-tool-data', name='send_message_to_thread', namespace='codex_app',
@@ -611,6 +612,10 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             'turn_id': turn, 'create_time': at, 'content_item_kinds': ['user.text'],
             'content_item_metadata': [{'provenance': {'type': 'user'}}]})
         selected = [rows[0], begin, context, inbound, completion]
+        if variant == 'without-delivery':
+            del selected[3:]
+        if variant == 'without-completion':
+            selected.remove(completion)
         if variant == 'duplicate':
             selected.extend((inbound, completion))
         if variant == 'foreign-session':

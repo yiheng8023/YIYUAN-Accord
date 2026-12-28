@@ -6296,7 +6296,15 @@ class LongCapturedMediaTests(WorkspaceGuidanceFixture, unittest.TestCase):
             write([task_started(turn, root, 'composer')], [], root)
             self.assertTrue(bind()['isError'])
             self.assert_unchanged(before)
-        for trigger in ('app_tool_create_thread', 'app_tool_send_message', 'goal'):
+        # A send trigger alone has no message or completion. The paired
+        # delivery and its first real user input are exercised in ToolStartedInputTests.
+        for parent in ('parent', 'other'):
+            write([task_started(turn, 'parent', 'app_tool_send_message', parent=parent), *directory], [], 'parent')
+            evidence = self.input_snapshot(call)['nativeInputEvidence']
+            self.assertEqual(evidence['state'], 'unknown')
+            self.assertTrue(bind()['isError'])
+            self.assert_unchanged(before)
+        for trigger in ('app_tool_create_thread', 'goal'):
             write([task_started(turn, 'parent', trigger, parent='parent'), *directory], [], 'parent')
             self.assertEqual(self.input_snapshot(call)['nativeInputEvidence']['state'], 'observed')
             if trigger != 'goal':

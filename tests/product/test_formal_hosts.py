@@ -366,3 +366,7 @@ class FormalHostTests(unittest.TestCase):
         self.assertIn("exclusive ownership", native[:release])
         self.assertIn("survival after release", native[release:])
         self.assertIn("same receiver", native[release:])
+        app = ROOT / "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md"
+        route = " ".join(app.read_text("utf-8").split())
+        self.assertIn("Do not prompt the user just to seed a receipt.", route)
+        self.assertIn("keep the original writer and use supported in-place recovery", route)
