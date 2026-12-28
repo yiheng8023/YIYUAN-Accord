@@ -247,6 +247,36 @@ class FormalHostTests(unittest.TestCase):
                 del case["expected"]["effect"][field]
                 self.assertTrue(admission_contract_errors(candidate))
 
+    def test_acp_source_turn_proof_cannot_be_borrowed_or_downgraded(self):
+        def acp(contract):
+            return next(c for c in contract["acceptance"]["admission"]["cases"]
+                        if c["scope"] == "v33-ag-protocol")
+
+        field = "sourceInitiatedTextTransfer"
+        expected = acp(self.contract)["expected"]["effect"][field]
+        self.assertEqual(len(expected), 6)
+        self.assertTrue(all(value is True for value in expected.values()))
+        for key in (*expected, "file", "member", "missing"):
+            with self.subTest(key=key):
+                candidate = deepcopy(self.contract)
+                row = acp(candidate)
+                if key == "file":
+                    row["oracleFiles"].remove(antigravity.HANDOFF_SOURCE)
+                elif key == "member":
+                    host = next(h for h in candidate["delivery"]["hostProjections"] if h["id"] == "antigravity")
+                    host["mechanismFiles"].remove("plugins/" + antigravity.PACKAGE + "/" + antigravity.HANDOFF_SCRIPT)
+                elif key == "missing":
+                    del row["expected"]["effect"][field]
+                else:
+                    row["expected"]["effect"][field][key] = 1
+                self.assertTrue(admission_contract_errors(candidate))
+
+        del acp(self.contract)["expected"]["effect"][field]
+        acp(self.contract)["oracleFiles"].remove(antigravity.HANDOFF_SOURCE)
+        ag = next(h for h in self.contract["delivery"]["hostProjections"] if h["id"] == "antigravity")
+        ag["mechanismFiles"].remove("plugins/" + antigravity.PACKAGE + "/" + antigravity.HANDOFF_SCRIPT)
+        self.assertEqual(admission_contract_errors(self.contract, historical=True), [])
+
     def test_pre_hook_declaration_remains_readable_only_as_history(self):
         for c in self.policy["cases"]:
             if c["host"] == "antigravity":

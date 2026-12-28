@@ -362,12 +362,14 @@ async function runSeq(steps) {
         self.assertNotIn('PostToolBatch', hooks)
         # The Antigravity package is rendered from sources, not checked in.
         prefix = 'plugins/yiyuan-accord-antigravity/'
-        self.assertEqual(active['antigravity'], [prefix + 'hooks.json', prefix + 'scripts/accord-hook.cjs'])
+        self.assertEqual(active['antigravity'], [prefix + 'hooks.json', prefix + 'scripts/accord-hook.cjs',
+                                                 prefix + 'scripts/accord-handoff.cjs'])
         files = build_antigravity_plugin.build_package_files(delivery=True)[3]
         self.assertEqual(json.loads(files['hooks.json']), {'accord-continuity': {'PreInvocation': [{
             'type': 'command', 'command': 'node ./scripts/accord-hook.cjs', 'timeout': 4,
         }]}})
         self.assertEqual(files['scripts/accord-hook.cjs'], (ROOT / 'scripts/antigravity_hook.cjs').read_bytes())
+        self.assertEqual(files['scripts/accord-handoff.cjs'], (ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())
         self.assertFalse((ROOT / 'plugins/yiyuan-accord-claude').exists())
 
         # Retain the previous adapter's regression on its immutable subject;

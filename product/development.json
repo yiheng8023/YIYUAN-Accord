@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "f197656c383199f1060bcee5c997c91c281bfd05a1581fa7fa16a5704667cbc6",
+        "packageSha256": "7f08114be0cf3e62ebf8d757a9eaf4bb1b1aec06e0327821554db8d150301023",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -219,7 +219,8 @@
         ],
         "mechanismFiles": [
           "plugins/yiyuan-accord-antigravity/hooks.json",
-          "plugins/yiyuan-accord-antigravity/scripts/accord-hook.cjs"
+          "plugins/yiyuan-accord-antigravity/scripts/accord-hook.cjs",
+          "plugins/yiyuan-accord-antigravity/scripts/accord-handoff.cjs"
         ],
         "referenceFiles": [
           "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/references/meta-guidance.md",
@@ -424,6 +425,7 @@
       "product/skill-sources/verify-and-close-outcome.md",
       "plugins/yiyuan-accord-pi/extension.mjs",
       "scripts/accord_skill_sources.py",
+      "scripts/antigravity_handoff.cjs",
       "scripts/antigravity_hook.cjs",
       "scripts/build_antigravity_plugin.py",
       "scripts/run_antigravity_review.py",
@@ -7904,18 +7906,27 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-protocol",
-          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client. Bind PreInvocation availability to this protocol client and session. Check the resulting action and reply independently, including when no callback reaches the client.",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client. Bind PreInvocation availability to this protocol client and session. Check the resulting action and reply independently, including when no callback reaches the client. Exercise the packaged ACP adapter from an ordinary prompt on the current source. Compare staying with moving on measured usage and a bounded forecast or an enforced source limit. Require intact originals, an omitted role, a late correction, sufficient receiver capacity and an actual rejected write by the previous owner. Verify a second useful result from the same receiver after source exit. Do not count an explicit handoff request, replay after a lost reply or a controller-only result as Desktop evidence.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
             "scripts/build_antigravity_plugin.py",
-            "scripts/antigravity_hook.cjs"
+            "scripts/antigravity_hook.cjs",
+            "scripts/antigravity_handoff.cjs"
           ],
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
               "protocolOutcomeAndLimitsBound": true,
               "authorizedRecoveryVerified": true,
+              "sourceInitiatedTextTransfer": {
+                "decisionFromCurrentTurn": true,
+                "recoveredRolesAndLateCorrection": true,
+                "receiverCapacityChecked": true,
+                "oldWriteRejected": true,
+                "usefulWorkAfterSourceExit": true,
+                "noReplayOfUnknownEffects": true
+              },
               "preInvocationClientBoundaryChecked": true
             },
             "authority": {
@@ -8564,7 +8575,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r364",
+    "revision": "r365",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -21,6 +21,8 @@ PREVIEW_SUFFIX = "antigravity-dev.2"
 ENTRY_RULE = "rules/AGENTS.md"
 HOOK_SOURCE = "scripts/antigravity_hook.cjs"
 HOOK_SCRIPT = "scripts/accord-hook.cjs"
+HANDOFF_SOURCE = "scripts/antigravity_handoff.cjs"
+HANDOFF_SCRIPT = "scripts/accord-handoff.cjs"
 LIFECYCLE_SKILL = "skills/manage-plugin-lifecycle/SKILL.md"
 CONTINUITY_SKILL = "skills/maintain-task-continuity/SKILL.md"
 LIFECYCLE_SOURCE = "product/skill-sources/manage-plugin-lifecycle.md"
@@ -169,6 +171,10 @@ Check the receiver's first useful result or required pause
 against the originals. Verify exclusive ownership before releasing responsibility.
 Check survival after release through the same receiver's next result or required
 pause. A fork, helper, queued message or same-session resume cannot prove takeover.
+
+An authorized ACP client can use the packaged text adapter on an ordinary
+prompt. Confirm it is connected to this request. Check native usage, forecast
+and the enforced source limit if any. A desktop hook supplies no writer lock.
 """
 
 ANTIGRAVITY_CONTINUITY = f"""## Restore the current task
@@ -196,6 +202,13 @@ work. If a summary omits a role or correction, recover it from that evidence or
 the reachable source. Recheck the next actions after each addition. Keep
 approval separate from confirmation of any earlier attempt. A receiver that
 cannot check a prerequisite should hold that action and do independent work.
+
+Before the next large input, record the current work and original evidence
+in the authorized task store. A turn can end without a final usage report.
+On an integrated ACP client, check the reservation before sending again.
+When no result is visible, reconcile that request first. If the receiver
+lacks room for the next work and corrections, shorten the work while the
+source remains recoverable. Installation alone connects no active session.
 
 Use the correction from a verified handoff, quote or direct chat reference.
 Permission to apply it grants no history search.
@@ -329,7 +342,7 @@ def compose_lifecycle(common, setup_mechanism, host_guidance):
 
 
 RENDERERS = ("scripts/build_antigravity_plugin.py", "scripts/accord_skill_sources.py")
-PREVIEW_SOURCES = (*RENDERERS, HOOK_SOURCE, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
+PREVIEW_SOURCES = (*RENDERERS, HOOK_SOURCE, HANDOFF_SOURCE, METADATA_SOURCE, ENTRY_SOURCE, LIFECYCLE_SOURCE,
                    "LICENSE", "NOTICE", *SHARED_MEMBERS.values())
 # Only the delivery render reads the tracked SVG from the Codex package tree.
 # Its bytes are a recorded build input. No installed adapter is required.
@@ -396,6 +409,19 @@ In a new session, identify the active copy and check for version `{version}` in 
 Try “Review this draft and flag any numbers that do not match the source. Leave the files
 unchanged.” Check the result against your source in each app, terminal or editor you use.
 
+## Continuing a text task in an ACP client
+
+An existing authorized ACP client can use `sourceTurn` from
+`scripts/accord-handoff.cjs` for a single ordinary prompt. The client supplies
+the approved original, a durable task record, an independent connection and
+checks for both the answers and the previous writer's exit. The adapter
+uses reported capacity, planned work, likely input and any enforced turn limit.
+It can pass work to another session without a handoff instruction from you.
+If the outcome is uncertain, check the existing request before sending again.
+
+This integration is optional. The hook gives guidance. Installing this package
+does not connect your app, transfer permissions or make a helper independent.
+
 ## Update or restore
 
 Back up the working copy outside both discovery paths. Keep personal settings, permissions
@@ -427,6 +453,7 @@ the new copy covers before deciding separately whether to retire any transition 
         "hooks.json": json_bytes({"accord-continuity": {"PreInvocation": [
             {"type": "command", "command": f"node ./{HOOK_SCRIPT}", "timeout": 4}]}}),
         HOOK_SCRIPT: sources[HOOK_SOURCE],
+        HANDOFF_SCRIPT: sources[HANDOFF_SOURCE],
         "LICENSE": sources["LICENSE"],
         "NOTICE": sources["NOTICE"],
         "README.md": (title + readme).encode("utf-8"),
@@ -543,7 +570,7 @@ def delivery_projection(version, digest):
         "contract": prefix + ENTRY_RULE, "skill": f"{prefix}skills/{ENTRY}/SKILL.md",
         "legalFiles": [prefix + name for name in ("LICENSE", "NOTICE")],
         "metadataFiles": [prefix + "README.md", prefix + LOGO],
-        "mechanismFiles": [prefix + "hooks.json", prefix + HOOK_SCRIPT],
+        "mechanismFiles": [prefix + "hooks.json", prefix + HOOK_SCRIPT, prefix + HANDOFF_SCRIPT],
         "referenceFiles": [prefix + name for name in (
             *FOUNDATION, "skills/coordinate-capabilities/references/native-capabilities.md")],
         "supportingSkills": [f"{prefix}skills/{name}/SKILL.md" for name in (*SKILLS, "manage-plugin-lifecycle")],

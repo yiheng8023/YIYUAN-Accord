@@ -14,6 +14,36 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 宿主浏览器环境封装只在当前turn、单一原生类型、明确的宿主来源及严格内容形状均匹配时识别；仍保留原始待审记录，读取不自动完成对账或授予调用权限。用户仿写、混合来源、封装外前后缀或额外content部分不能沿该兼容路径通过。封装内部可能包含指令式文本，仍须作为数据审阅，不能据此改变授权。多页续证在当前普通回合核对宿主标记的 `agent.browser_tabs` 记录，随后同一记录 ID 须在相邻目录更新中回读。中间可有一条同回合的客户端时间说明。这一配对记录宿主环境，业务工具效果仍沿各自调用及完成证据核实。初始化使用的连接有界等待器在已过期与计时器到期两条路径保留`DEADLINE_EXCEEDED`；外层取消原因、先前启动错误与进程关闭后态仍分别核对，不能据错误码推断所有效果已停止。
 
+<a id="acp-source-3325"></a>
+
+## 让 Antigravity ACP 客户端在普通请求里保全并接续工作
+
+这条路径给已经接入 ACP 的客户端使用。桌面用户无需输入交接指令。随包的 `PreInvocation` 只作提醒，不能替客户端创建会话、控制写权或保证接班人独立存活。其他入口逐一核实。
+
+把现有的纯文字请求交给随包模块一次。客户端先在自己的授权存储中保存原话、工作顺序、协作分工、暂停和未决效果。原话太长、涉及未授权资料或文件操作时，保留原任务，别把这些材料送到另一端。
+
+```js
+const {sourceTurn} = require('./scripts/accord-handoff.cjs')
+const prompt = sourceTurn({taskId, sessionId, turnId, originalId, timeoutMs}, client, io)
+const {result, continuity} = await prompt({
+  sessionId, prompt: [{type: 'text', text: originalText}]
+}, {signal, onUpdate})
+```
+
+`client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。每次发送和写入都要核对当前记录与实际执行者。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。旧客户端已经负责派发的场合可以只接 `watchTurn(source, io)`，发送前订阅，逐条调用 `update(params)`，最后用认证的终态调用一次 `finish(result)`。两种接法只选一种。
+
+| 客户端提供的能力 | 必须核实什么 |
+| --- | --- |
+| `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
+| 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。`progress` 只作参考。`next` 和 `after` 各指定一项实际的纯文字工作。 |
+| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
+| `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
+| `io.connect({signal})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。 |
+| `io.review({signal, stage, text, record})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`revision`、`transferId`、`receiverId` 和 `evidence`。复核时发生更正须重新核对。 |
+| `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传两个会话编号、`transferId`、`revision`、`stopped: true` 和 `evidence`。 |
+
+`stay` 表示当前预测允许留在原端。`continued` 只表示同一接班人通过了两次结果核验。`hold` 时保留最新记录、已发生效果和原端恢复途径，查清谁还在写。接班后出现异常，禁止把写权自动退回或重放请求。调用方负责限制每次调用、取消、释放会话并复查实际资源。审查结果应来自独立证据。交接既不授予新权限，也不允许归档。
+
 ## 调用前：取得可用的最新观察
 
 从 `3.3.21-dev.6` 起，执行器收到重叠的取消请求时保留首次取消原因。例如，来源输入变化已触发取消，随后关闭 MCP 连接，`failure.cancelReason` 仍指向输入或权限变化。用 `stateEvidence` 回查实际原因，分别核对接收进程是否退出、写权和待查效果。相同的取消记录不能证明任务没有写出文件。[受控复核](../research/evaluations/accord-toggle-v1.md#overlapping-stops-3321)

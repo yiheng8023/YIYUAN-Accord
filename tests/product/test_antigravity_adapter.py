@@ -76,7 +76,221 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertIn("antigravity", manifest["keywords"])
         self.assertTrue(manifest["suggestedPrompts"])
         self.assertEqual(record["hostAdapter"], "antigravity")
-        self.assertEqual(len(record["packageFiles"]), 15)
+        self.assertEqual(len(record["packageFiles"]), 16)
+
+    def test_active_acp_turn_transfers_only_verified_work_to_an_independent_session(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {watchTurn, sourceTurn} = require(process.argv[1]);
+const {isDeepStrictEqual} = require('node:util');
+const copy = structuredClone;
+async function exercise(scenario) {
+  let state = {taskId:'duty',sourceId:'current',turnId:'ordinary',revision:2,owner:'current',transfer:null,
+    originals:[{id:'one',text:'Lin checks times only. Do not send. Old receipt unknown.'},
+               {id:'two',text:'Start at 09:00. Finish at 15:00.'}],
+    progress:'Schedule needed. Finish at 15:00.', next:'Present the schedule.', after:'Check the final notice.',
+    budget:{next:35,anticipated:5,reserve:10,sourceRef:'incoming work'},
+    route:{authorityRef:'app permission',cwd:process.cwd(),version:'1.6.4',model:'test',mode:'default',
+      excluded:['lin'],textOnly:true}};
+  let calls=[], owners=[], reviews=[], closed=0, connects=0, inFlight=false, notify;
+  if (scenario==='missing') state.originals=[];
+  if (scenario==='no-grant') state.route.authorityRef='';
+  if (scenario==='room') state.budget.anticipated=4;
+  if (scenario==='limited') {
+    state.budget.anticipated=4;
+    state.limit={sessionId:'current',allowed:1,used:1,evidence:'controller quota'};
+  }
+  if (scenario==='oversize') state.after='x'.repeat(131072);
+  if (scenario==='private') state.originals[0].unrelated='retained-secret';
+  const io={
+    async read(){
+      if (scenario==='blocked'&&!calls.length) {
+        const stop=performance.now()+25;
+        while (performance.now()<stop) {}
+      }
+      return copy(state);
+    },
+    async compareAndSet(before,after) {
+      if (!isDeepStrictEqual(before,state) || scenario==='raced') return false;
+      assert.equal(after.revision,before.revision+1);
+      if (after.owner==='successor') assert.ok(reviews.includes('check'));
+      owners.push(after.owner);
+      state=copy(after);
+      if (scenario==='lost-claim') throw Error('unknown');
+      return true;
+    },
+    async connect({signal}) {
+      assert.equal(state.owner,null);connects++;
+      return {async request(method,p,{onUpdate}) {
+        calls.push(method);
+        if (method==='initialize') {
+          assert.deepEqual(p,{protocolVersion:1,clientCapabilities:{}});
+          return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.4'}};
+        }
+        if (method==='session/new') {
+          assert.deepEqual(p,{cwd:process.cwd(),mcpServers:[]});
+          const aliases={'alias':'current ',hidden:'current\u200b',peer:'lin',same:'current'};
+          return {sessionId:aliases[scenario]||'successor',
+            modes:{currentModeId:'default'},models:{currentModelId:'test'}};
+        }
+        assert.equal(method,'session/prompt');
+        assert.equal(p.sessionId,'successor');
+        const msg=p.prompt[0].text;
+        if (msg.includes('retained-secret')) throw Error('private');
+        notify=onUpdate;
+        assert.match(msg,/Lin checks times only/);
+        assert.match(msg,/Old receipt unknown/);
+        if (scenario==='timeout') return new Promise(()=>{});
+        if (scenario==='lost') throw Error('unconfirmed');
+        if (!inFlight) assert.equal(state.owner,null);
+        inFlight=true;
+        if (state.originals.length===3) assert.match(msg,/16:30/);
+        if (['late','overflow','overbudget'].includes(scenario)&&state.originals.length===2) {
+          state.revision++;state.originals.push({id:'three',text:'Change to 16:30 only.'});
+          state.next='Present updated schedule.';state.after='Check revised notice.';
+          if (scenario==='overflow') state.next='y'.repeat(131072);
+          if (scenario==='overbudget') state.budget.next=95;
+        }
+        if (scenario==='revoked') {state.revision++;state.route.authorityRef=''}
+        if (scenario==='replaced') {state.revision++;state.originals[0].text='Rewritten'}
+        const update={sessionId:scenario==='foreign'?'other':'successor',update:{
+          sessionUpdate:scenario==='tool'?'tool_call':'agent_message_chunk',
+          content:{type:'text',text:scenario==='empty'?' ':'Lin checks only, paused'}}};
+        if (scenario==='initial-target-usage')
+          onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,used:0}});
+        onUpdate(update);
+        const stage=state.transfer.phase;
+        if (!['no-target-window','initial-target-usage'].includes(scenario)) {
+          const full=scenario==='full-at-check' || (scenario==='full-at-next' && stage==='working');
+          onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,
+            used:full?100:scenario==='tight-target'?50:scenario==='bad-target-usage'?-1:20}});
+        }
+        return {stopReason:scenario==='cancelled'?'cancelled':'end_turn'};
+      }};
+    },
+    async review({stage,text,record}) {
+      reviews.push(stage);
+      assert.equal(text,'Lin checks only, paused');
+      assert.deepEqual(record,state);
+      if (stage==='check') assert.equal(state.owner,null);
+      else {
+        assert.equal(state.owner,'successor');
+        assert.equal(closed,stage==='after'?1:0);
+        if (scenario==='late') assert.equal(record.originals[2].id,'three');
+        if (scenario==='after-start') {state.revision++;state.originals.push({id:'three',text:'Pause this too'})}
+      }
+      if (scenario==='late-tool') notify({sessionId:'successor',update:{sessionUpdate:'tool_call'}});
+      if (scenario==='bad') return null;
+      return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
+        transferId:record.transfer.id,receiverId:'successor',revision:scenario==='stale'?0:record.revision};
+    },
+    async release({sourceId,receiverId,record}) {
+      assert.equal(sourceId,'current');assert.equal(receiverId,'successor');
+      assert.ok(reviews.includes('next'));assert.equal(state.owner,'successor');
+      closed++;
+      return {sourceId,receiverId,stopped:scenario!=='live',evidence:'process exit',
+        revision:scenario==='old-release'?record.revision-1:record.revision,
+        transferId:scenario==='different-release'?'earlier':record.transfer.id};
+    }
+  };
+  const call=()=>watchTurn({taskId:'duty',sessionId:'current',turnId:'ordinary',
+    timeoutMs:['timeout','blocked'].includes(scenario)?20:5000},io);
+  const update={sessionId:'current',update:{sessionUpdate:'usage_update',size:100,used:50}};
+  const chunk={sessionId:'current',update:{sessionUpdate:'agent_message_chunk',
+    content:{type:'text',text:'Initial draft'}}};
+  const run=async ()=>{
+    if (scenario.startsWith('entry-')) {
+      const stop=new AbortController();
+      let sent=0, seen=0;
+      const sessionId='current';
+      const params={sessionId,prompt:[{type:'text',text:state.originals[1].text}]};
+      const terminal={stopReason:'end_turn'};
+      const client={async request(method,body,options) {
+        assert.equal(method,'session/prompt');assert.deepEqual(body,params);
+        assert.equal(state.owner,sessionId);sent++;
+        options.onUpdate(chunk);options.onUpdate(update);
+        if (scenario==='entry-lost') throw Error('unknown');
+        if (scenario==='entry-cancelled') stop.abort();
+        if (scenario==='entry-replaced') state.originals[1].text='different request';
+        return terminal;
+      }};
+      const ordinary=sourceTurn({sessionId,taskId:'duty',turnId:'ordinary',timeoutMs:5000,originalId:'two'},client,io);
+      const reply=await ordinary(params,{signal:stop.signal,onUpdate:()=>seen++});
+      assert.equal(sent,1);assert.equal(seen,2);
+      if (scenario!=='entry-lost') assert.deepEqual(reply.result,terminal);
+      assert.equal((await ordinary(params)).continuity.state,'hold');assert.equal(sent,1);
+      const restored=sourceTurn({sessionId,taskId:'duty',turnId:'ordinary',timeoutMs:5000,originalId:'two'},client,io);
+      assert.equal((await restored(params)).continuity.state,'hold');assert.equal(sent,1);
+      return reply.continuity;
+    }
+    const t=call();
+    if (scenario==='initial-usage') t.update(update);
+    if (scenario!=='empty-source') t.update(chunk);
+    if (!['unknown','initial-usage'].includes(scenario)) t.update(update);
+    if (scenario==='initial-only') t.update({...update,update:{sessionUpdate:'usage_update',size:100,used:0}});
+    if (scenario==='bad-usage') t.update({...update,update:{sessionUpdate:'usage_update',size:100,used:101}});
+    if (scenario==='other') t.update({...update,sessionId:'foreign'});
+    if (scenario==='pending-tool') t.update({...update,update:{sessionUpdate:'tool_call',toolCallId:'t'}});
+    return t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
+  };
+  const result=await run();
+  const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (['ordinary','late','limited','private','entry-normal'].includes(scenario)) {
+    assert.equal(result.state,'continued');
+    assert.equal(result.receiverId,'successor');
+    assert.equal(state.transfer.phase,'continued');
+    assert.equal(state.owner,'successor');
+    assert.equal(closed,1);
+    assert.equal(prompts,scenario==='late'?4:3);
+    assert.equal(connects,1);
+    assert.deepEqual(reviews,['check','next','after']);
+    if (scenario==='entry-normal') assert.equal(owners.shift(),'current');
+    assert.ok(owners[0]===null&&!owners.includes('current'));
+  } else if (scenario==='room') {
+    assert.equal(result.state,'stay');assert.equal(connects,0);
+  } else {
+    assert.equal(result.state,'hold',scenario);
+    if (['missing','unknown','raced','lost-claim','no-grant','bad-usage','other','pending-tool','abort',
+        'oversize','blocked','entry-replaced','entry-lost','entry-cancelled','initial-usage','initial-only',
+        'empty-source'].includes(scenario))
+      assert.equal(connects,0);
+    if (['oversize','blocked'].includes(scenario)) assert.equal(state.transfer,null);
+    if (['deny','stale','late-tool','overflow','overbudget'].includes(scenario)) {
+      assert.equal(prompts,1);
+      assert.equal(state.owner,null);
+    }
+    if (['same','peer','hidden','alias'].includes(scenario)) assert.equal(prompts,0);
+    if (['no-target-window','full-at-check','bad-target-usage','tight-target','initial-target-usage'].includes(scenario)) {
+      assert.equal(prompts,1);assert.equal(state.owner,null);
+    }
+    if (scenario==='full-at-next') assert.equal(prompts,2);
+    if (['tool','cancelled','foreign','lost','bad','empty','replaced','revoked','timeout'].includes(scenario))
+      assert.ok(prompts===1&&state.owner===null);
+    if (scenario==='after-start') assert.equal(prompts,2);
+    if (['live','old-release','different-release'].includes(scenario)) {
+      assert.equal(prompts,2);assert.equal(closed,1);
+    }
+    else assert.equal(closed,0);
+  }
+  if (state.transfer && !scenario.startsWith('entry-')) {
+    const old=calls.length;
+    assert.equal((await run()).state,'hold');
+    assert.equal(calls.length,old);
+  }
+}
+(async()=>{for(const s of ['ordinary','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
+  'abort','raced','lost-claim','same','peer','foreign','tool','cancelled','empty','bad','lost','revoked','replaced',
+  'after-start','live','timeout','late-tool','deny','stale','overflow','overbudget','oversize','blocked',
+  'private','limited','full-at-check','full-at-next','tight-target','bad-target-usage','no-target-window',
+  'old-release','different-release','alias','hidden','entry-normal','entry-replaced','entry-lost',
+  'entry-cancelled','initial-only','empty-source','initial-usage','initial-target-usage'])
+    await exercise(s);console.log('verified')})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        self.assertEqual(module.read_bytes(), (builder.ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())
+        result = subprocess.run(['node', '-e', script, str(module)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'verified')
 
     def test_pre_invocation_hook_uses_only_host_signals_without_replaying_private_input(self):
         hooks = json.loads((self.package / "hooks.json").read_bytes())

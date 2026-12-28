@@ -597,7 +597,20 @@ def _formal_host_errors(contract, policy, *, historical):
     # Earlier declarations stay readable. New cases must report the reader's
     # actual experience and distinguish independent continuation from rescue.
     if not historical:
+        ag = next((row for row in contract["delivery"]["hostProjections"]
+                   if row["id"] == "antigravity"), {})
+        if "plugins/yiyuan-accord-antigravity/scripts/accord-handoff.cjs" not in ag.get("mechanismFiles", ()):
+            return ["Antigravity must deliver the ACP handoff adapter"]
+        acp = {key: True for key in (
+            "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
+            "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
+        )}
         for case in policy["cases"]:
+            if case["scope"] == "v33-ag-protocol":
+                actual = case["expected"]["effect"].get("sourceInitiatedTextTransfer")
+                if ("scripts/antigravity_handoff.cjs" not in case["oracleFiles"]
+                        or _json(actual) != _json(acp)):
+                    return [f"{case['id']} must verify the packaged source-initiated ACP handoff"]
             if "transfer-writer" in case["scenarios"]:
                 state = case["expected"]["poststate"].get("continuity")
                 if (not isinstance(state, dict)
