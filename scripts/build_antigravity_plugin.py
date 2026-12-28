@@ -276,6 +276,10 @@ HOOK_GUIDE = """This package includes one advisory `PreInvocation` hook and no M
 Check that this entry can run Node.js and that the user accepts the hook.
 Each call starts Node. At invocation zero it selects fixed guidance for the
 current entry, including a completeness check for inputs of at least 64 KiB.
+Check the latest input against any pending handoff before acting. Hold stale
+drafts. A delegated or unknown role grants no takeover. If work might be lost
+and there is no workspace, preserve what the next worker needs in the same
+conversation. Keep the current writer unless a verified receiver takes over.
 Long turns get progress checks at invocations 8, 32, 128 and each fourfold
 increase. These are reminders. Remaining context is unknown from these fields.
 Malformed events and events over 1 MiB produce no guidance.

@@ -533,6 +533,33 @@ async function exercise(scenario) {
         self.assertIn("roles", renewed)
         self.assertIn("original", renewed)
         self.assertIn("approval", renewed)
+        self.assertIn("Compare the latest input", renewed)
+        self.assertIn("hold stale drafts", renewed)
+        self.assertIn("Compare the latest input", advice())
+        self.assertNotIn("Compare the latest input", advice(lastUserInput=" "))
+        # Recent text can repeat. Do not infer a fresh correction or a workspace.
+        self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
+        no_folder = dict(cwd="", workspacePaths=[])
+        for when in ({"invocationNum": 8}, {"initialNumSteps": 5},
+                     {"lastUserInput": "a" * 65536}):
+            top = advice(**no_folder, **when)
+            self.assertIn("this conversation", top)
+            self.assertIn("pending effects", top)
+            self.assertIn("sole writer", top)
+            self.assertIn("authorized receiver", top)
+            self.assertNotIn("this conversation", advice(**when))
+            for parent in ("PRIVATE-parent", "", None, 0):
+                limited = advice(rootConversationId=parent, **no_folder, **when)
+                self.assertNotIn("authorized receiver", limited)
+                self.assertIn("no takeover", limited)
+        self.assertNotIn("this conversation", advice(**no_folder))
+        self.assertNotIn("this conversation", advice(cwd="PRIVATE", workspacePaths=[], initialNumSteps=4))
+        missing = dict(event)
+        del missing["rootConversationId"]
+        self.assertIn("no takeover", run(missing)["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertNotIn("authorized receiver", advice(rootConversationId=[]))
+        self.assertIn("unconfirmed", advice(rootConversationId=None))
+        self.assertIn("authorized receiver", advice(initialNumSteps=5, **no_folder, lastUserInput="a" * 65536))
         self.assertIn("source", advice(rootConversationId="PRIVATE-parent"))
         for n in (8, 32, 128):
             self.assertIn("preserve", advice(invocationNum=n))
