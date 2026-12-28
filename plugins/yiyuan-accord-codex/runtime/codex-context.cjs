@@ -1876,8 +1876,16 @@ function composerRebuildUsage(prior, seen, row, line, binding, turn, model, hook
     boundedText(payload.call_id, 200) && retryRecordIsBenign(row, line) &&
     payload.internal_chat_message_metadata_passthrough?.turn_id === turn &&
     inputOwnerMatches(line, binding.sessionId, turn);
-  if (marker || tokenCountEvent(line) || output || commandResult(line, binding.sessionId, turn)) {
-    return {at, ordinal, hash: prior.hash};
+  // Completed patches can appear interleaved with commands before their
+  // common tool reply. They carry no input, approval or execution proof.
+  const edit = completedFileChange(line, binding.sessionId, turn);
+  if (edit) {
+    const edits = prior.edits ??= new Set();
+    if (edits.has(edit.id)) return null;
+    edits.add(edit.id);
+  }
+  if (marker || tokenCountEvent(line) || output || edit || commandResult(line, binding.sessionId, turn)) {
+    return {...prior, at, ordinal};
   }
   return null;
 }
@@ -7416,15 +7424,35 @@ function completedCommand(line, thread, turn) {
   return line.payload?.item?.status === 'completed' && commandResult(line, thread, turn);
 }
 
-// For usage continuity a failed command is still output. Never treat it as a
-// successful execution, or take the command's cwd as a new task workspace.
-function commandResult(line, thread, turn) {
+function completedOutput(line, thread, turn) {
   const p = line.payload;
   if (line.type !== 'event_msg' || !producerKeys(p,
       ['type', 'thread_id', 'turn_id', 'item', 'started_at_ms', 'completed_at_ms']) ||
       p.type !== 'item_completed' || p.thread_id !== thread || p.turn_id !== turn ||
       !integer(p.started_at_ms) || !integer(p.completed_at_ms) || p.completed_at_ms < p.started_at_ms) return false;
-  const item = p.item;
+  return p.item;
+}
+
+// For usage continuity only. Keep file data opaque, even if its contents
+// look like a command or an approval. Don't generalize to pending patches.
+function completedFileChange(line, thread, turn) {
+  if (line.payload?.item?.type !== 'FileChange') return null;
+  const item = completedOutput(line, thread, turn);
+  if (!producerKeys(item, ['type', 'id', 'changes', 'status', 'stdout', 'stderr']) ||
+      !boundedText(item.id, 200) || item.status !== 'completed' ||
+      typeof item.stdout !== 'string' || typeof item.stderr !== 'string' ||
+      !item.changes || typeof item.changes !== 'object' || Array.isArray(item.changes)) return null;
+  const files = Object.entries(item.changes);
+  return files.length && files.every(([key, change]) => boundedText(key, 32768) && (
+    producerKeys(change, ['type', 'content']) && change.type === 'add' && typeof change.content === 'string' ||
+    producerKeys(change, ['type', 'move_path', 'unified_diff']) && change.type === 'update' &&
+      change.move_path === null && typeof change.unified_diff === 'string')) ? item : null;
+}
+
+// For usage continuity a failed command is still output. Never treat it as a
+// successful execution, or take the command's cwd as a new task workspace.
+function commandResult(line, thread, turn) {
+  const item = completedOutput(line, thread, turn);
   return producerKeys(item, ['type', 'id', 'process_id', 'command', 'cwd', 'parsed_cmd',
     'source', 'status', 'aggregated_output', 'exit_code', 'duration']) &&
     item.type === 'CommandExecution' && boundedText(item.id, 200) && boundedText(item.process_id, 200) &&
