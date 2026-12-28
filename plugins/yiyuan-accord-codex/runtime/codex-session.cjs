@@ -9,12 +9,14 @@
 // and may perform at most one verified fresh handoff per adopted carrier.
 
 const {performance} = require('node:perf_hooks');
+const {createHash} = require('node:crypto');
 const {
   HANDOFF_PROPOSAL_TOOL,
   validateProposalRequest,
   runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
 const {CONTEXT_OBSERVATION_TOOL} = require('./codex-connection.cjs');
+const {forecastCompletedTurn} = require('./task-checkpoint.cjs');
 
 const MAX_TIMER_MS = 0x7fffffff;
 const MAX_REF = 4096;
@@ -247,7 +249,7 @@ function validateRestoreInput(raw, scopeRef) {
 function createSession(options, restoreMode = false) {
   if (!plainObject(options)) throw new TypeError('options must be an object');
   const allowed = new Set(['connection', 'recorder', 'scopeRef', 'threadStart', 'planResolver',
-    'verify', 'current', 'ownerRequest', 'ownUnscopedRequests', 'afterSourceTurn']);
+    'verify', 'current', 'ownerRequest', 'ownUnscopedRequests', 'afterSourceTurn', 'sourceForecast']);
   for (const key of Object.keys(options)) if (!allowed.has(key)) throw new TypeError(`unsupported option: ${key}`);
   const {connection, recorder} = options;
   const scopeRef = text(options.scopeRef, 'scopeRef');
@@ -276,6 +278,16 @@ function createSession(options, restoreMode = false) {
       (typeof options.afterSourceTurn !== 'function' || typeof connection.completedTurnGuard !== 'function' ||
        typeof recorder.beginFromScope !== 'function' || typeof recorder.settleOwnerTransfer !== 'function')) {
     throw new TypeError('afterSourceTurn requires an owner callback, completed turn guard and fenced recorder begin');
+  }
+  const forecast = options.sourceForecast;
+  if (Object.hasOwn(options, 'sourceForecast') &&
+      (Object.hasOwn(options, 'afterSourceTurn') || !plainObject(forecast) ||
+       Object.keys(forecast).sort().join('|') !== 'estimate|maxAgeMs|prepare' ||
+       !Number.isSafeInteger(forecast.maxAgeMs) || forecast.maxAgeMs <= 0 || forecast.maxAgeMs > MAX_TIMER_MS ||
+       typeof forecast.estimate !== 'function' || typeof forecast.prepare !== 'function' ||
+       typeof connection.completedTurnContext !== 'function' || typeof connection.completedTurnGuard !== 'function' ||
+       typeof recorder.beginFromScope !== 'function' || typeof recorder.settleOwnerTransfer !== 'function')) {
+    throw new TypeError('sourceForecast requires one owner policy, a bounded sample and fenced transfer');
   }
   if (Object.hasOwn(options, 'ownUnscopedRequests') && typeof options.ownUnscopedRequests !== 'boolean') {
     throw new TypeError('ownUnscopedRequests must be a boolean');
@@ -313,6 +325,8 @@ function createSession(options, restoreMode = false) {
     claimScope: recorder.claimScope,
     planResolver: options.planResolver,
     afterSourceTurn: options.afterSourceTurn,
+    estimate: forecast?.estimate, prepare: forecast?.prepare, maxAgeMs: forecast?.maxAgeMs,
+    completedTurnContext: connection.completedTurnContext,
     completedTurnGuard: connection.completedTurnGuard,
     beginFromScope: recorder.beginFromScope,
     verify: options.verify,
@@ -328,6 +342,7 @@ function createSession(options, restoreMode = false) {
   // Keep its closed verdict available to already-started asynchronous callbacks.
   let proposalGuard = null;
   let adoptionSourceGuard = null;
+  let nextForecast = null;
   let state = {
     status: restoreMode ? 'restore-required' : 'new',
     phase: restoreMode ? 'restore-required' : 'new',
@@ -349,7 +364,10 @@ function createSession(options, restoreMode = false) {
         restoreMode && recorder.claimScope !== bound.claimScope ||
         options.planResolver !== bound.planResolver || options.afterSourceTurn !== bound.afterSourceTurn ||
         connection.completedTurnGuard !== bound.completedTurnGuard ||
-        bound.afterSourceTurn && (recorder.beginFromScope !== bound.beginFromScope ||
+        options.sourceForecast !== forecast ||
+        forecast && (forecast.estimate !== bound.estimate || forecast.prepare !== bound.prepare ||
+          forecast.maxAgeMs !== bound.maxAgeMs || connection.completedTurnContext !== bound.completedTurnContext) ||
+        (bound.afterSourceTurn || forecast) && (recorder.beginFromScope !== bound.beginFromScope ||
           recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
         options.verify !== bound.verify || options.current !== bound.current ||
         options.ownerRequest !== bound.ownerRequest) {
@@ -544,6 +562,7 @@ function createSession(options, restoreMode = false) {
       record?.state?.plan?.target?.dynamicTools);
     const transferSummary = immutable({transferId: handoff.transferId,
       sourceThreadId, targetThreadId: handoff.target.threadId,
+      ...(ownerDecision?.pendingInputSha256 ? {pendingInputSha256: ownerDecision.pendingInputSha256} : {}),
       revision: record.revision, settled: false});
     state = {...state, status: 'transferred', phase: 'transferred', pendingRequest: null,
       targetThreadId: handoff.target.threadId, handoff: immutable(handoff),
@@ -556,8 +575,8 @@ function createSession(options, restoreMode = false) {
       claimLimit: 'Verified caller-owned fresh transfer only. The source session is closed to writes; target adoption and another handoff require a separate durable settle and a new run.'});
   }
 
-  function retainSourceGuard(terminal) {
-    const guard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal]);
+  function retainSourceGuard(terminal, watchBudget = false) {
+    const guard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal, watchBudget]);
     return () => {
       ensureBindings();
       const result = guard();
@@ -568,26 +587,76 @@ function createSession(options, restoreMode = false) {
     };
   }
 
-  async function afterTerminal(sourceThreadId, turnId, terminal, budget) {
+  async function decideFromForecast(evidence, deadline, checkCurrent, requireFresh) {
+    const {sourceThreadId, turnId, terminal} = evidence;
+    const sample = immutable(bound.completedTurnContext(terminal, bound.maxAgeMs));
+    const context = {...evidence, observation: sample};
+    const observed = sample?.state === 'window-observed' && sample.sourceReleaseAllowed === false &&
+      sample.conditions?.threadId === sourceThreadId && sample.conditions?.turnId === turnId &&
+      sample.conditions?.hostVersion === bound.hostVersion &&
+      [evidence.completedModel, evidence.pending?.turn.model,
+        evidence.pending?.turn.collaborationMode?.settings?.model].every(model =>
+          model == null || model === sample.conditions.model);
+    if (observed) requireFresh(sample);
+    const basis = observed
+      ? immutable(await callOwner(bound.estimate, [{...context}], deadline, 'sourceForecast.estimate')) : null;
+    checkCurrent();
+    const assessment = immutable(forecastCompletedTurn(observed ? sample : null, basis, evidence.pending?.sha256));
+    state = {...state, forecast: {...assessment, sourceThreadId, turnId}};
+    const reason = assessment.reasons[0];
+    const sourceRef = basis?.sourceRef || 'turn/completed:' + turnId;
+    if (!['continue-bounded', 'prepare-handoff'].includes(assessment.decision))
+      return {decision: 'hold-source', sourceRef, reason};
+    const facts = {...context, forecast: assessment, sourceRef};
+    const actual = await callOwner(bound.current, [{...facts, deadline}], deadline, 'current');
+    checkCurrent();
+    if (!plainObject(actual) || actual.scopeRef !== scopeRef || actual.writerThreadId !== sourceThreadId ||
+        (evidence.pending && actual.pendingInputSha256 !== evidence.pending.sha256) ||
+        actual.authorityRef !== basis.authorityRef || actual.stateRef !== basis.stateRef ||
+        actual.paused !== false) return {decision: 'hold-source', sourceRef, reason: 'current-source-changed'};
+    if (assessment.decision === 'continue-bounded') return {decision: 'continue-source', sourceRef, reason};
+    await requireWritableScope(sourceThreadId, deadline, 'source-scope-before-preparation');
+    checkCurrent();
+    const plan = immutable(await callOwner(bound.prepare, [facts], deadline, 'sourceForecast.prepare'));
+    if (!plan || plan.authorityRef !== basis.authorityRef || plan.stateRef !== basis.stateRef)
+      return {decision: 'hold-source', sourceRef, reason: 'matching-transfer-plan-unavailable'};
+    return {decision: 'handoff', sourceRef, plan};
+  }
+
+  async function afterTerminal(sourceThreadId, turnId, terminal, budget, completedModel, pending) {
     const deadline = budget.monotonicDeadline;
     const scope = state.scope;
     const evidence = {sourceThreadId, turnId, terminal, scopeRef, scope,
+      ...(forecast && completedModel ? {completedModel} : {}), ...(pending ? {pending} : {}),
       deadlineMs: budget.wallDeadlineMs};
-    const nativeGuard = retainSourceGuard(terminal);
-    let active = true;
+    const nativeGuard = retainSourceGuard(terminal, Boolean(forecast));
+    let active = true, sample, expires;
+    const checkSample = () => {
+      nativeGuard();
+      if (sample && (Date.now() < sample.observedAtMs || Date.now() >= sample.validUntilMs ||
+          performance.now() >= expires)) throw new Error('completed-turn sample expired');
+    };
     const checkCurrent = () => {
       if (!active) throw new Error('completed-turn decision is closed');
-      nativeGuard();
+      checkSample();
+    };
+    const requireFresh = observation => {
+      sample = observation;
+      expires = performance.now() + (sample.validUntilMs - Date.now());
+      checkCurrent();
     };
     try {
       checkCurrent();
       state = {...state, phase: 'completed-turn-decision'};
-      const decision = immutable(await callOwner(bound.afterSourceTurn, [{...evidence}], deadline, 'afterSourceTurn'));
+      const decision = immutable(forecast
+        ? await decideFromForecast(evidence, deadline, checkCurrent, requireFresh)
+        : await callOwner(bound.afterSourceTurn, [{...evidence}], deadline, 'afterSourceTurn'));
       await requireWritableScope(sourceThreadId, deadline, 'source-scope-after-owner-decision');
       checkCurrent();
       if (!plainObject(decision)) throw new TypeError('afterSourceTurn requires an explicit decision');
       text(decision.sourceRef, 'afterSourceTurn.sourceRef');
       const observation = immutable({origin: 'connection-owner', decision: decision.decision, sourceRef: decision.sourceRef,
+        ...(pending ? {pendingInputSha256: pending.sha256} : {}),
         sourceThreadId, turnId});
       if (decision.decision === 'hold-source' || decision.decision === 'continue-source') {
         if (Object.keys(decision).sort().join('|') !== 'decision|reason|sourceRef') {
@@ -595,7 +664,10 @@ function createSession(options, restoreMode = false) {
         }
         text(decision.reason, 'afterSourceTurn.reason');
         state = {...state, ownerDecision: {...observation, reason: decision.reason}};
-        if (decision.decision === 'continue-source') return null;
+        if (decision.decision === 'continue-source') {
+          if (forecast) nextForecast = {terminal, sourceThreadId, turnId, checkSample};
+          return null;
+        }
         state = {...state, status: 'held', phase: 'held', pendingRequest: null};
         return immutable({status: 'held', scopeRef, sourceThreadId, turnId, terminal,
           ownerDecision: state.ownerDecision, sourceWritable: false});
@@ -608,7 +680,9 @@ function createSession(options, restoreMode = false) {
       const current = await callOwner(bound.current, [{...evidence, ownerDecision: observation, deadline}],
         deadline, 'current');
       if (!plainObject(current) || current.scopeRef !== scopeRef || current.writerThreadId !== sourceThreadId ||
-          current.authorityRef !== plan.authorityRef || current.stateRef !== plan.stateRef) {
+          (pending && current.pendingInputSha256 !== pending.sha256) ||
+          current.authorityRef !== plan.authorityRef || current.stateRef !== plan.stateRef ||
+          (forecast ? current.paused !== false : current.paused === true)) {
         throw new Error('current owner authority, state or writer differs from completed-turn plan');
       }
       await requireWritableScope(sourceThreadId, deadline, 'source-scope-before-owner-handoff');
@@ -653,6 +727,25 @@ function createSession(options, restoreMode = false) {
       ensureBindings();
       const sourceThreadId = await ensureSource(budget.monotonicDeadline);
       await requireWritableScope(sourceThreadId, budget.monotonicDeadline, 'source-scope-before-turn');
+      if (nextForecast) {
+        // A completed forecast cannot reserve a future turn or know its actual
+        // input. Recheck at the last source boundary before native dispatch.
+        const prior = nextForecast;
+        nextForecast = null;
+        const offered = {input, turn: turnOptions};
+        const sha256 = createHash('sha256').update(canonical(offered)).digest('hex');
+        state = {...state, phase: 'pending-input-check', pendingInputSha256: sha256};
+        prior.checkSample();
+        if (prior.sourceThreadId !== sourceThreadId) throw new Error('forecast source differs');
+        const outcome = await afterTerminal(sourceThreadId, prior.turnId, prior.terminal, budget, null,
+          immutable({...offered, sha256}));
+        if (outcome) return immutable({...outcome, inputSentToSource: false, pendingInputSha256: sha256});
+        prior.checkSample();
+        nextForecast.checkSample();
+        nextForecast = null;
+        const {pendingInputSha256, ...settled} = state;
+        state = settled;
+      }
       state = {...state, status: 'running', phase: 'turn-start-pending', pendingRequest: null};
       let start;
       try {
@@ -690,11 +783,12 @@ function createSession(options, restoreMode = false) {
           state = {...state, lastSafeReceipt: terminal};
           await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
             'source-scope-after-terminal');
-          if (bound.afterSourceTurn) {
+          if (bound.afterSourceTurn || forecast) {
             if (terminal.params?.threadId !== sourceThreadId || terminal.params.turn.id !== turnId) {
               throw new Error('completed terminal differs from the active source');
             }
-            const outcome = await afterTerminal(sourceThreadId, turnId, terminal, budget);
+            const outcome = await afterTerminal(sourceThreadId, turnId, terminal, budget,
+              turnOptions.collaborationMode?.settings?.model ?? turnOptions.model);
             if (outcome) return outcome;
           }
           state = {...state, status: 'ready', phase: 'ready', lastSafeReceipt: terminal, pendingRequest: null};
@@ -843,6 +937,7 @@ function createSession(options, restoreMode = false) {
       const ledger = record.state, plan = ledger?.plan;
       if (!plainObject(record) || !Number.isSafeInteger(record.revision) || !plainObject(record.lease) ||
           !plainObject(ledger) || !plainObject(plan) || record.revision !== previous?.revision ||
+          canonical(ledger.ownerDecision) !== canonical(previous?.state?.ownerDecision) ||
           canonical(record.lease) !== canonical(previous?.lease) || ledger.phase !== 'source-subscription-released' ||
           ledger.pendingEffect !== null || ledger.transferId !== transferId || ledger.scopeRef !== scopeRef ||
           ledger.writer !== 'target' || ledger.writerThreadId !== targetThreadId ||
@@ -867,12 +962,15 @@ function createSession(options, restoreMode = false) {
       }
       const facts = immutable({connectionId: bound.connectionId, hostVersion: bound.hostVersion,
         scopeRef, authorityRef: ledger.authorityRef, stateRef: ledger.stateRef,
+        ...(ledger.ownerDecision ? {ownerDecision: ledger.ownerDecision} : {}),
         transferId, target: {threadId: targetThreadId}, record, targetRead});
       const verdict = immutable(await boundedOperation(bound.verify,
         ['adopt-target', facts, budget.monotonicDeadline], budget.monotonicDeadline,
         'verify:adopt-target'));
       ensureBindings();
       if (verdict?.decision !== 'allow' || verdict.scopeRef !== scopeRef ||
+          (ledger.ownerDecision?.pendingInputSha256 &&
+            verdict.pendingInputSha256 !== ledger.ownerDecision.pendingInputSha256) ||
           verdict.authorityRef !== ledger.authorityRef || verdict.stateRef !== ledger.stateRef ||
           typeof verdict.sourceRef !== 'string' || !verdict.sourceRef.trim() ||
           verdict.adoptionAuthorized !== true || verdict.singleWriter !== true ||
@@ -920,6 +1018,7 @@ function createSession(options, restoreMode = false) {
         verificationSourceRef: verdict.sourceRef,
       }) : item);
       const {handoff: ignoredHandoff, record: ignoredRecord, targetThreadId: ignoredTarget,
+        pendingInputSha256: settledInput, forecast: completedForecast, ownerDecision: completedDecision,
         targetContinuityToolsRegistered: ignoredTools, adoption: ignoredAdoption,
         lastAdoptionFailure: ignoredFailure, ...rest} = state;
       state = {...rest, status: 'ready', phase: 'ready', sourceThreadId: targetThreadId,

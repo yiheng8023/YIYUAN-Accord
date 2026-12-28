@@ -470,7 +470,12 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     if (completedSource !== undefined) {
       exactKeys(completedSource, ['ownerDecision', 'assertCurrent'], [], 'completedSource');
       ownerDecision = immutable(completedSource.ownerDecision);
-      exactKeys(ownerDecision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'], [], 'ownerDecision');
+      exactKeys(ownerDecision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'],
+        ['pendingInputSha256'], 'ownerDecision');
+      if (Object.hasOwn(ownerDecision, 'pendingInputSha256') &&
+          (typeof ownerDecision.pendingInputSha256 !== 'string' ||
+           !/^[a-f0-9]{64}$/.test(ownerDecision.pendingInputSha256)))
+        throw new TypeError('owner decision needs an exact pending input digest');
       if (ownerDecision.origin !== 'connection-owner' || ownerDecision.decision !== 'handoff' ||
           ownerDecision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId') ||
           typeof completedSource.assertCurrent !== 'function') throw new TypeError('invalid completed source');
@@ -825,6 +830,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         result.intakeEffectsVerified === true;
     }
     if (!allowed || !requestContextValid || result.scopeRef !== plan.scopeRef ||
+        (ownerDecision?.pendingInputSha256 && result.pendingInputSha256 !== ownerDecision.pendingInputSha256) ||
         result.authorityRef !== plan.authorityRef ||
         result.stateRef !== plan.stateRef || typeof result.sourceRef !== 'string' ||
         !result.sourceRef.trim() || result.sourceRecoveryReady !== true ||

@@ -407,7 +407,48 @@ decisions, recheck source messages, queued work, settings and context changes
 through adoption and the settlement readback. Stop on a changed basis. If the
 writer changed before a late notice, retain that receipt and reconcile the
 actual owner before any retry. An unrelated thread cannot invalidate this one.
-Without the callback a completed ordinary turn returns to its source as before.
+With both owner options absent a completed ordinary turn returns to its source.
+
+For a capacity-based decision, use `sourceForecast` in place of
+`afterSourceTurn`. Supply `{maxAgeMs, estimate, prepare}`. The connection
+reads the last usable native report before the exact completed turn. Live
+`context()` still expires on completion. Check the owner record in
+`estimate(context)` and return the following fields only when verified.
+
+```js
+{
+  observationId: context.observation.observationId,
+  integrity: 'verified', paused: false, sourceRef, authorityRef, stateRef,
+  estimates: {
+    sourceRef: budgetEvidence,
+    contextTailUpperBoundTokens, nextWorkTokens, anticipatedInputTokens,
+    handoffTokens, recoveryTokens, safetyMarginTokens
+  }
+}
+```
+
+Cover the unmeasured tail since the reported response and include further input
+expected before the next safe stop. The smaller of native remaining space and
+window minus last usage governs. Reserve transfer, recovery and safety first.
+When the next span would use all available room, `prepare(context)` receives
+the assessment and returns the same idle-source plan described above. Return
+`null` to hold. A changed source, an unresolved pause, missing evidence or
+insufficient transfer room stops dispatch. For this option `current` must
+confirm `paused: false` along with the scope, writer, authority and state.
+
+Before sending the next input on a retained source, the owner receives
+`context.pending` with the actual `input`, `turn` options and their canonical
+SHA-256. Check the original and any changed duty, permission or pause. Include
+the digest as `pendingInputSha256` in the estimate and current record. Supply
+a positive `estimates.pendingInputTokens` upper bound, counting only further
+arrivals in `anticipatedInputTokens`. If the new offer needs a receiver,
+bind the original to the plan's durable state. Verify that binding and the
+receiver's use at each applicable stage. Each verifier must confirm the same
+digest from `facts.ownerDecision`. A hold or transfer returns
+`inputSentToSource: false`. Keep the original until its actual disposition
+is confirmed. Never resend on a lost receipt. Session snapshots and a digest
+alone cannot recover the input. A client must supply this policy and evidence
+on its owned connection. Installation alone supplies neither.
 
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and
 an absolute Unix millisecond deadline. `turn` carries the owner's explicit native

@@ -158,7 +158,7 @@ function createOwnedAppServerConnection(options) {
   }
   // A direct owner decision starts at a real completed turn. The source must
   // remain unchanged while the owner decides and until transfer finishes.
-  function completedTurnGuard(terminal) {
+  function completedAnchor(terminal) {
     assertLive();
     const {threadId, turn} = terminal?.params || {};
     if (!text(threadId) || !text(turn?.id) || turn.status !== 'completed' ||
@@ -167,9 +167,18 @@ function createOwnedAppServerConnection(options) {
     if (!anchor || canonical(anchor.message.params) !== canonical(terminal.params)) {
       throw new Error('completed source receipt is missing or differs');
     }
+    return anchor;
+  }
+  function completedTurnGuard(terminal, watchBudget = false) {
+    const anchor = completedAnchor(terminal);
+    const {threadId} = terminal.params;
+    const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
       assertLive();
+      if (watchBudget && threadModels.get(threadId) !== model) {
+        throw new Error('source model binding changed during forecast');
+      }
       if (!journal.length || journal[0].sequence > cursor + 1) {
         throw new Error('source event history expired during owner decision');
       }
@@ -177,6 +186,8 @@ function createOwnedAppServerConnection(options) {
         const {sequence: n, message} = journal[i];
         if (message.params?.threadId === threadId &&
             (Object.hasOwn(message, 'id') || message.method === 'turn/started' || sourceBasisChanged(message) ||
+             watchBudget && (message.method === 'thread/tokenUsage/updated' ||
+               /^(item|rawResponseItem)\//.test(message.method)) ||
              message.method === 'turn/completed' && canonical(message.params) !== canonical(terminal.params))) {
           throw new Error('source changed after its completed turn');
         }
@@ -233,7 +244,50 @@ function createOwnedAppServerConnection(options) {
     respond: (response, deadline) => respondOwned(nativeRequest, response, deadline),
     current(deadline) { assertLive(); if (!Number.isFinite(deadline) || performance.now() >= deadline) return Promise.reject(new Error('proposal current deadline exceeded')); return Promise.resolve(current(deadline)); },
   }); }
-  function context(threadId, turnId, maxAgeMs) { if (closed || broken) return frozen({state: 'unknown', reason: 'native-connection-unavailable', sourceReleaseAllowed: false}); const binding = threadModels.get(threadId); if (!binding || !journal.includes(binding.record)) return frozen({state: 'unknown', reason: 'thread-model-response-unavailable', sourceReleaseAllowed: false}); const events = journal.filter((r) => text(r.message.method) && !Object.hasOwn(r.message, 'id')).map((r) => frozen({receivedAtMs: r.receivedAtMs, event: r.message})); return frozen(observeContext({binding: {connectionId, threadId, hostVersion, model: binding.model}, turnId, connected: true, maxAgeMs, events})); }
+  function readWindow(threadId, turnId, maxAgeMs, terminalSequence) {
+    const unknown = reason => frozen({state: 'unknown', reason, sourceReleaseAllowed: false});
+    if (closed || broken) return unknown('native-connection-unavailable');
+    const binding = threadModels.get(threadId);
+    if (!binding || !journal.includes(binding.record) ||
+        terminalSequence != null && binding.record.sequence >= terminalSequence)
+      return unknown('thread-model-response-unavailable');
+    const events = journal.filter(r => text(r.message.method) && !Object.hasOwn(r.message, 'id') &&
+      (terminalSequence == null || r.sequence > binding.record.sequence && r.sequence < terminalSequence))
+      .map(r => frozen({receivedAtMs: r.receivedAtMs, event: r.message}));
+    const sample = observeContext({binding: {connectionId, threadId, hostVersion, model: binding.model},
+      turnId, connected: true, maxAgeMs, events});
+    if (terminalSequence != null && sample.state === 'window-observed') {
+      // The live turn can still have an accurate usage report when a queued
+      // correction, new goal or next-turn setting makes it unsafe to act on.
+      let started = false, nextModel = binding.model;
+      for (const {event} of events) {
+        const {method, params} = event;
+        if (params?.threadId !== threadId) continue;
+        if (method === 'turn/started' && params.turn?.id === turnId) started = true;
+        if (method === 'thread/settings/updated') nextModel = params.threadSettings?.model;
+        if (!started || !sourceBasisChanged(event)) continue;
+        // observeContext already requires fresh usage after a steer, rebuild
+        // or reroute belonging to this turn. A thread-wide change has no such
+        // matching response boundary and needs separate reconciliation.
+        if (params.turnId === turnId && ['item/started', 'item/completed', 'rawResponseItem/completed',
+          'model/rerouted', 'thread/compacted'].includes(method)) continue;
+        return unknown('source-changed-before-terminal');
+      }
+      if (!started || nextModel !== sample.conditions.model) return unknown('next-model-differs-from-sample');
+    }
+    return frozen(sample);
+  }
+  function context(threadId, turnId, maxAgeMs) {
+    return readWindow(threadId, turnId, maxAgeMs);
+  }
+  // This is a historical response boundary. The live observation must
+  // remain invalid after turn/completed, even for the same turn ID.
+  function completedTurnContext(terminal, maxAgeMs) {
+    const anchor = completedAnchor(terminal);
+    completedTurnGuard(terminal, true)();
+    const {threadId, turn} = anchor.message.params;
+    return readWindow(threadId, turn.id, maxAgeMs, anchor.sequence);
+  }
   async function replyContext(nativeRequest, deadline) {
     assertLive();
     const anchor = requestAnchor(nativeRequest), params = anchor?.message.params;
@@ -254,7 +308,9 @@ function createOwnedAppServerConnection(options) {
     return payload;
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
-  return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}), receiveRequest, receiveTurnActivity, completedTurnGuard, respondRequest, proposalChannel, context, replyContext, close});
+  return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}),
+    receiveRequest, receiveTurnActivity, completedTurnGuard, completedTurnContext, respondRequest,
+    proposalChannel, context, replyContext, close});
 }
 // The owner supplies an already-connected standard WebSocket. Its implementation
 // owns handshakes, fragmentation and network I/O; this bridge owns only JSON RPC
@@ -307,6 +363,17 @@ function createOwnedAppServerWebSocketConnection(options) {
   socket.addEventListener('close', onClose);
   socket.addEventListener('error', onError);
   return frozen({...connection,
+    completedTurnGuard(...args) {
+      const check = connection.completedTurnGuard(...args);
+      return () => {
+        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+        check();
+      };
+    },
+    completedTurnContext(...args) {
+      if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+      return connection.completedTurnContext(...args);
+    },
     context(...args) {
       if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
       return connection.context(...args);

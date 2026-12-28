@@ -1,3 +1,3 @@
 'use strict';
-// Packaged implementation SHA256: f8b93f9dcd84a2b2de24ab5e3117fbba74ce386104ad19d7363fc62355da6551
+// Packaged implementation SHA256: 307f077c37323c2a6646db24e463ca54aa2c1201eb984bcb9ce32d54aa86f95b
 module.exports = require('../plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs');

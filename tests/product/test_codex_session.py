@@ -78,14 +78,12 @@ const session=createCodexSourceSession({connection,recorder,scopeRef:'scope',
 NODE_SCENARIO = r'''
 const {PassThrough, Writable} = require('node:stream');
 const {performance} = require('node:perf_hooks');
-const {createOwnedAppServerConnection} = require(process.argv[1]);
-const {openCarrierRecorder} = require(process.argv[2]);
-const {createCodexSourceSession,CodexSourceSessionError} = require(process.argv[3]);
-const mode = process.argv[4], databasePath = process.argv[5];
-const slowRecordMs = Number(process.argv[6] || 0);
-const slowReleaseMs = Number(process.argv[7] || 0);
-const handoffWorkMs = Number(process.argv[8] || 0);
-const targetTools = process.argv[9] ? JSON.parse(process.argv[9]) : null;
+const [connectionFile,recorderFile,sessionFile,mode,databasePath,...args]=process.argv.slice(2);
+const {createOwnedAppServerConnection} = require(connectionFile);
+const {openCarrierRecorder} = require(recorderFile);
+const {createCodexSourceSession,CodexSourceSessionError} = require(sessionFile);
+const [slowRecordMs, slowReleaseMs, handoffWorkMs] = args.slice(0,3).map(Number);
+const targetTools = JSON.parse(args[3]);
 const adoptionPrecondition = ['adopt-old-lease', 'adopt-stale-ref',
   'adopt-busy', 'adopt-missing-tools'].includes(mode);
 const output = new PassThrough(), sent = [], starts = [], serverResponses = [];
@@ -232,7 +230,20 @@ function handle(frame) {
         emit({method:'thread/tokenUsage/updated', params:{threadId:'source-1',
           turnId:id, tokenUsage:{modelContextWindow:1000,
             last:{totalTokens:100}}}});
+        if (mode.startsWith('after-budget-next-') && sourceTurn===2)
+          return emit({method:'turn/completed',params:{threadId:'source-1',
+            turn:{id,status:'completed',items:[]}}});
         if (mode.startsWith('after-')) {
+          if (mode==='after-budget-reroute') lateNotice('route');
+          if (mode==='after-budget-compaction') lateNotice('compact');
+          if (mode==='after-budget-steer') lateNotice('correction');
+          if (budgetMode.startsWith('before-')) lateNotice(budgetMode.slice('before-'.length));
+          if (budgetMode==='changed-next') {
+            lateNotice('route');
+            emit({method:'thread/tokenUsage/updated',params:{threadId:'source-1',turnId:id,
+              tokenUsage:{modelContextWindow:1000,last:{totalTokens:100}}}});
+          }
+          if (budgetMode==='peer-before') lateNotice('cleared','independent');
           return serverRequest(101, 'item/tool/call', {threadId:'source-1',turnId:id,
             callId:'write-1',tool:'owner_tool',arguments:{}});
         }
@@ -455,8 +466,54 @@ const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context)
     handoffText:'Read the scoped material.',continuation:{input:'Continue.',sandboxPolicy:{type:'readOnly'}},
     deadlineMs:context.deadlineMs-8000,recoveryDeadlineMs:context.deadlineMs-6000}};
 }} : {};
+const forecasts=[];
+const budgetMode=mode.startsWith('after-budget-') ? mode.slice('after-budget-'.length) : '';
+const ownerOptions=budgetMode ? {sourceForecast:{
+  maxAgeMs:['expired','next-expire','expire-prepare'].includes(budgetMode)?200:30000,
+  async estimate({sourceThreadId,turnId,observation,scope,signal,pending}) {
+    if (!signal || !scope.token || sourceThreadId!=='source-1' || turnId!=='source-turn-'+sourceTurn)
+      throw Error('estimate lost source scope');
+    forecasts.push({sample:observation,pending:pending?.sha256});
+    const estimates={sourceRef:'remaining work and reserved recovery',
+      contextTailUpperBoundTokens:40,nextWorkTokens:600,handoffTokens:80,recoveryTokens:60,
+      safetyMarginTokens:20,anticipatedInputTokens:budgetMode==='room'?99:budgetMode==='over'?101:100};
+    if (budgetMode==='before-settings') estimates.anticipatedInputTokens=99;
+    if (budgetMode.startsWith('next-')) estimates.anticipatedInputTokens=0;
+    if (pending) {
+      if (pending.input[0].text!=='another input' || !pending.sha256) throw Error('pending input unavailable');
+      if (budgetMode!=='next-missing-size') estimates.pendingInputTokens=
+        ['next-grown','next-lost-review','next-adopt','next-lost-adopt'].includes(budgetMode)?100:99;
+      if (budgetMode==='next-change') lateNotice('queued');
+      if (budgetMode==='next-paused') return {paused:true,sourceRef:'owner:paused'};
+    }
+    if (budgetMode==='at-risk') estimates.contextTailUpperBoundTokens=740;
+    if (budgetMode==='missing-tail') delete estimates.contextTailUpperBoundTokens;
+    if (budgetMode==='missing-input') delete estimates.anticipatedInputTokens;
+    if (budgetMode==='understate') estimates.contextUpperBoundTokens=1;
+    if (budgetMode==='expired') await new Promise(resolve=>setTimeout(resolve,260));
+    if (budgetMode==='usage'||budgetMode==='peer') emit({method:'thread/tokenUsage/updated',
+      params:{threadId:budgetMode==='peer'?'other':sourceThreadId, turnId,
+        tokenUsage:{modelContextWindow:2000,last:{totalTokens:110}}}});
+    if (budgetMode==='correction') lateNotice('correction');
+    if (budgetMode==='pause') return {paused:true,sourceRef:'owner:pause'};
+    return {sourceRef:'owner:observed-result',observationId:budgetMode==='other-turn'?'foreign':observation.observationId,
+      ...(pending?{pendingInputSha256:budgetMode==='next-mismatch'?'different':pending.sha256}:{}),
+      integrity:budgetMode==='unknown'?'unknown':'verified',paused:false,
+      authorityRef:'authority-1',stateRef:budgetMode==='stale'?'old-state':'state-1',estimates};
+  },
+  async prepare(context) {
+    forecasts.push({decision:context.forecast.decision});
+    if (budgetMode==='expire-prepare') await new Promise(resolve=>setTimeout(resolve,260));
+    if (budgetMode.startsWith('next-') && context.pending?.input[0].text!=='another input')
+      throw Error('handoff must include the pending input');
+    if (budgetMode==='late-output') emit({method:'item/completed',params:{threadId:'source-1',
+      turnId:'source-turn-1',item:{id:'result',type:'commandExecution'}}});
+    const {plan}=await afterOptions.afterSourceTurn(context);
+    return plan;
+  }
+}}:afterOptions;
 const session = createCodexSourceSession({connection, recorder:sessionRecorder, scopeRef:'fixture-scope',
-  ...afterOptions, ownUnscopedRequests:mode === 'proposal-unscoped',
+  ...ownerOptions, ownUnscopedRequests:mode === 'proposal-unscoped',
   threadStart:{cwd:'C:/fixture', model:'owner-model', effort:'owner-effort',
     sandbox:'workspace-write', approvalPolicy:'on-request', dynamicTools:[{
       type:'function', name:'owner_tool', description:'owner tool',
@@ -501,6 +558,9 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
     }
     return {decision:'allow', scopeRef:'fixture-scope', authorityRef:'authority-1',
+      ...(facts.ownerDecision?.pendingInputSha256?{pendingInputSha256:budgetMode==='next-lost-review' ||
+        (budgetMode==='next-lost-adopt' && stage==='adopt-target')
+        ?null:facts.ownerDecision.pendingInputSha256}:{}),
       stateRef:mode==='adopt-stale-ref' && stage==='adopt-target'?'stale-state':'state-1',
       sourceRef:'fixture:'+stage, sourceRecoveryReady:true,
       targetInitializationSafe:true, quiesced:true, noOtherWriters:true,
@@ -511,6 +571,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   current(context) {
     currentCalls.push({...context, signal:undefined});
     return {scopeRef:'fixture-scope', authorityRef:'authority-1',
+      ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'}:{}),
+      ...(context.pending?{pendingInputSha256:budgetMode==='next-stale'?null:context.pending.sha256}:{}),
       stateRef:mode === 'after-stale-current' ? 'stale' : 'state-1', writerThreadId:context.sourceThreadId};
   },
   ownerRequest(request, context) {
@@ -562,6 +624,20 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000}); }
       catch (e) { result.adoptionError = e.code; }
       if (result.adopted) result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000});
+    } else if (budgetMode) {
+      try {
+        result.first = await session.run({input:'one ordinary turn',deadlineMs:Date.now()+20000});
+        if (budgetMode.startsWith('next-')) {
+          if (budgetMode==='next-gap') lateNotice('correction');
+          if (budgetMode==='next-expire') await new Promise(resolve=>setTimeout(resolve,260));
+          const turn=budgetMode==='next-model'?{model:'smaller-model'}:
+            budgetMode==='next-profile'?{collaborationMode:{settings:{model:'new-model'}}}:{};
+          result.later=await session.run({input:'another input',turn,deadlineMs:Date.now()+20000});
+          if (budgetMode.endsWith('-adopt')) result.adopted=await session.adoptTarget({deadlineMs:Date.now()+5000});
+        }
+      }
+      catch (e) { result.error={code:e.code,phase:e.phase,cause:e.cause?.message}; }
+      result.forecasts=forecasts;
     } else if (mode === 'after-continue') {
       result.first = await session.run({input:'ordinary',deadlineMs:Date.now()+5000});
     } else if (mode === 'adopt-chain') {
@@ -828,12 +904,13 @@ class CodexSourceSessionTests(unittest.TestCase):
                  handoff_work_ms=0, target_tools=None):
         with tempfile.TemporaryDirectory() as temp:
             database = Path(temp) / "carrier.sqlite"
-            command = [shutil.which("node"), "-e", NODE_SCENARIO,
+            # The shared scenario exceeds Windows' command-line length.
+            command = [shutil.which("node"), "-",
                        str(ROOT / "runtime" / "codex-connection.cjs"),
                        str(ROOT / "runtime" / "carrier-recorder.cjs"),
                        str(MODULE), mode, str(database), str(slow_record_ms),
                        str(slow_release_ms), str(handoff_work_ms), json.dumps(target_tools)]
-            completed = subprocess.run(command, capture_output=True, text=True,
+            completed = subprocess.run(command, input=NODE_SCENARIO, capture_output=True, text=True,
                                        encoding="utf-8", timeout=50 if mode == "adopt-chain" else 30)
             self.assertEqual(completed.returncode, 0, completed.stderr)
             return json.loads(completed.stdout)
@@ -864,6 +941,82 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                                str(ROOT / "runtime" / "carrier-handoff.cjs")], cwd=ROOT,
                               capture_output=True, text=True, check=True, timeout=10)
         self.assertEqual(json.loads(proc.stdout), {"codes": ["OWNER_BASIS_CHANGED"] * 3, "effects": 0})
+
+    def test_ordinary_completed_turn_forecasts_the_next_input_before_selecting_handoff(self):
+        for case in ('room', 'equal', 'over', 'peer', 'peer-before'):
+            with self.subTest(case=case):
+                result = self.run_case('after-budget-' + case)
+                self.assertNotIn('error', result)
+                sample = result['forecasts'][0]['sample']
+                self.assertEqual(sample['occupancy'], 100)
+                self.assertEqual(sample['occupancyScope'], 'last-response-boundary')
+                self.assertEqual(sample['conditions']['turnId'], 'source-turn-1')
+                self.assertFalse(sample['sourceReleaseAllowed'])
+                self.assertEqual(result['planCalls'], 0)
+                self.assertNotIn('turn/interrupt', [x.get('method') for x in result['sent']])
+                self.assertEqual(result['snapshot']['forecast']['remainingAfterReserves'], 700)
+                if case == 'room':
+                    self.assertEqual(result['first']['status'], 'completed')
+                    self.assertEqual(result['snapshot']['forecast']['decision'], 'continue-bounded')
+                    self.assertEqual(len(result['forecasts']), 1)
+                    self.assertFalse(result['afterCalls'])
+                    self.assertEqual(len(result['starts']), 1)
+                else:
+                    self.assertEqual(result['first']['status'], 'transferred')
+                    self.assertEqual(result['forecasts'][1]['decision'], 'prepare-handoff')
+                    self.assertEqual(result['first']['target']['threadId'], 'target-1')
+                    self.assertEqual(len(result['starts']), 2)
+
+    def test_source_forecast_rechecks_the_actual_input_before_the_next_dispatch(self):
+        for case in ('fits', 'grown', 'model', 'gap', 'change', 'paused', 'stale', 'mismatch',
+                     'missing-size', 'lost-review', 'expire', 'profile', 'adopt', 'lost-adopt'):
+            with self.subTest(case=case):
+                result = self.run_case('after-budget-next-' + case)
+                self.assertEqual(result['first']['status'], 'completed')
+                starts = [v for v in result['sent'] if v.get('method') == 'turn/start'
+                          and v['params']['threadId'] == 'source-1']
+                self.assertEqual(len(starts), 2 if case == 'fits' else 1)
+                if case == 'fits':
+                    self.assertEqual(result['later']['status'], 'completed')
+                    self.assertEqual(len(result['forecasts']), 3)
+                    self.assertEqual(result['forecasts'][-1]['sample']['conditions']['turnId'], 'source-turn-2')
+                elif case in ('grown', 'adopt', 'lost-adopt'):
+                    self.assertEqual(result['later']['status'], 'transferred')
+                    self.assertFalse(result['later']['inputSentToSource'])
+                    pending = result['forecasts'][1]['pending']
+                    self.assertRegex(pending, r'^[0-9a-f]{64}$')
+                    self.assertEqual(result['later']['record']['state']['ownerDecision']['pendingInputSha256'], pending)
+                    if case == 'adopt':
+                        self.assertEqual(result['adopted']['status'], 'adopted')
+                        self.assertNotIn('pendingInputSha256', result['snapshot'])
+                        self.assertEqual(result['snapshot']['transfers'][-1]['pendingInputSha256'], pending)
+                    if case == 'lost-adopt':
+                        self.assertEqual(result['error']['code'], 'TARGET_ADOPTION_DENIED')
+                        self.assertEqual(result['snapshot']['status'], 'transferred')
+                        self.assertIsNotNone(result['finalScope']['activeTransferId'])
+                else:
+                    self.assertIn(result['snapshot']['status'], ('held', 'failed'))
+                    self.assertEqual(len(result['starts']), 1)
+                self.assertNotIn('another input', json.dumps(result['snapshot']))
+
+    def test_completed_turn_forecast_holds_missing_changed_and_unusable_evidence(self):
+        for case in ('pause', 'unknown', 'at-risk', 'missing-tail', 'missing-input', 'understate',
+                     'reroute', 'compaction', 'steer', 'expired', 'other-turn', 'stale',
+                     'usage', 'correction', 'late-output', 'before-settings', 'before-cleared',
+                     'before-queued', 'before-disconnected', 'before-reverted', 'changed-next',
+                     'expire-prepare', 'missing-pause', 'pause-current'):
+            with self.subTest(case=case):
+                result = self.run_case('after-budget-' + case)
+                self.assertIn(result['snapshot']['status'], ('held', 'failed'))
+                self.assertEqual(result['planCalls'], 0)
+                self.assertEqual(len(result['starts']), 1)
+                self.assertEqual(result['finalScope']['writerThreadId'], 'source-1')
+                self.assertIsNone(result['finalScope']['activeTransferId'])
+                if case.startswith('before-') or case in ('pause', 'unknown', 'at-risk', 'missing-tail', 'missing-input',
+                            'reroute', 'compaction', 'steer'):
+                    self.assertEqual(result['first']['status'], 'held')
+                    self.assertFalse(result['first']['sourceWritable'])
+                    self.assertFalse(result['afterCalls'])
 
     def test_owner_completed_turn_transfers_without_proposal_then_adopts_target(self):
         r = self.run_case("after-transfer")

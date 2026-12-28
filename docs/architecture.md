@@ -2001,6 +2001,19 @@ An independent reader of the active lease cannot settle an owner transfer with
 the ordinary three-argument recorder call. Previously settled transfers retain
 their existing restore path.
 
+The alternative SDK policy `sourceForecast` measures the next span from a
+completed response while its connection and source record are still available.
+It reserves the unreported context tail, recovery, transfer, a safety margin
+and expected further input. Full use of the remaining room already calls for
+preparation. A live usage query still expires at turn completion. A queued
+correction, changed next model or unsettled effect blocks the stale decision.
+Before the next source dispatch the same owner checks the actual input and any
+changed instructions. If the new input now requires a transfer, the durable
+owner decision and each independent check must identify that unsent original.
+The [connection owner contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)
+describes the evidence and recovery obligations. A client must actually connect
+this policy to its native source. Desktop use remains separately verifiable.
+
 When a caller imposes material time or usage limits, communicate them to the
 executing actor before dispatch and preserve capacity for verification and exit.
 A hidden enforcement cap does not demonstrate autonomous budget management.

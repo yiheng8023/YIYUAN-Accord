@@ -1426,10 +1426,54 @@ function observeContext(request, now = Date.now()) {
 
 // Read-only, caller-bound planning evidence. Native last usage is a response-boundary
 // context basis, not timeless occupancy; a forecast cannot authorize host actions.
-function assessContext(request, prior, input, now = Date.now(), transcriptObservation = null) {
-  const result = {decision: 'unknown', capacityFit: 'unknown', sourceReleaseAllowed: false,
+function emptyAssessment() {
+  return {decision: 'unknown', capacityFit: 'unknown', sourceReleaseAllowed: false,
     scope: 'conditional-context-budget-only', reasons: [], windowTokens: null,
     remainingAfterReserves: null, efficiencyCeilingTokens: null};
+}
+
+// The owner checks the task and effects against its durable record. This
+// forecast only measures the next span against a specific completed response.
+function forecastCompletedTurn(sample, basis, pendingInputSha256 = null, now = Date.now()) {
+  const result = emptyAssessment();
+  const hold = reason => ({...result, reasons: [reason]});
+  if (sample?.state !== 'window-observed' || !text(sample.observationId) || !sample.conditions ||
+      !Number.isSafeInteger(sample.observedAtMs) || !Number.isSafeInteger(sample.validUntilMs) ||
+      now < sample.observedAtMs || now >= sample.validUntilMs) return hold('completed-sample-unavailable');
+  result.observationId = sample.observationId;
+  if (basis?.paused === true) return {...result, decision: 'paused', reasons: ['preserve-pause-or-interruption']};
+  if (basis?.paused !== false || basis.integrity !== 'verified' || basis.observationId !== sample.observationId ||
+      !text(basis.sourceRef) || !text(basis.authorityRef) || !text(basis.stateRef))
+    return hold('completed-source-not-reconciled');
+  let estimates = basis.estimates;
+  if (pendingInputSha256 !== null) {
+    // The offered input has not reached the native thread. Count it in this
+    // span, in addition to any further input expected before the next stop.
+    const tokens = estimates?.pendingInputTokens;
+    if (basis.pendingInputSha256 !== pendingInputSha256 || !Number.isSafeInteger(tokens) || tokens <= 0 ||
+        !Number.isSafeInteger(estimates.nextWorkTokens) || estimates.nextWorkTokens < 0 ||
+        !Number.isSafeInteger(tokens + estimates.nextWorkTokens))
+      return hold('pending-input-not-reconciled');
+    estimates = {...estimates, nextWorkTokens: estimates.nextWorkTokens + tokens};
+  }
+  const tail = estimates?.contextTailUpperBoundTokens, used = sample.usageEvent?.params?.tokenUsage?.last?.totalTokens;
+  if (!Number.isSafeInteger(tail) || tail < 0 || !Number.isSafeInteger(used) || used < 0 ||
+      !Number.isSafeInteger(used + tail) || Object.hasOwn(estimates, 'contextUpperBoundTokens'))
+    return hold('sourced-unaccounted-context-tail-required');
+  if (!Object.hasOwn(estimates, 'anticipatedInputTokens')) return hold('anticipated-input-estimate-required');
+  const remaining = sample.remainingTokens;
+  if (remaining != null && (!Number.isSafeInteger(remaining) || remaining < 0))
+    return hold('invalid-native-remaining-budget');
+  const assessment = {usageEvent: sample.usageEvent,
+    estimates: {...estimates, contextUpperBoundTokens: used + tail}};
+  // Apply the same unobserved tail to both alternative bounds. The smaller
+  // room governs, so neither the tail nor the transfer reserve is counted twice.
+  return assessWorkSpan(result, sample.conditions, assessment,
+    remaining == null ? null : Math.max(0, remaining - tail), null);
+}
+
+function assessContext(request, prior, input, now = Date.now(), transcriptObservation = null) {
+  const result = emptyAssessment();
   const stop = (decision, reason) => ({...result, decision, reasons: [reason]});
   if (request.epoch !== input.epoch || request.expectedRevision !== (prior?.revision || 0)) {
     return stop('reassess', 'task-revision-or-input-conflict');
@@ -1485,6 +1529,11 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
     const pressure = inputWindowPressure(transcript);
     return pressure ? stop('prepare-handoff', pressure) : stop('reassess', 'native-window-report-pending');
   }
+  return assessWorkSpan(result, scope, assessment, nativeRemaining, transcript);
+}
+
+function assessWorkSpan(result, scope, assessment, nativeRemaining, transcript) {
+  const stop = (decision, reason) => ({...result, decision, reasons: [reason]});
   const native = assessment.usageEvent;
   if (!transcript && (native?.method !== 'thread/tokenUsage/updated' || native.params?.threadId !== scope.threadId ||
       native.params?.turnId !== scope.turnId)) return stop('unknown', 'matching-native-usage-unavailable');
@@ -3143,4 +3192,4 @@ const loadedFunctionSha256 = Object.freeze(Object.fromEntries(
     typeof fn === 'function' ? crypto.createHash('sha256')
       .update(Function.prototype.toString.call(fn)).digest('hex') : null])));
 if (require.main === module) main();
-module.exports = {main, operate, recoverLongInput, recoverLongExecutionSource, hook, assessContext, observeContext, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, needsRecoveryScan, toolRecoveryNotice};
+module.exports = {main, operate, recoverLongInput, recoverLongExecutionSource, hook, assessContext, observeContext, forecastCompletedTurn, entryGuidance, limitEntryContext, loadedFunctionSha256, nativeInputDiagnostic, needsRecoveryScan, toolRecoveryNotice};

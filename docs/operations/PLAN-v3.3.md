@@ -1,10 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r369 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r370 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
+
+**先前预计能放下，实际输入变大怎么办？** [两组预算对照](../../research/evaluations/continuity-3325.md#forecast-3325)中，Antigravity 受控客户端分别留在原会话和交给新会话。Codex 在派发前复算并核对待发原件。继续查 Antigravity 旧入口的来源绑定和取消时写权，核实 Codex 真实连接与两个桌面入口。
 
 **交权时还能接住新更正吗？** Antigravity 的[普通请求和在途通知](../../research/evaluations/continuity-3325.md#late-acp-3325)已补授权来源、预计输入和持久写权检查。核实桌面与独立受控客户端分别能做到哪一步，查真实用量能否在未点名交接时及时启动。并行核回 [Windows 子进程](../../research/evaluations/continuity-3325.md#windows-process-3325)的退出状态。
 
