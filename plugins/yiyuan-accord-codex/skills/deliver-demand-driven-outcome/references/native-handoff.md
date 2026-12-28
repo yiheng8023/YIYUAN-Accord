@@ -402,6 +402,11 @@ owner-initiated transfer. It checks fresh authority and effects, then guards
 settlement against source changes. Reading the active lease alone grants no
 right to settle it. Preserve the active target and receipts when the original
 connection is lost before settlement.
+A correction can arrive on the same turn. For both proposals and owner
+decisions, recheck source messages, queued work, settings and context changes
+through adoption and the settlement readback. Stop on a changed basis. If the
+writer changed before a late notice, retain that receipt and reconcile the
+actual owner before any retry. An unrelated thread cannot invalidate this one.
 Without the callback a completed ordinary turn returns to its source as before.
 
 Call `session.run({input, deadlineMs, turn?})` with a nonempty text/native input and

@@ -348,8 +348,9 @@ function createSession(options, restoreMode = false) {
         recorder.read !== bound.readRecord || recorder.settle !== bound.settle ||
         restoreMode && recorder.claimScope !== bound.claimScope ||
         options.planResolver !== bound.planResolver || options.afterSourceTurn !== bound.afterSourceTurn ||
-        bound.afterSourceTurn && (connection.completedTurnGuard !== bound.completedTurnGuard ||
-          recorder.beginFromScope !== bound.beginFromScope || recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
+        connection.completedTurnGuard !== bound.completedTurnGuard ||
+        bound.afterSourceTurn && (recorder.beginFromScope !== bound.beginFromScope ||
+          recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
         options.verify !== bound.verify || options.current !== bound.current ||
         options.ownerRequest !== bound.ownerRequest) {
       throw new Error('source session owner binding changed');
@@ -555,21 +556,28 @@ function createSession(options, restoreMode = false) {
       claimLimit: 'Verified caller-owned fresh transfer only. The source session is closed to writes; target adoption and another handoff require a separate durable settle and a new run.'});
   }
 
+  function retainSourceGuard(terminal) {
+    const guard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal]);
+    return () => {
+      ensureBindings();
+      const result = guard();
+      if (result !== undefined) {
+        if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
+        throw new TypeError('completed turn guard must synchronously throw or return undefined');
+      }
+    };
+  }
+
   async function afterTerminal(sourceThreadId, turnId, terminal, budget) {
     const deadline = budget.monotonicDeadline;
     const scope = state.scope;
     const evidence = {sourceThreadId, turnId, terminal, scopeRef, scope,
       deadlineMs: budget.wallDeadlineMs};
-    const nativeGuard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal]);
+    const nativeGuard = retainSourceGuard(terminal);
     let active = true;
     const checkCurrent = () => {
       if (!active) throw new Error('completed-turn decision is closed');
-      ensureBindings();
-      const result = nativeGuard();
-      if (result !== undefined) {
-        if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
-        throw new TypeError('completed turn guard must synchronously throw or return undefined');
-      }
+      nativeGuard();
     };
     try {
       checkCurrent();
@@ -763,7 +771,13 @@ function createSession(options, restoreMode = false) {
               // A queued reply does not finish the source turn. Its other
               // requests still need their owner while the core observes the
               // original tool/terminal receipts. No second receiver is started.
-              await pumpHandoffTerminal(sourceThreadId, turnId, deadline, 'handoff-source', checkProposal);
+              const terminal = await pumpHandoffTerminal(sourceThreadId, turnId, deadline, 'handoff-source', checkProposal);
+              // The live proposal listener ends at release. Keep the same
+              // connection's history fence through settlement and readback.
+              if (bound.completedTurnGuard) {
+                adoptionSourceGuard = retainSourceGuard(terminal);
+                adoptionSourceGuard();
+              }
             };
             const channel = {
               // Keep the core's callback-identity checks sensitive to changes
@@ -870,9 +884,9 @@ function createSession(options, restoreMode = false) {
         transferId, targetThreadId, recordRevision: record.revision,
         verificationSourceRef: verdict.sourceRef, targetRead, verdict}};
       const settled = immutable(await boundedOperation(() => {
+        ensureBindings();
+        adoptionSourceGuard?.();
         if (ledger.ownerDecision) {
-          ensureBindings();
-          adoptionSourceGuard();
           settleInvoked = true;
           return Reflect.apply(bound.settleOwnerTransfer, undefined, [transferId, record.revision, record.lease,
             {ownerDecision: ledger.ownerDecision, connectionId: bound.connectionId,
@@ -885,6 +899,7 @@ function createSession(options, restoreMode = false) {
       }, [], budget.monotonicDeadline, 'recorder.settle'));
       state = {...state, adoption: {...state.adoption, settleReceipt: settled}};
       ensureBindings();
+      adoptionSourceGuard?.();
       if (!Number.isSafeInteger(settled?.revision) || settled.revision <= record.revision ||
           settled.scope?.scopeRef !== scopeRef || settled.scope?.writerThreadId !== targetThreadId ||
           settled.scope?.activeTransferId !== null || typeof settled.scope?.token !== 'string' ||
@@ -895,6 +910,7 @@ function createSession(options, restoreMode = false) {
       const currentScope = immutable(await boundedOperation(bound.readScope, [scopeRef],
         budget.monotonicDeadline, 'recorder.readScope after settle'));
       ensureBindings();
+      adoptionSourceGuard?.();
       if (canonical(currentScope) !== canonical(settled.scope)) {
         throw Object.assign(new Error('settled scope readback differs'),
           {code: 'TARGET_SETTLE_UNKNOWN'});

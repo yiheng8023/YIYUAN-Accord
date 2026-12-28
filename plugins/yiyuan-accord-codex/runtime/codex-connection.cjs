@@ -2,6 +2,7 @@
 const {performance} = require('node:perf_hooks');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
+const {sourceBasisChanged} = require('./carrier-handoff.cjs');
 const DEFAULT_MESSAGE_BYTES = 1024 * 1024, DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024, MAX_PENDING = 64;
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const positive = (v, fallback) => {
@@ -175,7 +176,7 @@ function createOwnedAppServerConnection(options) {
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
         const {sequence: n, message} = journal[i];
         if (message.params?.threadId === threadId &&
-            (Object.hasOwn(message, 'id') || message.method === 'turn/started' ||
+            (Object.hasOwn(message, 'id') || message.method === 'turn/started' || sourceBasisChanged(message) ||
              message.method === 'turn/completed' && canonical(message.params) !== canonical(terminal.params))) {
           throw new Error('source changed after its completed turn');
         }

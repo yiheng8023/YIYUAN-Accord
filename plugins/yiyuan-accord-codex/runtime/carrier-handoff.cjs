@@ -20,6 +20,23 @@ const {performance} = require('node:perf_hooks');
 const MAX_TEXT = 1024 * 1024;
 const MAX_REF = 4096;
 const MAX_TIMER_MS = 0x7fffffff;
+// A user can steer the same turn without starting another one. A model,
+// settings or context change also invalidates a decision made on the old
+// source. The caller first matches the thread on its bound connection.
+function sourceBasisChanged({method, params}) {
+  if (method === 'item/started' || method === 'item/completed') {
+    return ['userMessage', 'contextCompaction'].includes(params?.item?.type);
+  }
+  if (method === 'rawResponseItem/completed') {
+    return params?.item?.type === 'message' && params.item.role === 'user';
+  }
+  return ['model/rerouted', 'thread/compacted', 'thread/settings/updated',
+    'thread/archived', 'thread/deleted', 'thread/reverted', 'thread/queue/changed',
+    'thread/goal/updated', 'thread/goal/cleared', 'thread/attachment/updated',
+    'thread/project/updated', 'thread/environment/connected', 'thread/environment/disconnected',
+  ].includes(method);
+}
+
 const ALLOWED_METHODS = new Set([
   'thread/read',
   'turn/interrupt',
@@ -1487,14 +1504,15 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       const terminal = envelope.method === 'turn/completed' && params.turn?.id === plan.source.turnId;
       const newTurn = envelope.method === 'turn/started' &&
         params.turn?.id !== plan.source.turnId;
-      if (!tool && !terminal && !newTurn) return;
+      const changed = newTurn || sourceBasisChanged(envelope);
+      if (!tool && !terminal && !changed) return;
       try {
         checkChannel();
         if (envelope.connectionId !== connectionBinding.connectionId ||
             envelope.hostVersion !== connectionBinding.hostVersion) {
           throw channelError('PROPOSAL_EVENT_BINDING_CHANGED', 'proposal event connection differs');
         }
-        if (!responseStarted || newTurn) {
+        if (!responseStarted || changed) {
           throw channelError('PROPOSAL_SOURCE_CHANGED', 'source events do not belong to the queued response');
         }
         const event = immutable({method: envelope.method, params});
@@ -2503,5 +2521,5 @@ function errorData(error) {
   return data;
 }
 
-module.exports = {HANDOFF_PROPOSAL_TOOL, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
+module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
   reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, CarrierHandoffError};

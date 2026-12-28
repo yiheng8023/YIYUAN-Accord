@@ -108,6 +108,20 @@ function serverRequest(id, method, params) {
 function invalidateProposalSource() {
   emit({method:'turn/started', params:{threadId:'source-1', turn:{id:'changed-source-turn'}}});
 }
+function lateNotice(which,threadId='source-1'){
+  const change={
+    correction:['item/completed',{item:{type:'userMessage',id:'addition'}}],
+    starting:['item/started',{item:{type:'userMessage',id:'addition'}}],
+    raw:['rawResponseItem/completed',{item:{type:'message',role:'user'}}],
+    compact:['item/started',{item:{type:'contextCompaction',id:'compact'}}],
+    legacy:['thread/compacted',{}],route:['model/rerouted',{toModel:'other'}],
+    settings:['thread/settings/updated',{threadSettings:{model:'other'}}],
+    queued:['thread/queue/changed',{}],reverted:['thread/reverted',{}],
+    cleared:['thread/goal/cleared',{}],disconnected:['thread/environment/disconnected',{environmentId:'old'}],
+  }[which];
+  const scoped=change[0].startsWith('thread/') && change[0]!=='thread/compacted';
+  emit({method:change[0],params:{threadId,...(scoped?{}:{turnId:'source-turn-1'}),...change[1]}});
+}
 function handle(frame) {
   sent.push(frame);
   if (!frame.method) {
@@ -145,6 +159,7 @@ function handle(frame) {
         item:{type:'dynamicToolCall', id:frame.id === 103 ? 'later-handoff-call' : 'handoff-call', tool:'accord_request_handoff',
           namespace:null, status:'completed', success:true,
           contentItems:frame.result.contentItems}}});
+      if (mode.startsWith('moving-notice-')) lateNotice(mode.slice('moving-notice-'.length));
       if (mode.startsWith('fault-source-')) {
         if (mode.endsWith('-before')) invalidateProposalSource();
         return serverRequest(105, 'approval/request', {threadId:'source-1', turnId:'source-turn-1'});
@@ -363,8 +378,8 @@ let scopeReads = 0, recordReads = 0, settleCalls = 0;
 let adoptionStarted = false, adoptionRecordChanged = false;
 const wrappedRecorder = ['scope-active','scope-after-terminal','decline-scope-change',
   'decline-scope-after-send','adopt-old-lease',
-  'adopt-missing-tools','adopt-settle-loss','adopt-bad-settle','adopt-session-error',
-  'adopt-deadline-before-settle','no-claim-recorder'].includes(mode);
+  'adopt-missing-tools','adopt-settle-loss','adopt-bad-settle','adopt-session-error','adopt-late-correction',
+  'adopt-notice-settle','adopt-notice-read','adopt-deadline-before-settle','no-claim-recorder'].includes(mode);
 const sessionRecorder = wrappedRecorder ? {
   bindScope:recorder.bindScope, begin:recorder.begin, compareAndSet:recorder.compareAndSet,
   claimScope:recorder.claimScope,
@@ -381,6 +396,7 @@ const sessionRecorder = wrappedRecorder ? {
   settle(...args) {
     settleCalls++;
     const value = recorder.settle(...args);
+    if (mode==='adopt-notice-settle') lateNotice('correction');
     if (mode === 'adopt-settle-loss') throw new Error('settle acknowledgement lost');
     if (mode === 'adopt-session-error') throw new CodexSourceSessionError('CALLBACK_FAILURE', 'settle acknowledgement lost');
     if (mode === 'adopt-bad-settle') return {...value, revision:'unknown'};
@@ -389,6 +405,7 @@ const sessionRecorder = wrappedRecorder ? {
   readScope(scopeRef) {
     scopeReads++;
     const scope = recorder.readScope(scopeRef);
+    if (mode==='adopt-notice-read' && settleCalls) lateNotice('correction');
     if (mode === 'scope-active' && scopeReads >= 2)
       return {...scope, activeTransferId:'foreign-transfer'};
     if (mode === 'scope-after-terminal' && scopeReads >= 3)
@@ -415,6 +432,8 @@ const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context)
   if (mode === 'after-hold') return {decision:'hold-source', reason:'actual pause', sourceRef};
   if (mode === 'after-unknown') throw new Error('owner cannot verify the effect');
   if (mode === 'after-source-change') invalidateProposalSource();
+  if (mode.startsWith('after-notice-')) lateNotice(mode.slice('after-notice-'.length));
+  if (mode==='after-neighbor') lateNotice('correction','independent');
   if (mode === 'after-journal-gap') {
     for (let i=0; i<5; i++) emit({method:'test/unrelated',params:{text:'a'.repeat(900)}});
   }
@@ -554,6 +573,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       catch (error) { result.second = error.code; }
     } else if (mode.startsWith('adopt-')) {
       result.first = await session.run({input:'one source turn', deadlineMs:Date.now()+20000});
+      if (mode==='adopt-late-correction') lateNotice('correction');
       adoptionStarted = true;
       const adoptionDeadline = mode === 'adopt-deadline-before-settle' ? 10 :
         adoptionPrecondition ? 8000 : 3000;
@@ -564,7 +584,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         result.statusAfterDeadline = session.snapshot().status;
         result.adopted = await session.adoptTarget({deadlineMs:Date.now()+3000});
       }
-      if (['adopt-settle-loss', 'adopt-bad-settle', 'adopt-session-error'].includes(mode)) {
+      if (['adopt-settle-loss', 'adopt-bad-settle', 'adopt-session-error'].includes(mode) ||
+          mode.startsWith('adopt-notice-')) {
         try { await session.adoptTarget({deadlineMs:Date.now()+1000}); }
         catch (error) { result.retry = error.code; }
       }
@@ -732,6 +753,43 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
 
 
 class CodexSourceSessionTests(unittest.TestCase):
+    def test_late_source_notice_prevents_dispatch_with_stale_instructions(self):
+        for via in ("after", "moving"):
+            for notice in ("correction", "starting", "raw", "compact", "legacy", "route", "settings",
+                           "queued", "reverted", "cleared", "disconnected"):
+                with self.subTest(via=via, notice=notice):
+                    r = self.run_case(f"{via}-notice-{notice}")
+                    self.assertEqual(len(r["starts"]), 1)
+                    self.assertEqual(sum(m.get("method") == "turn/start" for m in r["sent"]), 1)
+                    self.assertEqual(r["planCalls"], int(via == "moving"))
+                    if via == "moving":
+                        self.assertEqual(r["snapshot"]["failure"]["cause"]["code"], "PROPOSAL_SOURCE_CHANGED")
+                    self.assertEqual(r["snapshot"]["status"], "failed")
+                    self.assertEqual(r["second"], "SESSION_FAILED")
+                    self.assertNotIn("thread/unsubscribe", [m.get("method") for m in r["sent"]])
+        neighbor = self.run_case("after-neighbor")
+        self.assertEqual(neighbor["first"]["status"], "transferred")
+
+    def test_correction_on_previous_source_before_adoption_keeps_recovery(self):
+        r = self.run_case("adopt-late-correction")
+        self.assertEqual(r["first"]["status"], "transferred")
+        self.assertNotIn("adopted", r)
+        self.assertEqual(r["snapshot"]["status"], "transferred")
+        self.assertIsNotNone(r["finalScope"]["activeTransferId"])
+        self.assertEqual(r["settleCalls"], 0)
+        self.assertFalse(r["first"]["sourceWritable"])
+
+    def test_correction_during_settlement_blocks_retry_without_reverting_a_committed_writer(self):
+        for point in ("settle", "read"):
+            with self.subTest(point=point):
+                r = self.run_case("adopt-notice-" + point)
+                self.assertNotIn("adopted", r)
+                self.assertEqual(r["settleCalls"], 1)
+                self.assertEqual(r["snapshot"]["status"], "failed")
+                self.assertEqual(r["snapshot"]["phase"], "adopt-target-settle-unknown")
+                self.assertEqual(r["finalScope"]["writerThreadId"], "target-1")
+                self.assertIsNone(r["finalScope"]["activeTransferId"])
+
     def test_proposal_fault_stops_source_and_target_request_effects_at_live_boundaries(self):
         for phase, request_id in (('source', 105), ('target', 200)):
             for point in ('before', 'receive', 'owner'):
