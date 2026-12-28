@@ -319,6 +319,7 @@
       "tests/product/test_codex_session_native.py",
       "tests/product/codex_session_native.cjs",
       "tests/product/test_native_state_mcp.py",
+      "tests/product/test_native_first_receipts.py",
       "tests/product/test_codex_rpc.py",
       "tests/product/test_codex_events.py",
       "tests/product/test_coordination_observer.py",
