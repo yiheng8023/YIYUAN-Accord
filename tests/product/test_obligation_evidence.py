@@ -1110,6 +1110,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 self.assertTrue(set(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations'])
                                 <= set(self.missing(report, 'A05')))
 
+    @with_fixture_history
     def test_a05_supplement_preserves_base_and_requires_one_complete_handoff(self):
         def mutate(w):
             if stage:
