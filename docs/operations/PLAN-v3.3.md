@@ -26,7 +26,7 @@
 
 **从场景核到职责。** 两端都列全了职责和场景，逐对核查仍发现 Antigravity 漏掉三处关联。已把首次使用时核对包来源、编辑器变化后复核更正、扩展冲突后重查实际效果列入[逐项验收](ACCEPTANCE-v3.3.md#formal-hosts-3325)。每一对都要在同一宿主的同一案例里查。已补全定义，实际效果待验。
 
-**减少重复核验。** 只在同次评估内复用已核实的提交身份和时间。测试副本按顺序批读，仍逐项核实。对[重复调用与漏检](../../research/evaluations/continuity-3325.md#maintenance-cost-3325)分别做对照。验收保留 28 项须从原始材料追查的要求，防止把相邻结果当成证据。
+**减少重复核验。** 只在同次评估内复用已核实的提交身份和时间。测试副本按顺序批读，仍逐项核实。对[重复调用与漏检](../../research/evaluations/continuity-3325.md#maintenance-cost-3325)分别做对照。验收保留 28 项须从原始材料追查的要求，防止把相邻结果当成证据。已按[来源与先后](../../research/evaluations/continuity-3325.md#evidence-order-3325)区分同一原件的别名、不同事件与循环举证。
 
 **开发范围。** 当前仅本地开发、研究和验证。以[已发布范围](BASELINE-v3.3.md#baseline-3325)为准，ChatGPT/Codex 与 Google Antigravity 分入口查证，Claude Code、Pi 维持预览，DeepSeek Harness 保持观察。未授权本版公开、合入、发布或安装。个人信任由本人决定，个人配置仓库另行维护。传播另行处理。
 

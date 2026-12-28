@@ -2085,6 +2085,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                             supplemental_rejection_codes.update(code for code in error.codes
                                 if isinstance(code, str) and code in {
                                     "supplementary-base-case-not-admitted",
+                                    "supplementary-self-or-later-source",
+                                    "continuity-duplicate-business-input",
+                                    "continuity-output-reuses-source-event",
                                     "continuity-receiver-input-missing",
                                     "continuity-output-reuses-input",
                                     "source-analysis-reference-kind-mismatch",

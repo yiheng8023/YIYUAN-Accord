@@ -828,6 +828,8 @@ class ObligationEvidenceTests(unittest.TestCase):
             lambda w: w['sourceEpochs'][0].update(projectionPackageSha256='0'*64),
             lambda w: w['chain'].__setitem__(1, None),
             lambda w: w['chain'][0].update(at=w['chain'][1]['at']),
+            lambda w: w['chain'][1]['facts'].update(cause=[w['chain'][-1]['source']]),
+            lambda w: w['chain'][2]['facts'].update(verification=[w['chain'][2]['source']]),
             lambda w: w['chain'][2]['facts']['affected'][0].update(disposition='unresolved'),
             lambda w: w['chain'][3]['facts'].update(resourcesReleased=False),
             lambda w: w['chain'][1].update(sourceEpochs=['f'*40]),
@@ -1012,6 +1014,72 @@ class ObligationEvidenceTests(unittest.TestCase):
             self.seal(w, state)
             return result
         return contract, case, observer, state
+
+    def test_cross_stage_sources_preserve_event_identity_and_causality(self):
+        def alias(w, source):
+            w['sources']['copy'] = copy.deepcopy(w['sources'][source])
+            return 'copy'
+
+        def continuity(w):
+            proposal, delivery = (n['facts'] for n in w['chain'][1:3])
+            name = alias(w, 'next')
+            if variant == 'received-alias':
+                delivery['inputs'][delivery['inputs'].index('next')] = name
+            elif variant == 'future-receipt':
+                delivery['observations'] = [w['chain'][4]['source']]
+            elif variant in ('output-alias', 'output-binding', 'output-proposal', 'event-copy'):
+                if variant == 'output-binding':
+                    name = w['chain'][0]['source']
+                elif variant in ('output-proposal', 'event-copy'):
+                    name = alias(w, w['chain'][1]['source'])
+                    if variant == 'event-copy':
+                        w['sources'][name]['sourceRef'] = 'fixture://resaved-proposal'
+                for node in w['chain'][2:5]:
+                    node['facts']['output'] = name
+            elif variant == 'later-output-alias':
+                key = alias(w, delivery['output'])
+                for node in w['chain'][3:5]:
+                    node['facts']['output'] = key
+            else:
+                if variant == 'same-text-new-event':
+                    w['sources'][name]['sourceRef'] = 'fixture://another-event'
+                proposal['businessInputs'].append({**proposal['businessInputs'][1], 'source': name})
+                delivery['inputs'].append(name)
+
+        def goal(w):
+            chain = w['chain']
+            facts = chain[2]['facts']
+            if variant == 'clarification-uses-cleanup':
+                facts['resolution'].update(mode='necessary-clarification',
+                                           clarificationSources=[alias(w, chain[-1]['source'])])
+            elif variant == 'self-confirmation':
+                chain[4]['facts']['useSources'] = [chain[4]['source']]
+            else:
+                # One business original can contain both input and materials.
+                facts['materialSources'] = [facts['inputSource']]
+
+        for fn, valid, invalid in (
+                (goal, ('one-original',), ('clarification-uses-cleanup', 'self-confirmation')),
+                (continuity, ('received-alias', 'same-text-new-event', 'later-output-alias'),
+                 ('duplicate', 'output-alias', 'output-binding', 'output-proposal', 'event-copy',
+                  'future-receipt'))):
+            with self.history():
+                contract, case, observer, _ = self.goal_fixture(fn, continuity=fn is continuity)
+                for variant in valid + invalid:
+                    with self.subTest(variant=variant):
+                        report = self.assess_base(contract, case, observer)
+                        if variant in valid:
+                            self.assertTrue(self.supplement(report), report.get('obligationEvidenceRejections'))
+                        else:
+                            self.assert_supplement_rejected(report)
+                            code = {
+                                'duplicate': 'continuity-duplicate-business-input',
+                                'output-alias': 'continuity-output-reuses-input',
+                                'output-binding': 'continuity-output-reuses-source-event',
+                                'output-proposal': 'continuity-output-reuses-source-event',
+                                'event-copy': 'continuity-output-reuses-source-event',
+                            }.get(variant, 'supplementary-self-or-later-source')
+                            self.assertEqual(report.get('obligationEvidenceRejectionCodes'), [code])
 
     @with_fixture_history
     def test_a05_receiver_must_account_for_the_same_business_inputs(self):

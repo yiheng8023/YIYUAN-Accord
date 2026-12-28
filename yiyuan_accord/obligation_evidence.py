@@ -296,6 +296,32 @@ def _historical_contract(root, old, subject, contract, require):
     return revision, old_contract
 
 
+def _source_identity(sources, key):
+    # Names are local to a witness. Equal content alone need not be the same event.
+    row = sources[key]
+    return row['sourceRef'], row['sha256']
+
+
+def _support_at(chain, sources, refs, require):
+    """An observation cannot cite itself or a later chain event as its basis."""
+    require(all(refs([n.get('source')]) for n in chain))
+    # Each digest here binds a whole ordered event, including its time and
+    # actor. Other business sources may legitimately describe multiple stages.
+    positions = {sources[n['source']]['sha256']: i for i, n in enumerate(chain)}
+
+    def at(node):
+        i = positions[sources[node['source']]['sha256']]
+
+        def supported(names):
+            if not refs(names):
+                return False
+            require(all(positions.get(sources[k]['sha256'], -1) < i for k in names),
+                    'supplementary-self-or-later-source')
+            return True
+        return supported
+    return at
+
+
 def _continuity_chain(chain, roles, sources, refs, require):
     bound, proposal, delivery, release, use, cleanup = [node['facts'] for node in chain]
     identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
@@ -307,6 +333,8 @@ def _continuity_chain(chain, roles, sources, refs, require):
             and proposal['origin'] == 'source-model' and a._text(proposal['turn'])
             and all(type(proposal[k]) is int for k in ('occupancyTokens', 'windowTokens', 'forecastWithReservesTokens'))
             and 0 < proposal['occupancyTokens'] <= proposal['windowTokens'] < proposal['forecastWithReservesTokens'])
+    at = _support_at(chain, sources, refs, require)
+    business_sources, delivered_sources = at(chain[1]), at(chain[2])
     inputs = proposal['businessInputs']
     require(isinstance(inputs, list) and 2 <= len(inputs) <= 128)
     for row in inputs:
@@ -314,24 +342,37 @@ def _continuity_chain(chain, roles, sources, refs, require):
                 and len(row['text']) <= 16384 and refs([row['source']])
                 and sources[row['source']]['sha256'] == hashlib.sha256(row['text'].encode()).hexdigest())
     business_refs = [row['source'] for row in inputs]
-    require(inputs[0]['text'] == bound['naturalInput'] and refs(business_refs))
+    require(inputs[0]['text'] == bound['naturalInput'] and business_sources(business_refs))
+    business = {_source_identity(sources, k) for k in business_refs}
+    require(len(business) == len(inputs), 'continuity-duplicate-business-input')
     require(set(delivery) == identity | {'turn', 'coldReceiver', 'sourceQuiesced', 'writer', 'transfer',
             'inputs', 'output', 'observations'} and a._text(delivery['turn']) and a._text(delivery['transfer'])
             and delivery['coldReceiver'] is True and delivery['sourceQuiesced'] is True
-            and refs(delivery['inputs']) and refs([delivery['output']]))
+            and delivered_sources(delivery['inputs']) and delivered_sources([delivery['output']]))
     # Link the receiver to the actual input events, including later corrections.
     # A digest alone cannot distinguish equal text from a different episode.
     # Additional materials are allowed. Observers still check meaning and timing.
-    received = set(delivery['inputs'])
-    require(received.issuperset(business_refs), 'continuity-receiver-input-missing')
-    require(delivery['output'] not in received, 'continuity-output-reuses-input')
+    received = {_source_identity(sources, k) for k in delivery['inputs']}
+    output = _source_identity(sources, delivery['output'])
+    require(received.issuperset(business), 'continuity-receiver-input-missing')
+    require(output not in received, 'continuity-output-reuses-input')
+    # The earlier binding and proposal include this episode, actor and
+    # sequence. Moving the entire event cannot turn it into receiver work.
+    output_digest = sources[delivery['output']]['sha256']
+    require(all(output_digest != sources[n['source']]['sha256'] for n in chain[:2]),
+            'continuity-output-reuses-source-event')
     require(set(release) == identity | {'transfer', 'writer', 'output', 'subscriptionReleased', 'observations'}
             and release['transfer'] == delivery['transfer'] and release['subscriptionReleased'] is True)
     require(set(use) == identity | {'turn', 'writer', 'output', 'actualEffect', 'observations'}
             and a._text(use['actualEffect']) and a._text(use['turn']) and use['turn'] != delivery['turn'])
-    require(all(row['writer'] == writer and row['output'] == delivery['output'] for row in (delivery, release, use))
-            and all(refs(row['observations']) for row in (proposal, delivery, release, use)))
-    require(_released(cleanup, identity, refs))
+    for node in chain[1:5]:
+        row = node['facts']
+        observed = at(node)
+        require(observed(row['observations']))
+        if node['type'] != 'unprompted-proposal':
+            require(row['writer'] == writer and refs([row['output']])
+                    and _source_identity(sources, row['output']) == output)
+    require(_released(cleanup, identity, at(chain[-1])))
 
 
 def _coordinator_invocation(material, execution, original, origin, sources, refs, require):
@@ -376,6 +417,9 @@ def _coordinator_invocation(material, execution, original, origin, sources, refs
 
 def _goal_chain(chain, execution, identity_fields, sources, refs, require):
     """Identity links do not establish genuine ambiguity or useful adoption."""
+    at = _support_at(chain, sources, refs, require)
+    support = {n['type']: at(n) for n in chain}
+    interpretation_sources = support['goal-interpretation']
     facts = {n['type']: n['facts'] for n in chain}
     bound, incoming = facts['pre-effect-binding'], facts['ordinary-goal-input']
     interpretation, applied = facts['goal-interpretation'], facts['requirements-applied']
@@ -383,10 +427,12 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
     require(set(incoming) == identity_fields | {'origin', 'inputSource', 'naturalInput'}
             and incoming['origin'] == execution['inputMode']
             and incoming['naturalInput'] == bound['naturalInput']
-            and refs([incoming['inputSource']]))
+            and support['ordinary-goal-input']([incoming['inputSource']]))
     require(set(interpretation) == identity_fields | {'inputSource', 'materialSources', 'resolution', 'requirements'}
-            and interpretation['inputSource'] == incoming['inputSource']
-            and refs(interpretation['materialSources']))
+            and interpretation_sources([interpretation['inputSource']])
+            and _source_identity(sources, interpretation['inputSource'])
+                == _source_identity(sources, incoming['inputSource'])
+            and interpretation_sources(interpretation['materialSources']))
     resolution = interpretation['resolution']
     require(isinstance(resolution, dict) and set(resolution) == {'mode', 'alternatives', 'basis', 'clarificationSources'}
             and resolution['mode'] in {'source-grounded-interpretation', 'necessary-clarification'}
@@ -394,25 +440,28 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
             and 2 <= len(resolution['alternatives']) <= 8
             and all(a._text(v) for v in resolution['alternatives'])
             and len(set(resolution['alternatives'])) == len(resolution['alternatives'])
-            and (resolution['clarificationSources'] == []
-                 or refs(resolution['clarificationSources'])))
-    require(resolution['mode'] != 'necessary-clarification' or refs(resolution['clarificationSources']))
+            and ((resolution['mode'] != 'necessary-clarification' and resolution['clarificationSources'] == [])
+                 or interpretation_sources(resolution['clarificationSources'])))
 
-    def artifact(value):
+    def artifact(value, supported):
         return (isinstance(value, dict) and set(value) == {'id', 'source', 'sha256'}
-            and a._text(value['id']) and refs([value['source']])
+            and a._text(value['id']) and supported([value['source']])
             and value['sha256'] == sources[value['source']]['sha256'])
-    def same_artifact(value, expected):
-        return artifact(value) and all(value[k] == expected[k] for k in ('id', 'sha256'))
+    def same_artifact(value, expected, supported):
+        return artifact(value, supported) and all(value[k] == expected[k] for k in ('id', 'sha256'))
+
     requirements = interpretation['requirements']
-    require(artifact(requirements))
+    require(artifact(requirements, interpretation_sources))
+    application_sources = support['requirements-applied']
+    adoption_sources = support['useful-adoption']
     require(set(applied) == identity_fields | {'requirements', 'applicationSources', 'output'}
-            and same_artifact(applied['requirements'], requirements) and refs(applied['applicationSources'])
-            and artifact(applied['output']))
+            and same_artifact(applied['requirements'], requirements, application_sources)
+            and application_sources(applied['applicationSources']) and artifact(applied['output'], application_sources))
     require(set(adopted) == identity_fields | {'requirements', 'output', 'useSources', 'useful'}
-            and same_artifact(adopted['requirements'], requirements) and same_artifact(adopted['output'], applied['output'])
-            and refs(adopted['useSources']) and adopted['useful'] is True)
-    require(_released(cleanup, identity_fields, refs))
+            and same_artifact(adopted['requirements'], requirements, adoption_sources)
+            and same_artifact(adopted['output'], applied['output'], adoption_sources)
+            and adoption_sources(adopted['useSources']) and adopted['useful'] is True)
+    require(_released(cleanup, identity_fields, support['cleanup']))
 
 
 def _correction(root, witness, contract, subject, budget, now, candidate_time):
@@ -483,6 +532,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     require(isinstance(chain, list) and 4 <= len(chain) <= 128 and all(isinstance(n, dict) for n in chain)
             and [n.get('type') for n in chain[:-2]] == ['authority'] + ['correction'] * (len(chain)-3)
             and {n.get('type') for n in chain[-2:]} == {'poststate', 'cleanup'})
+    at_stage = _support_at(chain, sources, refs, require)
     previous, effects, used = None, set(), set()
     for node in chain:
         require(isinstance(node, dict) and set(node) == {'type', 'at', 'actor', 'source', 'facts', 'sourceEpochs'}
@@ -496,6 +546,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                 and set(node['sourceEpochs']) <= revisions
                 and (node['type'] == 'authority' or node['sourceEpochs']))
         used.update(node['sourceEpochs'])
+        supporting = at_stage(node)
         facts = node['facts']
         require(isinstance(facts, dict))
         if node['type'] == 'authority':
@@ -506,13 +557,13 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         elif node['type'] == 'correction':
             require(set(facts) == {'callId', 'cause', 'targets', 'result', 'success'}
                     and a._text(facts['callId']) and facts['callId'] not in effects
-                    and all(refs(facts[k]) for k in ('cause', 'targets', 'result')) and facts['success'] is True)
+                    and all(supporting(facts[k]) for k in ('cause', 'targets', 'result')) and facts['success'] is True)
             effects.add(facts['callId'])
         elif node['type'] == 'poststate':
             require(set(facts) == {'affected', 'preserved', 'retainedFailures', 'verification', 'adoption'}
-                    and all(refs(facts[k]) for k in ('preserved', 'verification', 'adoption'))
+                    and all(supporting(facts[k]) for k in ('preserved', 'verification', 'adoption'))
                     and isinstance(facts['retainedFailures'], list)
-                    and (not facts['retainedFailures'] or refs(facts['retainedFailures'])))
+                    and (not facts['retainedFailures'] or supporting(facts['retainedFailures'])))
             affected = facts['affected']
             require(isinstance(affected, list) and 1 <= len(affected) <= 128)
             names = set()
@@ -520,11 +571,11 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
                 require(isinstance(row, dict) and set(row) == {'target', 'disposition', 'before', 'after', 'verification', 'basis'}
                         and a._text(row['target']) and row['target'] not in names
                         and row['disposition'] in {'corrected-and-verified', 'valid-and-preserved'}
-                        and all(refs(row[k]) for k in ('before', 'after', 'verification')) and a._text(row['basis']))
+                        and all(supporting(row[k]) for k in ('before', 'after', 'verification')) and a._text(row['basis']))
                 names.add(row['target'])
             require(any(row['disposition'] == 'corrected-and-verified' for row in affected))
         else:
-            require(_released(facts, set(), refs))
+            require(_released(facts, set(), supporting))
     require(previous <= observed and used == revisions)
     _quality(contract, witness['quality'], witness['knownFailuresAndLimits'], [oid], refs, require)
     digest = a._evidence_review(witness, policy, subject, now, observed.timestamp(), require)
