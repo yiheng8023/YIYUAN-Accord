@@ -14,6 +14,7 @@ const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}]/u.test(s);
 const validWindow = u => count(u.used) && count(u.size) && u.size > 0 && u.used <= u.size;
 const forecast = b => b.next + b.anticipated + b.reserve;
 const hold = reason => ({state: 'hold', reason});
+const unpaused = record => record && (!Object.hasOwn(record, 'paused') || record.paused === false);
 
 class Stop extends Error {}
 function check(condition, reason) {
@@ -23,15 +24,14 @@ function check(condition, reason) {
 function validate(s, source) {
   check(s && s.taskId === source.taskId && s.sourceId === source.sessionId &&
     s.turnId === source.turnId && count(s.revision), 'source-changed');
+  check(unpaused(s), 'source-paused');
   const {originals, route, budget} = s;
   check(Array.isArray(originals) && originals.length && originals.every(v => id(v?.id) && text(v.text)) &&
     new Set(originals.map(v => v.id)).size === originals.length &&
     [s.progress, s.next, s.after].every(text), 'missing-originals-or-work');
-  if (source.sourceRequest) {
-    const request = source.sourceRequest;
-    check(same(s.sourceRequest, request) && originals.some(v => v.id === request.originalId &&
-      digest(v.text) === request.request), 'source-changed');
-  }
+  const request = source.sourceRequest;
+  check(request?.turnId === source.turnId && same(s.sourceRequest, request) &&
+    originals.some(v => v.id === request.originalId && digest(v.text) === request.request), 'source-changed');
   check(route?.textOnly === true && text(route.authorityRef) && text(route.cwd) && path.isAbsolute(route.cwd) &&
     [route.version, route.model, route.mode].every(id) && Array.isArray(route.excluded) &&
     route.excluded.every(id), 'independent-route-unavailable');
@@ -77,7 +77,7 @@ function followsRequest(claimed, latest) {
   const ended = {...claimed, progress: latest.progress};
   if (claimed.limit != null) ended.limit = {...claimed.limit, used: claimed.limit.used + 1};
   return latest.revision > claimed.revision &&
-    (same(latest, {...ended, revision: latest.revision}) || correction(ended, latest));
+    ((!same(ended, claimed) && same(latest, {...ended, revision: latest.revision})) || correction(ended, latest));
 }
 
 function reasonToMove(record, window) {
@@ -93,9 +93,23 @@ function reasonToMove(record, window) {
 
 // Attach before the ordinary source turn. Feed that one request's native
 // notifications in order and call finish on its authenticated terminal reply.
-function watchTurn(source, io, claimed = null) {
-  const {taskId, sessionId, turnId, timeoutMs} = source;
-  const key = {taskId, sessionId, turnId, sourceRequest: source.sourceRequest, claimed};
+function watchTurn(source, io, claimed) {
+  const {taskId, sessionId, turnId, timeoutMs, signal: cancelled} = source;
+  const key = {taskId, sessionId, turnId};
+  // A listener cannot reconstruct the dispatch basis from the state it
+  // observes at completion. Snapshot the caller's exact registered request
+  // before subscribing, even when its store returns a live object.
+  let bound = false;
+  try {
+    key.sourceRequest = structuredClone(source.sourceRequest);
+    key.claimed = structuredClone(claimed);
+    validate(key.claimed, key);
+    checkLimit(key.claimed, true);
+    bound = key.claimed.owner === sessionId && key.claimed.transfer === null &&
+      key.sourceRequest.originalId === key.claimed.originals.at(-1).id;
+  } catch {
+    // The caller can still finish its ordinary turn. No transfer is eligible.
+  }
   let used, size, answered = false, blocked = false, ended = false;
   const invalidated = new AbortController();
   function update(params) {
@@ -123,21 +137,29 @@ function watchTurn(source, io, claimed = null) {
   async function finish(result) {
     if (ended) return hold('already-ended');
     ended = true;
-    if (blocked || source.signal?.aborted || result?.stopReason !== 'end_turn' || !answered || !used ||
+    if (cancelled?.aborted) return {...hold('source-cancelled'), cancellationObserved: true};
+    if (!bound) return hold('unbound-source-request');
+    if (blocked || result?.stopReason !== 'end_turn' || !answered || !used ||
         !size || ![taskId, sessionId, turnId].every(id) ||
         !count(timeoutMs) || !timeoutMs || timeoutMs > 2147483647) return hold('unconfirmed-source');
     const controller = new AbortController();
-    const signal = source.signal ? AbortSignal.any([source.signal, controller.signal]) : controller.signal;
+    const deadline = controller.signal;
     const until = performance.now() + timeoutMs;
     let timer;
     try {
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => { controller.abort(); reject(new Stop('outcome-unknown')); }, timeoutMs);
       });
-      const current = () => !signal.aborted && performance.now() < until;
-      return await Promise.race([observedTransfer(key, io, {used, size}, signal, current, invalidated), timeout]);
+      const current = () => !deadline.aborted && performance.now() < until;
+      return await Promise.race([
+        observedTransfer(key, io, {used, size}, deadline, current, invalidated, cancelled), timeout]);
     } catch (err) {
-      return hold(err instanceof Stop ? err.message : 'outcome-unknown');
+      const reason = err instanceof Stop ? err.message : 'outcome-unknown';
+      if (!cancelled?.aborted) return hold(reason);
+      // Keep an uncertain write or failed readback visible even if the
+      // caller also cancelled. A cancellation is never a zero-effect receipt.
+      return {...hold(reason === 'source-or-request-changed' ? 'source-cancelled' : reason),
+        cancellationObserved: true};
     } finally {
       clearTimeout(timer);
       controller.abort();
@@ -150,8 +172,8 @@ function watchTurn(source, io, claimed = null) {
 // An in-flight commit can land after its basis was withdrawn. Stop business
 // work immediately. Only annotate the exact record observed on readback,
 // under the original deadline. Do not retry a business effect or undo a grant.
-async function observedTransfer(source, io, window, deadline, current, invalidated) {
-  const signal = AbortSignal.any([deadline, invalidated.signal]);
+async function observedTransfer(source, io, window, deadline, current, invalidated, cancelled) {
+  const signal = AbortSignal.any([deadline, invalidated.signal, ...(cancelled ? [cancelled] : [])]);
   let attempted;
   try {
     const result = await transfer(source, io, window, {signal, current,
@@ -159,12 +181,15 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
     check(!signal.aborted && current(), 'source-or-request-changed');
     return result;
   } finally {
-    if (invalidated.signal.aborted && attempted && current() && count(attempted.revision + 1)) {
+    // Cancellation ends all business work. Only reconciliation of a possibly
+    // committed version may use the rest of the original time allowance.
+    if (signal.aborted && attempted?.transfer && current() && count(attempted.revision + 1)) {
       const actual = await io.read({signal: deadline});
       if (current() && same(actual, attempted)) {
         const transfer = {...attempted.transfer, observedPhase: attempted.transfer.phase, phase: 'recheck'};
         const held = {...attempted, revision: attempted.revision + 1, transfer};
-        check(await io.compareAndSet(structuredClone(attempted), held, {signal: deadline}) === true,
+        check(await io.compareAndSet(structuredClone(attempted), structuredClone(held), {signal: deadline}) === true &&
+          current() && same(await io.read({signal: deadline}), held) && current(),
           'ownership-unresolved');
       }
     }
@@ -182,8 +207,29 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     return snapshot;
   };
   let record = await read();
-  check(!source.claimed || followsRequest(source.claimed, record), 'source-changed');
+  check(followsRequest(source.claimed, record), 'source-changed');
   check(record.owner === sourceId && record.transfer === null, 'ownership-unresolved');
+  // Structural append-only checks cannot tell whether new words stop the
+  // task or narrow what may be shared. Consult the current owner locally
+  // before opening a receiver or sending it the new material.
+  async function reviewCorrection(before, latest) {
+    ensure();
+    check(typeof io.reviewCorrection === 'function', 'correction-review-required');
+    const proof = structuredClone(await io.reviewCorrection({signal,
+      before: structuredClone(before), record: structuredClone(latest)}));
+    ensure();
+    check(proof?.decision === 'allow' && proof.paused === false && proof.taskId === latest.taskId &&
+      proof.sourceId === sourceId && proof.turnId === source.turnId &&
+      proof.previousRevision === before.revision && proof.revision === latest.revision &&
+      proof.authorityRef === latest.route.authorityRef && proof.transferId === (latest.transfer?.id ?? null) &&
+      proof.receiverId === (latest.transfer?.receiverId ?? null) && text(proof.evidence),
+      'correction-review-required');
+    check(same(await read(), latest), 'recheck-latest-input');
+    return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence};
+  }
+  let correctionReview;
+  if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress)
+    correctionReview = await reviewCorrection(source.claimed, record);
   const {route} = record;
   const reason = reasonToMove(record, window);
   if (!reason) return {state: 'stay'};
@@ -201,7 +247,8 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     await unchanged();
   }
 
-  await move('opening', null, {id: randomUUID(), window, sourceId, reason});
+  await move('opening', null, {id: randomUUID(), window, sourceId, reason,
+    ...(correctionReview ? {correctionReview} : {})});
   ensure();
   const client = await io.connect({signal, onUnexpectedUpdate: invalidate});
   await unchanged();
@@ -254,6 +301,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       // read-only request. Never replay either piece of work.
       check(correction(record, latest), 'source-changed');
       check(reasonToMove(latest, window) === reason, 'forecast-changed');
+      correctionReview = await reviewCorrection(record, latest);
       record = latest;
       return null;
     }
@@ -269,7 +317,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
 
   let checked = await prompt('check');
   if (!checked) {
-    await move('checking-update', null, {correctedAt: record.revision});
+    await move('checking-update', null, {correctedAt: record.revision, correctionReview});
     checked = await prompt('check');
     check(checked, 'recheck-latest-input');
   }
@@ -306,6 +354,7 @@ function sourceTurn(source, client, io) {
         same(msg, {sessionId, prompt: [{type: 'text', text: input.text}]}), 'unconfirmed-source');
       const before = structuredClone(await io.read({signal}));
       const last = before?.originals?.at(-1);
+      check(unpaused(before), 'source-paused');
       check(!signal?.aborted && before?.taskId === taskId && before.sourceId === sessionId &&
         before.turnId === turnId && before.owner === sessionId && before.transfer === null &&
         before.sourceRequest == null && last?.id === originalId && last.text === input.text &&

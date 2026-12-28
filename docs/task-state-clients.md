@@ -30,7 +30,9 @@ const {result, continuity} = await prompt({
 }, {signal, onUpdate})
 ```
 
-`client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。每次发送和写入都要核对当前记录与实际执行者。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。旧客户端已经负责派发的场合可以只接 `watchTurn(source, io)`，发送前订阅，逐条调用 `update(params)`，最后用认证的终态调用一次 `finish(result)`。两种接法只选一种。
+`client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。每次发送和写入都要核对当前记录与实际执行者。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。任务整体暂停时把 `paused` 记为 `true`。某个动作仍待批准时，把该动作和条件保留在原件中。
+
+已经自行派发的客户端可改用 `watchTurn(source, io, claimed)`。在发送前核准实际原话、写者和权限，原子登记这一次请求。把登记后的整份记录作为 `claimed`，其中的 `sourceRequest` 与 `source.sourceRequest` 都包含 `turnId`、最后一条原件的 `originalId` 和 `request`。最后一项取 `JSON.stringify(originalText)` 的 UTF-8 字节的 SHA-256 小写十六进制值。先订阅，再派发，按到达顺序调用 `update(params)`，最后用认证的终态调用一次 `finish(result)`。缺少发送前的记录就保留原任务，不能用结束时的内容补签。两种接法只选一种。
 
 | 客户端提供的能力 | 必须核实什么 |
 | --- | --- |
@@ -38,9 +40,12 @@ const {result, continuity} = await prompt({
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。`progress` 只作参考。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
-| `io.connect({signal})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。 |
+| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
+| `io.reviewCorrection({signal, before, record})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
 | `io.review({signal, stage, text, record})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`revision`、`transferId`、`receiverId` 和 `evidence`。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传两个会话编号、`transferId`、`revision`、`stopped: true` 和 `evidence`。 |
+
+`cancellationObserved` 表示接到取消信号。取消后立即停止业务请求。在原期限内，若记录仍与刚才尝试提交的版本完全相符，可在同一授权记录中原子标明 `recheck` 并读回。保留实际写者、丢失的回执和更新的暂停。标记失败或超时，先核实际效果。调用已经结束后到达的通知由客户端继续处理，停止依赖旧判断的工作。
 
 `stay` 表示当前预测允许留在原端。`continued` 只表示同一接班人通过了两次结果核验。`hold` 时保留最新记录、已发生效果和原端恢复途径，查清谁还在写。接班后出现异常，禁止把写权自动退回或重放请求。调用方负责限制每次调用、取消、释放会话并复查实际资源。审查结果应来自独立证据。交接既不授予新权限，也不允许归档。
 

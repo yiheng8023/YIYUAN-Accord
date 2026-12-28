@@ -82,6 +82,7 @@ class AntigravityAdapterTests(unittest.TestCase):
         script = r"""
 const assert = require('node:assert/strict');
 const {watchTurn, sourceTurn} = require(process.argv[1]);
+const hash = text => require('node:crypto').createHash('sha256').update(JSON.stringify(text)).digest('hex');
 const {isDeepStrictEqual} = require('node:util');
 const copy = structuredClone;
 async function exercise(scenario) {
@@ -97,16 +98,30 @@ async function exercise(scenario) {
   if (scenario==='no-grant') state.route.authorityRef='';
   const changed=['extra-cost','other-basis','other-role','other-grant','other-progress'];
   const lateAt={'source-working':'working','receiver-working':'working','source-delivered':'continued',
+    'entry-stop-working':'working','entry-stop-late':'continued','entry-stop-lost':'continued',
+    'entry-stop-newer':'continued','entry-stop-dispute':'continued','entry-stop-ack':'continued',
+    'cancel-working':'working','cancel-delivered':'continued','cancel-first':'continued',
+    'cancel-newer':'continued','abort-only':'continued',
     'receiver-delivered':'continued','lost-delivered':'continued','newer-record':'continued'};
+  const external = new AbortController();
   let sourceNotify, unexpected, cancelledInFlight=false;
+  let annotations=0;
+  const changes=[];
+  const addedBefore=['entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction'];
+  const addedDuring=['late','new-pause','correction-replaced','older-review','absent-review'];
+  const progressed=['entry-quota','manual-progress','manual-private-progress','manual-progress-drift'];
+  if (scenario==='entry-held') state.paused=true;
   if (['room','entry-room'].includes(scenario)) state.budget.anticipated=4;
   if (scenario==='entry-over') state.budget.anticipated=6;
   if (['entry-quota','entry-quota-change','entry-spent'].includes(scenario))
     state.limit={sessionId:'current',allowed:1,used:scenario==='entry-spent'?1:0,evidence:'quota'};
   if (scenario==='limited') {
     state.budget.anticipated=4;
-    state.limit={sessionId:'current',allowed:1,used:1,evidence:'controller quota'};
+    state.limit={sessionId:'current',allowed:1,used:0,evidence:'controller quota'};
   }
+  if (scenario==='manual-spent') state.limit={sessionId:'current',allowed:1,used:1,evidence:'quota'};
+  if (['manual-double','manual-unspent','manual-rollback'].includes(scenario))
+    state.limit={sessionId:'current',allowed:3,used:1,evidence:'quota'};
   if (scenario==='oversize') state.after='x'.repeat(131072);
   if (scenario==='private') state.originals[0].unrelated='retained-secret';
   const io={
@@ -118,17 +133,29 @@ async function exercise(scenario) {
       return copy(state);
     },
     async compareAndSet(before,after,{signal}) {
+      if (after.transfer?.phase==='recheck') {
+        assert.equal(signal.aborted,false);
+        annotations++;
+        if (scenario==='entry-stop-dispute') {
+          state.revision++;state.originals.push({id:'stop',text:'Pause.'});
+          return false;
+        }
+        if (scenario==='entry-stop-ack') return true;
+      }
       if (!isDeepStrictEqual(before,state) || scenario==='raced') return false;
       assert.equal(after.revision,before.revision+1);
       if (after.owner==='successor') assert.ok(reviews.includes('check'));
       owners.push(after.owner);
       state=copy(after);
       if (lateAt[scenario] && after.transfer?.phase===lateAt[scenario]) {
-        if (scenario.startsWith('source-')) sourceNotify(update);
+        if (scenario==='cancel-first') external.abort();
+        if (scenario==='abort-only') external.abort();
+        else if (scenario.startsWith('source-')) sourceNotify(update);
         else notify({sessionId:'successor',update:{sessionUpdate:'tool_call'}});
+        if (scenario.startsWith('cancel-')||scenario.startsWith('entry-stop-')) external.abort();
         cancelledInFlight=signal.aborted;
-        if (scenario==='lost-delivered') throw Error('lost after write');
-        if (scenario==='newer-record') {
+        if (scenario==='lost-delivered'||scenario==='entry-stop-lost') throw Error('lost after write');
+        if (scenario==='newer-record'||scenario.endsWith('-newer')) {
           state.revision++;state.originals.push({id:'stop',text:'Pause.'});
         }
       }
@@ -157,13 +184,14 @@ async function exercise(scenario) {
         notify=onUpdate;
         assert.match(msg,/Lin checks times only/);
         assert.match(msg,/Old receipt unknown/);
+        assert.doesNotMatch(msg,/Hold this new message locally/);
         if (scenario==='timeout') return new Promise(()=>{});
         if (scenario==='lost') throw Error('unconfirmed');
         if (!inFlight) assert.equal(state.owner,null);
         inFlight=true;
         if (state.originals.length===3) assert.match(msg,/16:30/);
-        if (['late','overflow','overbudget',...changed].includes(scenario)&&state.originals.length===2) {
-          state.revision++;state.originals.push({id:'three',text:'Change to 16:30 only.'});
+        if (['overflow','overbudget',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
+          state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':'Change to 16:30 only.'});
           state.next='Present updated schedule.';state.after='Check revised notice.';
           if (scenario==='overflow') state.next='y'.repeat(131072);
           if (scenario==='overbudget') state.budget.next=95;
@@ -192,6 +220,29 @@ async function exercise(scenario) {
         }
         return {stopReason:scenario==='cancelled'?'cancelled':'end_turn'};
       }};
+    },
+    async reviewCorrection({signal,before,record}) {
+      assert.equal(signal.aborted,false);
+      assert.deepEqual(record,state);
+      assert.deepEqual(before.originals,record.originals.slice(0,2));
+      assert.ok(record.revision>before.revision);
+      changes.push(record.revision);
+      const proof={taskId:record.taskId,sourceId:record.sourceId,turnId:record.turnId,
+        revision:record.revision,previousRevision:before.revision,authorityRef:record.route.authorityRef,
+        transferId:record.transfer?.id??null,receiverId:record.transfer?.receiverId??null,
+        decision:'allow',paused:record.originals.at(-1).text==='Pause now.',evidence:'checked-correction'};
+      if (scenario==='entry-unknown') delete proof.paused;
+      if (record.progress==='Hold this new message locally.') proof.decision='hold';
+      if (scenario==='manual-progress-drift') {
+        state.revision++;
+        state.progress='Hold this new message locally.';
+      }
+      if (scenario==='older-review'||scenario==='entry-stale-correction') proof.revision--;
+      if (scenario==='entry-drift'||scenario==='correction-replaced') {
+        state.revision++;
+        state.originals.push({id:'four',text:'Wait.'});
+      }
+      return proof;
     },
     async review({stage,text,record}) {
       reviews.push(stage);
@@ -223,14 +274,32 @@ async function exercise(scenario) {
         transferId:scenario==='different-release'?'earlier':record.transfer.id};
     }
   };
-  const call=()=>watchTurn({taskId:'duty',sessionId:'current',turnId:'ordinary',
-    timeoutMs:['timeout','blocked'].includes(scenario)?20:5000},io);
+  if (scenario==='absent-review') delete io.reviewCorrection;
+  const call=()=>{
+    const request={turnId:'ordinary',originalId:'two',request:hash('Start at 09:00. Finish at 15:00.')};
+    if (!state.transfer && scenario!=='manual-unbound'&&!scenario.startsWith('manual-bare-'))
+      state.sourceRequest=copy(request);
+    if (scenario==='manual-old') {
+      request.originalId='one';request.request=hash(state.originals[0].text);state.sourceRequest=copy(request);
+    }
+    if (scenario==='manual-wrong-turn') {
+      request.turnId='another';state.sourceRequest=copy(request);
+    }
+    const source={taskId:'duty',sessionId:'current',turnId:'ordinary',signal:external.signal,
+      timeoutMs:['timeout','blocked'].includes(scenario)?20:5000};
+    if (scenario.startsWith('manual-bare-')) return watchTurn(source,io);
+    if (scenario!=='manual-unbound') source.sourceRequest=request;
+    const claim=copy(state);
+    if (scenario==='manual-invalid-then-fixed') claim.route.authorityRef='';
+    return watchTurn(source,io,scenario==='manual-unbound'?undefined:scenario==='manual-missing'?null:
+      scenario==='manual-shared'?state:claim);
+  };
   const update={sessionId:'current',update:{sessionUpdate:'usage_update',size:100,used:50}};
   const chunk={sessionId:'current',update:{sessionUpdate:'agent_message_chunk',
     content:{type:'text',text:'Initial draft'}}};
   const run=async ()=>{
     if (scenario.startsWith('entry-')) {
-      const stop=new AbortController();
+      const stop=external;
       let sent=0, seen=0;
       const sessionId='current';
       const params={sessionId,prompt:[{type:'text',text:state.originals[1].text}]};
@@ -250,15 +319,21 @@ async function exercise(scenario) {
         if (scenario==='entry-cost') {state.revision++;state.budget.next++}
         if (scenario==='entry-route') {state.revision++;state.route.authorityRef='different grant'}
         if (scenario==='entry-revision') {state.revision--;state.progress='older draft'}
-        if (scenario==='entry-append') {
-          state.revision++;state.originals.push({id:'three',text:'Change to 16:30 only.'});
+        if (addedBefore.includes(scenario)) {
+          state.revision++;state.originals.push({id:'three',text:scenario==='entry-pause'?'Pause now.':'Change to 16:30 only.'});
           state.next='Present updated schedule.';state.after='Check revised notice.';
         }
         return terminal;
       }};
       const ordinary=sourceTurn({sessionId,taskId:'duty',turnId:'ordinary',timeoutMs:5000,originalId:'two'},client,io);
       const reply=await ordinary(params,{signal:stop.signal,onUpdate:()=>seen++});
-      if (scenario==='entry-spent') {
+      if (scenario.startsWith('entry-stop-')) {
+        assert.equal(reply.continuity.cancellationObserved,true);
+        const disputed=['entry-stop-dispute','entry-stop-ack'].includes(scenario);
+        assert.equal(reply.continuity.reason,disputed?'ownership-unresolved':
+          scenario==='entry-stop-lost'?'outcome-unknown':'source-cancelled');
+      }
+      if (scenario==='entry-spent'||scenario==='entry-held') {
         assert.equal(sent,0);assert.equal(seen,0);assert.equal(state.sourceRequest,undefined);
         return reply.continuity;
       }
@@ -271,6 +346,18 @@ async function exercise(scenario) {
     }
     const t=call();
     sourceNotify=t.update;
+    if (!state.transfer) {
+      if (scenario==='limited') {state.revision++;state.limit.used++}
+      if (['manual-route','manual-bare-route'].includes(scenario)) {state.revision++;state.route.authorityRef='changed'}
+      if (['manual-budget','manual-bare-budget'].includes(scenario)) {state.revision++;state.budget.next++}
+      if (scenario==='manual-empty-revision') state.revision++;
+      if (scenario==='manual-double') {state.revision++;state.limit.used+=2}
+      if (scenario==='manual-rollback') {state.revision++;state.limit.used--}
+      if (scenario==='manual-shared') {state.revision++;state.originals[0].text='changed'}
+      if (scenario==='manual-progress') {state.revision++;state.progress='Completed the draft.'}
+      if (scenario==='manual-private-progress') {state.revision++;state.progress='Hold this new message locally.'}
+      if (scenario==='manual-progress-drift') {state.revision++;state.progress='Completed the draft.'}
+    }
     if (scenario==='initial-usage') t.update(update);
     if (scenario!=='empty-source') t.update(chunk);
     if (!['unknown','initial-usage'].includes(scenario)) t.update(update);
@@ -278,12 +365,28 @@ async function exercise(scenario) {
     if (scenario==='bad-usage') t.update({...update,update:{sessionUpdate:'usage_update',size:100,used:101}});
     if (scenario==='other') t.update({...update,sessionId:'foreign'});
     if (scenario==='pending-tool') t.update({...update,update:{sessionUpdate:'tool_call',toolCallId:'t'}});
-    return t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
+    const done=await t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
+    if (scenario.startsWith('cancel-')||scenario==='abort-only')
+      assert.equal(done.reason,'source-cancelled');
+    return done;
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (progressed.includes(scenario)) assert.equal(changes.length,1);
+  if (addedBefore.includes(scenario)||addedDuring.includes(scenario)) {
+    assert.equal(changes.length,scenario==='absent-review'?0:1);
+    if (scenario==='late'||scenario==='entry-append') {
+      assert.equal(state.transfer.correctionReview.evidence,'checked-correction');
+      assert.equal(state.transfer.correctionReview.revision,changes[0]);
+    } else {
+      assert.equal(prompts,addedBefore.includes(scenario)?0:1);
+      assert.equal(state.owner,addedBefore.includes(scenario)?'current':null);
+      assert.equal(connects,addedBefore.includes(scenario)?0:1);
+      assert.equal(closed,0);
+    }
+  }
   if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota',
-       'entry-append','full-at-after'].includes(scenario)) {
+       'entry-append','full-at-after','manual-progress'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.equal(result.receiverId,'successor');
     assert.equal(state.transfer.phase,'continued');
@@ -301,6 +404,11 @@ async function exercise(scenario) {
     assert.equal(result.state,'stay');assert.equal(connects,0);
   } else {
     assert.equal(result.state,'hold',scenario);
+    if (scenario.startsWith('manual-')) {
+      assert.equal(connects,0);
+      assert.equal(state.transfer,null);
+      assert.equal(state.owner,'current');
+    }
     if (['missing','unknown','raced','lost-claim','no-grant','bad-usage','other','pending-tool','abort',
         'oversize','blocked','entry-replaced','entry-lost','entry-cancelled','initial-usage','initial-only',
         'empty-source','entry-spent','entry-quota-change','entry-prior','entry-cost','entry-route',
@@ -325,10 +433,15 @@ async function exercise(scenario) {
       assert.equal(prompts,{working:1,releasing:2,continued:3}[phase]);
       assert.equal(closed,phase==='working'?0:1);
       assert.equal(state.owner,'successor');
-      if (scenario==='newer-record') {
+      if (scenario==='entry-stop-ack') {
+        assert.equal(annotations,1);
+        assert.equal(state.transfer.phase,'continued');
+      } else if (scenario==='newer-record'||scenario.endsWith('-newer')||scenario==='entry-stop-dispute') {
+        assert.equal(annotations,scenario==='entry-stop-dispute'?1:0);
         assert.equal(state.originals.at(-1).id,'stop');
         assert.equal(state.transfer.phase,'continued');
       } else {
+        assert.equal(annotations,1);
         assert.equal(state.transfer.phase,'recheck');
         assert.equal(state.transfer.observedPhase,phase);
         assert.equal(state.transfer.receiverId,'successor');
@@ -356,7 +469,15 @@ async function exercise(scenario) {
   'entry-room','entry-over','entry-quota','entry-quota-change','entry-spent','entry-prior','entry-cost',
   'entry-route','entry-revision','extra-cost','other-basis','other-role','other-grant','other-progress',
   'full-at-after','source-working','receiver-working','source-delivered','receiver-delivered',
-  'lost-delivered','late-release','newer-record','large-answer','entry-append','orphan-update']) {
+  'lost-delivered','late-release','newer-record','large-answer','entry-append','orphan-update',
+  'manual-missing','manual-unbound','manual-budget','manual-route','manual-old','manual-shared',
+  'manual-progress','manual-spent','manual-invalid-then-fixed','manual-wrong-turn',
+  'manual-bare-route','manual-bare-budget','manual-empty-revision','manual-double','manual-unspent','manual-rollback',
+  'entry-stop-working','entry-stop-late','entry-stop-lost','entry-stop-newer','entry-stop-dispute','entry-stop-ack',
+  'entry-held','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
+  'manual-private-progress','manual-progress-drift',
+  'new-pause','correction-replaced','older-review','absent-review',
+  'cancel-working','cancel-delivered','cancel-first','cancel-newer','abort-only']) {
     try { await exercise(s); }
     catch(e) { console.error(s, e.message); process.exitCode=1; }
   }

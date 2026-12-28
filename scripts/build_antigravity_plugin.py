@@ -429,9 +429,22 @@ Forward late updates to the original handler and unexpected receiver events
 to `onUnexpectedUpdate` on the connection. Honor the abort signal even
 while reserving work or releasing a writer.
 
+Set `paused: true` for a task-wide stop. When new instructions arrive or
+the progress text changes, review the new material locally before sharing.
+In `io.reviewCorrection({{signal, before, record}})`, confirm the current
+permission, recipient and work. Return `decision: 'allow'`, `paused: false`,
+`evidence`, `previousRevision`, `revision`, `taskId`, `sourceId`, `turnId`,
+`authorityRef`, `transferId` and `receiverId`. Use null for the last two
+before the transfer starts. Without that review, keep the correction local.
+Clients that already send the prompt must provide the complete registered
+pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`
+when the client can give the adapter the original request.
+
 On `hold`, read the actual record and inspect any pending effect. A
 `recheck` phase preserves the last observed writer and phase. A newer
-record or an expired deadline can prevent that annotation. Confirm the
+record or an expired deadline can prevent that annotation. Cancellation
+stops business work. Use the remaining time only to reconcile the exact
+attempted version. Keep uncertain effects visible. Confirm the
 writer and reconcile results before any retry. The final answer records
 work already done. Check capacity again before another request.
 
