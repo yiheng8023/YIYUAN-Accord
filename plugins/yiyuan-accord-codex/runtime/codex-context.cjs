@@ -2235,10 +2235,14 @@ function continuationAssociation(rows, origin, binding, host, promptHash, source
 // Recognize recorded host data inside a same-execution origin or Goal proof.
 // These snapshots/output records do not grant permission, restore a turn, or
 // enter the global benign-append policy. Source bytes remain cursor-bound.
-function executionIdsMatch(payload, session, turn, root) {
+function turnIdsMatch(payload, session, turn) {
   return (!Object.hasOwn(payload, 'thread_id') || payload.thread_id === session) &&
     (!Object.hasOwn(payload, 'session_id') || payload.session_id === session) &&
-    (!Object.hasOwn(payload, 'turn_id') || payload.turn_id === turn) &&
+    (!Object.hasOwn(payload, 'turn_id') || payload.turn_id === turn);
+}
+
+function executionIdsMatch(payload, session, turn, root) {
+  return turnIdsMatch(payload, session, turn) &&
     (!Object.hasOwn(payload, 'root_turn_id') || payload.root_turn_id === root);
 }
 
@@ -7852,6 +7856,15 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let sawEarlierCompaction = false;
   const generationEvents = [];
   const openCompactions = new Set(), openInputs = new Set();
+  // A delegated turn can have a different root. Keep only item identifiers
+  // until its first context supplies the root, including across lookbehind.
+  const earlyInputs = [];
+  let inputRoot = null;
+  function trackInput(root, id, started) {
+    if (root !== undefined && root !== inputRoot) return;
+    if (started) openInputs.add(id);
+    else if (id !== null) openInputs.delete(id);
+  }
   const contextRows = beforeOrigin.length ? beforeOrigin.concat(tailRows) : tailRows;
 
   for (const [index, row] of contextRows.entries()) {
@@ -7881,10 +7894,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       event.item?.type === 'UserMessage';
     const inTurn = currentTurn === binding.turnId;
     if (inputItem && (inTurn || event.thread_id === binding.sessionId && event.turn_id === binding.turnId) &&
-        executionIdsMatch(event, binding.sessionId, binding.turnId, inTurn ? currentRoot : binding.turnId)) {
+        turnIdsMatch(event, binding.sessionId, binding.turnId) &&
+        (!Object.hasOwn(event, 'root_turn_id') || boundedText(event.root_turn_id, 200))) {
       const id = boundedText(event.item.id, 200) ? event.item.id : null;
-      if (payloadType === 'item_started') openInputs.add(id);
-      else if (id !== null) openInputs.delete(id);
+      const started = payloadType === 'item_started';
+      if (inputRoot === null) earlyInputs.push([event.root_turn_id, id, started]);
+      else trackInput(event.root_turn_id, id, started);
     }
     if (beforeAnchor) continue;
     if (line.type === 'turn_context') {
@@ -7909,8 +7924,15 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       // This offset already identifies a new context. Older events may fall
       // outside a later bounded read and cannot describe this generation.
       generationEvents.length = 0;
-      if (currentTurn === binding.turnId) targetContext = {offset: row.offset, model: currentModel,
-        cwd: currentCwd, at: Date.parse(line.timestamp)};
+      if (currentTurn === binding.turnId) {
+        if (!boundedText(currentRoot, 200) || inputRoot !== null && currentRoot !== inputRoot) {
+          return empty('turn-root-mismatch');
+        }
+        inputRoot = currentRoot;
+        for (const input of earlyInputs) trackInput(...input);
+        earlyInputs.length = 0;
+        targetContext = {offset: row.offset, model: currentModel, cwd: currentCwd, at: Date.parse(line.timestamp)};
+      }
       continue;
     }
     if (currentTurn !== binding.turnId) {

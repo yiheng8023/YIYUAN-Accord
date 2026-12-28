@@ -455,6 +455,37 @@ class CodexContextTests(unittest.TestCase):
         self.write(self.meta(), earlier, notify("previous", "item_started"), self.context(), self.usage())
         self.assertEqual(self.observe()['state'], 'observed')
 
+    def test_delegated_pending_input_respects_root_outside_turn_context(self):
+        root = "original-root"
+        delegated = json.loads(self.context())
+        delegated["payload"]["root_turn_id"] = root
+        current, other = json.dumps(delegated), self.context("previous")
+
+        def event(kind, owner):
+            return self.line(rollout_event(kind, turn_id=TURN, root_turn_id=owner, thread_id=SESSION,
+                                           item={"type": "UserMessage", "id": "pending"}))
+
+        start = event("item_started", root)
+        finish = event("item_completed", root)
+        wrong = event("item_completed", TURN)
+        for label, sequence, pending in [
+            ("early start", [other, start], True),
+            ("foreign finish", [current, start, other, wrong], True),
+            ("own finish", [current, start, other, finish], False),
+            ("early foreign finish", [other, start, wrong], True),
+            ("early pair", [other, start, finish], False),
+            ("foreign start", [other, event("item_started", TURN)], False),
+        ]:
+            with self.subTest(label=label):
+                self.write(self.meta(), *sequence, current, self.usage())
+                if pending:
+                    self.assertEqual(self.observe()["reason"], "user-input-in-progress")
+                else:
+                    self.assertEqual(self.observe()["state"], "observed")
+
+        self.write(self.meta(), current, start, other, self.context(), wrong, self.usage())
+        self.assertEqual(self.observe()["reason"], "turn-root-mismatch")
+
     def test_long_turn_extends_read_without_losing_its_generation_or_usage(self):
         self.write(*self.sample_rows())
         before = self.observe()
