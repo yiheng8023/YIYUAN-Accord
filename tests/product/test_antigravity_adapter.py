@@ -114,10 +114,30 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertNotIn("delegated", reminder)
         self.assertIn("workspace", reminder)
         self.assertIn("explicitly authorized", reminder)
+        def advice(**changes):
+            return run({**event, **changes})["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+        renewed = advice(initialNumSteps=4)
+        self.assertIn("roles", renewed)
+        self.assertIn("original", renewed)
+        self.assertIn("approval", renewed)
+        self.assertIn("source", advice(rootConversationId="PRIVATE-parent"))
+        for n in (8, 32, 128):
+            self.assertIn("preserve", advice(invocationNum=n))
+        for n in (-1, 2, 7, 9, 16, 31, 33, 127, 129, 2**53):
+            self.assertEqual(run({**event, "invocationNum": n}), {})
+        # The hint concerns UTF-8 input size, not context capacity or JSON escaping.
+        self.assertNotIn("Large input", advice(lastUserInput="a" * 65535))
+        self.assertNotIn("Large input", advice(lastUserInput="换" * 21845))
+        self.assertIn("Large input", advice(lastUserInput="换" * 21845 + "a"))
+        self.assertIn("Large input", advice(lastUserInput="PRIVATE" * 50000))
+        self.assertIn("Large input", advice(lastUserInput="PRIVATE" * 50000,
+                      initialNumSteps=5, rootConversationId="PRIVATE-parent", cwd="", workspacePaths=[]))
+        self.assertNotIn("Large input", advice(lastUserInput=None))
+        self.assertEqual(run({**event, "lastUserInput": "x" * (1024 * 1024)}), {})
         for bad in (b"{", b"\xff", b"[]", b"null", {}, {**event, "invocationNum": False},
                     {**event, "invocationNum": 1}, {**event, "initialNumSteps": -1},
-                    {**event, "hookEventName": "Stop"}, {**event, "conversationId": ""},
-                    {**event, "lastUserInput": "PRIVATE" * 50000}):
+                    {**event, "hookEventName": "Stop"}, {**event, "conversationId": ""}):
             self.assertEqual(run(bad), {})
         self.assertEqual(original, {p.relative_to(self.root): p.read_bytes()
                                     for p in self.root.rglob("*") if p.is_file()})

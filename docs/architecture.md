@@ -452,8 +452,14 @@ Confirm that the host can run Node.js from this plugin directory and that
 the user accepts the hook. Each `PreInvocation` starts a process, including
 calls that return no guidance. The process only reads its bounded input and
 writes a JSON response. It does not persist events or deduplicate redelivery.
-Invocation zero can inject a short reminder. Later invocations return an
-empty object. Check what happens on the next user turn in the same entry.
+Invocation zero selects a short reminder by conversation and workspace
+signals. It checks the UTF-8 size of the latest text when supplied. At
+64 KiB it prompts an early completeness check. The JSON event limit is
+1 MiB including encoding overhead. Neither limit estimates model capacity.
+Within a long turn the hook checks progress at invocation numbers 8, 32,
+128 and each fourfold increase, spacing out persistent reminders.
+Delegated work stays with its assigned scope. Check what happens on the next
+user turn in the same entry.
 Record host failure or fallback separately if the command is unavailable.
 The 3.3.24 distribution has no such callback.
 
@@ -511,7 +517,7 @@ printf '%s\n' 'Which announcement can go out, and whose approval is missing?' |
 ```
 
 The caller lists direct regular files once for the prompt. Hidden entries,
-links and subdirectories stay out. Ambiguous names, more than 128 directory
+links (including hard links) and subdirectories stay out. Ambiguous names, more than 128 directory
 entries or a listing above 8 KiB stop the request. The CLI checks the original
 read receipts and the directory again before printing the reply. Each original
 needs its own matching path and byte count, including names that differ only

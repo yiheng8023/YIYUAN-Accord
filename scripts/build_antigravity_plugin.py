@@ -161,9 +161,11 @@ A read sent alongside an edit cannot have guided that edit. Recheck the affected
 Use only handles exposed here. Check the active conversation, subagent
 (`manage_subagents`) and task (`manage_task`) for owners and pending writes.
 Silence or a stopped model loop does not release a writer.
-After quiescence, use an authorized route such as `invoke_subagent`, `send_message`
-or `run_workflow` only if that receiver can continue independently. Start with
-read-only evidence. Check the receiver's first useful result or required pause
+Start with read-only evidence. Use `invoke_subagent` for a permitted fresh
+check and `send_message` to correct the same assignment. A workflow can stop
+with its parent.
+Transfer only to an authorized receiver that can continue independently.
+Check the receiver's first useful result or required pause
 against the originals. Verify exclusive ownership before releasing responsibility.
 Check survival after release through the same receiver's next result or required
 pause. A fork, helper, queued message or same-session resume cannot prove takeover.
@@ -185,6 +187,15 @@ the obstacle. Initiate that transfer without waiting for a reminder.
 Confirm the exact receiver and pause the old writer before any new write.
 Without that route, keep the source recoverable and identify the missing
 condition. Never invent a file or open unrelated history to enable transfer.
+
+Act before another large input or repeated rebuild could displace evidence.
+Retain the original instructions, changed details, roles, work order, unresolved
+effects and next safe action in authorized task state. Keep the source available.
+Send the receiver the relevant originals or permitted references along with the
+work. If a summary omits a role or correction, recover it from that evidence or
+the reachable source. Recheck the next actions after each addition. Keep
+approval separate from confirmation of any earlier attempt. A receiver that
+cannot check a prerequisite should hold that action and do independent work.
 
 Use the correction from a verified handoff, quote or direct chat reference.
 Permission to apply it grants no history search.
@@ -247,8 +258,11 @@ After a global uninstall, check whether a workspace copy still loads in a fresh 
 
 HOOK_GUIDE = """This package includes one advisory `PreInvocation` hook and no MCP servers.
 Check that this entry can run Node.js and that the user accepts the hook.
-Each call starts Node. Valid invocation zero events can repeat the fixed guidance.
-Malformed events and inputs over 256 KiB produce no guidance.
+Each call starts Node. At invocation zero it selects fixed guidance for the
+current entry, including a completeness check for inputs of at least 64 KiB.
+Long turns get progress checks at invocations 8, 32, 128 and each fourfold
+increase. These are reminders. Remaining context is unknown from these fields.
+Malformed events and events over 1 MiB produce no guidance.
 It saves no prompt or transcript and does not change permissions or restart work.
 If unavailable or disabled, preserve that choice. Use the rule and Skills and
 report missing coverage. Verify actual delivery in a fresh session per entry.
