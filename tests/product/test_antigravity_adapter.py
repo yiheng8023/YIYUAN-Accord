@@ -1126,6 +1126,36 @@ class AntigravityPrintReviewTests(unittest.TestCase):
         run.assert_not_called()
 
     @patch.object(subprocess, "run")
+    def test_hard_links_cannot_supply_a_scoped_original(self, run):
+        os.link(self.root / "outside.txt", self.folder / "alias.txt")
+        with self.assertRaises(ValueError):
+            self.review("Review.", "docs/receipts", workspace=self.root)
+        run.assert_not_called()
+        regular = self.folder / "regular.txt"
+        regular.write_bytes(b"one")
+        stream = [self.init(self.root), self.read(1, regular, size=3), self.done("ok")]
+        run.return_value = subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, stream)).encode())
+        self.review("Review.", "docs/receipts", workspace=self.root)
+        self.assert_print_request(run, "Review.", ["regular.txt"])
+
+    @patch.object(subprocess, "run")
+    def test_new_hard_link_during_review_withholds_result(self, run):
+        regular = self.folder / "regular.txt"
+        regular.write_bytes(b"one")
+
+        def alias(*args, **kwargs):
+            os.link(regular, self.root / "second.txt")
+            stream = [self.init(self.root), self.read(1, regular, size=3), self.done("ok")]
+            return subprocess.CompletedProcess([], 0, stdout="\n".join(map(json.dumps, stream)).encode())
+
+        run.side_effect = alias
+        output = io.BytesIO()
+        with self.assertRaises(ValueError):
+            self.review("Review.", "docs/receipts", workspace=self.root, output=output)
+        run.assert_called_once()
+        self.assertEqual(output.getvalue(), b"")
+
+    @patch.object(subprocess, "run")
     def test_links_do_not_supply_files_or_directory_authority(self, run):
         try:
             (self.folder / "alias").symlink_to(self.root / "outside.txt")

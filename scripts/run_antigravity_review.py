@@ -44,8 +44,9 @@ def _inventory(workspace, directory):
             for count, entry in enumerate(entries, 1):
                 if count > 128:
                     raise ValueError("Directory exceeds the one-turn listing limit")
-                info = entry.stat(follow_symlinks=False)
-                if stat.S_ISREG(info.st_mode) and _visible(entry.name, info):
+                # DirEntry caches Windows enumeration data without link count or file ID.
+                info = os.lstat(entry.path)
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and _visible(entry.name, info):
                     files[relative + "/" + entry.name] = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
     except OSError as error:
         raise ValueError("Could not list the authorized directory") from error
