@@ -791,14 +791,22 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             update = {'example.md': dict(type='update', move_path=None, unified_diff='--- a\n+++ b')}
             edits = [change_event(), failed, change_event(id='patch-2', stdout='Approved.', changes=update),
                      another_command, output, frames[4]]
+            notice = dict(type='SubAgentActivity', id='subagent-completed-11111111-2222-4333-8444-000000000001',
+                kind='completed', model=None, reasoning_effort=None, agent_path='/root/observer',
+                agent_thread_id='11111111-2222-4333-8444-000000000002')
+            def subagent(**values):
+                return rollout_event('item_completed', thread_id=thread, turn_id=turn,
+                    started_at_ms=millis, completed_at_ms=millis, item={**notice, **values})
+            notice_sequence = [subagent(), output, frames[4]]
             fresh = self.response_usage_record(turn, 2)
             fresh['payload']['model'] = model
             second = deepcopy(frames)
             second[0]['payload'].update(latest_token_usage_record=fresh['payload'],
                                         compaction_response_id='another-compaction')
             second[5]['payload']['item']['id'] = 'second-rebuild'
+            retained = prefix + edits + notice_sequence + frames
             for checks in (prefix + frames + [fresh] + second, prefix + frames, prefix + adjacent + frames,
-                           prefix + edits + frames):
+                           prefix + edits + frames, prefix + notice_sequence + frames, retained):
                 independent = inspect(checks)
                 self.assertEqual(independent['state'], 'observed', independent)
                 self.assertEqual(len(independent['records']), 2)
@@ -816,6 +824,36 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 with self.subTest(file_item=(key, value)):
                     self.assertEqual(inspect(prefix + [change_event(**{key: value})] + frames)['state'], 'unknown')
             self.assertEqual(inspect(prefix + edits + [change_event()] + frames)['state'], 'unknown')
+            for key, value in (('kind', 'interacted'), ('agent_path', '/root'), ('agent_path', '/root/../owner'),
+                               ('id', 'patch-1'), ('agent_thread_id', thread), ('model', model),
+                               ('reasoning_effort', 'high'), ('approval', 'approved')):
+                with self.subTest(activity=key):
+                    self.assertEqual(inspect(prefix + [subagent(**{key: value})] + frames)['state'], 'unknown')
+            for key, value in (('thread_id', 'elsewhere'), ('turn_id', 'another-turn'),
+                               ('completed_at_ms', millis + 1), ('unseen_control', True)):
+                event = subagent()
+                event['payload'][key] = value
+                with self.subTest(activity_event=key):
+                    self.assertEqual(inspect(prefix + [event] + frames)['state'], 'unknown')
+            self.assertEqual(inspect(prefix + notice_sequence + [subagent()] + frames)['state'], 'unknown')
+            early = subagent()
+            early['payload'].update(started_at_ms=millis - 5, completed_at_ms=millis - 1)
+            for scenario, trail in (
+                    ('before-input', [early] + frames),
+                    ('replay-after-usage', [subagent(), fresh, subagent()] + second),
+                    ('replay-after-rebuild', notice_sequence + frames + [fresh, subagent()] + second),
+                    ('undeclared-control', [dict(subagent(), pause=True)] + frames)):
+                with self.subTest(notice=scenario):
+                    self.assertEqual(inspect(prefix + trail)['state'], 'unknown')
+            # An unrelated edit can name the same ID as a child without
+            # representing a second child completion.
+            separate = inspect(prefix + [change_event(id=notice['id']), subagent()] + frames)
+            self.assertEqual(separate['state'], 'observed', separate)
+            records = prefix + [fresh] + second + [extension]
+            self.write_rollout(path, [dict(row, timestamp=stamp, ordinal=i + int(i >= len(prefix)))
+                                      for i, row in enumerate(records)])
+            self.assertEqual(evidence()['state'], 'unknown')
+            self.assert_unchanged(before)
             invalid = deepcopy(frames)
             invalid[0]['payload']['latest_token_usage_record']['usage']['total_tokens'] += 1
             self.assertEqual(inspect(prefix + edits + invalid)['state'], 'unknown')
@@ -867,7 +905,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                         opening.extend(frames + [fresh])
                         body[0]['payload']['latest_token_usage_record'] = fresh['payload']
                     self.assertEqual(inspect(opening + body)['state'], 'unknown')
-            saved = prefix + edits + frames + [extension]
+            saved = retained + [extension]
             write(saved)
             preview = self.native_input_preview()
             self.assert_bound(preview['epoch'], 0, **output_contract('Preserve corrections', 'Keep sending paused'))

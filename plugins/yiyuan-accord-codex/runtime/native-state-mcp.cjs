@@ -494,12 +494,13 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     return projectNativeInspection(value, currentHost, recovered);
   };
   if (recover && currentHost && (wantsInput || wantsGraph) && snapshot?.nativeContextSourceAvailable &&
-      snapshot.checkpointSource && (needsRecoveryScan(snapshot.nativeInputEvidence?.reason) ||
+      (snapshot.checkpointSource || wantsInput && snapshot.mode === 'unbound' && snapshot.revision === 0) &&
+      (needsRecoveryScan(snapshot.nativeInputEvidence?.reason) ||
         snapshot.nativeInputEvidence?.adoptedAncestorCheckRequired === true)) {
     // Explicit root-only readback can reuse the existing bounded recovery scan.
-    return recover({...statusRequest,
+    return recover({...statusRequest, nativeInputEvidence: wantsInput || wantsGraph,
       nativeTurnId: source.turnId, epoch: snapshot.epoch, expectedRevision: snapshot.revision,
-      checkpointSha256: snapshot.checkpointSource.sha256}).then(evidence => {
+      checkpointSha256: snapshot.checkpointSource?.sha256 ?? null}).then(evidence => {
       Object.assign(evidence, adoptedRecoveryHint(evidence.adoptedReviewUnavailableReason));
       snapshot.nativeInputEvidence = evidence;
       if (wantsGraph) {
@@ -507,8 +508,8 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
           // The longer native-input scan does not observe business files.
           const latest = operate(statusRequest);
           if (latest.epoch !== snapshot.epoch || latest.revision !== snapshot.revision
-              || latest.checkpointSource?.path !== snapshot.checkpointSource.path
-              || latest.checkpointSource.sha256 !== snapshot.checkpointSource.sha256
+              || latest.checkpointSource?.path !== snapshot.checkpointSource?.path
+              || latest.checkpointSource?.sha256 !== snapshot.checkpointSource?.sha256
               || latest.storage.kind !== snapshot.storage.kind) {
             return project(true, 'application-graph-source-changed');
           }
@@ -523,7 +524,10 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
       if (snapshot.nativeInputEvidence.adoptedAncestorCheckRequired === true) {
         snapshot.nativeInputEvidence = {...snapshot.nativeInputEvidence, adoptedAncestorUnavailableReason: reason};
       } else if (reason !== snapshot.nativeInputEvidence.reason) {
-        snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false};
+        const recent = snapshot.nativeInputEvidence.recentCapturedInput;
+        snapshot.nativeInputEvidence = {state: 'unknown', reason, sourceReleaseAllowed: false,
+          ...(recent && !snapshot.checkpointSource && reason === 'native-input-recovery-range-exceeded'
+            ? {recentCapturedInput: recent} : {})};
       }
       Object.assign(snapshot.nativeInputEvidence, adoptedRecoveryHint(reason));
       return project();

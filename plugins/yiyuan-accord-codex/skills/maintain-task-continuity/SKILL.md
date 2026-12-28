@@ -50,11 +50,11 @@ Recheck changes before joining pages. Loss, resume and interruption flags
 persist. Replay needs the recovery token and original input.
 
 Before first save, match Desktop inputs, completions and Hook receipts in order.
-Check attachments. Full coverage needs an observed read and complete evidence
-cursor. Beyond 32 MiB, `includeNativeInputs` may return `recentCapturedInput`.
-Verify `inputIndex` at `receiptEpoch` by digest. Check other inputs, pauses,
-authority, effects and writer against originals. Keep recovery open for gaps
-and continue independent work.
+Check attachments. Beyond 32 MiB, use `includeNativeInputs` for a bounded
+recheck. Full coverage needs an observed read and complete evidence cursor.
+For `recentCapturedInput`, verify `inputIndex` at `receiptEpoch` by digest.
+Check other inputs, pauses, authority, effects and writer against originals.
+Keep recovery open for gaps and continue independent work.
 
 A same-turn rebind can return attachment locators in `nativeInputEvidence.enrichments`.
 Page with `read_task_input(reviewPage)` at the same epoch. Read the required

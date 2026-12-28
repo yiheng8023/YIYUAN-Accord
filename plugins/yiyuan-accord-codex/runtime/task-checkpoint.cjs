@@ -2082,14 +2082,24 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   const restartObservation = inspecting && !watchExecutionSource && !request.evidenceCursor &&
     text(receiptTurn) && request.nativeTurnId !== receiptTurn && request.currentHost?.turnId === request.nativeTurnId &&
     input.inputSource === 'native-input-event' && !input.nativeControlRecovery && prior?.epoch === input.epoch;
-  if (!prior || !input || needsInput(input) || input.interrupted ||
+  const initial = !prior && !watchExecutionSource && !adopting && !pausing && !renewing &&
+    (reading || reconciling || request.op === 'bind' || inspecting && request.nativeInputEvidence === true) &&
+    input?.inputSource === 'native-input-event' && !input.nativeControlRecovery && !adoptedProof;
+  if ((!prior && !initial) || !input || needsInput(input) || input.interrupted ||
       (reading ? request.expectedReceiptEpoch !== input.epoch :
-        request.epoch !== input.epoch || request.expectedRevision !== prior.revision) || !request.currentHost ||
+        request.epoch !== input.epoch || request.expectedRevision !== (prior?.revision ?? 0)) || !request.currentHost ||
       request.nativeTurnId !== receiptTurn && !restartObservation) {
     fail('native-input-recovery-basis-required');
   }
   const {basis, proof: boundOrigin} = selectedInputOrigin(input, request, prior);
   const currentSource = input.nativeContextSource;
+  if (initial && (!basis || !currentSource || basis.source.turnId !== receiptTurn ||
+      canonical(currentSource) !== canonical(basis.source) ||
+      request.currentHost.turnId !== receiptTurn || request.currentHost.threadId !== request.session_id ||
+      request.currentHost.model !== currentSource.model ||
+      reconciling && !request.evidenceCursor || reading && !paging && !request.sourcePart)) {
+    fail('native-input-recovery-basis-required');
+  }
   if (restartObservation && (!boundOrigin || basis.source.turnId !== receiptTurn ||
       !currentSource || currentSource.turnId !== receiptTurn || !sameTranscript(basis.source.transcriptPath, currentSource.transcriptPath))) {
     fail('native-input-recovery-basis-required');
@@ -2164,7 +2174,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   // A freshly bound turn can already exceed the ordinary inspection range.
   // Re-read from its matching origin under the same long-read limits as bind.
   if (inspecting && (request.checkpointSha256 !== stateHash || !basis ||
-      !boundOrigin && basis.source.turnId === input.turnId && (watchExecutionSource ||
+      !initial && !boundOrigin && basis.source.turnId === input.turnId && (watchExecutionSource ||
         !prior.nativeInputOriginProof))) fail('native-input-recovery-range-exceeded');
   if (adopting && request.op !== 'bind') fail('invalid-native-adopted-history-review');
   if (!watchExecutionSource && (inspecting || reading && (request.sourcePart || request.reviewPage)) && basis && currentSource &&
@@ -2175,7 +2185,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
   // Preserve the first long bind. A subsequent digest revision is separate
   // from input changes and from disposing of retained interruption effects.
   let refresh = false, reduced = false;
-  if (request.op === 'bind') {
+  if (request.op === 'bind' && !initial) {
     const reviewed = boundOrigin && !request.inputRevisions?.length;
     const outputs = request.outputs;
     if (reviewed && prior.mode === 'active' && prior.canContinue &&
@@ -2200,7 +2210,7 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     check();
     const checkMeta = () => {
       check();
-      if (sha(regular(where.state, STATE_LIMIT)) !== stateHash) fail('task-revision-conflict');
+      if (initial ? present(where.state) : sha(regular(where.state, STATE_LIMIT)) !== stateHash) fail('task-revision-conflict');
       if (sha(regular(where.input, INPUT_RECEIPT_LIMIT)) !== inputHash) fail('latest-user-input-not-reconciled');
       if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
       check();
@@ -2208,6 +2218,9 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     const recheck = () => {
       checkMeta();
       verifyPrefix();
+      // Failed input publication can write a watermark without the input
+      // lock, even during the last descriptor check.
+      if (canonical(inputFailures(where)) !== canonical(input.failures || {})) fail('latest-user-input-not-reconciled');
       check();
     };
     const suffixMedia = record => prior?.nativeInputOriginProof && record.captured && record.supported &&
@@ -2267,6 +2280,11 @@ async function recoverLongInput(request, check, publishing, watchExecutionSource
     if (reconciling) {
       if (!evidence.enrichments.length) fail('native-input-no-pending-input');
       receipt = reconciledReceipt(input, input, evidence, basis);
+    } else if (initial) {
+      if (evidence.controls.some(item => item.type === 'host-interruption')) fail('native-input-control-needs-reconciliation');
+      ({state, observation} = prepareBinding(request, where, null, input));
+      Object.assign(state, originProofForCommit(input, request, evidence.cursor, null, where.root, null,
+        {pairedOpening: evidence.pairedOpening ?? input.nativeInputReconciliation?.originOpening}));
     } else if (pausing) {
       // Verify through the current end but leave the bound cursor in place.
       // The next bind still needs to account for intervening controls.
