@@ -337,6 +337,17 @@ class AntigravityAdapterTests(unittest.TestCase):
         for f in BAD:
             self.assertNotIn(f, text)
 
+    def test_required_read_precedes_only_its_dependent_action(self):
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                files = builder.build_package_files(delivery=delivery)[-1]
+                paths = [p for p in files if p.endswith("native-capabilities.md")]
+                self.assertEqual(len(paths), 1)
+                for path in (builder.ENTRY_RULE, *paths):
+                    text = files[path].decode()
+                    self.assertIn("Read required guidance before dispatching dependent work.", text)
+                    self.assertIn("Keep independent work moving.", text)
+
     def test_selection_evidence_survives_expansion_and_restart(self):
         # A delegated command and a personal one both carried these host labels.
         # Only an independent sender record can distinguish them.

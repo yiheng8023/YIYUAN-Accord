@@ -49,6 +49,7 @@ directly when authorized; respect user-only (`disable-model-invocation: true`) S
 CLOSURE_CHECKS = "Keep release/completion/evidence/recovery/cleanup checks"
 ANTIGRAVITY_DELIVERY_RULE = (
     "Skip optional `run_command` if blocked/redundant; never pair it with edits. "
+    "Read required guidance before dispatching dependent work. Keep independent work moving. "
     "Keep needed authorized command checks. Read authorized named files directly. "
     "Flag missing paths or data separately. Never guess. "
     "Hold dependent edits and new files; create independent files on request. "
@@ -150,11 +151,14 @@ inspected index. If listing is unavailable, ask only for the missing locator. Un
 is unknown. If a source lacks a field, hold only what needs it. Finish independent work.
 After a denial, check for earlier writes and interrupted reads before any permitted retry.
 An empty response cannot establish that nothing happened.
+If a correction arrives during a write, check what actually landed before applying it.
+A read sent alongside an edit cannot have guided that edit. Recheck the affected result.
 
 ## Transfer responsibility
 
 Use only handles exposed here. Check the active conversation, subagent
 (`manage_subagents`) and task (`manage_task`) for owners and pending writes.
+Silence or a stopped model loop does not release a writer.
 After quiescence, use an authorized route such as `invoke_subagent`, `send_message`
 or `run_workflow` only if that receiver can continue independently. Start with
 read-only evidence. Check the receiver's first useful result or required pause

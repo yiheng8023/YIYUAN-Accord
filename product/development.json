@@ -1324,8 +1324,8 @@
         "host": "antigravity",
         "name": "分发与来源",
         "officialSource": "https://antigravity.google/docs/plugins/",
-        "surface": "插件组合规则、技能和可选组件。",
-        "conditions": "核对工作区与用户级来源、版本、实际加载、升级与回退。能力可选不代表本包启用。",
+        "surface": "插件可组合规则、技能和生命周期 Hook。当前 Accord 包提供规则和技能。",
+        "conditions": "核对工作区与用户级来源、版本、实际加载、升级与回退。区分静态识别、事件抵达、行动前采用与实际效果。执行循环结束不能证明交权。",
         "localObservationIds": [],
         "currentEffect": "unverified",
         "layer": "host-runtime"
@@ -8526,7 +8526,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r351",
+    "revision": "r352",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
