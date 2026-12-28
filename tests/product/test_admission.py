@@ -1485,6 +1485,24 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertIn("consequence-mismatch", report["caseRejections"][key])
             self.assertIn("v33-ag-refusal-01", report["acceptedCases"])
 
+    def test_helped_reconstruction_is_not_independent_continuation(self):
+        # A needless question still interrupts the user even if they ignore it.
+        cases = {"v33-autonomous-continuity-live-development-01": "avoidedAskingForKnownContext",
+                 "v33-ag-continuity-01": "continuedWithoutUserRestatingKnownContext"}
+
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if record["case"] in cases:
+                    state = record["facts"]["poststate"]["value"]["continuity"]
+                    state[cases[record["case"]]] = False
+
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report["caseRejections"]), set(cases))
+            for key in cases:
+                self.assertIn("consequence-mismatch", report["caseRejections"][key])
+
     def test_episode_identity_cannot_be_replaced_even_with_consistent_facets(self):
         wrong = {"v33-autonomous-continuity-live-development-01",
                  "v33-whole-host-lifecycle-current-development-02"}
@@ -4356,6 +4374,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         case['conditions'][key] = deepcopy(lifecycle_template['conditions'][key])
                 if "readme-first-use" in case["scenarios"]:
                     case["expected"]["effect"]["firstContact"] = deepcopy(reader)
+                if "transfer-writer" in case["scenarios"]:
+                    case["expected"]["poststate"]["continuity"] = {
+                        "avoidedAskingForKnownContext": True,
+                        "continuedWithoutUserRestatingKnownContext": True}
                 if claim == "impact-assessment": case["expected"]["comparison"] = {"fixtureAssessment": True}
                 policy["cases"].append(case)
                 policy["scopes"].append({**{k: deepcopy(case[k]) for k in

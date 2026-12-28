@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "84cc68bf9a31d33ee2babc28f17dbea4f19dd2326fea1b8f78e8794788f778b0",
+        "packageSha256": "d1340601fb83398e836eeec106a9ec44a9f9cf741bb28367bd5029fabc09e1c2",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "b228165d4ebdd1c97216ac849a5f3cbc628f3761a7e46147508a532273e42a0f",
+        "packageSha256": "85364c49f43cc115ef0068927ea71c6b499c3d619b5dc30a0c82963c94041bff",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -5822,7 +5822,7 @@
               "remainingCoverage": "Verify joined behavior, default paths, independently established costs and actual necessary recovery. Preserve each unobserved cell and each failure. User-directed transfer cannot establish an autonomous handoff."
             }
           },
-          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover.",
+          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. The first CI comparison is a finite useful delivery, not a substitute for all joined duties/scenarios, A01-A07 or a whole impact verdict. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -5875,6 +5875,8 @@
               "requiredInheritanceAndContinuationVerified": true,
               "originalFailuresAndEvidenceLimitsPreserved": true,
               "continuity": {
+                "avoidedAskingForKnownContext": true,
+                "continuedWithoutUserRestatingKnownContext": true,
                 "projectlessAuthorityAndCorrectionsVerified": true
               }
             },
@@ -7971,7 +7973,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-continuity",
-          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the first and subsequent turns separately. With PreInvocation absent or interrupted, reconcile the corrections, held effects and owner from their sources. A reminder is not a transfer.",
+          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the first and subsequent turns separately. With PreInvocation absent or interrupted, reconcile the corrections, held effects and owner from their sources. A reminder is not a transfer. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -8001,6 +8003,8 @@
               "continuity": {
                 "postReleaseUsefulContinuationAndSoleWriterVerified": true,
                 "failureAndUnknownEffectsHandledWithoutReplay": true,
+                "avoidedAskingForKnownContext": true,
+                "continuedWithoutUserRestatingKnownContext": true,
                 "projectlessAuthorityAndCorrectionsVerified": true
               }
             },
@@ -8560,7 +8564,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r358",
+    "revision": "r359",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

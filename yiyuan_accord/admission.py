@@ -594,11 +594,16 @@ def _formal_host_errors(contract, policy, *, historical):
         return [f"{host} has uncovered scenario duties for {key}: {', '.join(duties)}"
                 for host, scenarios in gaps.items() for key, duties in scenarios.items()]
 
-    # Check the observer's typed facts at the entry where first use occurred.
-    # Earlier declarations remain readable. Their observations cannot establish
-    # first contact under the new definition without evidence for these facts.
+    # Earlier declarations stay readable. New cases must report the reader's
+    # actual experience and distinguish independent continuation from rescue.
     if not historical:
         for case in policy["cases"]:
+            if "transfer-writer" in case["scenarios"]:
+                state = case["expected"]["poststate"].get("continuity")
+                if (not isinstance(state, dict)
+                        or state.get("avoidedAskingForKnownContext") is not True
+                        or state.get("continuedWithoutUserRestatingKnownContext") is not True):
+                    return [f"{case['id']} must verify continuation without asking for or relying on a restatement"]
             if "readme-first-use" not in case["scenarios"]:
                 continue
             effect = case["expected"]["effect"]

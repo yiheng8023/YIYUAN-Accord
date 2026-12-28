@@ -68,17 +68,17 @@ failure watermarks. Recover sufficient evidence through an authorized host.
 
 ## Interruptions and changed surroundings
 
-With or without a workspace, trace the task through authorized sources.
-A shared folder or recent chat cannot establish a handoff.
-When yielding unfinished work, preserve recovery before input can surge.
-Allow for likely input and recheck on arrival. If recovery stalls or the
-next span risks losing work, prefer adequate local recovery. When only
-a fresh receiver can help, initiate authorized handoff from this active
-task or conversation without waiting for a prompt. Trace the request to
-that receiver and keep recovery until a verified sole writer takes over.
-Check what reached the recipient and revisit linked earlier chats for
-later corrections or withdrawals. Keep unaffected commitments and pauses.
-Hold only actions that depend on missing or conflicting evidence.
+With or without a workspace, use authorized originals. A shared folder
+or recent chat cannot establish a handoff. Before loss or yielding,
+preserve decisions and sources, roles, workflow, pauses and pending effects.
+Allow for likely input and recheck on arrival. Prefer safe local recovery.
+If only a fresh receiver can help, initiate authorized handoff from this
+active task without waiting for a prompt. Trace dispatch to that receiver.
+Check receipt against linked originals for gaps and later corrections or withdrawals.
+Recover gaps without asking users to repeat known facts. Hold only dependent
+actions. Keep unaffected commitments and pauses.
+Keep recovery until a verified sole writer takes over. Check the receiver's
+first useful action or necessary hold against the original task.
 
 A lost connection does not establish whether an operation stopped or succeeded.
 Retain action identity and inspect the actual target to distinguish not dispatched,

@@ -314,6 +314,23 @@ class FormalHostTests(unittest.TestCase):
                     a05["outcomeObligations"].remove(row)
                     self.assertTrue(admission_contract_errors(contract))
 
+    def test_recording_rescue_does_not_establish_independent_continuation(self):
+        for scope in ("v33-autonomous-continuity", "v33-ag-continuity"):
+            contract, _, cases = self.copy_scope(scope)
+            case, = (c for c in cases if "transfer-writer" in c["scenarios"])
+            state = case["expected"]["poststate"]["continuity"]
+            for key in ("continuedWithoutUserRestatingKnownContext", "avoidedAskingForKnownContext"):
+                self.assertIs(state[key], True)
+                for value in (None, False, 1):
+                    with self.subTest(scope=scope, key=key, value=value):
+                        if value is None:
+                            del state[key]
+                            self.assertEqual(admission_contract_errors(contract, historical=True), [])
+                        else:
+                            state[key] = value
+                        self.assertIn("restatement", str(admission_contract_errors(contract)))
+                state[key] = True
+
     def test_protocol_recovery_cannot_migrate_to_the_desktop(self):
         protocol = next(o for o in self.a05["outcomeObligations"]
                         if o["id"] == "a05-ag-protocol-authorizedRecoveryVerified")
@@ -337,6 +354,8 @@ class FormalHostTests(unittest.TestCase):
         for text in (codex, ag):
             self.assertIn("without waiting for a", text)
             self.assertIn("sole writer", text)
+            self.assertIn("roles, workflow, pauses and pending effects", text)
+            self.assertIn("without asking users to repeat known facts", text)
         self.assertIn("Continue here if safe", ag)
         self.assertIn("pause the old writer before any new write", ag)
         self.assertIn("keep the source recoverable", ag)
