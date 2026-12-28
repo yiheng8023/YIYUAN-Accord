@@ -2701,6 +2701,39 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 for key in expired:
                     self.assertIn('current-applicability-expired', report['caseRejections'][key])
 
+    @with_fixture_history
+    def test_only_the_exact_verified_commit_can_reuse_its_time_and_identity(self):
+        author = ('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid')
+        old = self.git('rev-parse', 'HEAD')
+        self.git(*author, 'commit', '--quiet', '--allow-empty', '-m', 'Same files, later commit')
+        current = self.git('rev-parse', 'HEAD')
+        unrelated = self.git(*author, 'commit-tree', 'HEAD^{tree}', '-m', 'Unrelated history')
+        cases = []
+
+        @revise_phase(self.observer, 'observe')
+        def observer(result):
+            same, prior, foreign, short, premature = result['records'][:5]
+            result['records'] = [same, prior, foreign, short, premature]
+            cases.extend(r['case'] for r in result['records'])
+            prior['evaluatedRevision'] = old
+            foreign['evaluatedRevision'] = unrelated
+            short['evaluatedRevision'] = current[:8]
+            premature['observedAt'] = '2000-01-01T00:00:00Z'
+
+        with patch.object(admission, '_git', wraps=admission._git) as git:
+            report = self.assess(observer=observer)
+        same, prior, foreign, short, premature = cases
+        self.assertEqual(report['acceptedCases'], sorted([same, prior]), report['errors'])
+        self.assertIn('source-evidence-unavailable', report['caseRejections'][foreign])
+        self.assertIn('evaluated-revision-invalid', report['caseRejections'][short])
+        self.assertIn('observation-predates-candidate', report['caseRejections'][premature])
+        calls = [c.args[1:] for c in git.call_args_list]
+        self.assertIn(('merge-base', '--is-ancestor', old, current), calls)
+        self.assertIn(('merge-base', '--is-ancestor', unrelated, current), calls)
+        self.assertIn(('show', '-s', '--format=%ct', old), calls)
+        self.assertEqual(calls.count(('merge-base', '--is-ancestor', current, current)), 0)
+        self.assertEqual(calls.count(('show', '-s', '--format=%ct', current)), 1)
+
     def test_current_criteria_share_successful_reads_only_within_assessment(self):
         locator = self.git('rev-parse', 'HEAD') + ':docs/operations/ACCEPTANCE-v3.3.md'
         original_git = admission._git
@@ -2754,6 +2787,25 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertTrue(any(reason == 'criterion-anchor-unavailable'
                     for row in report['acceptanceRequirements'].values()
                     for reason in row.get('missingObligationReasons', {}).values()))
+
+    def test_caller_cannot_rebind_a_verified_subject_between_observations(self):
+        supplied = admission.evidence_subject(self.root)
+        original = deepcopy(supplied)
+        seen = []
+
+        def observer(request):
+            seen.append((request['phase'], deepcopy(request['subject'])))
+            result = self.observer(request)
+            if request['phase'] == 'observe':
+                supplied['tree'] = '0' * 40
+                result['records'] = result['records'][:1]
+            return result
+
+        report = admission.assess_development_evidence(
+            self.root, self.contract, observer, subject=supplied)
+        self.assertEqual(seen, [('observe', original), ('recheck', original)])
+        self.assertEqual(report['acceptedCases'], [])
+        self.assertIn('evidence observer unavailable, invalid or subject changed', report['errors'])
 
     def test_current_subject_and_checkout_checked_after_criterion_sources(self):
         for change in ('subject', 'dirty'):

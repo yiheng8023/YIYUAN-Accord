@@ -1889,7 +1889,11 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 raise ValueError("caller-selected observer required")
             if not cases:
                 raise ValueError("no bound current evidence cases")
-            if subject is None or evidence_subject(root) != subject:
+            # Keep the verified checkout identity independent of the caller's
+            # mapping throughout both observer calls.
+            supplied_subject = subject
+            subject = evidence_subject(root) if supplied_subject is not None else None
+            if subject is None or subject != supplied_subject:
                 raise ValueError("subject changed after static checks")
             checked = _strict_json_object(_git(root, "show", f"{subject['revision']}:product/development.json").decode("utf-8"))
             if _json(checked) != _json(contract):
@@ -1946,7 +1950,11 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     revision = record["evaluatedRevision"]
                     if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
                         raise _CaseRejection("evaluated-revision-invalid")
-                    _git(root, "merge-base", "--is-ancestor", revision, subject["revision"])
+                    # The exact bound commit is its own ancestor. A matching tree
+                    # or package on a different commit still needs both checks.
+                    same_commit = revision == subject["revision"]
+                    if not same_commit:
+                        _git(root, "merge-base", "--is-ancestor", revision, subject["revision"])
                     if revision not in prior:
                         original_contract = _strict_json_object(_git(root, "show", f"{revision}:product/development.json").decode("utf-8"))
                         if (original_contract.get("schema") != contract["schema"]
@@ -2019,7 +2027,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                             if locator not in read_blobs:
                                 _git(root, "cat-file", "blob", locator)
                                 read_blobs.add(locator)
-                    committed = int(_git(root, "show", "-s", "--format=%ct", revision).strip())
+                    committed = candidate_time if same_commit else int(
+                        _git(root, "show", "-s", "--format=%ct", revision).strip())
                     if at.timestamp() < committed:
                         raise _CaseRejection("observation-predates-candidate")
                     if not all(_text(record[k]) for k in ("episodeId", "sourceRef", "observerId")):
@@ -2184,7 +2193,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 r"(?<![A-Za-z0-9_-])" + re.escape(source_key[1]) + r"(?![A-Za-z0-9_-])", source) is not None
                         except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
                             criterion_sources[source_key] = False
-            if evidence_subject(root) != subject:
+            if evidence_subject(root) != subject or supplied_subject != subject:
                 raise ValueError("subject changed during observation")
             _git(root, "diff", "--quiet", "--no-ext-diff", "--no-textconv", subject["revision"], "--")
             report["checkoutClean"] = clean_git_checkout(root)
