@@ -983,7 +983,33 @@ const BODY_CONTEXT_INDEX = 5;
 // At the edge of the first tail chunk, even the whole notification
 // may be missing. Seek the session start within the original read cap.
 // A prior context separates later turns from this initial opening.
-function needsFirstOpening(rows, start) {
+// Look behind an attributed app delivery for the permissions in force
+// before its adjacent settings and start. Never derive them from the rebuild.
+function delegationPermissions(rows, end, binding, context) {
+  let ordinal = context.ordinal, until = rolloutUtcTime(context.timestamp);
+  for (let i = end - 1; i >= 0; --i) {
+    const line = parseRow(rows[i]);
+    const at = rolloutUtcTime(line?.timestamp);
+    if (!at || !until || at > until || !integer(line.ordinal) || line.ordinal !== --ordinal) return null;
+    until = at;
+    if (line.type !== 'world_state') continue;
+    const p = line.payload;
+    if (p?.full !== true && !Object.hasOwn(p?.state ?? {}, 'permissions')) continue;
+    const fingerprint = worldPermissionHash(p);
+    const mode = parseRow(rows[end - 1]).payload.collaboration_mode_kind;
+    // The initial directory can omit environments. The bound session,
+    // settings and context still have to agree on cwd. A rebuild needs it.
+    return fingerprint && producerKeys(p, ['full', 'state']) && p.state.model?.model === context.payload.model &&
+      p.state.collaboration_mode?.model === context.payload.model && worldMatches(p.state, context.payload.model, mode, binding.cwd)
+      ? fingerprint : null;
+  }
+  return undefined;
+}
+
+function needsFirstOpening(rows, start, binding) {
+  if (start > 0 && rows[0].offset && parseRow(rows[start - 1])?.payload?.turn_attribution?.turn_trigger === 'app_tool_send_message') {
+    return delegationPermissions(rows, start, binding, parseRow(rows[start])) === undefined;
+  }
   return start >= 0 && start < MAX_OPENING_ROWS && rows[0].offset !== 0 &&
     startsWithBodyDirectory(rows, start, true);
 }
@@ -1738,16 +1764,16 @@ function worldPermissionHash(payload) {
     ? sha(permission) : null;
 }
 
-function compactionWorldMatches(line, binding, turn, model, mode, permissionsHash) {
+function compactionWorldMatches(line, binding, turn, model, mode, permissionsHash, root = turn) {
   const state = line.payload?.state;
-  return line.type === 'world_state' && nativeExecutionRecord(line, binding, turn, turn, model) &&
+  return line.type === 'world_state' && nativeExecutionRecord(line, binding, turn, root, model) &&
     state?.collaboration_mode?.mode === mode && state?.collaboration_mode?.model === model &&
     state?.permissions && sha(state.permissions) === permissionsHash;
 }
 
-function compactionEndMatches(line, binding, turn, markerMs, priorMs) {
+function compactionEndMatches(line, binding, turn, markerMs, priorMs, root = turn) {
   const p = line.payload;
-  return completedCompaction(line, binding.sessionId, turn) && executionIdsMatch(p, binding.sessionId, turn, turn) &&
+  return completedCompaction(line, binding.sessionId, turn) && executionIdsMatch(p, binding.sessionId, turn, root) &&
     integer(p.started_at_ms) && integer(p.completed_at_ms) &&
     p.started_at_ms <= markerMs && p.completed_at_ms >= priorMs && p.completed_at_ms <= Date.parse(line.timestamp);
 }
@@ -1758,18 +1784,21 @@ function compactionEndMatches(line, binding, turn, markerMs, priorMs) {
 function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, previousContext) {
   const p = line.payload, at = rolloutUtcTime(line.timestamp), n = prior?.step ?? 0;
   const turn = edge.turnId, model = edge.candidateModel, original = edge.context ?? previousContext;
+  const root = edge.delegationRoot ?? turn;
   if (!p || typeof p !== 'object' || !producerKeys(line, ['timestamp', 'ordinal', 'type', 'payload']) ||
       !integer(line.ordinal) || !at || prior && (line.ordinal !== prior.ordinal + 1 || at < prior.at)) return false;
   if (n === 0) {
     const usage = p.latest_token_usage_record;
-    if (line.type !== 'compacted' || !nativeExecutionRecord(line, binding, turn, turn, original.model, edge.attribution) ||
-        !nativeRootUsage({type: 'token_usage_record', payload: usage}, binding, turn, model) ||
+    if (line.type !== 'compacted' || !nativeExecutionRecord(line, binding, turn, root, original.model, edge.attribution) ||
+        !nativeRootUsage({type: 'token_usage_record', payload: usage}, binding, turn, model, root) ||
         !edge.complete && (line.ordinal !== edge.ordinal + 1 || at < edge.at || sha(usage) !== edge.usageHash) ||
-        usage.response_id !== p.compaction_response_id || !permissionsHash && !edge.firstPermissions ||
+        (edge.delegationRoot ? !boundedText(p.compaction_response_id, 200) ||
+          usage.response_id === p.compaction_response_id || sha(usage) !== edge.delegatedUsageHash :
+          usage.response_id !== p.compaction_response_id) || !permissionsHash && !edge.firstPermissions ||
         !Object.entries(p.resume_metadata.previous_turn_settings).every(([key, value]) =>
           Object.hasOwn(original, key) && canonical(original[key]) === canonical(value))) return false;
   } else if (n === 1) {
-    if (!compactionWorldMatches(line, binding, turn, model, edge.mode, permissionsHash)) return false;
+    if (!compactionWorldMatches(line, binding, turn, model, edge.mode, permissionsHash, root)) return false;
   } else if (n === 2) {
     if (edge.complete ? line.type !== 'turn_context' || canonical(p) !== canonical(edge.context) :
         !checkpointRootContext({...edge, ordinal: prior.ordinal, at: prior.at}, line, binding, original)) return false;
@@ -1780,7 +1809,7 @@ function nextCheckpointRebuild(prior, line, binding, edge, permissionsHash, prev
   } else if (n === 4) {
     if (!tokenCountEvent(line)) return false;
   } else {
-    if (!compactionEndMatches(line, binding, turn, prior.markerMs, prior.rowMs)) return false;
+    if (!compactionEndMatches(line, binding, turn, prior.markerMs, prior.rowMs, root)) return false;
     return null;
   }
   return {step: n + 1, ordinal: line.ordinal, at, markerMs: prior?.markerMs ?? Date.parse(line.timestamp),
@@ -1813,8 +1842,8 @@ function adoptedPreContextCompaction(rows, index, binding, {turn, previousContex
   return nextModel;
 }
 
-function nativeRootUsage(line, binding, turn, model) {
-  return line?.type === 'token_usage_record' && nativeExecutionRecord(line, binding, turn, turn, model) &&
+function nativeRootUsage(line, binding, turn, model, root = turn) {
+  return line?.type === 'token_usage_record' && nativeExecutionRecord(line, binding, turn, root, model) &&
     (!Object.hasOwn(line.payload, 'model') || line.payload.model === model);
 }
 
@@ -1946,7 +1975,9 @@ function originMatcher(line, prior, binding, promptHash, retainedEnd = 0, restar
         (!Object.hasOwn(candidate.payload, 'turn_id') || candidate.payload.turn_id === binding.turnId) &&
         text(settings?.model) && settings.model === line.payload.model &&
         text(settings.cwd) && path.isAbsolute(settings.cwd) && samePath(settings.cwd, binding.cwd)) return null;
-    if (inputHash(candidate, binding, promptHash) === promptHash) return true;
+    if (inputHash(candidate, binding, promptHash) === promptHash) {
+      return attribution?.turn_trigger !== 'app_tool_send_message' || toolTurn && messageIds.size > 0;
+    }
     // Same-turn history before the first Hook input is still source-bound.
     // No human match is supplied: this cannot skip an uncovered UI input.
     const at = Date.parse(candidate?.timestamp);
@@ -2838,7 +2869,7 @@ function scanNativeInputs(...args) {
 function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHash, sourceRef, stream, header) {
   const start = stream ? 0 : Number.isSafeInteger(scan.adoptedStartIndex) ? scan.adoptedStartIndex :
     retryOrigin(rows, binding, scan.anchorHash, scan.retainedCursor);
-  if (start < 0 || !stream && !scan.adoptedReceipts && !scan.retainedCursor && needsFirstOpening(rows, start)) {
+  if (start < 0 || !stream && !scan.adoptedReceipts && !scan.retainedCursor && needsFirstOpening(rows, start, binding)) {
     return empty('native-input-origin-unavailable');
   }
   // The two copies of the initial Skill directory can span the header.
@@ -2887,6 +2918,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   const matchedTurns = new Set();
   let openingWitness = null, compactedAt = null, restoredAt = null;
   let hookRebuild = null, hookPermissions, hookSettings;
+  let delegationPin = null, delegatedUsageHash = null;
   let openingStart = null, canReopen = true;
   const fromHeader = stream && tailOffset === 0;
   if (fromHeader) header = [];
@@ -3157,12 +3189,35 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       hookRoot = opening.root;
       openingWitness = opening;
       hookPermissions = retainBaseline(scan.permissionBaseline ?? undefined, opening.permissions);
+      const pin = scan.originOpening;
+      if (opening.start?.turn_attribution?.turn_trigger === 'app_tool_send_message' && opening.settings) {
+        const records = start ? rows : header, end = start || header.length;
+        const preceding = end >= 2 && parseRow(records[end - 2]);
+        const mode = opening.start.collaboration_mode_kind;
+        if (preceding?.payload?.type === 'thread_settings_applied' &&
+            parseRow(records[end - 1])?.payload?.type === 'task_started' &&
+            opening.root !== binding.turnId && opening.root === payload.root_turn_id &&
+            producerKeys(preceding.payload, ['type','thread_id','thread_settings']) &&
+            checkpointPermissionsMatch(payload, opening.settings, 'settings') &&
+            composerCollaborationMatches(opening.settings.collaboration_mode, mode, payload.model)) {
+          const offset = records[end - 2].offset;
+          const permissions = start && !scan.retainedCursor ? delegationPermissions(records, end, binding, line)
+            : pin?.offset === offset && pin.delegationPermissionsSha256;
+          const digest = start ? openingBytesDigest(tail.subarray(0, anchorOffset - tailOffset), anchorOffset, offset) : pin?.sha256;
+          if (permissions && digest) {
+            delegationPin = {offset, sha256: digest, delegationPermissionsSha256: permissions};
+            hookPermissions = retainBaseline(hookPermissions, permissions);
+            hookSettings = sha(composerSettingsIdentity(opening.settings));
+          }
+        }
+      }
+      if (pin?.delegationPermissionsSha256 && !delegationPin) return empty('native-input-evidence-changed');
     }
     // A later turn can include a previously reconciled human record.
     if (origin === false && (!user || turn === binding.turnId)) return empty('native-input-origin-unavailable');
     const pairedStart = !stream && header?.length && !start &&
       payload?.effort === 'persistent' && !Object.hasOwn(payload, 'collaboration_mode');
-    if ((stream || pairedStart) && index === start && !prior) {
+    if ((stream || pairedStart) && index === start && !prior && !delegationPin) {
       if (line.type !== 'turn_context' || payload?.turn_id !== binding.turnId) return empty('native-input-origin-unavailable');
       if (stream) matchOrigin = originMatcher(line, null, binding, scan.anchorHash, scan.retainedCursor.endOffset);
       if (checkUnsealed && splitModeContext(line) && !scan.originOpening) {
@@ -3870,6 +3925,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     // checkpoints can establish its digest only inside a fully sealed rebuild.
     const rebuilding = rebuild || line.type === 'compacted';
     let rebuildingContext = rebuild?.step === 2;
+    const delegation = delegationPin && turn === binding.turnId &&
+      openingWitness?.start?.turn_attribution?.turn_trigger === 'app_tool_send_message';
+    if (delegation && line.type === 'token_usage_record') {
+      delegatedUsageHash = nativeRootUsage(line, binding, turn, model, hookRoot) ? sha(payload) : null;
+    }
     // A Hook can be the last input before a rebuild on either side of
     // the retained cursor. Check the *prior* permissions and settings and
     // the complete ordered sequence even in the short reader.
@@ -3882,7 +3942,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       }
       const permissions = hookRebuild.permissions;
       const next = nextCheckpointRebuild(prior, line, binding, edge, permissions, previousContext);
-      if (next === false && prior.step >= 3) matchedConflict = true;
+      if (next === false && (edge.delegationRoot || prior.step >= 3)) matchedConflict = true;
       if (prior.step === 2 && next) rebuildingContext = true;
       hookRebuild = next ? {...hookRebuild, prior: next} : null;
     } else if (checkHookEdges && !freshRoot && line.type === 'world_state' &&
@@ -3906,18 +3966,23 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           executionIdsMatch(payload.latest_token_usage_record, binding.sessionId, turn, root);
         compactedAt = legacy || at && at >= hookAt && desktop ? {index, turn, at, legacy} : null;
         const settings = latestSettings ?? openingWitness?.settings;
-        if (integer(line.ordinal) && at && at >= hookAt && turn === root && attr && !rebuild &&
+        if (integer(line.ordinal) && at && at >= hookAt && (turn === root || delegation) && attr && !rebuild &&
             hookSettings && settings?.model === model && consistentComposerEffort(settings) &&
             checkpointPermissionsMatch(previousContext, settings, 'settings')) {
           const mode = taskStart?.payload.collaboration_mode_kind ?? openingWitness?.start?.collaboration_mode_kind;
           const view = pairedContext(previousContext, settings, mode);
           const edge = {turnId: turn, candidateModel: model, context: previousContext, settings,
             mode: turnMode ?? view.collaboration_mode?.mode, attribution: attr, complete: true};
+          if (delegation) Object.assign(edge, {delegationRoot: root, delegatedUsageHash, mode});
           const permissions = hookPermissions === undefined ? permissionsHash : hookPermissions;
           edge.firstPermissions = hookPermissions === undefined && !permissions && !permissionsChanged &&
             turn === binding.turnId && view !== previousContext && !scan.permissionBaseline;
           const prior = nextCheckpointRebuild(null, line, binding, edge, permissions, previousContext);
           if (prior) hookRebuild = {edge, permissions, prior};
+        }
+        if (delegation) {
+          if (!hookRebuild) matchedConflict = true;
+          delegatedUsageHash = null;
         }
       } else if (compactedAt?.turn === turn && index === compactedAt.index + 1 &&
           !compactedAt.legacy && at && at >= compactedAt.at && line.type === 'world_state' &&
@@ -4623,7 +4688,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   if (ancestor && previousOrdinal !== ancestor.endOrdinalExclusive - 1) return empty('native-input-evidence-changed');
   // A genuine pending input still needs to be shown. It prevents saving and
   // its own reconciliation rechecks the conflicting edge before acceptance.
-  if ((matchedConflict || hookRebuild?.prior.step >= 3) && !pendingInputs.length) {
+  if ((matchedConflict || hookRebuild?.edge.delegationRoot || hookRebuild?.prior.step >= 3) && !pendingInputs.length) {
     return empty('native-input-control-unrecognized');
   }
   if (extension && !prefixTurnMatched || !ancestor && ((scan.sealedByOffset ? !inputIndex || !seenTurnContexts.has(hooks[inputIndex - 1].turnId) ||
@@ -4699,7 +4764,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     rows.slice(Math.max(0, i - MAX_OPENING_ROWS - 1), i), parseRow(rows[i]), source,
     tail.subarray(0, rows[i].offset - tailOffset), rows[i].offset);
   const firstPair = !stream && !scan.retainedCursor && !scan.adoptedReceipts && !withDirectory &&
-    start >= 2 && pairAt(start, binding);
+    start >= 2 && (delegationPin || pairAt(start, binding));
   const nextPair = advancePermissions && pairAt(nextIndex, next.source);
   if (pendingDirectory) return empty('native-adopted-permission-delta-unverified');
   if (ancestor?.segmented && adoptedBoundary) {
@@ -7650,7 +7715,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         // Context after reconciliation also verifies the original input prefix.
         if (requiredScan) {
           const start = retryOrigin(rows, binding, requiredScan.anchorHash);
-          return start >= 0 && !needsFirstOpening(rows, start) || null;
+          return start >= 0 && !needsFirstOpening(rows, start, binding) || null;
         }
         const boundary = retry ? retryOrigin(rows, binding, options.retryInputSha256) >= 0
           : contextTailReady(rows, execution);

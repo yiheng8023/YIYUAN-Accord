@@ -526,6 +526,9 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                'wrong-kind', 'wrong-kind-payload', 'unknown-key')
     foreign_edges = {'foreign-close': 0, 'foreign-start': 1, 'foreign-context': 2}
 
+    def test_delegation_rebuild_requires_the_original_permissions_usage_and_opening(self):
+        self.check_origin_case('rebuild')
+
     def test_tool_started_origin_requires_attributed_pair_and_real_user(self):
         for variant in ('paired', 'delegation', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
             with self.subTest(variant=variant), self.app_message_fixture() as case:
@@ -560,7 +563,7 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 'receiver_turn_id': turn, 'receiver_message_id': data['id'],
                 'text': 'Sender history is only transport context.'}}
         done = dict(data, type='FunctionCallOutput')
-        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream'):
+        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream', 'rebuild'):
             done['kind'] = 'delegation'
         if variant == 'wrong-kind':
             done['kind'] = 'message'
@@ -584,6 +587,9 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.receipt_path().unlink()
         else:
             selected.extend(rows[2:])
+        if variant == 'rebuild':
+            self.check_delegation_rebuild(transcript, selected, stamp)
+            return
         self.write_rollout(transcript, [dict(row, timestamp=stamp, ordinal=i)
                                         for i, row in enumerate(selected)])
         before = self.state_snapshot()
@@ -662,6 +668,89 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(saved['revision'], 2)
             self.assertEqual(saved['nativeInputOriginProof']['cursor']['endOffset'], transcript.stat().st_size)
             self.assertEqual(self.receipt_path().read_bytes(), before_receipt)
+
+
+    def check_delegation_rebuild(self, path, rows, stamp):
+        thread, model = self.turn_metadata['session_id'], self.turn_metadata['model']
+        context = rows[2]['payload']
+        turn, root = context['turn_id'], context['root_turn_id']
+        mode = context.pop('collaboration_mode')
+        permissions = dict(approval_policy='on-request', approvals_reviewer='user', permission_profile='standard')
+        context.update(**permissions, effort='xhigh')
+        settings = applied_settings(thread, dict(permissions, model=model, cwd=str(self.work),
+            collaboration_mode={'mode': 'default', 'settings': dict(model=model, reasoning_effort='xhigh')},
+            reasoning_effort='xhigh'))
+        world = rollout_record('world_state', {'full': True, 'state': {
+            'permissions': {'instructions': 'prior policy', 'approved_command_prefixes': []},
+            'environments': {'environments': {'local': {'cwd': str(self.work)}}},
+            'collaboration_mode': {'mode': mode['mode'], 'model': model}, 'model': {'model': model}}})
+        later = deepcopy(settings)
+        observed = later['payload']['thread_settings']
+        observed['reasoning_effort'] = observed['collaboration_mode']['settings']['reasoning_effort'] = 'persistent'
+        usage = self.response_usage_record(turn)
+        usage['payload'].update(root_turn_id=root, model=model)
+        initial_world = deepcopy(world)
+        del initial_world['payload']['state']['environments']
+        prefix = [rows[0], initial_world, rollout_item('message', role='assistant', content='x' * 1100000),
+                  settings, *rows[1:], later, usage]
+        millis = int(dt.datetime.fromisoformat(stamp).timestamp() * 1000)
+        marker = rollout_record('compacted', dict(compaction_response_id='separate-response',
+            latest_token_usage_record=usage['payload'], retained_context={}, replacement_history=[],
+            replacement_history_metadata=[], resume_metadata=dict(multi_agent_version='v2',
+            last_started_turn_id=turn, turn_attribution=rows[1]['payload']['turn_attribution'],
+            previous_turn_settings={'model': model})))
+        frames = [marker, world, rows[2], later, rollout_event('token_count', info={}, rate_limits={}),
+                  rollout_event('item_completed', thread_id=thread, turn_id=turn, started_at_ms=millis,
+                      completed_at_ms=millis, item={'type': 'ContextCompaction', 'id': 'rebuild'})]
+        def write(records):
+            self.write_rollout(path, [dict(row, timestamp=stamp, ordinal=i) for i, row in enumerate(records)])
+        def evidence():
+            return self.native_input_preview()['nativeInputEvidence']
+        write(prefix + frames)
+        initial = evidence()
+        self.assertEqual(initial['state'], 'observed', initial)
+        for change in ('permissions', 'root', 'usage', 'response', 'settings', 'incomplete', 'gap', 'unpaired',
+                       'no-world', 'replayed', 'late', 'duplicate-start'):
+            with self.subTest(change=change):
+                bad = deepcopy(frames)
+                if change == 'permissions':
+                    bad[1]['payload']['state']['permissions']['instructions'] = 'different policy'
+                elif change == 'root':
+                    bad[0]['payload']['resume_metadata']['turn_attribution']['root_turn_id'] = turn
+                elif change == 'usage':
+                    bad[0]['payload']['latest_token_usage_record']['response_id'] = 'different'
+                elif change == 'response':
+                    bad[0]['payload']['compaction_response_id'] = usage['payload']['response_id']
+                elif change == 'settings':
+                    bad[3]['payload']['thread_settings']['permission_profile'] = 'other'
+                elif change == 'incomplete':
+                    bad = bad[:2]
+                elif change == 'gap':
+                    bad.insert(1, rows[-1])
+                elif change == 'replayed':
+                    bad.extend(frames)
+                elif change == 'late':
+                    bad[5]['payload']['started_at_ms'] += 500
+                sources = {'unpaired': prefix[:6] + prefix[8:], 'no-world': prefix[:1] + prefix[2:],
+                           'duplicate-start': prefix[:5] + prefix[4:]}
+                write(sources.get(change, prefix) + bad)
+                self.assertEqual(evidence()['state'], 'unknown')
+        write(prefix)
+        preview = self.native_input_preview()
+        self.assert_bound(preview['epoch'], 0, **output_contract('Track human input', 'Wait'))
+        state = self.read_checkpoint()
+        self.assertIn('delegationPermissionsSha256', state['originOpening'])
+        self.assertNotIn('originPermissions', state)
+        write(prefix + frames)
+        reread = evidence()
+        self.assertEqual(reread['state'], 'observed', reread)
+        self.assertEqual(reread['cursor'], initial['cursor'])
+        self.assertEqual([r['itemId'] for r in reread['records']], ['actual-human'])
+        before = self.state_snapshot()
+        settings['payload']['thread_settings']['permission_profile'] = 'modified'
+        write(prefix + frames)
+        self.assertEqual(evidence()['state'], 'unknown')
+        self.assert_unchanged(before)
 
 
 class ApplicationGraphTests(NativeStateMcpFixture, unittest.TestCase):

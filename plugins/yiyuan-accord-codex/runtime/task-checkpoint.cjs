@@ -773,7 +773,9 @@ function checkpointOriginProof(input, request, state, {historical = false, proof
     fail('invalid-native-input-origin-proof');
   }
   const opening = state.originOpening;
-  if (opening !== undefined && (keys(opening) !== 'offset,proofSha256,sha256' ||
+  if (opening !== undefined && (keys(opening) !== 'offset,proofSha256,sha256' &&
+      !(keys(opening) === 'delegationPermissionsSha256,offset,proofSha256,sha256' &&
+        typeof opening.delegationPermissionsSha256 === 'string' && /^[a-f0-9]{64}$/.test(opening.delegationPermissionsSha256)) ||
       !Number.isSafeInteger(opening.offset) || opening.offset <= 0 || opening.offset >= saved.anchorOffset ||
       saved.anchorOffset - opening.offset >= 65536 ||
       typeof opening.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(opening.sha256) ||
@@ -938,7 +940,8 @@ function selectedInputOrigin(input, request, state) {
 function openingFor(state, proof) {
   return proof && proof === state?.nativeInputOriginProof ? state.originOpening : undefined;
 }
-function openingDigest(proof, {offset, sha256}) {
+function openingDigest(proof, {offset, sha256, delegationPermissionsSha256}) {
+  if (delegationPermissionsSha256) return sha(canonical(['delegation-opening/v1', proof, offset, sha256, delegationPermissionsSha256]));
   return sha(canonical(['paired-opening/v1', proof, offset, sha256]));
 }
 function baselineDigest(proof, permissions, restart) {
