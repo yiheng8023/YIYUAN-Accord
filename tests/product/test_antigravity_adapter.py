@@ -95,7 +95,14 @@ async function exercise(scenario) {
   let calls=[], owners=[], reviews=[], closed=0, connects=0, inFlight=false, notify;
   if (scenario==='missing') state.originals=[];
   if (scenario==='no-grant') state.route.authorityRef='';
-  if (scenario==='room') state.budget.anticipated=4;
+  const changed=['extra-cost','other-basis','other-role','other-grant','other-progress'];
+  const lateAt={'source-working':'working','receiver-working':'working','source-delivered':'continued',
+    'receiver-delivered':'continued','lost-delivered':'continued','newer-record':'continued'};
+  let sourceNotify, unexpected, cancelledInFlight=false;
+  if (['room','entry-room'].includes(scenario)) state.budget.anticipated=4;
+  if (scenario==='entry-over') state.budget.anticipated=6;
+  if (['entry-quota','entry-quota-change','entry-spent'].includes(scenario))
+    state.limit={sessionId:'current',allowed:1,used:scenario==='entry-spent'?1:0,evidence:'quota'};
   if (scenario==='limited') {
     state.budget.anticipated=4;
     state.limit={sessionId:'current',allowed:1,used:1,evidence:'controller quota'};
@@ -110,16 +117,26 @@ async function exercise(scenario) {
       }
       return copy(state);
     },
-    async compareAndSet(before,after) {
+    async compareAndSet(before,after,{signal}) {
       if (!isDeepStrictEqual(before,state) || scenario==='raced') return false;
       assert.equal(after.revision,before.revision+1);
       if (after.owner==='successor') assert.ok(reviews.includes('check'));
       owners.push(after.owner);
       state=copy(after);
+      if (lateAt[scenario] && after.transfer?.phase===lateAt[scenario]) {
+        if (scenario.startsWith('source-')) sourceNotify(update);
+        else notify({sessionId:'successor',update:{sessionUpdate:'tool_call'}});
+        cancelledInFlight=signal.aborted;
+        if (scenario==='lost-delivered') throw Error('lost after write');
+        if (scenario==='newer-record') {
+          state.revision++;state.originals.push({id:'stop',text:'Pause.'});
+        }
+      }
       if (scenario==='lost-claim') throw Error('unknown');
       return true;
     },
-    async connect({signal}) {
+    async connect({signal,onUnexpectedUpdate}) {
+      unexpected=onUnexpectedUpdate;
       assert.equal(state.owner,null);connects++;
       return {async request(method,p,{onUpdate}) {
         calls.push(method);
@@ -145,23 +162,31 @@ async function exercise(scenario) {
         if (!inFlight) assert.equal(state.owner,null);
         inFlight=true;
         if (state.originals.length===3) assert.match(msg,/16:30/);
-        if (['late','overflow','overbudget'].includes(scenario)&&state.originals.length===2) {
+        if (['late','overflow','overbudget',...changed].includes(scenario)&&state.originals.length===2) {
           state.revision++;state.originals.push({id:'three',text:'Change to 16:30 only.'});
           state.next='Present updated schedule.';state.after='Check revised notice.';
           if (scenario==='overflow') state.next='y'.repeat(131072);
           if (scenario==='overbudget') state.budget.next=95;
+          if (scenario==='extra-cost') state.budget.next++;
+          if (scenario==='other-basis') state.budget.sourceRef='different task';
+          if (scenario==='other-role') state.delegate='instead of Lin';
+          if (scenario==='other-grant') state.route.authorityRef='replacement';
+          if (scenario==='other-progress') state.progress='Already sent.';
         }
         if (scenario==='revoked') {state.revision++;state.route.authorityRef=''}
         if (scenario==='replaced') {state.revision++;state.originals[0].text='Rewritten'}
         const update={sessionId:scenario==='foreign'?'other':'successor',update:{
           sessionUpdate:scenario==='tool'?'tool_call':'agent_message_chunk',
-          content:{type:'text',text:scenario==='empty'?' ':'Lin checks only, paused'}}};
+          content:{type:'text',text:scenario==='large-answer'?'z'.repeat(65537):
+            scenario==='empty'?' ':'Lin checks only, paused'}}};
         if (scenario==='initial-target-usage')
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,used:0}});
         onUpdate(update);
+        if (scenario==='large-answer'||scenario==='tool') cancelledInFlight=signal.aborted;
         const stage=state.transfer.phase;
         if (!['no-target-window','initial-target-usage'].includes(scenario)) {
-          const full=scenario==='full-at-check' || (scenario==='full-at-next' && stage==='working');
+          const full=scenario==='full-at-check' || (scenario==='full-at-next' && stage==='working') ||
+            (scenario==='full-at-after' && stage==='continuing');
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,
             used:full?100:scenario==='tight-target'?50:scenario==='bad-target-usage'?-1:20}});
         }
@@ -180,14 +205,19 @@ async function exercise(scenario) {
         if (scenario==='after-start') {state.revision++;state.originals.push({id:'three',text:'Pause this too'})}
       }
       if (scenario==='late-tool') notify({sessionId:'successor',update:{sessionUpdate:'tool_call'}});
+      if (scenario==='orphan-update') unexpected();
       if (scenario==='bad') return null;
       return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
         transferId:record.transfer.id,receiverId:'successor',revision:scenario==='stale'?0:record.revision};
     },
-    async release({sourceId,receiverId,record}) {
+    async release({sourceId,receiverId,record,signal}) {
       assert.equal(sourceId,'current');assert.equal(receiverId,'successor');
       assert.ok(reviews.includes('next'));assert.equal(state.owner,'successor');
       closed++;
+      if (scenario==='late-release') {
+        sourceNotify(update);
+        cancelledInFlight=signal.aborted;
+      }
       return {sourceId,receiverId,stopped:scenario!=='live',evidence:'process exit',
         revision:scenario==='old-release'?record.revision-1:record.revision,
         transferId:scenario==='different-release'?'earlier':record.transfer.id};
@@ -212,10 +242,26 @@ async function exercise(scenario) {
         if (scenario==='entry-lost') throw Error('unknown');
         if (scenario==='entry-cancelled') stop.abort();
         if (scenario==='entry-replaced') state.originals[1].text='different request';
+        if (scenario==='entry-quota'||scenario==='entry-quota-change') {
+          state.revision++;state.progress='Draft complete.';state.limit.used++;
+          if (scenario==='entry-quota-change') state.limit.evidence='other controller';
+        }
+        if (scenario==='entry-prior') {state.revision++;state.originals[0].text='Send it.'}
+        if (scenario==='entry-cost') {state.revision++;state.budget.next++}
+        if (scenario==='entry-route') {state.revision++;state.route.authorityRef='different grant'}
+        if (scenario==='entry-revision') {state.revision--;state.progress='older draft'}
+        if (scenario==='entry-append') {
+          state.revision++;state.originals.push({id:'three',text:'Change to 16:30 only.'});
+          state.next='Present updated schedule.';state.after='Check revised notice.';
+        }
         return terminal;
       }};
       const ordinary=sourceTurn({sessionId,taskId:'duty',turnId:'ordinary',timeoutMs:5000,originalId:'two'},client,io);
       const reply=await ordinary(params,{signal:stop.signal,onUpdate:()=>seen++});
+      if (scenario==='entry-spent') {
+        assert.equal(sent,0);assert.equal(seen,0);assert.equal(state.sourceRequest,undefined);
+        return reply.continuity;
+      }
       assert.equal(sent,1);assert.equal(seen,2);
       if (scenario!=='entry-lost') assert.deepEqual(reply.result,terminal);
       assert.equal((await ordinary(params)).continuity.state,'hold');assert.equal(sent,1);
@@ -224,6 +270,7 @@ async function exercise(scenario) {
       return reply.continuity;
     }
     const t=call();
+    sourceNotify=t.update;
     if (scenario==='initial-usage') t.update(update);
     if (scenario!=='empty-source') t.update(chunk);
     if (!['unknown','initial-usage'].includes(scenario)) t.update(update);
@@ -235,7 +282,8 @@ async function exercise(scenario) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
-  if (['ordinary','late','limited','private','entry-normal'].includes(scenario)) {
+  if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota',
+       'entry-append','full-at-after'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.equal(result.receiverId,'successor');
     assert.equal(state.transfer.phase,'continued');
@@ -244,18 +292,22 @@ async function exercise(scenario) {
     assert.equal(prompts,scenario==='late'?4:3);
     assert.equal(connects,1);
     assert.deepEqual(reviews,['check','next','after']);
-    if (scenario==='entry-normal') assert.equal(owners.shift(),'current');
+    if (scenario.startsWith('entry-')) assert.equal(owners.shift(),'current');
+    if (scenario==='full-at-after') assert.equal(state.transfer.after.remaining,0);
+    if (scenario.startsWith('entry-'))
+      assert.equal(state.transfer.reason,scenario==='entry-quota'?'source-turn-limit':'forecast');
     assert.ok(owners[0]===null&&!owners.includes('current'));
-  } else if (scenario==='room') {
+  } else if (scenario==='room'||scenario==='entry-room') {
     assert.equal(result.state,'stay');assert.equal(connects,0);
   } else {
     assert.equal(result.state,'hold',scenario);
     if (['missing','unknown','raced','lost-claim','no-grant','bad-usage','other','pending-tool','abort',
         'oversize','blocked','entry-replaced','entry-lost','entry-cancelled','initial-usage','initial-only',
-        'empty-source'].includes(scenario))
+        'empty-source','entry-spent','entry-quota-change','entry-prior','entry-cost','entry-route',
+        'entry-revision'].includes(scenario))
       assert.equal(connects,0);
     if (['oversize','blocked'].includes(scenario)) assert.equal(state.transfer,null);
-    if (['deny','stale','late-tool','overflow','overbudget'].includes(scenario)) {
+    if (['deny','stale','late-tool','orphan-update','overflow','overbudget',...changed].includes(scenario)) {
       assert.equal(prompts,1);
       assert.equal(state.owner,null);
     }
@@ -267,10 +319,27 @@ async function exercise(scenario) {
     if (['tool','cancelled','foreign','lost','bad','empty','replaced','revoked','timeout'].includes(scenario))
       assert.ok(prompts===1&&state.owner===null);
     if (scenario==='after-start') assert.equal(prompts,2);
-    if (['live','old-release','different-release'].includes(scenario)) {
+    if (lateAt[scenario]||scenario==='late-release') {
+      assert.equal(cancelledInFlight,true);
+      const phase=lateAt[scenario]||'releasing';
+      assert.equal(prompts,{working:1,releasing:2,continued:3}[phase]);
+      assert.equal(closed,phase==='working'?0:1);
+      assert.equal(state.owner,'successor');
+      if (scenario==='newer-record') {
+        assert.equal(state.originals.at(-1).id,'stop');
+        assert.equal(state.transfer.phase,'continued');
+      } else {
+        assert.equal(state.transfer.phase,'recheck');
+        assert.equal(state.transfer.observedPhase,phase);
+        assert.equal(state.transfer.receiverId,'successor');
+      }
+    } else if (['live','old-release','different-release'].includes(scenario)) {
       assert.equal(prompts,2);assert.equal(closed,1);
     }
     else assert.equal(closed,0);
+    if (scenario==='tool'||scenario==='large-answer') {
+      assert.equal(cancelledInFlight,true);assert.equal(prompts,1);assert.equal(reviews.length,0);
+    }
   }
   if (state.transfer && !scenario.startsWith('entry-')) {
     const old=calls.length;
@@ -283,8 +352,16 @@ async function exercise(scenario) {
   'after-start','live','timeout','late-tool','deny','stale','overflow','overbudget','oversize','blocked',
   'private','limited','full-at-check','full-at-next','tight-target','bad-target-usage','no-target-window',
   'old-release','different-release','alias','hidden','entry-normal','entry-replaced','entry-lost',
-  'entry-cancelled','initial-only','empty-source','initial-usage','initial-target-usage'])
-    await exercise(s);console.log('verified')})().catch(e=>{console.error(e);process.exitCode=1});
+  'entry-cancelled','initial-only','empty-source','initial-usage','initial-target-usage',
+  'entry-room','entry-over','entry-quota','entry-quota-change','entry-spent','entry-prior','entry-cost',
+  'entry-route','entry-revision','extra-cost','other-basis','other-role','other-grant','other-progress',
+  'full-at-after','source-working','receiver-working','source-delivered','receiver-delivered',
+  'lost-delivered','late-release','newer-record','large-answer','entry-append','orphan-update']) {
+    try { await exercise(s); }
+    catch(e) { console.error(s, e.message); process.exitCode=1; }
+  }
+  if (!process.exitCode) console.log('verified');
+})().catch(e=>{console.error(e);process.exitCode=1});
 """
         module = self.package / 'scripts/accord-handoff.cjs'
         self.assertEqual(module.read_bytes(), (builder.ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())

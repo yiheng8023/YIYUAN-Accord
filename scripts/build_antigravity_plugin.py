@@ -209,6 +209,9 @@ On an integrated ACP client, check the reservation before sending again.
 When no result is visible, reconcile that request first. If the receiver
 lacks room for the next work and corrections, shorten the work while the
 source remains recoverable. Installation alone connects no active session.
+Late notifications can stop an active handoff even after ownership changes.
+Recheck the recorded writer, original instructions and actual effects.
+Keep new pauses. Never infer that cancellation undid an earlier write.
 
 Use the correction from a verified handoff, quote or direct chat reference.
 Permission to apply it grants no history search.
@@ -418,6 +421,19 @@ checks for both the answers and the previous writer's exit. The adapter
 uses reported capacity, planned work, likely input and any enforced turn limit.
 It can pass work to another session without a handoff instruction from you.
 If the outcome is uncertain, check the existing request before sending again.
+
+Client implementers should keep one durable revision for every change. Use
+the same atomic comparison for all writers. Charge each enforced source turn
+once. Preserve the forecast and its evidence when appending corrections.
+Forward late updates to the original handler and unexpected receiver events
+to `onUnexpectedUpdate` on the connection. Honor the abort signal even
+while reserving work or releasing a writer.
+
+On `hold`, read the actual record and inspect any pending effect. A
+`recheck` phase preserves the last observed writer and phase. A newer
+record or an expired deadline can prevent that annotation. Confirm the
+writer and reconcile results before any retry. The final answer records
+work already done. Check capacity again before another request.
 
 This integration is optional. The hook gives guidance. Installing this package
 does not connect your app, transfer permissions or make a helper independent.

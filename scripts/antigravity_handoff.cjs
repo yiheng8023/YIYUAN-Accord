@@ -54,16 +54,37 @@ function requestText(record, stage) {
   return message;
 }
 
+// A correction can revise the work, but it cannot silently replace the
+// permission, earlier instructions, forecast or any other record field.
+function correction(before, latest) {
+  return latest.revision > before.revision && latest.originals.length > before.originals.length &&
+    same(latest.originals.slice(0, before.originals.length), before.originals) &&
+    same(latest, {...before, revision: latest.revision, originals: latest.originals,
+      next: latest.next, after: latest.after});
+}
+
+function checkLimit(record, starting = false) {
+  const {limit} = record;
+  if (limit == null) return;
+  // Only a limit enforced on this source can retire a healthy session.
+  check(limit.sessionId === record.sourceId && text(limit.evidence) && count(limit.used) &&
+    count(limit.allowed) && limit.allowed > 0 && limit.used <= limit.allowed, 'unconfirmed-source-limit');
+  if (starting) check(limit.used < limit.allowed, 'source-turn-limit');
+}
+
+function followsRequest(claimed, latest) {
+  if (claimed.limit == null && same(claimed, latest)) return true;
+  const ended = {...claimed, progress: latest.progress};
+  if (claimed.limit != null) ended.limit = {...claimed.limit, used: claimed.limit.used + 1};
+  return latest.revision > claimed.revision &&
+    (same(latest, {...ended, revision: latest.revision}) || correction(ended, latest));
+}
+
 function reasonToMove(record, window) {
   const {budget, limit} = record;
   const span = forecast(budget);
   check(span < window.size, 'shorter-work-span-needed');
-  if (limit != null) {
-    // Only a limit actually enforced by this caller can retire a healthy
-    // source. No estimate of model capacity is inferred from a turn count.
-    check(limit.sessionId === record.sourceId && text(limit.evidence) && count(limit.used) &&
-      count(limit.allowed) && limit.allowed > 0 && limit.used <= limit.allowed, 'unconfirmed-source-limit');
-  }
+  checkLimit(record);
   const exhausted = limit && limit.used === limit.allowed;
   if (!exhausted && span < window.size - window.used) return null;
   for (const stage of ['check', 'next', 'after']) requestText(record, stage);
@@ -72,12 +93,14 @@ function reasonToMove(record, window) {
 
 // Attach before the ordinary source turn. Feed that one request's native
 // notifications in order and call finish on its authenticated terminal reply.
-function watchTurn(source, io) {
+function watchTurn(source, io, claimed = null) {
   const {taskId, sessionId, turnId, timeoutMs} = source;
-  const key = {taskId, sessionId, turnId, sourceRequest: source.sourceRequest};
+  const key = {taskId, sessionId, turnId, sourceRequest: source.sourceRequest, claimed};
   let used, size, answered = false, blocked = false, ended = false;
+  const invalidated = new AbortController();
   function update(params) {
-    if (ended || params?.sessionId !== sessionId || !params?.update) { blocked = true; return; }
+    if (ended) { invalidated.abort(); return; }
+    if (params?.sessionId !== sessionId || !params?.update) { blocked = true; return; }
     const u = params.update;
     if (u.sessionUpdate === 'usage_update') {
       if (!validWindow(u)) blocked = true;
@@ -111,8 +134,8 @@ function watchTurn(source, io) {
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => { controller.abort(); reject(new Stop('outcome-unknown')); }, timeoutMs);
       });
-      const current = () => !blocked && performance.now() < until;
-      return await Promise.race([transfer(key, io, {used, size}, signal, current), timeout]);
+      const current = () => !signal.aborted && performance.now() < until;
+      return await Promise.race([observedTransfer(key, io, {used, size}, signal, current, invalidated), timeout]);
     } catch (err) {
       return hold(err instanceof Stop ? err.message : 'outcome-unknown');
     } finally {
@@ -124,10 +147,33 @@ function watchTurn(source, io) {
   return {update, finish};
 }
 
-async function transfer(source, io, window, signal, current) {
+// An in-flight commit can land after its basis was withdrawn. Stop business
+// work immediately. Only annotate the exact record observed on readback,
+// under the original deadline. Do not retry a business effect or undo a grant.
+async function observedTransfer(source, io, window, deadline, current, invalidated) {
+  const signal = AbortSignal.any([deadline, invalidated.signal]);
+  let attempted;
+  try {
+    const result = await transfer(source, io, window, {signal, current,
+      invalidate: () => invalidated.abort(), remember: next => { attempted = next; }});
+    check(!signal.aborted && current(), 'source-or-request-changed');
+    return result;
+  } finally {
+    if (invalidated.signal.aborted && attempted && current() && count(attempted.revision + 1)) {
+      const actual = await io.read({signal: deadline});
+      if (current() && same(actual, attempted)) {
+        const transfer = {...attempted.transfer, observedPhase: attempted.transfer.phase, phase: 'recheck'};
+        const held = {...attempted, revision: attempted.revision + 1, transfer};
+        check(await io.compareAndSet(structuredClone(attempted), held, {signal: deadline}) === true,
+          'ownership-unresolved');
+      }
+    }
+  }
+}
+
+async function transfer(source, io, window, {signal, current, invalidate, remember}) {
   const {sessionId: sourceId} = source;
-  let lateEvent = false;
-  const ensure = () => check(!lateEvent && !signal.aborted && current(), 'source-or-request-changed');
+  const ensure = () => check(!signal.aborted && current(), 'source-or-request-changed');
   const read = async () => {
     ensure();
     const snapshot = structuredClone(await io.read({signal}));
@@ -136,6 +182,7 @@ async function transfer(source, io, window, signal, current) {
     return snapshot;
   };
   let record = await read();
+  check(!source.claimed || followsRequest(source.claimed, record), 'source-changed');
   check(record.owner === sourceId && record.transfer === null, 'ownership-unresolved');
   const {route} = record;
   const reason = reasonToMove(record, window);
@@ -147,6 +194,7 @@ async function transfer(source, io, window, signal, current) {
     ensure();
     const next = {...record, revision: record.revision + 1, owner,
       transfer: {...record.transfer, ...change, phase}};
+    remember(next);
     check(count(next.revision) && await io.compareAndSet(structuredClone(record), structuredClone(next),
       {signal}) === true, 'ownership-unresolved');
     record = next;
@@ -155,7 +203,7 @@ async function transfer(source, io, window, signal, current) {
 
   await move('opening', null, {id: randomUUID(), window, sourceId, reason});
   ensure();
-  const client = await io.connect({signal});
+  const client = await io.connect({signal, onUnexpectedUpdate: invalidate});
   await unchanged();
   ensure();
   const info = await client.request('initialize', {protocolVersion: 1, clientCapabilities: {}}, {signal});
@@ -176,7 +224,7 @@ async function transfer(source, io, window, signal, current) {
     let answer = '', done = false, invalid = false, remaining;
     function onUpdate(params) {
       const u = params?.update;
-      if (done) lateEvent = true;
+      if (done || invalid) { invalidate(); return; }
       if (params?.sessionId !== receiverId || !u) invalid = true;
       else if (u.sessionUpdate === 'agent_message_chunk') {
         remaining = undefined;
@@ -188,6 +236,7 @@ async function transfer(source, io, window, signal, current) {
         else remaining = u.used ? u.size - u.used : undefined;
       } else if (u.sessionUpdate === 'agent_thought_chunk') remaining = undefined;
       else if (!['session_info_update', 'available_commands_update'].includes(u.sessionUpdate)) invalid = true;
+      if (invalid) invalidate();
     }
     ensure();
     const result = await client.request('session/prompt', {
@@ -203,9 +252,7 @@ async function transfer(source, io, window, signal, current) {
     if (stage === 'check' && !same(latest, record)) {
       // Only append-only corrections from the same caller may refresh this
       // read-only request. Never replay either piece of work.
-      check(latest.revision > record.revision && latest.owner === null && same(latest.transfer, record.transfer) &&
-        same(latest.route, route) && same(latest.limit, record.limit) && latest.originals.length > record.originals.length &&
-        same(latest.originals.slice(0, record.originals.length), record.originals), 'source-changed');
+      check(correction(record, latest), 'source-changed');
       check(reasonToMove(latest, window) === reason, 'forecast-changed');
       record = latest;
       return null;
@@ -263,11 +310,12 @@ function sourceTurn(source, client, io) {
         before.turnId === turnId && before.owner === sessionId && before.transfer === null &&
         before.sourceRequest == null && last?.id === originalId && last.text === input.text &&
         count(before.revision) && count(before.revision + 1), 'unconfirmed-source');
+      checkLimit(before, true);
       const sourceRequest = {turnId, originalId, request: digest(input.text)};
       const claimed = {...before, revision: before.revision + 1, sourceRequest};
-      check(await io.compareAndSet(before, structuredClone(claimed), {signal}) === true &&
+      check(await io.compareAndSet(structuredClone(before), structuredClone(claimed), {signal}) === true &&
         same(claimed, await io.read({signal})) && !signal?.aborted, 'ownership-unresolved');
-      const observer = watchTurn({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal}, io);
+      const observer = watchTurn({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal}, io, claimed);
       const result = await client.request('session/prompt', msg, {signal, onUpdate(event) {
         observer.update(event);
         onUpdate?.(event);
