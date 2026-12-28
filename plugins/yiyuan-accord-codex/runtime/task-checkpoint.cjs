@@ -1108,15 +1108,27 @@ function inputEvidence(input, request, expectedCursor = null, readPart = null, s
   if (reviewed !== undefined && !validOpening(reviewed, reviewProof(basis, review))) {
     return {state: 'unknown', reason: 'native-input-evidence-changed', pendingInputs: []};
   }
+  // Before a first checkpoint, a long Desktop turn can already have left
+  // the anonymous tail. Only its own original Hook receipts can locate it.
+  const firstReceipt = !state && !review && !pending && !retained && !extension && !crossTurn &&
+    !input.nativeControlRecovery && !needsInput(input) && !input.interrupted &&
+    request.currentHost && input.inputSource === 'native-input-event' &&
+    canonical(source) === canonical(basis.source) && last?.epoch === input.epoch &&
+    last.promptSha256 === input.promptSha256 && entries[start].promptSha256 === basis.promptSha256 &&
+    entries.slice(start).every(item => item.source === 'native-input-event' &&
+      item.turnId === source.turnId && text(item.epoch))
+    ? basis.anchorEpoch : null;
   const evidence = nativeInputReader(basis.source, {anchorHash: basis.promptSha256,
-    captured: capturedForScan(entries.slice(start)),
+    captured: capturedForScan(entries.slice(start)), firstReceipt,
     host: request.currentHost, expectedTurnId: request.nativeTurnId, expectedCursor,
     retainedCursor: extension?.cursor ?? retained ?? historical?.cursor, checkpointExtension: extension,
     checkpointCursor: checkpointCursor ?? (extension && retained),
     ...(restartObservation ? {restartObservation, recoveryExecution: {...basis.source, turnId: request.nativeTurnId}} :
       execution ? {recoveryExecution: execution} : {}),
     recoveredControl: input.nativeControlRecovery, resumeControl, recover,
-    recentReceipt: readRecent && recentReceipt && canonical(source) === canonical(basis.source) ? recentReceipt : null,
+    recentReceipt: readRecent && canonical(source) === canonical(basis.source) ?
+      recentReceipt ?? (firstReceipt ? {epoch: last.epoch, promptSha256: last.promptSha256,
+        inputIndex: entries.length - 1, mtimeMs: request.receiptMtimeMs} : null) : null,
     coverage: reviewedRecords(input, state, selectedProof?.cursor),
     readPart, nextBasis, bindAppendRetry,
     originOpening: originState?.originOpening ?? reviewed,

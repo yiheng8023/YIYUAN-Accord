@@ -56,6 +56,11 @@ at `receiptEpoch` and verify its digest. Check all other inputs, pauses, authori
 effects and writer against their sources. An unknown read leaves coverage unknown.
 Keep unmet duties and continue work with independent evidence.
 
+Before the first checkpoint, Codex can locate a long Desktop turn by its
+first Hook receipt. Match each original input, completion and receipt
+in order. Check attachments separately. A gap, a lone receipt or an
+unchecked part leaves recovery open. Keep the source available.
+
 A same-turn rebind can return attachment locators in `nativeInputEvidence.enrichments`.
 Page with `read_task_input(reviewPage)` at the same epoch. Read the required
 text and images via `sourcePart` (indices 0 through `partCount - 1`). Use

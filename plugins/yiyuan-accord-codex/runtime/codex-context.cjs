@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const HEAD_BYTES = 64 * 1024;
+const RECEIPT_PAGES = 32;
 const TAIL_BYTES = 1024 * 1024;
 const MAX_TAIL_BYTES = 16 * TAIL_BYTES;
 // A receipt-located origin permits a separate cumulative source-verification
@@ -2962,6 +2963,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let selectedPart = null, matchOrigin = null, taskStart = null;
   // Adopted pages validate every opening before scanning their inputs.
   const checkHookEdges = !scan.adoptedReceipts;
+  let receiptThrough = -1;
   const matchedTurns = new Set();
   const composerResponses = new Set();
   let openingWitness = null, compactedAt = null, restoredAt = null;
@@ -3139,8 +3141,13 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
     const orderedSuffix = freshRoot && extension.multipleRoots;
     const gap = !integer(line.ordinal) || previousOrdinal !== null && line.ordinal !== previousOrdinal + 1;
     if (gap) lastOrdinalGap = row.offset;
-    if ((ancestor || orderedSuffix || supplementAt) && (gap || orderedSuffix && previousOrdinal === null)) {
+    if ((ancestor || orderedSuffix || supplementAt || scan.requireReceiptPairs) &&
+        (gap || orderedSuffix && previousOrdinal === null)) {
       return empty('native-input-evidence-changed');
+    }
+    if (scan.requireReceiptPairs && index > receiptThrough &&
+        (isUserMessageCompletion(line) || isSessionInputHook(line, binding.sessionId))) {
+      return empty('native-captured-input-prefix-mismatch');
     }
     previousOrdinal = line.ordinal ?? null;
     const user = line.type === 'response_item' && payload?.role === 'user';
@@ -4508,6 +4515,18 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       const hookTurnMatches = metadata == null || metadata.turn_id === turn;
       const hookMatch = !sourceMatch && !hostContext && expected && expected.promptSha256 === promptHash &&
         (!expected.turnId || expected.turnId === turn);
+      // Identical text in a younger context must not substitute for a
+      // different receipt, even when it is visible in the first small read.
+      if (scan.firstReceipt && hookMatch && (scan.requireReceiptPairs ||
+          tailOffset && (typedHumanInput(payload, turn) || capturedMediaInput(payload, turn)) ||
+          rows[index + 2] && isSessionInputHook(parseRow(rows[index + 2]), binding.sessionId))) {
+        const root = hookRoot ?? previousContext?.root_turn_id ?? taskStart?.payload.root_turn_id ?? turn;
+        if (!recentCapturedInput(rows.slice(index, index + 3), binding,
+            {recentReceipt: expected, media: true}, recentReceiptMarker(binding, expected), sourceRef, root)) {
+          return empty('native-captured-input-prefix-mismatch');
+        }
+        receiptThrough = index + 2;
+      }
       if ((checkRestart || update?.receiptedUpdate) && !hostContext) {
         if (update?.receiptedUpdate && !update.rebuilt) return empty('native-input-update-unproven');
         if (!hookMatch || !boundedText(expected.epoch, 200) || restartPrefixes && !restartPrefixes.abrupt || rebuild || gap ||
@@ -7286,7 +7305,7 @@ function recentReceiptMarker(binding, receipt) {
 // In the desktop source a typed human item, its native completion, and the
 // attributed Hook response identify one occurrence even for repeated prompts.
 // This positive witness never certifies inputs or controls around that triplet.
-function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
+function recentCapturedInput(rows, binding, scan, marker, sourceRef, root = binding.turnId) {
   for (let i = rows.length - 1; i >= 2; i--) {
     if (!rows[i].bytes.includes(scan.recentReceipt.epoch)) continue;
     const hook = parseRow(rows[i]), p = hook?.payload, meta = p?.internal_chat_message_metadata_passthrough;
@@ -7305,11 +7324,11 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
         !at || !completedAt || !hookAt || completedAt < at || hookAt < completedAt ||
         human.type !== 'response_item' || !typedHumanInput(human.payload, binding.turnId) &&
           !(scan.media && capturedMediaInput(human.payload, binding.turnId)) ||
-        !inputOwnerMatches(human, binding.sessionId, binding.turnId) ||
+        !inputOwnerMatches(human, binding.sessionId, binding.turnId, root) ||
         inputHash(human, binding, scan.recentReceipt.promptSha256) !== scan.recentReceipt.promptSha256 ||
         scan.requireNonemptyText && !human.payload.content.some(part => part.type === 'input_text' && part.text.trim()) ||
         completion.type !== 'event_msg' || completion.payload?.item?.type !== 'UserMessage' ||
-        !nativeExecutionRecord(completion, binding, binding.turnId, binding.turnId, binding.model, null, human.payload)) continue;
+        !nativeExecutionRecord(completion, binding, binding.turnId, root, binding.model, null, human.payload)) continue;
     return {scope: 'one-hook-captured-human-input', receiptEpoch: scan.recentReceipt.epoch,
       inputIndex: scan.recentReceipt.inputIndex, promptSha256: scan.recentReceipt.promptSha256,
       turnId: binding.turnId, itemId: human.payload.id, sourceRef: sourceRef + '#byte=' + row.offset,
@@ -7324,7 +7343,7 @@ function recentCapturedInput(rows, binding, scan, marker, sourceRef) {
 // File time only chooses where to look. Every positive result still needs
 // the complete typed human/completion/receipt triplet on this descriptor.
 // Empty, long or unordered rows can prevent a match but cannot certify one.
-function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
+function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef, meter = null) {
   if (scan.recentOnly) {
     // Keep a split row and its two successors, even across several blocks.
     const floor = Math.max(0, size - MAX_LONG_BYTES);
@@ -7348,10 +7367,11 @@ function locateRecentReceipt(fd, size, binding, scan, marker, sourceRef) {
     return null;
   }
   const start = scan.retainedCursor?.endOffset ?? 0;
-  let pages = 32;
+  let pages = RECEIPT_PAGES;
   const probe = (at, length = HEAD_BYTES) => {
     const bytes = Math.min(length, size - at, pages * HEAD_BYTES);
     pages -= Math.ceil(bytes / HEAD_BYTES);
+    if (meter) meter.used += bytes;
     const rows = completeLines(readSlice(fd, at, bytes, HEAD_BYTES), at, at > 0);
     return {rows, found: recentCapturedInput(rows, binding, scan, marker, sourceRef)};
   };
@@ -7476,7 +7496,8 @@ function observeNativeTranscript(binding, options = {}) {
   // A guarded bind can reread its exact retained window once. Other callers
   // share the original cumulative budget for the first scan and retry.
   const maximumBytes = retained && prior.tailOffset === retained.anchorOffset
-    ? MAX_RETAINED_BYTES + HEAD_BYTES : MAX_RETAINED_BYTES - prior.head.length - prior.tail.length;
+    ? MAX_RETAINED_BYTES + HEAD_BYTES :
+      MAX_RETAINED_BYTES - prior.head.length - prior.tail.length - (prior.probes ?? 0);
   if (maximumBytes <= 0) return first;
   const next = {maximumBytes};
   const second = readNativeTranscript(binding, options, next);
@@ -7664,6 +7685,36 @@ function toolRecoveryNotice(event, commandId, notifiedFailures = null, windowChe
   return TOOL_RECOVERY_NOTICE;
 }
 
+// Only a receipt from the current origin can extend a first read. Look up
+// the last receipt separately when the whole turn may no longer fit. Charge
+// those probes to the same budget, including any retry on a growing file.
+function firstReceiptWindow(fd, binding, scan, sourceRef, size, headBytes, tail, budget) {
+  const first = scan.captured?.[0], offset = size - tail.length;
+  if (!scan.firstReceipt || first?.epoch !== scan.firstReceipt || first.turnId !== binding.turnId ||
+      first.promptSha256 !== scan.anchorHash || !currentHost(binding, {currentHost: scan.host}).host) return null;
+  const rows = completeLines(tail, offset, true);
+  const start = retryOrigin(rows, binding, scan.anchorHash);
+  if (start >= 0 && !needsFirstOpening(rows, start, binding)) return null;
+
+  const meter = {used: 0};
+  const available = budget - headBytes - tail.length;
+  let marker, recent;
+  if (scan.recentReceipt && size > budget && available >= RECEIPT_PAGES * HEAD_BYTES) {
+    marker = recentReceiptMarker(binding, scan.recentReceipt);
+    const lookup = {...scan, media: true};
+    recent = recentCapturedInput(rows, binding, lookup, marker, sourceRef) ??
+      locateRecentReceipt(fd, size, binding, lookup, marker, sourceRef, meter);
+  }
+  const length = Math.min(available - meter.used, offset);
+  if (length <= 0) return null;
+  const earlier = readSlice(fd, offset - length, length, TAIL_BYTES);
+  const bytes = Buffer.concat([earlier, tail]);
+  // This is only a candidate. The full parser must match every triplet,
+  // in order, from its original turn context to this same snapshot's EOF.
+  if (bytes.includes(first.epoch)) return {tail: bytes, probes: meter.used};
+  return {recent, marker};
+}
+
 function readNativeTranscript(binding, options = {}, snapshot = null) {
   const inputScan = options.inputScan;
   const capacitySourceCursor = options.capacitySourceCursor;
@@ -7727,6 +7778,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let tailOffset;
   let missingTurnPrefix = false;
   let retainedOrigin = false;
+  let requireReceiptPairs = false;
   let remainingBytes;
   let lookbehind = 0;
   let receiptMarker = null, recentInput = null, longRecovery = false, toolFailureState = null;
@@ -7870,6 +7922,21 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       });
       tail = found.bytes; tailOffset = found.offset;
       missingTurnPrefix = found.result === null;
+      if (tailOffset && tail.length === MAX_TAIL_BYTES && !retained && inputScan?.firstReceipt) {
+        const extra = firstReceiptWindow(fd, binding, inputScan, rolloutRef, size, head.length,
+          tail, snapshot?.maximumBytes ?? MAX_RETAINED_BYTES);
+        if (extra?.tail) {
+          tail = extra.tail;
+          tailOffset = size - tail.length;
+          requireReceiptPairs = true;
+          if (snapshot) snapshot.probes = extra.probes;
+        } else if (extra?.recent) {
+          receiptMarker = extra.marker;
+          recentInput = extra.recent;
+          tail = Buffer.alloc(0);
+          tailOffset = size;
+        }
+      }
     }
     after = fs.fstatSync(fd, {bigint: true});
   } catch (error) {
@@ -7946,11 +8013,12 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   if (hasUnterminatedRecord(tail) || retainedOrigin && tail.at(-1) !== 0x0a) return empty('unterminated-tail-record');
   const tailRows = completeLines(tail, tailOffset, tailOffset > 0 && !retainedOrigin);
-  if (retainedOrigin && tailRows.some(row => row.bytes.length > MAX_TAIL_BYTES)) {
+  if ((retainedOrigin || requireReceiptPairs) && tailRows.some(row => row.bytes.length > MAX_TAIL_BYTES)) {
     return empty('native-input-recovery-record-too-large');
   }
   if (tailRows.length === 0) return empty('bounded-tail-unavailable');
-  if (inputScan) return finish(scanNativeInputs(tailRows, tail, tailOffset, binding, inputScan, identity,
+  if (inputScan) return finish(scanNativeInputs(tailRows, tail, tailOffset, binding,
+    requireReceiptPairs ? {...inputScan, requireReceiptPairs} : inputScan, identity,
     sha256(headRows[0].bytes), rolloutRef, null, beforeOrigin));
   let recoveredInterruptOffsets = [], inputProof = null, associationRows = tailRows;
   if (options.retryInputScan) {

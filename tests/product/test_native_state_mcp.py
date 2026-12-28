@@ -1231,7 +1231,7 @@ class NativeStateMcpFixture(StoredTaskStateFixture):
                 history_mode='paginated', thread_source='agent_created_thread')
             records.insert(1, task_started(meta['turn_id'], meta['turn_id'], 'composer'))
         transcript.write_text(''.join(json.dumps({'timestamp': stamp, **row})+'\n' for row in records), encoding='utf-8')
-        self.submit_native_prompt('Continue this work.', transcript, meta, session=session)
+        return self.submit_native_prompt('Continue this work.', transcript, meta, session=session)
 
     def observed_context(self):
         self.include_context()
@@ -4509,6 +4509,148 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertEqual((held['reason'], held['effect']), ('latest-user-input-not-reconciled', 'not-requested'))
         self.assertEqual(self.checkpoint_path().read_bytes(), before_interrupt)
         self.assertTrue(self.read_receipt()['interrupted'])
+
+    def test_unbound_desktop_inputs_use_the_original_receipt_beyond_the_anonymous_tail(self):
+        notice = self.native_context(v2=True)['hookSpecificOutput']['additionalContext']
+        meta = self.turn_metadata
+        thread, turn = meta['session_id'], meta['turn_id']
+        path, records = self.read_current_rollout()
+        stamp = records[0]['timestamp']
+        text = 'Continue this work.'
+        def triplet(label, body, message):
+            return [typed_user_text(turn, label, body),
+                    completed_user_input(thread, turn, label, body, 10, 10), hook_message(turn, message)]
+        def write(rows):
+            self.write_rollout(path, [dict(row, ordinal=i, timestamp=stamp) for i, row in enumerate(rows)])
+        opening = records[:3] + triplet('first', text, notice)
+        write(opening)
+        initial = self.native_input_preview()
+        self.assert_complete_inputs(initial['nativeInputEvidence'])
+        padding = [rollout_item('reasoning', data='x' * (1024 * 1024))] * 17
+        write(opening + padding)
+        untouched = self.receipt_path().read_bytes()
+        outside = self.input_evidence()
+        self.assert_complete_inputs(outside)
+        self.assertEqual(outside['records'][0]['itemId'], 'first')
+        self.assertEqual(self.receipt_path().read_bytes(), untouched)
+        substituted = notice.replace(initial['epoch'], '11111111-2222-4333-8444-000000000000')
+        self.assertNotEqual(notice, substituted)
+        write(opening + padding + [records[2]] + triplet('impostor', text, substituted))
+        self.assertEqual(self.input_evidence()['state'], 'unknown')
+        for suffix in (1, 2):
+            with self.subTest(truncated=suffix):
+                write(opening + [typed_user_text(turn, 'stop', 'Pause the shared write.')] +
+                      padding + [records[2]] + triplet('impostor', text, substituted)[:suffix])
+                self.assertFalse(self.input_evidence().get('latestNativeInputsComplete'))
+        write(opening + padding)
+        # Even identical text has a new occurrence. An unseen correction
+        # cannot be covered by the last successful three-row match.
+        later = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
+        rows = opening + padding + triplet('second', text, later)
+        write(rows)
+        snapshot, evidence = self.preview_with_evidence()
+        self.assert_complete_inputs(evidence)
+        self.assertEqual([r['itemId'] for r in evidence['records']], ['first', 'second'])
+        self.assertGreater(evidence['cursor']['endOffset'] - evidence['cursor']['anchorOffset'], 16 * 1024 * 1024)
+        saved = self.receipt_path().read_bytes()
+        for gap in (1, -1):
+            with self.subTest(ordinal_gap=gap):
+                self.write_rollout(path, [dict(row, ordinal=i if i < 8 else i + gap, timestamp=stamp)
+                                          for i, row in enumerate(rows)])
+                self.assertEqual(self.input_evidence()['state'], 'unknown')
+        write(rows + [hook_message(turn, later)])
+        self.assertEqual(self.input_evidence()['state'], 'unknown')
+        for label, index, replacement in [
+            ('earlier-epoch', 5, hook_message(turn, later)),
+            ('later-epoch', -1, hook_message(turn, notice)),
+            ('no-completion', 4, rollout_item('reasoning', data='no completion')),
+            ('foreign-completion', -2, completed_user_input('other', turn, 'second', text, 10, 10)),
+            ('control', 7, rollout_event('turn_unknown_control')),
+        ]:
+            with self.subTest(change=label):
+                changed = list(rows)
+                changed[index] = replacement
+                write(changed)
+                self.assertEqual(self.input_evidence()['state'], 'unknown')
+                self.assertEqual(self.receipt_path().read_bytes(), saved)
+        write(rows + [typed_user_text(turn, 'hold', 'Pause the shared write.')])
+        unseen = self.input_evidence()
+        self.assert_observed(unseen)
+        self.assertFalse(unseen['latestInputReconciled'])
+        self.assertFalse(unseen['latestNativeInputsComplete'])
+        self.assert_mcp_failure(self.bind_output(snapshot['epoch'], result='Keep pending source', next_action='Recheck'))
+        self.assertEqual(self.receipt_path().read_bytes(), saved)
+        write(rows)
+        self.assert_bound(snapshot['epoch'], 0, **output_contract('Keep original work', 'Check the latest update'))
+        after = self.input_evidence()
+        self.assert_complete_inputs(after)
+        self.assertEqual(after['cursor'], evidence['cursor'])
+
+    def test_unbound_long_desktop_receipt_keeps_both_images_pending_until_review(self):
+        notice = self.native_context(v2=True)['hookSpecificOutput']['additionalContext']
+        meta = self.turn_metadata
+        thread, turn, text = meta['session_id'], meta['turn_id'], 'Continue this work.'
+        path, rows = self.read_current_rollout()
+        first, second = self.png_fixture(), self.png_fixture(255)
+        content = self.wrapped_png(first)['content']
+        extra = self.wrapped_png(second)['content'][1:]
+        extra[0]['text'] = extra[0]['text'].replace('Image #1', 'Image #2')
+        content.extend(extra)
+        user = typed_user_text(turn, 'first-image-pair', text)
+        user['payload']['content'] = content
+        user['payload']['internal_chat_message_metadata_passthrough'].update(
+            content_item_kinds=['user.text'] + ['images.wrapper', 'user.image', 'images.wrapper'] * 2,
+            content_item_metadata=[host_input_provenance() if i and i % 3 != 2 else
+                                   {'provenance': {'type': 'user'}} for i in range(7)])
+        completion = completed_user_input(thread, turn, 'first-image-pair', text, 10, 10,
+            {'type': 'local_image', 'path': 'gone.png'}, {'type': 'local_image', 'path': 'gone2.png'})
+        stream = rows[:3] + [user, completion, hook_message(turn, notice)]
+        stream.extend([rollout_item('reasoning', data='x' * (1024 * 1024))] * 17)
+        self.write_rollout(path, [dict(row, ordinal=i, timestamp=rows[0]['timestamp'])
+                                  for i, row in enumerate(stream)])
+        preview, evidence = self.preview_with_evidence()
+        self.assert_observed(evidence)
+        self.assertFalse(evidence['latestNativeInputsComplete'])
+        self.assert_mcp_failure(self.bind_output(preview['epoch'], result='Images not reviewed', next_action='Hold'))
+        record, = evidence['enrichments']
+        for index, expected in ((2, first), (5, second)):
+            read = self.read_source_part(preview, evidence, record, index)
+            self.assert_mcp_success(read)
+            self.assertEqual(base64.b64decode(read['imageContent']['data']), expected)
+        self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
+        checked = self.native_input_preview()
+        self.assert_complete_inputs(checked['nativeInputEvidence'])
+        self.assert_bound(checked['epoch'], 0, **output_contract('Keep both attachments', 'Continue review'))
+
+    def test_first_desktop_receipt_outside_the_entire_verification_window_is_only_a_locator(self):
+        notice = self.native_context(v2=True)['hookSpecificOutput']['additionalContext']
+        meta = self.turn_metadata
+        path, rows = self.read_current_rollout()
+        thread, turn, text = meta['session_id'], meta['turn_id'], 'Continue this work.'
+        clock = datetime.now(timezone.utc)
+        opening = rows[:3] + [typed_user_text(turn, 'first', text),
+            completed_user_input(thread, turn, 'first', text, 10, 10), hook_message(turn, notice)]
+        self.write_rollout(path, [dict(row, ordinal=i, timestamp=clock.isoformat())
+                                  for i, row in enumerate(opening)])
+        with path.open('ab') as stream:
+            for second in range(1, 4250):
+                stamp = (clock + timedelta(seconds=second)).isoformat().encode()
+                stream.write(b'{"timestamp":"' + stamp + b'","type":"response_item",'
+                             b'"payload":{"type":"reasoning","data":"' + b'x' * 8192 + b'"}}\n')
+        self.append_rollout(path, typed_user_text(turn, 'hold', 'Pause the unfinished work.'))
+        self.assertGreater(path.stat().st_size, 32 * 1024 * 1024)
+        os.utime(self.receipt_path(), (clock.timestamp(), clock.timestamp()))
+        saved = self.receipt_path().read_bytes()
+        snapshot, evidence = self.preview_with_evidence()
+        self.assertEqual(evidence['state'], 'unknown')
+        self.assertNotIn('cursor', evidence)
+        recent = evidence.get('recentCapturedInput')
+        self.assertIsNotNone(recent, evidence)
+        self.assertEqual((recent['receiptEpoch'], recent['inputIndex']), (snapshot['epoch'], 0))
+        self.assertFalse(recent['sourceReleaseAllowed'])
+        self.assertEqual(recent['surroundingInputCoverage'], 'unknown')
+        self.assert_mcp_failure(self.bind_output(snapshot['epoch'], result='Hold', next_action='Recheck source'))
+        self.assertEqual(self.receipt_path().read_bytes(), saved)
 
     def test_recent_desktop_receipt_survives_full_input_window(self):
         self.check_recent_desktop_receipt()
