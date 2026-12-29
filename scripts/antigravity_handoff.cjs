@@ -428,17 +428,21 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     check(same(latest, record), 'recheck-latest-input');
     checkRoom();
     ensure();
+    const answerDigest = digest(answer);
     const readback = stage === 'check' ? parseReadback(answer) : undefined;
     const proof = await io.review({signal, stage, text: answer, record: structuredClone(record), readback});
     check(matchesSource(proof) && proof.decision === 'allow' && proof.stage === stage && proof.receiverId === receiverId &&
       proof.transferId === record.transfer.id && proof.revision === record.revision &&
       text(proof.evidence), 'review-required');
     if (stage === 'check') {
-      check(proof.answer === digest(answer) &&
+      check(proof.answer === answerDigest &&
         same(proof.verified, Object.fromEntries(fields.map(key => [key, true]))), 'readback-unconfirmed');
+    } else {
+      // The first result releases the source. The next one confirms independent work.
+      check(proof.answer === answerDigest, 'review-required');
     }
     await unchanged();
-    return {request: digest(body), answer: digest(answer), evidence: proof.evidence, remaining,
+    return {request: digest(body), answer: answerDigest, evidence: proof.evidence, remaining,
       ...(stage === 'check' ? {verified: structuredClone(proof.verified)} : {})};
   }
 

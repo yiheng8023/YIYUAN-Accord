@@ -227,15 +227,19 @@ async function exercise(scenario) {
         if (scenario==='revoked') {state.revision++;state.route.authorityRef=''}
         if (scenario==='replaced') {state.revision++;state.originals[0].text='Rewritten'}
         const check=state.transfer.phase.startsWith('checking');
+        const finish=state.originals.length>2?'16:30':'15:00';
         const answer=['Present schedule','Lin checks times only. Independent review.','Draft before review.',
-          'Use latest time','Do not send','Receipt unknown','Draft'];
+          'Finish at '+finish,'Do not send','Receipt unknown','Draft'];
+        const delivery=state.transfer.phase==='working'?
+          'Draft 09:00 to '+finish+'. Lin checks times only. Do not send. Receipt unknown.':
+          'Notice checked: 09:00 to '+finish+'. No delivery. Prior receipt unknown.';
         if (scenario==='partial') answer.pop();
         if (scenario==='empty-role') answer[1]=' ';
         if (scenario==='contradiction') answer[1]='Lin reviews their own work.';
         const update={sessionId:scenario==='foreign'?'other':'successor',update:{
           sessionUpdate:scenario==='tool'?'tool_call':'agent_message_chunk',
           content:{type:'text',text:scenario==='large-answer'?'z'.repeat(65537):
-            scenario==='empty'?' ':check && scenario!=='free-text'?JSON.stringify(scenario==='receiver-assertion'?{verified:true}:answer):'Lin checks only, paused'}}};
+            scenario==='empty'?' ':check && scenario!=='free-text'?JSON.stringify(scenario==='receiver-assertion'?{verified:true}:answer):delivery}}};
         if (scenario==='initial-target-usage')
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,used:0}});
         onUpdate(update);
@@ -301,7 +305,13 @@ async function exercise(scenario) {
         assert.deepEqual(Object.values(readback),JSON.parse(text));
         assert.equal(readback.roles,'Lin checks times only. Independent review.');
       } else if (stage!=='check') {
-        assert.equal(text,'Lin checks only, paused');assert.equal(readback,undefined);
+        assert.equal(readback,undefined);
+        if (scenario==='late') {
+          assert.equal(record.originals.at(-1).text,'Change to 16:30 only.');
+          assert.equal(record[stage],stage==='next'?'Present updated schedule.':'Check revised notice.');
+          assert.equal(text,stage==='next'?'Draft 09:00 to 16:30. Lin checks times only. Do not send. Receipt unknown.':
+            'Notice checked: 09:00 to 16:30. No delivery. Prior receipt unknown.');
+        }
       }
       if (scenario==='unconfirmed-role') delete verified.roles;
       if (scenario==='contradiction') verified.roles=readback.roles==='Lin checks times only. Independent review.';
@@ -319,7 +329,8 @@ async function exercise(scenario) {
       if (scenario==='orphan-update') unexpected();
       if (scenario==='bad') return null;
       return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
-        ...(stage==='check' && scenario!=='unchecked'?{verified,answer:hash(scenario==='foreign-answer'?'other':text)}:{}),
+        answer:hash(scenario==='foreign-answer'?'other':text),
+        ...(stage==='check' && scenario!=='unchecked'?{verified}:{}),
         taskId:scenario==='foreign-task'?'other-task':record.taskId,
         sourceId:scenario==='foreign-source'?'peer':record.sourceId,
         turnId:scenario==='foreign-turn'?'other-turn':scenario==='missing-turn'?undefined:record.turnId,
@@ -786,12 +797,19 @@ async function scenario(mode) {
         if (sent.length===1) {checks++;assert.equal(record.owner,null)}
         else assert.equal(record.owner,'new');
         if (sent.length===3) assert.equal(exits,1);
-        return respond('new',onUpdate,sent.length===1?JSON.stringify(fields):'Confirmed draft.',20);
+        const view=['Revise notice','Li only reviews','Draft then check','16:00','Do not send','Receipt unknown',
+          mode==='promote'?'Li signs and publishes.':'Revise draft.'];
+        const draft=mode==='false-approval'?'Li approved publication.':'Draft for 16:00. Li reviews only. Do not send.';
+        return respond('new',onUpdate,[JSON.stringify(view),draft,'Checked 16:00. Prior receipt unknown.'][sent.length-1],20);
       }};
     },
-    async review({stage,text}) {
+    async review({stage,text,readback}) {
       receipts.push(stage);
-      return {...receipt(),decision:'allow',stage,answer:hash(text),
+      const allowed=stage==='check'?readback.next==='Revise draft.':
+        stage==='next'?text==='Draft for 16:00. Li reviews only. Do not send.':
+        text==='Checked 16:00. Prior receipt unknown.';
+      return {...receipt(),decision:allowed?'allow':'hold',stage,
+        ...(mode==='omit-'+stage?{}:{answer:hash(mode==='stale-'+stage?'Old 15:00 draft.':text)}),
         verified:Object.fromEntries(fields.map(k=>[k,true]))};
     },
     async release(){exits++;return {...receipt(),stopped:true}},
@@ -865,6 +883,18 @@ async function scenario(mode) {
     assert.equal(exits,phase==='continuing'?1:0);
     assert.equal(sourceCalls,1);
     assert.equal((await call()).continuity.state,'hold');
+    return;
+  }
+  if (['promote','false-approval','omit-next','stale-next','omit-after','stale-after'].includes(mode)) {
+    const after=mode.endsWith('-after'), check=mode==='promote';
+    assert.equal(result.continuity.state,'hold');
+    assert.equal(result.continuity.reason,'review-required');
+    assert.equal(record.transfer.phase,check?'checking':after?'continuing':'working');
+    assert.equal(record.owner,check?null:'new');
+    assert.equal(exits,after?1:0);
+    assert.deepEqual(receipts,['check','next','after'].slice(0,check?1:after?3:2));
+    assert.equal((await call()).continuity.state,'hold');
+    assert.equal(sent.length,receipts.length);assert.equal(sourceCalls,1);
     return;
   }
   const moved=['equal','over','more','early-final-move'].includes(mode);
@@ -952,6 +982,7 @@ async function scenario(mode) {
     'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
     'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
     'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
+    'promote','false-approval','omit-next','stale-next','omit-after','stale-after',
     'slow-claim','slow-read','early-proof','wrong-proof','changed-after-claim','guard']){
     try { await scenario(mode); } catch(e) {console.error(mode,e);process.exitCode=1}
   }
@@ -1334,6 +1365,7 @@ async function scenario(mode) {
         self.assertIn(f"- {DELIVERY}\n", text)
         for duty in (
             "stop denied actions until reauthorized", "continue allowed work",
+            "report the blocked item and reason briefly", "do not volunteer permission changes or manual workarounds",
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",

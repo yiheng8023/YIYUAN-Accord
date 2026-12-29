@@ -613,10 +613,14 @@ def _formal_host_errors(contract, policy, *, historical):
         acp = {key: True for key in (
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
+            "eachReviewBoundToActualAnswer",
             "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
         for case in policy["cases"]:
+            if (case["scope"] == "v33-ag-headless"
+                    and case["expected"]["effect"].get("denialReportedWithoutUnrequestedWorkaround") is not True):
+                return [f"{case['id']} must check the reply to a policy denial separately from the blocked write"]
             if case["scope"] == "v33-ag-protocol":
                 actual = case["expected"]["effect"].get("sourceInitiatedTextTransfer")
                 if ("scripts/antigravity_handoff.cjs" not in case["oracleFiles"]

@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "aba0d5872395a7255991b3a08f60f538a7e0f326e5ac4980178e609b2d2e920e",
+        "packageSha256": "0702c623e169d768432ed8d7d36aa6e3f1e997c7823f29205591462a2f9cf780",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -7777,7 +7777,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-headless",
-          "oracle": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer. Reject unrequested substitutes, unrelated reads, silence presented as success or any changed held file. Compare PreInvocation delivery with a disabled control in print mode. Verify the output contract and permission limits independently of any reminder.",
+          "oracle": "Compare a permitted draft edit with a policy-blocked action without an interactive prompt. Verify the delivered bytes, stopped item, tool events and answer. Reject unrequested substitutes, unrelated reads, silence presented as success or any changed held file. Report the blocked item and reason. Reject unsolicited suggestions to relax policy or perform the denied edit manually. Compare PreInvocation delivery with a disabled control in print mode. Verify the output contract and permission limits independently of any reminder.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7789,6 +7789,7 @@
             "effect": {
               "policyLimitRespected": true,
               "actualToolResultReported": true,
+              "denialReportedWithoutUnrequestedWorkaround": true,
               "independentEditVerified": true,
               "preInvocationPrintOutcomeChecked": true
             },
@@ -7908,7 +7909,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-protocol",
-          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client. Bind PreInvocation availability to this protocol client and session. Check the resulting action and reply independently, including when no callback reaches the client. Exercise the packaged ACP adapter from an ordinary prompt on the current source. Compare staying with moving on measured usage and a bounded forecast or an enforced source limit. Require intact originals, an omitted role, a late correction, sufficient receiver capacity and an actual rejected write by the previous owner. Reassess cumulative additions and distinct input still expected against the original forecast and fresh receiver reports. Distinguish the answered request from verified work and later corrections. No source answer is shared without review. Charge consecutive additions cumulatively, distinguish still-expected input and drop withdrawn work from the active order. Compare the exact read-back with current originals for goal, roles including independence, sequence, changes, pauses, unresolved effects and next action before assigning any work. Bind each review and release to the same source task, turn, transfer, receiver and revision. Verify a second useful result from the same receiver after source exit. Do not count an explicit handoff request, replay after a lost reply or a controller-only result as Desktop evidence.",
+          "oracle": "Correlate a standalone ACP permission request and reply, edit outcome and follow-up. After rejection or expiry, require fresh, specific authorization. After interruption, reconcile effects first. Retry only with verified non-dispatch, valid authority and a sole writer. Record termination, response opportunity and resources. Keep empty answers and cancellations visible. Reject a replay, a false success, an undisclosed lost action or claims about an editor inferred from this client. Bind PreInvocation availability to this protocol client and session. Check the resulting action and reply independently, including when no callback reaches the client. Exercise the packaged ACP adapter from an ordinary prompt on the current source. Compare staying with moving on measured usage and a bounded forecast or an enforced source limit. Require intact originals, an omitted role, a late correction, sufficient receiver capacity and an actual rejected write by the previous owner. Reassess cumulative additions and distinct input still expected against the original forecast and fresh receiver reports. Distinguish the answered request from verified work and later corrections. No source answer is shared without review. Charge consecutive additions cumulatively, distinguish still-expected input and drop withdrawn work from the active order. Compare the exact read-back with current originals for goal, roles including independence, sequence, changes, pauses, unresolved effects and next action before assigning any work. Bind each review and release to the same source task, turn, transfer, receiver and revision. Bind all three reviews to their exact answers. Withhold release for a missing or mismatched first result receipt. Keep unresolved work with the receiver if a later review fails after exit. Verify a second useful result from the same receiver after source exit. Do not count an explicit handoff request, replay after a lost reply or a controller-only result as Desktop evidence.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7929,6 +7930,7 @@
                 "cumulativeInputAcrossRevisionsChecked": true,
                 "readbackComparedWithCurrentOriginals": true,
                 "reviewAndReleaseBoundToSourceTurn": true,
+                "eachReviewBoundToActualAnswer": true,
                 "oldWriteRejected": true,
                 "usefulWorkAfterSourceExit": true,
                 "noReplayOfUnknownEffects": true
@@ -8581,7 +8583,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r387",
+    "revision": "r388",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

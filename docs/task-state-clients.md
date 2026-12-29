@@ -72,14 +72,16 @@ const next = await prompt.next(
 | `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
-| `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`evidence` 与下列六项标识。只读核对另需下述逐项结果和答复摘要。复核时发生更正须重新核对。 |
+| `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传 `stopped: true`、`evidence` 与下列六项标识。 |
 
 每份复核与退出回执都要对应当前记录的 `taskId`、`turnId`、`sourceId`、`transferId`、`receiverId` 和 `revision`。已退出却没取得匹配回执时，保留退出待核状态。先查真实进程和写者。
 
 **接班人是否理解了仍然有效的要求？** `answeredRequest` 标明原端已答的原件编号，只说明有答复。要证明某项已完成，先在原端核对结果，按权限把必要事实放入 `progress`，不得自动转发整段回答。变更进度须经本端复核。在 `stage: 'check'` 要求接班人用用户的语言简短回答，七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
 
-本端复核回执还需返回 `verified`，逐项使用上述七个字段，均明确为 `true` 才能交权。回执的 `answer` 是将收到的完整 `text` 用 JavaScript 的 `JSON.stringify(text)` 编码后取 UTF-8 的 SHA-256 小写十六进制值。不要重排或改写原答。缺项、矛盾、未证实或答复不符时保留原端，暂不派工。后两轮核实际成果，`readback` 为 `undefined`。
+只读核对还需返回 `verified`，上述七项均明确为 `true` 才能派工。后两轮的 `readback` 为 `undefined`。分别核对已做出的结果、先后条件、只读分工和仍然有效的暂停。能复述分工，不能证明复核人已经同意发布。
+
+三轮回执的 `answer` 均由复核端从自己核过的完整 `text` 计算。用 JavaScript 的 `JSON.stringify(text)` 编码后取 UTF-8 的 SHA-256 小写十六进制值。不要重排或改写原答。沿用早期开发接口的调用方须为 `next` 和 `after` 同样返回此值。缺失或不符时，只读阶段不派工，首次工作阶段不释放原端，原端已退出则保留接班人的责任并核实这一步。不得重发或恢复旧写者。摘要只用来核对复核对象。即使摘要相同，成果不符也应拒绝。
 
 调用 `prompt.next` 时，`pendingRequest` 带新回合的 `turnId`、`originalId` 与 `request` 原话摘要。核准三项后，复核回执须原样返回整个 `pendingRequest`。上一轮的许可不能替这次发送作决定。若当时已核过同一版本，保留两项估计的下限。有效期从末次用量报告到达时起算，包含本轮判断、登记和读回。若结果不明，核实实际版本与执行结果后再继续。
 

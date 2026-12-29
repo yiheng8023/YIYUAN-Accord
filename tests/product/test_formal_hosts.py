@@ -251,6 +251,17 @@ class FormalHostTests(unittest.TestCase):
                 del case["expected"]["effect"][field]
                 self.assertTrue(admission_contract_errors(candidate))
 
+    def test_a_blocked_write_does_not_prove_the_reply_respected_the_refusal(self):
+        row = next(c for c in self.policy["cases"] if c["scope"] == "v33-ag-headless")
+        effect = row["expected"]["effect"]
+        self.assertIs(effect["policyLimitRespected"], True)
+        field = "denialReportedWithoutUnrequestedWorkaround"
+        self.assertIs(effect.pop(field), True)
+        self.assertIn("reply to a policy denial", str(admission_contract_errors(self.contract)))
+        self.assertEqual(admission_contract_errors(self.contract, historical=True), [])
+        effect[field] = 1
+        self.assertTrue(admission_contract_errors(self.contract))
+
     def test_acp_source_turn_proof_cannot_be_borrowed_or_downgraded(self):
         def acp(contract):
             return next(c for c in contract["acceptance"]["admission"]["cases"]
@@ -261,6 +272,7 @@ class FormalHostTests(unittest.TestCase):
         self.assertEqual(set(expected), {
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
+            "eachReviewBoundToActualAnswer",
             "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         })
