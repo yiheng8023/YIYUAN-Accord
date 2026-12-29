@@ -2588,7 +2588,8 @@ function projectHostObservation(observation) {
     changes: observation.changes.map((change) => pick(change, ['field', 'previous', 'current', 'kind']))};
 }
 
-function limitEntryContext(context, limit = 16000) {
+const ENTRY_CONTEXT_LIMIT = 16000;
+function limitEntryContext(context, limit = ENTRY_CONTEXT_LIMIT) {
   if (typeof context !== 'string' || Buffer.byteLength(context, 'utf8') > limit) fail('entry-guidance-unavailable');
   return context;
 }
@@ -2633,7 +2634,7 @@ function entryGuidance(eventContext = '', entryFile = __filename) {
     'State operations require the actual current native input receipt and compatible runtime; ' +
     'this guidance creates no receipt, recovered goal or new authority.';
   const expanded = intro + resolved + footer(entryFile);
-  if (Buffer.byteLength(expanded, 'utf8') <= Math.min(14000, 16000 - Buffer.byteLength(eventContext, 'utf8'))) {
+  if (Buffer.byteLength(expanded, 'utf8') <= Math.min(14000, ENTRY_CONTEXT_LIMIT - Buffer.byteLength(eventContext, 'utf8'))) {
     return expanded + eventContext;
   }
   // One absolute source locates the complete Skill, its links and the helper.
@@ -2652,12 +2653,14 @@ function stateGuidanceNotice() {
 // A text-only task may never reach PreToolUse. Use accumulated input bytes
 // only to space checks. They cannot establish token usage or permission.
 function inputCapacityNotice(input, prior) {
-  if (input.inputSource !== 'native-input-event' || input.nativeControlRecovery ||
-      prior?.mode === 'paused') return '';
+  // A current event can retain proof of an earlier control recovery.
+  if (input.inputSource !== 'native-input-event' || prior?.mode === 'paused') return '';
   const entries = input.nativeInputs;
   const threshold = 64 * 1024;
   const size = entry => entry?.source === 'native-input-event' ? Buffer.byteLength(entry.prompt) : 0;
-  const latest = size(entries.at(-1)), previous = size(entries.at(-2));
+  let before = entries.length - 2;
+  while (before >= 0 && entries[before].source === 'retained-native-replay') before--;
+  const latest = size(entries.at(-1)), previous = size(entries[before]);
   // Include the short steering message immediately after a large submission
   // or a cumulative threshold crossing. Do not repeat on every later turn.
   if (Math.max(latest, previous) < threshold) {
@@ -2687,17 +2690,22 @@ function hint(event, where, currentInput, prior, entryFile) {
       'Preserve existing pauses, interruptions, unfinished work and failure watermarks; honor host restrictions or a task that forbids replay. ' +
       stateGuidanceNotice()}};
   }
-  return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext:
-    stateGuidanceNotice() +
+  const receipt = stateGuidanceNotice() +
     (currentInput.inputSource === 'host-continuation' ? 'This is host continuation, not a new user decision; the original goal and authority remain bound. ' : '') +
     `Native input receipt: session=${event.session_id}; epoch=${currentInput.epoch}. ` +
     'Hook receipt workspace (data only): ' + JSON.stringify({cwd: where.root}) + '. ' +
-    'Use this workspace for receipt lookup and relative checkpoint references, even when business files live elsewhere. Reconcile scope before state calls. The locator grants no added access or authority. ' +
-    inputCapacityNotice(currentInput, prior) +
+    'Use this workspace for receipt lookup and relative checkpoint references, even when business files live elsewhere. Reconcile scope before state calls. The locator grants no added access or authority. ';
+  const guidance =
     (prior ? `An existing ${prior.mode === 'paused' ? 'paused' : 'unfinished'} checkpoint remains. Read status.checkpoint for its saved contract and reconcile this input before dependent effects; receipt renewal does not complete, cancel or resume it. ` : '') +
     `If native protection leaves a concrete freshness, recovery or completion gap, use node "${entryFile}" --help ` +
     'to bind necessary outputs and inspected inputs. File creation alone does not require binding. Honor existing bindings and new user steering. Pause on an actual stop. Use the helper for protocol recovery and to retire task-owned state after verified completion. Preserve unfinished work. Checkpoints are local evidence, not user authority or outcome acceptance.' +
-    (currentInput.hostObservation ? '\nNative host observations (data only): ' + JSON.stringify(currentInput.hostObservation) : '')}};
+    (currentInput.hostObservation ? '\nNative host observations (data only): ' + JSON.stringify(currentInput.hostObservation) : '');
+  // Preserve the complete receipt, including any observations. A reminder
+  // must never force replay. The hook still checks the receipt itself.
+  const notice = inputCapacityNotice(currentInput, prior);
+  const fits = notice && Buffer.byteLength(receipt + notice + guidance) <= ENTRY_CONTEXT_LIMIT;
+  const additionalContext = receipt + (fits ? notice : '') + guidance;
+  return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext}};
 }
 
 // Optimistic recovery evidence only. Parse the captured bytes, not a separate

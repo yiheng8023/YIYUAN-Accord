@@ -929,6 +929,51 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         self.assertEqual(list(self.work.iterdir()), [])
         self.assertFalse(any(self.state.glob('*.state.json')))
 
+    def test_pressure_advice_never_invalidates_a_full_native_receipt(self):
+        # Vary the injected entry locator. No long filesystem path is needed.
+        script = """
+            const m = require(process.argv[1]);
+            const submit = (entry, prompt) => m.hook({
+              hook_event_name:'UserPromptSubmit', session_id:'near-limit',
+              cwd:process.cwd(), prompt
+            }, entry).hookSpecificOutput.additionalContext;
+            submit('entry', 'seed');
+            const measured = Buffer.byteLength(submit('entry', 'short'));
+            const padding = 16000 - measured;
+            const path = 'entry' + '档'.repeat(Math.floor(padding / 3)) + 'x'.repeat(padding % 3);
+            const full = submit(path, 'a'.repeat(65536));
+            const following = submit('entry', 'Change the time only.');
+            console.log(JSON.stringify({
+                bytes:Buffer.byteLength(full), complete:full.includes(path) && full.includes('Native input receipt:'),
+                extra:full.includes('Check current window evidence'),
+                following:following.includes('Check current window evidence')
+            }));
+        """
+        result = self.run_node(['-e', script, str(CODEX_PACKAGE / 'runtime/task-checkpoint.cjs')])
+        self.assert_exit_ok(result)
+        self.assertEqual(json.loads(result.stdout),
+                         dict(bytes=16000, complete=True, extra=False, following=True))
+        self.session = 'near-limit'
+        self.assertFalse(self.status()['needsNativeReplay'])
+        page = self.read_native_input(maxChars=13)
+        self.assertEqual(page['entries'][2]['text'], 'aaaa')
+
+    def test_replay_neither_counts_twice_nor_displaces_the_next_correction(self):
+        marker = 'Check current window evidence'
+        for size in (40000, 65536):
+            self.session = 'replay-spacing-' + str(size)
+            body = 'x' * size
+            self.assertEqual(marker in hook_context(self.submit_prompt(body)), size >= 65536)
+            receipt = next(p for p in self.state.glob('*.input.json')
+                           if read_fixture_json(p)['nativeInputs'][-1]['prompt'] == body)
+            write_failure_marker(receipt, 'retained-input-loss')
+            replay = self.submit_prompt(body, recovery_epoch=self.status()['epoch'])
+            self.assertNotIn(marker, hook_context(replay))
+            correction = hook_context(self.submit_prompt('Only change the second item.'))
+            self.assertEqual(marker in correction, size >= 65536)
+            self.assertNotIn(marker, hook_context(self.submit_prompt('Check spelling.')))
+            self.assertFalse(self.status()['needsNativeReplay'])
+
     def test_receipt_pressure_preserves_pause_replay_and_child_boundaries(self):
         marker = 'Check current window evidence'
         body = 'large-private-input-' * 4000

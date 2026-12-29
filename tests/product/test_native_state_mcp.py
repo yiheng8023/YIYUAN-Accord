@@ -2557,6 +2557,20 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                 seen = f.inspect({**f.params, 'arguments': {'cwd': str(f.work), 'includeContext': True}})
                 self.assertEqual(seen['value']['context']['state'], 'observed', seen)
 
+    def test_fresh_large_input_after_control_recovery_still_checks_capacity(self):
+        self._resume_control_resumed()
+        recovered = self.read_receipt()
+        self.assertEqual(recovered['inputSource'], 'retained-native-replay')
+        self.assert_mcp_success(self._resume_control_bind_contract(recovered['epoch']))
+        for text in ('a' * 65537, 'Keep the pause.', 'Second short change.', 'b' * 70000):
+            transcript = self.append_native_message(text=text)
+            notice = self.submit_native_prompt(text, transcript, self.turn_metadata)
+            saved = self.read_receipt()
+            self.assertEqual(saved['inputSource'], 'native-input-event')
+            self.assertEqual(saved['nativeControlRecovery'], recovered['nativeControlRecovery'])
+            self.assertEqual('Check current window evidence' in notice['hookSpecificOutput']['additionalContext'],
+                             text != 'Second short change.')
+
     def test_second_token_recovery_extends_exact_prefix_without_resetting_anchor(self):
         original, _ = self._resume_control_resumed()
         self._resume_control_resumed(initialize=False, turn='second-resume')
