@@ -2699,6 +2699,64 @@ class ProductControlTests(unittest.TestCase):
                     else:
                         self.has(cached, expected)
 
+    def test_provisional_subject_batches_keep_per_file_limits_and_binding(self):
+        from yiyuan_accord.evidence import _provisional_subject_matches
+        from yiyuan_accord.identity import _GIT_CAPTURE_LIMIT
+        revision = HISTORICAL_REVIEW_CUT
+        first, second = '1' * 40, '2' * 40
+        exact = b'a' * _GIT_CAPTURE_LIMIT
+        large = exact + b'!'
+        listing = (
+            f'100644 blob {first}\ta\0'
+            f'100755 blob {second}\tb\0'
+        ).encode()
+        expected = {'a': _sha(exact), 'b': _sha(b'ok')}
+        for values, ok in (([exact, b'ok'], True), ([large, b'ok'], False),
+                           ([exact, None], False), ([exact, b'wrong'], False)):
+            with self.subTest(size=len(values[0]), tail=values[1]), \
+                    patch(CBG, return_value=listing), patch.object(
+                        product_control, '_snapshot_batch_blobs', return_value=values,
+                    ) as batch:
+                cache = product_control._SnapshotBlobCache()
+                subject = dict(expected, a=_sha(values[0]))
+                if values[0] is large or values[1] is None:
+                    with self.assertRaises(ValueError):
+                        _provisional_subject_matches(ROOT, revision, subject, cache.read_many)
+                    self.ae(cache._blobs, {})
+                    self.ae(cache._blob_bytes, 0)
+                else:
+                    self.ae(_provisional_subject_matches(ROOT, revision, subject, cache.read_many), ok)
+                self.ae(batch.call_args.args[1], [first, second])
+                self.ae(batch.call_count, 1)
+
+        with patch(CBG, return_value=listing), patch.object(
+            product_control, '_snapshot_batch_blobs', return_value=[large],
+        ) as batch:
+            cache = product_control._SnapshotBlobCache()
+            self.ae(cache.read(ROOT, 'a', revision), large)
+            with self.assertRaises(ValueError):
+                _provisional_subject_matches(ROOT, revision, {'a': _sha(large)}, cache.read_many)
+            self.ae(batch.call_count, 1)
+
+    def test_provisional_batch_and_single_reads_match_for_immutable_subjects(self):
+        with _provisional() as root:
+            args = root, _read(root, P), _read(root, A), _read(root, G), _reader
+            baseline = provisional_gt20_21_source_errors(*args)
+            cache = product_control._SnapshotBlobCache()
+            with patch.object(cache, 'read_many', wraps=cache.read_many) as grouped, \
+                    patch(CBG, wraps=_bounded_git_bytes) as git:
+                self.ae(provisional_gt20_21_source_errors(*args, read_many=grouped), baseline)
+                self.ae(grouped.call_count, 2)
+                for call in grouped.call_args_list:
+                    self.assertRegex(call.args[2], r'^[a-f0-9]{40}$')
+                self.ae(sorted(len(call.args[1]) for call in grouped.call_args_list), [10, 14])
+                self.ae([call.args[1][0] for call in git.call_args_list],
+                        ['ls-tree', 'cat-file'] * 2)
+            with patch.object(cache, 'read_many', side_effect=ValueError) as missing:
+                errors = provisional_gt20_21_source_errors(*args, read_many=missing)
+                self.ae(missing.call_count, 2)
+                self.ae(sum('behavior subject binding is invalid' in e for e in errors), 2)
+
     def test_bulk_snapshot_reads_preserve_limits_and_failed_batches(self):
         object_id = '1' * 40
         listing = b''.join(

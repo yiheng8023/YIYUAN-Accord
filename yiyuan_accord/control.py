@@ -1049,7 +1049,7 @@ class _SnapshotBlobCache:
     def read(self, root, locator, revision):
         return self.read_many(root, (locator,), revision)[locator]
 
-    def read_many(self, root, locators, revision):
+    def read_many(self, root, locators, revision, *, max_blob_bytes=_SNAPSHOT_V1_BLOB_BYTES):
         tree, root_key = self._tree(root, revision)
         locator_keys, object_ids = {}, []
         for locator in dict.fromkeys(locators):
@@ -1059,17 +1059,23 @@ class _SnapshotBlobCache:
                 raise ValueError("snapshot file is not an owned regular blob")
             key = (root_key, entry[2])
             locator_keys[locator] = key
-            if key not in self._blobs and entry[2] not in object_ids:
+            if key in self._blobs:
+                if len(self._blobs[key]) > max_blob_bytes:
+                    raise ValueError("snapshot blob bound is invalid")
+            elif entry[2] not in object_ids:
                 object_ids.append(entry[2])
         if object_ids:
             contents = _snapshot_batch_blobs(
                 root, object_ids,
-                _SNAPSHOT_V1_BLOB_CACHE_BYTES - self._blob_bytes
+                min(_SNAPSHOT_V1_BLOB_CACHE_BYTES - self._blob_bytes,
+                    len(object_ids) * max_blob_bytes)
                 + len(object_ids) * 96,
                 True,
             )
             if any(item is None for item in contents):
                 raise ValueError("snapshot blob is unavailable")
+            if len(contents) != len(object_ids) or any(len(item) > max_blob_bytes for item in contents):
+                raise ValueError("snapshot blob bound is invalid")
             additions = {
                 (root_key, object_id): content
                 for object_id, content in zip(object_ids, contents)
@@ -6953,6 +6959,7 @@ def verify_product(root, review_bundle=None, *, evidence=None):
     errors.extend(
         provisional_gt20_21_source_errors(
             root, program, acceptance, golden_suite, _read_json,
+            read_many=_SNAPSHOT_READ_CACHE.get().read_many,
         )
     )
     exact_lifecycle = program.get("increment")

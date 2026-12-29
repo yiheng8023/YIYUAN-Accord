@@ -11,7 +11,7 @@ from .closure import (
     reconcile_closure,
 )
 from .identity import (
-    _bounded_git_bytes, _exact, _git_read_environment, _nonempty_string as _text,
+    _GIT_CAPTURE_LIMIT, _bounded_git_bytes, _exact, _git_read_environment, _nonempty_string as _text,
     _safe_https_locator, _strict_json_object,
 )
 from .stage_lifecycle import is_structurally_valid_closed_maintenance_snapshot
@@ -2452,6 +2452,21 @@ def _provisional_revision_digest(root, revision, locator):
     return sha256(content).hexdigest()
 
 
+def _provisional_subject_matches(root, revision, subject, read_many):
+    # Only immutable, full commit IDs enter the caller's verification cache.
+    # The original per-file bound also applies to already cached blobs.
+    if read_many is None or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        return all(
+            digest == _provisional_revision_digest(root, revision, locator)
+            for locator, digest in subject.items()
+        )
+    contents = read_many(root, subject, revision, max_blob_bytes=_GIT_CAPTURE_LIMIT)
+    return contents.keys() == subject.keys() and all(
+        digest == sha256(contents[locator]).hexdigest()
+        for locator, digest in subject.items()
+    )
+
+
 def _provisional_package_digest(root, revision, locators):
     digest = sha256()
     for locator in sorted(locators):
@@ -2546,7 +2561,7 @@ def gt20_exact_lifecycle_invalidated(value):
 
 
 def provisional_gt20_21_source_errors(
-    root, program, acceptance, golden, read_json,
+    root, program, acceptance, golden, read_json, *, read_many=None,
 ):
     errors = []
     program = program if isinstance(program, dict) else {}
@@ -2905,9 +2920,8 @@ def provisional_gt20_21_source_errors(
             subject_valid = False
         if subject_valid and revision is not None:
             try:
-                subject_valid = all(
-                    digest == _provisional_revision_digest(root, revision, locator)
-                    for locator, digest in subject.items()
+                subject_valid = _provisional_subject_matches(
+                    root, revision, subject, read_many,
                 )
             except (OSError, subprocess.SubprocessError, UnicodeError, ValueError):
                 subject_valid = False
