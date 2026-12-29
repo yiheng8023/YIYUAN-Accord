@@ -146,15 +146,22 @@ function followsRequest(claimed, latest) {
     ((!same(ended, claimed) && same(latest, {...ended, revision: latest.revision})) || correction(ended, latest));
 }
 
-function reasonToMove(record, window, review) {
+function prepareMove(record, window, review) {
   const {budget, limit} = record;
   const span = forecast(budget, review);
   check(span < window.size, 'shorter-work-span-needed');
   checkLimit(record);
   const exhausted = limit && limit.used === limit.allowed;
   if (!exhausted && span < window.size - window.used) return null;
-  for (const stage of ['check', 'next', 'after']) requestText(record, stage);
-  return exhausted ? 'source-turn-limit' : 'forecast';
+  // Reuse the size check's exact texts. The existing client can check the
+  // whole disclosure before it parks the writer, including the work that
+  // would first appear after release. Never persist this local preview.
+  const messages = Object.freeze({
+    check: requestText(record, 'check'),
+    next: requestText(record, 'next'),
+    after: requestText(record, 'after'),
+  });
+  return {reason: exhausted ? 'source-turn-limit' : 'forecast', messages};
 }
 
 // Attach before the ordinary source turn. Feed that one request's native
@@ -345,28 +352,40 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     correctionReview = await reviewCorrection(before, record, repeated);
   }
   const {route} = record;
-  const reason = reasonToMove(record, window, correctionReview);
-  if (!reason) {
+  const prepared = prepareMove(record, window, correctionReview);
+  if (!prepared) {
     await observation.stay(record, correctionReview, signal);
     return correctionReview ? {state: 'stay', correctionReview} : {state: 'stay'};
   }
+  const {reason} = prepared;
+  let messages = prepared.messages;
   const unchanged = async () => check(same(await read(), record), 'recheck-latest-input');
   // Both sides must use the same persistent compare-and-set as their write
   // fence. Never retry a reservation, prompt or release after a lost reply.
-  async function move(phase, owner, change) {
+  async function move(phase, owner, change, receiverMessages) {
     ensure();
     const next = {...record, revision: record.revision + 1, owner,
       transfer: {...record.transfer, ...change, phase}};
     remember(next);
-    check(count(next.revision) && await io.compareAndSet(structuredClone(record), structuredClone(next),
-      {signal}) === true, 'ownership-unresolved');
+    const options = {signal};
+    // Only a direct read by the local writer can see this preview. Keep it
+    // out of generic options logs and copies, and drop it on settlement.
+    if (receiverMessages) Object.defineProperty(options, 'receiverMessages', {
+      get: () => receiverMessages && !signal.aborted && current() ? receiverMessages : undefined,
+    });
+    try {
+      check(count(next.revision) && await io.compareAndSet(structuredClone(record), structuredClone(next),
+        options) === true, 'ownership-unresolved');
+    } finally {
+      receiverMessages = undefined;
+    }
     record = next;
     await unchanged();
   }
 
   await move('opening', null, {id: randomUUID(), window, sourceId, reason,
     ...(observation.request ? {pendingRequest: observation.request} : {}),
-    ...(correctionReview ? {correctionReview} : {})});
+    ...(correctionReview ? {correctionReview} : {})}, messages);
   ensure();
   const client = await io.connect({signal, onUnexpectedUpdate: invalidate});
   await unchanged();
@@ -381,11 +400,11 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) &&
     session.modes?.currentModeId === route.mode && session.models?.currentModelId === route.model,
     'different-receiver-or-settings');
-  await move('checking', null, {receiverId});
+  await move('checking', null, {receiverId}, messages);
 
   async function prompt(stage) {
     await unchanged();
-    const body = requestText(record, stage);
+    const body = messages[stage];
     let answer = '', done = false, invalid = false, remaining;
     function onUpdate(params) {
       const u = params?.update;
@@ -424,8 +443,10 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       // read-only request. Never replay either piece of work.
       check(correction(record, latest), 'source-changed');
       correctionReview = await reviewCorrection(record, latest);
-      check(reasonToMove(latest, window, correctionReview) === reason, 'forecast-changed');
+      const revised = prepareMove(latest, window, correctionReview);
+      check(revised?.reason === reason, 'forecast-changed');
       checkRoom();
+      messages = revised.messages;
       record = latest;
       return null;
     }
@@ -452,7 +473,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
 
   let checked = await prompt('check');
   if (!checked) {
-    await move('checking-update', null, {correctedAt: record.revision, correctionReview});
+    await move('checking-update', null, {correctedAt: record.revision, correctionReview}, messages);
     checked = await prompt('check');
     check(checked, 'recheck-latest-input');
   }

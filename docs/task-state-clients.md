@@ -30,6 +30,8 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 把现有的纯文字请求交给随包模块。客户端先在自己的授权存储中保存原话、工作顺序、协作分工、暂停和未决效果。原话太长、涉及未授权资料或文件操作时，保留原任务，别把这些材料送到另一端。
 
+**一句话里有仅限核稿人的备注。** 核稿人保留整句。若允许另请作者，用宿主的委派能力交代可见任务、分工、例外和未决项，核实作者实际收到的内容。某个例外不可转述且影响工作时，先由核稿人处理。不要删掉一段再充作原件。作者后续接班以自己实际收到的任务为准。
+
 ```js
 const {sourceTurn} = require('./scripts/accord-handoff.cjs')
 const prompt = sourceTurn({taskId, sessionId, turnId, originalId, timeoutMs}, client, io)
@@ -70,7 +72,17 @@ const next = await prompt.next(
 
 更正可能早于原端的答复。若已登记并估算过这条更正，原端交稿后可以单独更新 `progress` 并增加版本号。核实交付才记完成。保留原文、任务、权限和待发请求，再按新版本核准。已到和待到两项估计都不能因进度更新而下调。仅增加版本号或顺便改派工作不能沿用这个判断。
 
-**请求排过队时，在出队后核对。** 原端和接收端的每次 `session/prompt` 都要在客户端核实际发送。取得同一个任务的写锁，核对最新权限与暂停，再用最新完整记录和即将发出的参数调用一次 `options.claimDispatch(currentRecord, params)`。仅在返回 `true` 时立即写入传输通道。核对和写入之间不能等待或释放锁。写入后即可解锁，不占着锁等答复。返回 `false` 时停止，另核已发生的影响。这个本地检查会比对整条记录、会话与正文，检查取消和有效期。没有接入这一步的队列仍会漏掉排队期间的变化。
+**接班人能看哪些内容？** 在 `io.compareAndSet` 内按现有权限核对 `options.receiverMessages`。三个字符串 `check`、`next`、`after` 分别是只读核对、首次工作和原端退出后续作的待发正文。先查每条原件和编号、进度及两份指令。预览只在本端使用，不存储、不记日志、不整组发送。
+
+| 写入前的阶段 | 此时核对什么 |
+| --- | --- |
+| `opening` | 原端尚未停笔。接收范围覆盖全部待发内容吗？ |
+| `checking` | 已有实际接班会话。它能看全部这些内容吗？ |
+| `checking-update` | 只读期间又有更正。新原话和改过的指令仍可转交吗？ |
+
+在原始选项对象上直接读取。展开、序列化或复制选项不会带走预览。取消、到期或此次调用结束后不能再从该对象读取。先前读出的文字仍由客户端保护。未经允许时不提交该版本，返回 `false`。核实实际写者与在途工作。客户端须自行执行权限判断。旧客户端忽略预览时，不会自动识别受限文字。
+
+**请求排过队时，在出队后核对。** 原端和接收端的每次 `session/prompt` 都要在客户端核实际发送。取得同一个任务的写锁，核对收件人、整份实发文字的当前权限与暂停，再用最新完整记录和即将发出的参数调用一次 `options.claimDispatch(currentRecord, params)`。仅在返回 `true` 时立即写入传输通道。核对和写入之间不能等待或释放锁。写入后即可解锁，不占着锁等答复。返回 `false` 时停止，另核已发生的影响。这个本地检查会比对整条记录、会话与正文，检查取消和有效期。没有接入这一步的队列仍会漏掉排队期间的变化。
 
 **没有放行就收到答复怎么办？** 原端和接收端都按下表处理。收到更新再补领会失败。重复领取返回 `false`，不能再发。已放行请求的迟到更新仍交原观察器核对。已暂停的请求若又有动静，客户端保留实际记录并核对影响，不把旧答当作新进度。
 
@@ -93,7 +105,7 @@ const next = await prompt.next(
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。`progress` 只作参考。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
-| `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
+| `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |

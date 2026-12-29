@@ -325,6 +325,11 @@ uses reported capacity, planned work, likely input and any enforced turn limit.
 It can pass work to another session without a handoff instruction from you.
 If the outcome is uncertain, check the existing request before sending again.
 
+Share only whole originals approved for the receiver. If a request includes
+reviewer-only notes, keep the original with the reviewer. Where permitted,
+delegate a separate brief with the same limits and check what arrived.
+Do not pass a shortened request off as the original.
+
 For a local status after a silent failure, the same module also exports
 `watchToolFailures({sessionId, requestId, signal})`. This works without
 handoff. Pass only that request's ordered notifications to `update(params)`.
@@ -351,6 +356,14 @@ Review the new record before sending. Preserve both prior input estimates.
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
+At `opening`, read `options.receiverMessages` directly in `io.compareAndSet`
+for the exact `check`, `next` and `after` texts. Spreading options omits the
+preview. Cancellation, expiry or return ends access. Check disclosure of IDs,
+originals, progress and both assignments before parking the source. Recheck
+for the actual receiver at `checking` and for revisions at `checking-update`.
+On refusal, return false without committing. Keep previews out of logs,
+storage and ACP. The client enforces audience limits on the actual write.
+
 Before each actual `session/prompt` write, dequeue the request and check
 the live permissions and writer under your store's lock. While still holding
 it, call `options.claimDispatch(currentRecord, params)` once. Write only

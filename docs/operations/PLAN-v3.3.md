@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r402 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r403 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**委托谁写，谁能看到，最后谁定？** [核稿人漏传分工](../../research/evaluations/continuity-3325.md#missing-brief-3325)后，换题核过[同一作者的三次交付判断](../../research/evaluations/continuity-3325.md#author-return-3325)。作者收到两种不同的旧结果，限看时暂扣，撤限后按原分工改对。日常桌面的主动交接仍须另验。
+**委托谁写，谁能看到，最后谁定？** [核稿人漏传分工](../../research/evaluations/continuity-3325.md#missing-brief-3325)后，换题核过[同一作者的三次交付判断](../../research/evaluations/continuity-3325.md#author-return-3325)。作者收到两种不同的旧结果，限看时暂扣，撤限后按原分工改对。独立客户端已补[三份正文的本地预览](../../research/evaluations/continuity-3325.md#receiver-messages-3325)。按实际收件权限复核整条原话、进度和后续工作。日常桌面的主动交接仍须另验。
 
 **刚问完余量，报告才到。** Codex 的[四次压缩回放](../../research/evaluations/continuity-3325.md#delayed-window-3325)发现，两个累计值可以起点不同。对齐相邻增量后能提前提醒。已授权的[条件申请](../../research/evaluations/continuity-3325.md#pending-span-3325)默认短等，纯对话可先估算下一段工作。核对实际时序、移交代价和日常发起，勿把旧读数当成现有余量。
 

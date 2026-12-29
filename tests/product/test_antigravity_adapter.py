@@ -147,6 +147,12 @@ async function exercise(scenario) {
     state.limit={sessionId:'current',allowed:3,used:1,evidence:'quota'};
   if (scenario==='oversize') state.after='x'.repeat(131072);
   if (scenario==='private') state.originals[0].unrelated='retained-secret';
+  const blockedField=['original','id','progress','next','after'].find(k=>scenario==='entry-private-'+k);
+  if (blockedField==='original') state.originals[1].text+=' Reviewer only: retained-secret.';
+  else if (blockedField==='id') state.originals[0].id='retained-secret';
+  else if (blockedField) state[blockedField]+=' retained-secret';
+  let preview, refusedAt, lastOptions;
+  const inspected=[];
   const io={
     async read(){
       if (scenario==='blocked'&&!calls.length) {
@@ -155,7 +161,35 @@ async function exercise(scenario) {
       }
       return copy(state);
     },
-    async compareAndSet(before,after,{signal}) {
+    async compareAndSet(before,after,options) {
+      const {signal,receiverMessages}=options;
+      const phase=after.transfer?.phase;
+      if (lastOptions) assert.equal(lastOptions.receiverMessages,undefined);
+      if (['opening','checking','checking-update'].includes(phase) && receiverMessages) {
+        // An existing logger, object spread or clone must not copy all the text.
+        assert.equal(JSON.stringify(options),JSON.stringify({signal}));
+        assert.equal(({...options}).receiverMessages,undefined);
+        assert.equal(copy(options).receiverMessages,undefined);
+        lastOptions=options;
+        assert.deepEqual(Object.keys(receiverMessages),['check','next','after']);
+        assert.ok(Object.isFrozen(receiverMessages));
+        assert.equal(after.transfer.receiverMessages,undefined);
+        assert.equal(before.route.authorityRef,'app permission');
+        inspected.push(phase);
+        if (scenario==='entry-revoke-preview'&&phase==='checking') {
+          external.abort();
+          assert.equal(options.receiverMessages,undefined);
+          refusedAt=phase;
+          return false;
+        }
+        // Model the client's own disclosure policy independently of the adapter.
+        if (Object.values(receiverMessages).some(t=>t.includes('retained-secret'))||
+            (scenario==='entry-denied-audience'&&after.transfer.receiverId==='successor')) {
+          refusedAt=phase;
+          return false;
+        }
+        preview=receiverMessages;
+      } else assert.equal(receiverMessages,undefined);
       if (after.transfer?.phase==='recheck') {
         assert.equal(signal.aborted,false);
         annotations++;
@@ -204,6 +238,8 @@ async function exercise(scenario) {
         assert.equal(p.sessionId,'successor');
         assert.equal(claimDispatch(copy(state),p),true);
         const msg=p.prompt[0].text;
+        if (preview) assert.equal(msg,preview[state.transfer.phase.startsWith('checking')?'check':
+          state.transfer.phase==='working'?'next':'after']);
         if (msg.includes('retained-secret')) throw Error('private');
         notify=onUpdate;
         assert.match(msg,/Lin checks times only/);
@@ -223,9 +259,10 @@ async function exercise(scenario) {
         if (!inFlight) assert.equal(state.owner,null);
         inFlight=true;
         if (state.originals.length===3) assert.match(msg,/16:30/);
-        if (['overflow','overbudget',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
+        if (['late-private','overflow','overbudget',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
           state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':correctionText});
           state.next='Present updated schedule.';state.after='Check revised notice.';
+          if (scenario==='late-private') state.after+=' retained-secret';
           if (scenario==='overflow') state.next='y'.repeat(131072);
           if (scenario==='overbudget') state.budget.next=95;
           if (scenario==='extra-cost') state.budget.next++;
@@ -393,6 +430,7 @@ async function exercise(scenario) {
       let sent=0, seen=0;
       const sessionId='current';
       const params={sessionId,prompt:[{type:'text',text:state.originals[1].text}]};
+      if (scenario==='entry-trimmed') state.originals[1].text='Start at 09:00.';
       const terminal={stopReason:'end_turn'};
       const client={async request(method,body,options) {
         assert.equal(method,'session/prompt');assert.deepEqual(body,params);
@@ -424,7 +462,7 @@ async function exercise(scenario) {
         assert.equal(reply.continuity.reason,disputed?'ownership-unresolved':
           scenario==='entry-stop-lost'?'outcome-unknown':'source-cancelled');
       }
-      if (scenario==='entry-spent'||scenario==='entry-held') {
+      if (scenario==='entry-spent'||scenario==='entry-held'||scenario==='entry-trimmed') {
         assert.equal(sent,0);assert.equal(seen,0);assert.equal(state.sourceRequest,undefined);
         return reply.continuity;
       }
@@ -463,6 +501,17 @@ async function exercise(scenario) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (lastOptions) assert.equal(lastOptions.receiverMessages,undefined);
+  if (scenario==='entry-trimmed') assert.equal(result.reason,'unconfirmed-source');
+  if (scenario==='entry-revoke-preview') assert.equal(result.cancellationObserved,true);
+  if (blockedField||scenario==='entry-denied-audience'||scenario==='entry-revoke-preview'||scenario==='late-private') {
+    const phase=blockedField?'opening':scenario==='late-private'?'checking-update':'checking';
+    assert.equal(refusedAt,phase);
+    assert.equal(prompts,phase==='checking-update'?1:0);
+    assert.equal(connects,phase==='opening'?0:1);
+    assert.equal(state.owner,phase==='opening'?'current':null);
+    assert.equal(closed,0);assert.deepEqual(reviews,[]);
+  }
   if (progressed.includes(scenario)) assert.equal(changes.length,1);
   if (consecutive.includes(scenario)) {
     assert.equal(changes.length,2);
@@ -496,6 +545,7 @@ async function exercise(scenario) {
   if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota','entry-second',
        'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress'].includes(scenario)) {
     assert.equal(result.state,'continued');
+    assert.deepEqual(inspected,['opening','checking',...(['late','entry-second'].includes(scenario)?['checking-update']:[])]);
     assert.equal(result.receiverId,'successor');
     assert.equal(state.transfer.phase,'continued');
     assert.equal(Object.keys(state.transfer.checked.verified).length,7);
@@ -579,6 +629,8 @@ async function exercise(scenario) {
   'abort','raced','lost-claim','same','peer','foreign','tool','cancelled','empty','bad','lost','revoked','replaced',
   'after-start','live','timeout','late-tool','deny','stale','overflow','overbudget','oversize','blocked',
   'private','limited','full-at-check','full-at-next','tight-target','bad-target-usage','no-target-window',
+  'entry-trimmed','entry-private-original','entry-private-id','entry-private-progress',
+  'entry-private-next','entry-private-after','entry-denied-audience','entry-revoke-preview','late-private',
   'old-release','different-release','alias','hidden','entry-normal','entry-replaced','entry-lost',
   'entry-cancelled','initial-only','empty-source','initial-usage','initial-target-usage',
   'entry-room','entry-over','entry-quota','entry-quota-change','entry-spent','entry-prior','entry-cost',
