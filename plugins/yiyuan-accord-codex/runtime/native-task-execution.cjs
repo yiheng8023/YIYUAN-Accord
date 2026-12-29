@@ -9,6 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn, spawnSync} = require('node:child_process');
 const {performance} = require('node:perf_hooks');
+const {setTimeout: delay} = require('node:timers/promises');
 const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
@@ -722,6 +723,7 @@ function skillRequestSchema(...requiredHashes) {
 const HANDOFF_GUIDANCE = Object.freeze({
   action: 'prepare',
   conditionalAction: 'prepare-if-needed',
+  delayedWindow: 'Set waitForWindow for a window published after tool return. Inspect the same operationId. The root retains responsibility.',
   when: 'An independent task needs to retain responsibility after this root releases its scope.',
   beforePrepare: 'Inspect the native input and checkpoint. Bind the authorized scope and actual quiescence evidence before preparing a successor.',
   authority: 'An output-file grant covers that output. System scheduling and persistent services require separate authorization.',
@@ -735,6 +737,8 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
     contextAssessment: CONTEXT_ASSESSMENT, contextMaxAgeMs: CONTEXT_MAX_AGE,
+    waitForWindow: {type: 'boolean',
+      description: 'For prepare-if-needed, allow one brief check after return for the exact pending token window. Inspect or cancel by operationId. No authorization to start a target.'},
     inPlaceRecovery: {enum: ['sufficient', 'insufficient', 'unknown'],
       description: 'For prepare-if-needed only. Explain the adequacy of local recovery at contextAssessment.sourceRef.'},
     skillQuery, semanticOffset,
@@ -786,6 +790,7 @@ function createNativeTaskExecution(options) {
   const slots = new Map(), capabilitiesPending = new Set(), requestOperations = new Map();
   const pendingRecorderClosures = new Map(), sourceReads = new Map(), pendingSourceRequests = new Map();
   const pendingReconciliations = new Map();
+  const windowChecks = new Map();
   let closing = false;
   function rootSource(source) {
     if (!source) fail('native-call-metadata-unavailable');
@@ -1479,13 +1484,14 @@ function createNativeTaskExecution(options) {
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
     };
-    fields['prepare-if-needed'] = [...fields.prepare, 'contextAssessment', 'contextMaxAgeMs', 'inPlaceRecovery'];
+    fields['prepare-if-needed'] = [...fields.prepare, 'contextAssessment', 'contextMaxAgeMs', 'inPlaceRecovery', 'waitForWindow'];
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
         (Object.hasOwn(args, 'applicationGraph') && typeof args.applicationGraph !== 'boolean') ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
     if (args.action === 'prepare-if-needed' &&
         (!validContextAssessment(args.contextAssessment) ||
+         Object.hasOwn(args, 'waitForWindow') && typeof args.waitForWindow !== 'boolean' ||
          Object.hasOwn(args, 'contextMaxAgeMs') && (!Number.isSafeInteger(args.contextMaxAgeMs) || args.contextMaxAgeMs <= 0) ||
          args.contextAssessment.epoch !== args.epoch || args.contextAssessment.expectedRevision !== args.expectedRevision ||
          !['sufficient', 'insufficient', 'unknown'].includes(args.inPlaceRecovery))) fail('invalid-task-execution-request');
@@ -1603,7 +1609,7 @@ function createNativeTaskExecution(options) {
     let source; try { source = rootSource(sourceOf(params)); } catch (_) { return; }
     const cwd = params.arguments?.cwd;
     if (!text(cwd) || !path.isAbsolute(cwd)) return;
-    for (const pending of pendingSourceRequests.values()) {
+    for (const pending of [...pendingSourceRequests.values(), ...windowChecks.values()]) {
       if (sameOwner(pending, source, cwd) && !sameHost(pending.source, source)) {
         pending.controller.abort(Object.assign(new Error('source-host-or-turn-changed'), {code: 'source-host-or-turn-changed'}));
       }
@@ -1626,6 +1632,9 @@ function createNativeTaskExecution(options) {
   }
   async function cancelRequest(requestId) {
     pendingSourceRequests.get(requestId)?.controller.abort();
+    for (const pending of windowChecks.values()) {
+      if (pending.requestId === requestId && requestId !== null) pending.controller.abort();
+    }
     const slot = requestOperations.get(requestId);
     if (slot && slots.get(slot.id) === slot) await stop(slot, 'Native MCP request cancelled');
   }
@@ -1695,9 +1704,83 @@ function createNativeTaskExecution(options) {
         claimLimit: canRead ? 'Pipe the reviewed skillRequest as JSON to Node in the authorized task directory.' : 'Lookup or preparation unverified.'}};
     }
   }
-  async function call(params, requestId = null) {
+  // The host can withhold the window until the MCP response is sent. Wait
+  // outside that response, without reserving a scope, writer, recorder or
+  // target. This ticket is local to this transport. It cannot survive restart.
+  async function awaitPair(source, args, binding, signal) {
+    const expires = Math.min(args.deadlineMs, args.contextAssessment.validUntilMs);
+    const started = performance.now();
+    for (const ms of [25, 50, 100, 200, 400, 800]) {
+      checkSourceRead(expires, signal);
+      await delay(Math.min(ms, Math.max(1, expires - Date.now())), undefined, {signal});
+      checkSourceRead(expires, signal);
+      if (performance.now() - started >= 2500) break;
+      const next = assessNativeSpan(source, args.cwd, args.contextAssessment, args.contextMaxAgeMs);
+      checkSourceRead(expires, signal);
+      if (performance.now() - started >= 2500) break;
+      if (next.pairedUsageBinding === binding) return;
+      if (next.pendingUsageBinding !== binding) fail('handoff-forecast-changed');
+    }
+    fail('window-report-timeout');
+  }
+  function deferWindow(source, args, requestId, initial, observed) {
+    for (const [key, prior] of windowChecks) {
+      if (windowChecks.size < 16) break;
+      const failure = prior.status.failureEvidence;
+      const cleanup = failure?.preparationCleanup;
+      if (!prior.status.busy && !failure?.recorderCleanup && !failure?.process &&
+          (!cleanup || cleanup.recorder !== 'close-unverified' && cleanup.directoryState === 'removed-empty')) {
+        windowChecks.delete(key);
+      }
+    }
+    if (windowChecks.size >= 16) fail('execution-operation-limit');
+    const id = crypto.randomUUID(), controller = new AbortController();
+    const status = {operationId: id, phase: 'awaiting-window', busy: true, writer: 'source',
+      sourceRecovery: 'retained', target: null, reviewRequest: null, pendingEffect: null,
+      reason: 'native-window-report-pending', contextAssessment: initial};
+    const ticket = {id, requestId, source, cwd: args.cwd, scopeRef: args.scopeRef, controller, status,
+      usage: initial.pendingUsageBinding, basis: hash(JSON.stringify(observed.facts))};
+    windowChecks.set(id, ticket);
+    ticket.running = (async () => {
+      try {
+        await awaitPair(source, args, ticket.usage, controller.signal);
+        checkSourceRead(args.deadlineMs, controller.signal);
+        // Re-read the whole source, including pause, quiescence and permissions.
+        const result = await execute({arguments: args}, requestId, ticket);
+        if (slots.has(id)) return;
+        status.reason = result.value?.reason || 'handoff-forecast-changed';
+        if (['WRITER_CONFLICT', 'AMBIGUOUS_EXECUTION_OWNERSHIP', 'SCOPE_BUSY'].includes(status.reason)) {
+          status.writer = 'unknown';
+        }
+        if (result.isError) status.failureEvidence = result.value;
+        if (result.value?.contextAssessment) status.contextAssessment = result.value.contextAssessment;
+      } catch (error) {
+        status.reason = controller.signal.aborted ? cancellationCode(controller.signal) : safeCode(error);
+      } finally {
+        if (slots.has(id)) windowChecks.delete(id);
+        status.busy = false;
+        status.phase = 'not-started';
+        ticket.running = null;
+      }
+    })();
+    return {isError: false, value: clone(status)};
+  }
+  async function pendingWindow(ticket, source, args) {
+    if (!sameOwner(ticket, source, args.cwd)) fail('operation-owner-mismatch');
+    if (args.action === 'cancel') {
+      if (!text(args.reason)) fail('cancel-reason-required');
+      ticket.controller.abort();
+      await ticket.running;
+    } else if (args.action !== 'inspect' || args.applicationGraph) fail('operation-not-executable');
+    return {isError: false, value: clone(ticket.status)};
+  }
+  function call(params, requestId = null) {
+    return execute(params, requestId, null);
+  }
+  async function execute(params, requestId, ticket) {
     let preparation = null, transitionSlot, pendingSource;
     const sourceSignal = (source, cwd) => {
+      if (ticket) return ticket.controller.signal;
       if (requestId !== null && pendingSourceRequests.has(requestId)) fail('operation-busy');
       pendingSource = {source, cwd, controller: new AbortController()};
       if (requestId !== null) pendingSourceRequests.set(requestId, pendingSource);
@@ -1708,7 +1791,7 @@ function createNativeTaskExecution(options) {
       validate(params.arguments);
       // Pin the validated plan across asynchronous reads of the source.
       const args = params.arguments.action === 'prepare-if-needed' ? clone(params.arguments) : params.arguments;
-      const source = sourceOf(params);
+      const source = ticket ? ticket.source : sourceOf(params);
       let phrases = [];
       if (Object.hasOwn(args, 'skillQuery')) {
         try { phrases = capabilities.queryPhrases(args.skillQuery); }
@@ -1724,7 +1807,10 @@ function createNativeTaskExecution(options) {
       }
       rootSource(source);
       safeDirectory(args.cwd);
-      observe(params);
+      if (!ticket) observe(params);
+      if (windowChecks.has(args.operationId) && !slots.has(args.operationId)) {
+        return await pendingWindow(windowChecks.get(args.operationId), source, args);
+      }
       if (args.action === 'inventory' || args.action === 'prepare-skill') {
         const value = await queryCapabilities(args, args.action === 'prepare-skill' ? 'prepare' : 'inventory');
         if (args.action === 'inventory' && value?.skillUse) value.skillUse.nativePreparation = {
@@ -1735,6 +1821,9 @@ function createNativeTaskExecution(options) {
         return {isError: false, value: capabilities.boundResult(result)};
       }
       if (args.action === 'prepare' || args.action === 'prepare-if-needed') {
+        const competing = () => [...windowChecks.values()].some(other =>
+          other !== ticket && other.status.busy && other.scopeRef === args.scopeRef && sameOwner(other, source, args.cwd));
+        if (competing()) fail('operation-busy');
         if (slots.size >= 16) reclaimFinishedSlots();
         if (slots.size >= 16) fail('execution-operation-limit');
         if (!['epoch', 'scopeRef', 'model', 'intake', 'continuation', 'postRelease', 'authoritySourceRef', 'quiescenceSourceRef'].every(k => text(args[k], k === 'intake' || k === 'continuation' || k === 'postRelease' ? 32768 : 4096)) ||
@@ -1745,6 +1834,8 @@ function createNativeTaskExecution(options) {
         const checked = currentState(source, args.cwd, args, 'prepare-entry', {memo, signal});
         const observed = checked?.then ? await checked : checked;
         if (checked?.then) checkSourceRead(args.deadlineMs, signal);
+        if (competing()) fail('operation-busy');
+        if (ticket && ticket.basis !== hash(JSON.stringify(observed.facts))) fail('source-basis-changed');
         // A conditional request cannot fall through to unconditional preparation.
         // A fit, an unresolved forecast, or usable local recovery leaves no slot,
         // scope, writer lease or target. The source still owns the next decision.
@@ -1754,6 +1845,12 @@ function createNativeTaskExecution(options) {
           const maxAgeMs = args.contextMaxAgeMs ?? 30000;
           const result = assessNativeSpan(source, args.cwd, input, maxAgeMs);
           const inPlaceRecovery = args.inPlaceRecovery;
+          if (ticket && result.pairedUsageBinding !== ticket.usage) fail('handoff-forecast-changed');
+          if (!ticket && args.waitForWindow && result.pendingUsageBinding && inPlaceRecovery === 'insufficient' &&
+              (result.reasons[0] === 'native-window-report-pending' || result.decision === 'prepare-handoff')) {
+            checkSourceRead(args.deadlineMs, signal);
+            return deferWindow(source, args, requestId, result, observed);
+          }
           const reason = preparationHold(result, inPlaceRecovery);
           if (reason) {
             return {isError: false, value: {phase: 'not-started', reason, inPlaceRecovery, contextAssessment: result}};
@@ -1769,7 +1866,7 @@ function createNativeTaskExecution(options) {
         const storeRoot = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
         const checkpointCwdHints = collectWorkspaceCwdHints(observed?.snapshot?.checkpointSource, source, args.cwd, storeRoot);
         const store = resolveStore(source, args.cwd, true, checkpointCwdHints);
-        const base = store.dir, id = crypto.randomUUID(), dir = path.join(base, id);
+        const base = store.dir, id = ticket?.id ?? crypto.randomUUID(), dir = path.join(base, id);
         fs.mkdirSync(dir, {mode: 0o700});
         preparation = {dir, recorder: null};
         preparation.identity = fs.lstatSync(dir, {bigint: true});
@@ -1815,13 +1912,20 @@ function createNativeTaskExecution(options) {
         const slot = {id, dir, cwd: args.cwd, source, caller: source, bytes: 0, recorder,
           expected: {epoch: args.epoch, expectedRevision: args.expectedRevision, deadlineMs: args.deadlineMs},
           requestedDeadlineMs: args.deadlineMs, failure: null, review: null, guardCancellation: new AbortController()};
-        const useSource = (now, stage) => {
+        const useSource = (now, stage, gateSignal, expectedUsage) => {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           // Creating an empty target and sending it the intake have separate
           // reviews. Stop using the original forecast after the intake starts.
           if (forecast && (['review-prepare', 'after-prepare', 'before-thread/start'].includes(stage) ||
               stage === 'before-turn/start' && slot.engine.inspect().turnStarts === 0)) {
             const latest = assessNativeSpan(slot.caller, slot.cwd, forecast.input, forecast.maxAgeMs);
+            if (!expectedUsage && args.waitForWindow && latest.pendingUsageBinding) {
+              const binding = latest.pendingUsageBinding;
+              return awaitPair(slot.caller, args, binding, gateSignal).then(() =>
+                current(stage, {signal: gateSignal, expectedUsage: binding}));
+            }
+            if (expectedUsage && latest.pairedUsageBinding !== expectedUsage ||
+                forecast.result.pairedUsageBinding && !latest.pairedUsageBinding) fail('handoff-forecast-changed');
             if (preparationHold(latest, forecast.inPlaceRecovery) || latest.reasons[0] !== forecast.result.reasons[0]) {
               fail('handoff-forecast-changed');
             }
@@ -1839,7 +1943,7 @@ function createNativeTaskExecution(options) {
           return {...now.facts, quiescence: {noInFlightEffects: true, noOtherWriters: true,
             evidenceRef: 'root-reviewed-protected-source:' + row.path + ':' + row.current.sha256}};
         };
-        const current = (stage, {monitor = false, signal} = {}) => {
+        const current = (stage, {monitor = false, signal, expectedUsage} = {}) => {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           const owned = slot.guardCancellation.signal;
           const gateSignal = signal ? AbortSignal.any([signal, owned]) : owned;
@@ -1849,7 +1953,8 @@ function createNativeTaskExecution(options) {
             ? baseline.map(output => output.path) : undefined;
           const now = currentState(slot.caller, args.cwd, slot.expected, stage,
             {memo, monitor, signal: gateSignal, activeWriteOutputs});
-          return now?.then ? now.then(observed => useSource(observed, stage)) : useSource(now, stage);
+          const check = observed => useSource(observed, stage, gateSignal, expectedUsage);
+          return now?.then ? now.then(check) : check(now);
         };
         slot.current = current;
         if (baseline) slot.baseline = {fingerprints: outputHashes(baseline),
@@ -2000,6 +2105,7 @@ function createNativeTaskExecution(options) {
   }
   async function close() {
     closing = true;
+    for (const pending of windowChecks.values()) pending.controller.abort();
     for (const pending of pendingSourceRequests.values()) pending.controller.abort();
     for (const controller of pendingReconciliations.values()) controller.abort();
     const results = await Promise.allSettled([...slots.values()].map(slot => stop(slot, 'MCP transport closed')));
@@ -2007,6 +2113,8 @@ function createNativeTaskExecution(options) {
       recorder.close(); pendingRecorderClosures.delete(dir); return {state: 'preparation-recorder-closed'};
     }));
     await Promise.allSettled([...capabilitiesPending, ...Array.from(sourceReads.values(), scan => scan.promise)]);
+    await Promise.allSettled(Array.from(windowChecks.values(), ticket => ticket.running));
+    windowChecks.clear();
     return [...results, ...recorderResults].map(row => row.status === 'fulfilled' ? row.value : {state: 'cleanup-unverified'});
   }
   return Object.freeze({call, close, observe, cancelRequest, searchCatalog});

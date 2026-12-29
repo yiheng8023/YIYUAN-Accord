@@ -137,8 +137,15 @@ current MCP identity or write ownership.
    Explain at its `sourceRef` whether compaction or same-task recovery suffices.
    Set `inPlaceRecovery` to `sufficient`, `unknown` or `insufficient`. Only the
    last can enter review, with verified pressure and room for transfer.
+   A host may publish its window only after each tool returns. If the schema
+   offers `waitForWindow`, set it to true for that timing. On `awaiting-window`,
+   keep the same `operationId` and use `inspect` or `cancel`. The source still
+   owns the task. This brief wait ends with the connection. It grants no
+   lease, approval or capacity. Inspect the resulting review or hold before
+   proceeding. A later response cannot answer the earlier check.
    For `phase: not-started`, inspect the reason and preserve the source. There is
-   no operation to resume. Reassess on new evidence. Never use `prepare` to bypass
+   no preparation to resume. Check any cleanup evidence in `failureEvidence`.
+   Reassess on new evidence. Never use `prepare` to bypass
    a hold. Review the forecast against the original, including later input.
    The runtime rechecks it before creating the target and sending the intake.
    If stopped after creation, inspect the target and reconcile verified effects

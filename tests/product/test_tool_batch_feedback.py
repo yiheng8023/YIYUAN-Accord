@@ -249,7 +249,27 @@ negatives.unknown=begin()(pair(),{},{threadId:thread_id,callId:'fake'});
 negatives.other=begin()(pair(),{cwd:require('node:path').dirname(base.cwd)});
 const progress=begin()([...pair(),clock(),record('response_item',{type:'custom_tool_call'}),
      ...pair(2300).slice(0,1)]);
-console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery}));
+const shifted=(a,b,alter=()=>{})=>{
+  const first=pair(a), latest=pair(b);
+  for (const [rows,total] of [[first,10000],[latest,10000+b]]) {
+    const u=rows[0].payload, r=rows.at(-1).payload.info;
+    const outputs=rows===first ? 1 : 2;
+    u.thread_token_usage={...counts(total),input_tokens:total-outputs,output_tokens:outputs};
+    r.total_token_usage={...u.thread_token_usage,input_tokens:total-outputs-37,total_tokens:total-37};
+  }
+  alter(first,latest);
+  return begin()([...first,...latest]);
+};
+const extended = shifted(1750,2001,(a,b)=>a[2].payload.output='x'.repeat(20000)), extendedSizes=sizes;
+const overLimit = shifted(1750,2001,(a,b)=>a[2].payload.output='x'.repeat(72000)), overLimitSizes=sizes;
+const increments=[shifted(1750,2001),shifted(1750,2001,(a,b)=>b.at(-1).payload.info.total_token_usage.output_tokens++),
+  shifted(2001,2001,(a,b)=>b.at(-1).payload.info.total_token_usage=a.at(-1).payload.info.total_token_usage),
+  shifted(1750,2001,(a,b)=>b[0].payload.response_id=a[0].payload.response_id),
+  shifted(1750,2001,(a,b)=>a[0].payload.model='other'),
+  shifted(1750,2001,(a,b)=>a.at(-1).payload.info.model_context_window=3500),
+  shifted(1750,2001,(a,b)=>a.push(record('event_msg',{type:'context_compacted'})))];
+console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,
+ extended,extendedSizes,overLimit,overLimitSizes}));
 """
             result = subprocess.run(
                 ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
@@ -267,6 +287,11 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
                 with self.subTest(recovery=i):
                     self.assertEqual(data['recovery'][i], [data['p'], data['failed'], expected, None])
             self.assertEqual(data['progress'], data['p'])
+            self.assertEqual(data['increments'], [data['p'], None, None, None, None, None, None])
+            self.assertEqual(data['extended'], data['p'])
+            self.assertEqual(data['extendedSizes'], [16384, 49152, 65536])
+            self.assertIsNone(data['overLimit'])
+            self.assertEqual(data['overLimitSizes'], [16384, 49152])
             self.assertEqual({k: v for k, v in data['negatives'].items() if v}, {})
 
     def test_live_handler_suppresses_repeated_failure_notices_until_new_failure(self):

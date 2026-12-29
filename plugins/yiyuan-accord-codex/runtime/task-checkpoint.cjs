@@ -1527,8 +1527,18 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   if (transcript?.pendingUsage) {
     // The next token window is unknown. The verified transcript byte budget is current.
     if (transcript.inputVerificationRemainingBytes === 0) return stop('preserve-recovery', 'input-verification-window-full');
+    // Only a prior pair in this generation lets a caller identify the delayed
+    // report without changing the assessment's host and window assumptions.
+    if (transcript.state === 'observed' && transcript.pairedUsageBinding) {
+      result.pendingUsageBinding = transcript.pendingUsage.binding;
+    }
     const pressure = inputWindowPressure(transcript);
     return pressure ? stop('prepare-handoff', pressure) : stop('reassess', 'native-window-report-pending');
+  }
+  if (transcript?.counterBasis === 'unconfirmed') return stop('reassess', 'native-window-counters-unconfirmed');
+  if (transcript?.pairedUsageBinding) {
+    result.pairedUsageBinding = transcript.pairedUsageBinding;
+    result.counterBasis = transcript.counterBasis;
   }
   return assessWorkSpan(result, scope, assessment, nativeRemaining, transcript);
 }
@@ -2489,6 +2499,8 @@ function operate(request, inspectionOptions) {
       const result = assessContext(request, prior, currentInput, Date.now(), observation);
       const after = inputLocked(where, () => readInput(where));
       if (canonical(after) !== canonical(currentInput)) {
+        delete result.pendingUsageBinding;
+        delete result.pairedUsageBinding;
         return {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
       }
       // Describe the next safe move only after checking for a concurrent

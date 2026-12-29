@@ -701,7 +701,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                        {'contextAssessment': dict(check, epoch='other')},
                        {'contextAssessment': dict(check, expectedRevision=0)},
                        {'contextAssessment': dict(check, estimates=dict(check['estimates'], anticipatedInputTokens=-1))},
-                       {'quiescenceSourceRef':'unknown'}, {'authoritySourceRef':''}):
+                        {'quiescenceSourceRef':'unknown'}, {'authoritySourceRef':''}, {'waitForWindow':1}):
             with self.subTest(fields=list(fields)):
                 self.assertTrue(call('prepare-if-needed', **{**plan, **fields})['isError'])
         self.assertTrue(call('prepare', **plan)['isError'])
@@ -823,6 +823,279 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             'forecast.result.reasons':['response-span-would-exhaust-input-verification-window']})
         self.execution_review(call, op, review, 'deny', 'fixture-end')
         self.assert_no_native_wire()
+
+    def append_pending_usage(self, total):
+        usage = self.response_usage_record(self.turn_metadata['turn_id'], total)
+        body = usage['payload']
+        previous = getattr(self, 'thread_counts', {'input_tokens':1000, 'total_tokens':1000})
+        self.thread_counts = {key:previous.get(key, 0)+value for key, value in body['usage'].items()}
+        body.update(thread_token_usage=self.thread_counts, response_id='synthetic-response-'+str(
+            self.thread_counts['total_tokens'])+'-'+str(total))
+        self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **usage})
+        return body['usage']
+
+    def append_paired_report(self, usage, *, reported=None, offset=0):
+        totals = dict(reported or self.thread_counts)
+        for key in ('input_tokens', 'total_tokens'):
+            totals[key] -= offset
+        self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), 'type':'event_msg',
+            'payload':{'type':'token_count', 'info':{'last_token_usage':usage,
+                'total_token_usage':totals, 'model_context_window':12000}}})
+
+    def test_late_equal_use_different_cumulative_cannot_answer_a_window_check(self):
+        for stage in ('pending', 'review', 'coincidence', 'partial'):
+            with self.subTest(stage=stage):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                plan = case.conditional_plan()
+                _, _, _, call = case.start_execution_wire()
+                advance = stage == 'coincidence'
+                if advance:
+                    # The window starts one response ahead of the thread.
+                    first = case.append_pending_usage(4100)
+                    case.append_paired_report(first, reported={
+                        k:v+first[k] for k,v in case.thread_counts.items()})
+                use = case.append_pending_usage(4100)
+                older = {k:v+(use[k] if advance else 0) for k,v in case.thread_counts.items()}
+                case.append_paired_report(use, reported=older)
+                # Two responses used exactly the same tokens. The second
+                # report names no response and repeats the earlier totals.
+                preflight = stage in ('pending', 'coincidence')
+                if preflight:
+                    use = case.append_pending_usage(4100)
+                request = call('prepare-if-needed', waitForWindow=True, **plan)
+                case.assert_mcp_success(request)
+                op = request['structuredContent']['operationId']
+                if not preflight:
+                    review = case.wait_for_execution_review(call, op, stage='prepare')['reviewRequest']
+                    use = case.append_pending_usage(4100)
+                    if stage == 'partial':
+                        case.append_context_usage(4100, usage=use)
+                    case.assert_mcp_success(case.execution_review(call, op, review, 'allow', 'independent-review'))
+                if stage != 'partial':
+                    case.append_paired_report(use, reported=older)
+                held = case.execution_until(call, op, lambda v:
+                    v['phase'] in ('held', 'cancelled-held', 'not-started') or
+                    v['reviewRequest'] is not None and v['reviewRequest']['stage'] != (None if preflight else 'prepare'))
+                case.assertIsNone(held['reviewRequest'])
+                case.assertEqual(held['writer'], 'source')
+                case.assert_no_native_wire()
+
+    def test_distinct_counter_origins_need_consecutive_matching_increments(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        for total in (4000, 4001):
+            use = self.append_pending_usage(total)
+            self.append_paired_report(use, offset=37)
+        use = self.append_pending_usage(4100)
+        reply = call('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(reply)
+        self.assertEqual(reply['structuredContent']['phase'], 'awaiting-window')
+        op = reply['structuredContent']['operationId']
+        self.append_paired_report(use, offset=37)
+        review = self.wait_for_execution_review(call, op, stage='prepare')['reviewRequest']
+        evidence = self.execution_evidence(call, op, review['observationSha256'], maxChars=16000)
+        assert_fields(self, evidence, {'forecast.result.remainingAfterReserves':5900,
+            'forecast.result.counterBasis':'matching-increments'})
+        self.execution_review(call, op, review, 'deny', 'end-fixture')
+        self.assert_no_native_wire()
+
+    def test_conditional_window_after_each_tool_return_reaches_one_reviewed_successor(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        self.append_paired_report(self.append_pending_usage(4000))
+        # When the host always publishes this response's window after the
+        # tool result, another ordinary call can see another unmatched use.
+        for total in (4001, 4002, 4003):
+            usage = self.append_pending_usage(total)
+            reply = call('prepare-if-needed', **plan)
+            self.assert_mcp_success(reply)
+            assert_fields(self, reply['structuredContent'], {'phase':'not-started',
+                'contextAssessment.reasons':['native-window-report-pending']})
+            self.append_paired_report(usage)
+        self.assert_no_native_wire()
+        usage = self.append_pending_usage(4004)
+        reply = call('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(reply)
+        waiting = reply['structuredContent']
+        assert_fields(self, waiting, {'phase':'awaiting-window', 'writer':'source',
+            'target':None, 'reviewRequest':None})
+        op = waiting['operationId']
+        self.assert_no_native_wire()
+        self.append_paired_report(usage)
+        for stage, total in [('prepare', 4005), ('target-created', 4006)]:
+            review = self.wait_for_execution_review(call, op, stage=stage)['reviewRequest']
+            if stage == 'prepare':
+                evidence = self.execution_evidence(call, op, review['observationSha256'], maxChars=16000)
+                assert_fields(self, evidence, {'forecast.result.remainingAfterReserves':5996,
+                    'forecast.result.sourceReleaseAllowed':False})
+                self.assert_no_native_wire()
+            usage = self.append_pending_usage(total)
+            approved = self.execution_review(call, op, review, 'allow', 'independent-review')
+            self.assert_mcp_success(approved)
+            if stage == 'prepare':
+                self.assert_no_native_wire()
+            else:
+                self.assertFalse(any(q['method']=='turn/start' for q in self.execution_wire()))
+            self.append_paired_report(usage)
+        self.execution_at_phase(call, op, 'awaiting-intake-review')
+        wire = self.execution_wire()
+        for method in ('thread/start', 'turn/start'):
+            self.assertEqual(sum(q['method']==method for q in wire), 1)
+        self.assert_mcp_success(call('cancel', operationId=op, reason='End after one intake.'))
+
+    def test_pending_window_requires_that_exact_use_and_unchanged_source(self):
+        for mode in ('fits', 'cancel', 'transport-cancel', 'replaced', 'turn-count', 'pause',
+                     'counter-field',
+                     'expired', 'different-window', 'steering', 'drain', 'timeout'):
+            with self.subTest(mode=mode):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                plan = case.conditional_plan()
+                _, responses, send, call = case.start_execution_wire()
+                case.append_paired_report(case.append_pending_usage(4000))
+                total = 3800 if mode == 'fits' else 4100
+                before = case.state_snapshot()
+                usage = case.append_pending_usage(total)
+                if mode == 'expired':
+                    plan['contextAssessment']['validUntilMs'] = int(time.time()*1000)+600
+                response = call('prepare-if-needed', waitForWindow=True, **plan)
+                case.assert_mcp_success(response)
+                waiting = response['structuredContent']
+                case.assertEqual(waiting['phase'], 'awaiting-window')
+                op = waiting['operationId']
+                case.assert_unchanged(before)
+                if mode == 'cancel':
+                    duplicate = call('prepare-if-needed', waitForWindow=True, **plan)
+                    case.assertTrue(duplicate['isError'])
+                    case.assertEqual(duplicate['structuredContent']['reason'], 'operation-busy')
+                    independent = call('prepare-if-needed', **{**plan, 'scopeRef':'other-scope'})
+                    case.assert_mcp_success(independent)
+                    case.assertEqual(independent['structuredContent']['phase'], 'not-started')
+                    stopped = call('cancel', operationId=op, reason='Keep this work here.')
+                    case.assert_mcp_success(stopped)
+                    case.assertEqual(stopped['structuredContent']['phase'], 'not-started')
+                elif mode == 'transport-cancel':
+                    send('notifications/cancelled', {'requestId': call.prepare_request_id}, notification=True)
+                    case.execution_at_phase(call, op, 'not-started')
+                elif mode == 'replaced':
+                    # The offset, counts, model, owner and timestamp still
+                    # match. Replacing the response ID must void the wait.
+                    p = case.rollout_path()
+                    old = p.read_bytes()
+                    revised = old.replace(b'synthetic-response-9100-4100', b'synthetic-response-9100-4101')
+                    case.assertNotEqual(old, revised)
+                    p.write_bytes(revised)
+                elif mode == 'turn-count':
+                    # Same ID and response usage, altered record of the turn.
+                    path = case.rollout_path()
+                    head, last = path.read_bytes().rstrip().rsplit(b'\n', 1)
+                    body = json.loads(last)
+                    body['payload']['turn_token_usage']['input_tokens'] += 1
+                    path.write_bytes(head+b'\n'+json.dumps(body).encode()+b'\n')
+                elif mode == 'counter-field':
+                    changed = dict(case.thread_counts, cached_input_tokens=1)
+                    case.append_paired_report(usage, reported=changed)
+                elif mode == 'pause':
+                    ident = send('tools/call', case.manage_request({'cwd':str(case.work),
+                        'action':'pause', 'epoch':plan['epoch'], 'expectedRevision':plan['expectedRevision'],
+                        'reason':'Hold work here.'}))
+                    paused = responses.get(timeout=5)
+                    case.assertEqual(paused['id'], ident)
+                    case.assertFalse(paused['result']['isError'])
+                elif mode == 'drain':
+                    write_fixture_json(case.work/'drain.json', {'ready':False})
+                elif mode == 'steering':
+                    case.append_native_message(text='Do not hand off. Retain the draft.')
+                elif mode == 'different-window':
+                    case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), 'type':'event_msg',
+                        'payload':{'type':'token_count', 'info':{'last_token_usage':usage,
+                            'total_token_usage':{'total_tokens':600000},'model_context_window':11999}}})
+                elif mode in ('expired', 'timeout'):
+                    case.execution_at_phase(call, op, 'not-started')
+                if mode not in ('different-window', 'counter-field'):
+                    case.append_paired_report(usage)
+                held = case.execution_until(call, op, lambda state:
+                    state['phase']=='not-started' or state['reviewRequest'] is not None)
+                case.assertEqual(held['phase'], 'not-started')
+                assert_fields(case, held, {'busy':False, 'target':None, 'writer':'source',
+                    'reviewRequest':None, 'pendingEffect':None})
+                if mode == 'fits':
+                    case.assertEqual(held['reason'], 'continue-bounded')
+                elif mode == 'timeout':
+                    case.assertEqual(held['reason'], 'window-report-timeout')
+                elif mode in ('replaced', 'different-window', 'turn-count', 'counter-field'):
+                    case.assertEqual(held['reason'], 'handoff-forecast-changed')
+                elif mode == 'drain':
+                    case.assertEqual(held['failureEvidence']['sourceObservation']['stage'], 'prepare-entry')
+                if mode != 'pause':
+                    case.assert_unchanged(before)
+                case.assert_no_native_wire()
+
+    def test_delayed_report_preserves_a_conflicting_scope_and_cleanup_evidence(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        first = self.execution_prepare(call, **{k:v for k,v in plan.items()
+            if k not in ('contextAssessment', 'inPlaceRecovery')})
+        self.execution_accept(call, first, 'prepare')
+        self.wait_for_execution_review(call, first, stage='target-created')
+        self.append_paired_report(self.append_pending_usage(4000))
+        usage = self.append_pending_usage(4100)
+        second = call('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(second)
+        self.append_paired_report(usage)
+        held = self.execution_at_phase(call, second['structuredContent']['operationId'], 'not-started')
+        assert_fields(self, held, {'writer':'unknown', 'reason':'SCOPE_BUSY',
+            'failureEvidence.preparationCleanup.directoryState':'removed-empty',
+            'failureEvidence.preparationCleanup.recorder':'closed'})
+        self.assertEqual(sum(row['method']=='thread/start' for row in self.execution_wire()), 1)
+        self.assert_mcp_success(call('cancel', operationId=first, reason='Stop before intake.'))
+
+    def test_disconnect_releases_pending_check_without_starting_any_target(self):
+        plan = self.conditional_plan()
+        process, _, _, call = self.start_execution_wire()
+        self.append_paired_report(self.append_pending_usage(4000))
+        usage = self.append_pending_usage(4100)
+        before = self.state_snapshot()
+        waiting = call('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(waiting)
+        self.assertEqual(waiting['structuredContent']['phase'], 'awaiting-window')
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=8), 0)
+        self.append_paired_report(usage)
+        self.assert_unchanged(before)
+        self.assert_no_native_wire()
+
+    def test_window_during_review_cannot_commit_an_earlier_decision(self):
+        for stage, mode in [('prepare','fit'), ('prepare','cancel'), ('target-created','fit')]:
+            with self.subTest(stage=stage, mode=mode):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                plan = case.conditional_plan()
+                _, _, _, call = case.start_execution_wire()
+                case.append_paired_report(case.append_pending_usage(4000))
+                started = call('prepare-if-needed', waitForWindow=True, **plan)
+                case.assert_mcp_success(started)
+                op = started['structuredContent']['operationId']
+                if stage == 'target-created':
+                    case.execution_accept(call, op, 'prepare')
+                review = case.wait_for_execution_review(call, op, stage=stage)['reviewRequest']
+                total = 4100 if mode=='cancel' else 3800
+                usage = case.append_pending_usage(total)
+                case.assert_mcp_success(case.execution_review(call, op, review, 'allow', 'independent-review'))
+                if mode == 'cancel':
+                    case.assert_mcp_success(call('cancel', operationId=op, reason='Keep the draft.'))
+                case.append_paired_report(usage)
+                held = case.execution_at_phase(call, op, 'held', 'cancelled-held')
+                case.assertEqual(held['writer'], 'source')
+                if stage == 'prepare':
+                    case.assert_no_native_wire()
+                else:
+                    case.assertFalse(any(q['method']=='turn/start' for q in case.execution_wire()))
+                    case.assertTrue(held['nativeClosed']['closed'])
 
     def test_conditional_execution_uses_caller_age_limit_and_no_older_counter(self):
         plan = self.conditional_plan()

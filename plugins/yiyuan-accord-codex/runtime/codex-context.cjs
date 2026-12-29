@@ -1866,6 +1866,31 @@ function nativeRootUsage(line, binding, turn, model, root = turn) {
     (!Object.hasOwn(line.payload, 'model') || line.payload.model === model);
 }
 
+// The window and thread counters may start at different values. A full
+// pair with different origins needs a second independent sample. A numeric
+// offset learned on one machine is never an execution or capacity signal.
+const USAGE_FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
+  'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
+function completeCounts(row) {
+  return row && typeof row === 'object' && !Array.isArray(row) &&
+    Object.keys(row).length === USAGE_FIELDS.length && USAGE_FIELDS.every(key => integer(row[key]));
+}
+function sameIncrement(previous, current, usage) {
+  return completeCounts(previous) && completeCounts(current) &&
+    USAGE_FIELDS.every(key => current[key] - previous[key] === usage[key]);
+}
+function counterBasis(prior, measured, reported, window) {
+  if (!completeCounts(reported)) return null;
+  const equal = canonical(measured.threadCounts) === canonical(reported);
+  if (prior?.window !== window || !prior.reported) return equal ? 'same-counters' : 'unconfirmed';
+  // A stale report from a counter that started ahead can exactly equal
+  // today's thread total. Check both progressions before absolute equality.
+  if (!prior.responseId || prior.responseId === measured.responseId || measured.usage.total_tokens === 0 ||
+      !sameIncrement(prior.threadCounts, measured.threadCounts, measured.usage) ||
+      !sameIncrement(prior.reported, reported, measured.usage)) return 'unconfirmed';
+  return equal ? 'same-counters' : 'matching-increments';
+}
+
 // A count may omit identity fields. Every field it does declare, including
 // nested claims on info, must agree with the execution and its response.
 function windowOwnerMatches(payload, session, turn, root, model, responseId) {
@@ -2404,12 +2429,9 @@ function nativeExecutionRecord(line, binding, turn, root, model, attribution, hu
   const object = value => value && typeof value === 'object' && !Array.isArray(value);
   const sameExecution = p.thread_id === binding.sessionId && p.turn_id === turn;
   if (line.type === 'token_usage_record') {
-    const keys = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
-      'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
-    const counts = value => object(value) && Object.keys(value).length === keys.length &&
-      keys.every(key => integer(value[key]) && value[key] >= 0);
     return sameExecution && p.session_id === binding.sessionId && p.root_turn_id === root &&
-      boundedText(p.response_id, 200) && counts(p.usage) && counts(p.turn_token_usage) && counts(p.thread_token_usage);
+      boundedText(p.response_id, 200) && completeCounts(p.usage) &&
+      completeCounts(p.turn_token_usage) && completeCounts(p.thread_token_usage);
   }
   if (line.type === 'event_msg' && p.type === 'thread_settings_applied') {
     const settings = p.thread_settings;
@@ -7708,7 +7730,7 @@ function toolNotice(value) {
 // tool request can already have its own sample, without a window yet.
 // A reminder is advisory. It grants no basis for a capacity or handoff claim.
 function toolWindowTransition(rows, binding, previous, now) {
-  let next, report, pending;
+  let next, report, pending, candidate;
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
     const at = Date.parse(line?.timestamp), ordinal = line?.ordinal;
@@ -7719,30 +7741,43 @@ function toolWindowTransition(rows, binding, previous, now) {
     if (tokenCountEvent(line)) {
       const info = p.info;
       if (report || !integer(info?.model_context_window) || !info.model_context_window ||
-          ordinal <= (previous?.ordinal ?? -1)) return null;
+          !candidate && ordinal <= (previous?.ordinal ?? -1)) return null;
       report = {payload: p, ordinal};
       continue;
     }
     if (line.type === 'token_usage_record') {
       if (!boundedText(p.model, 200) || !nativeRootUsage(line, binding, binding.turnId, p.model)) return null;
       if (!report) {
-        if (pending) return null;
+        if (pending || candidate) return null;
         pending = p;
         continue;
       }
       if (!windowOwnerMatches(report.payload, binding.sessionId, binding.turnId, binding.turnId, p.model, p.response_id)) return null;
       const {model_context_window: window, last_token_usage: last, total_token_usage: total} = report.payload.info;
-      if (!last || !total || canonical(last) !== canonical(p.usage) ||
-          canonical(total) !== canonical(p.thread_token_usage) || last.total_tokens > window ||
+      if (!last || !completeCounts(total) || canonical(last) !== canonical(p.usage) ||
+          last.total_tokens > window ||
           last.total_tokens > total.total_tokens || pending && (pending.model !== p.model ||
             pending.response_id === p.response_id || pending.usage.total_tokens > window ||
-            pending.thread_token_usage.total_tokens < total.total_tokens)) return null;
+            pending.thread_token_usage.total_tokens < p.thread_token_usage.total_tokens)) return null;
+      const measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
+      if (candidate) {
+        const prior = {...measured, window, reported: total};
+        return p.model === candidate.model &&
+          counterBasis(prior, candidate.measured, candidate.total, candidate.window) === 'matching-increments'
+          ? candidate.transition : null;
+      }
       // Start a check at two thirds, well before the full window. Rearm only
       // after a bound low reading. A pending sample must agree on direction.
       const high = !previous?.high;
       const matches = n => high ? n >= window * (2 / 3) : n <= window / 2;
-      return matches(last.total_tokens) && (!pending || matches(pending.usage.total_tokens))
-        ? {ordinal: report.ordinal, high} : null;
+      if (!matches(last.total_tokens) || pending && !matches(pending.usage.total_tokens)) return null;
+      const transition = {ordinal: report.ordinal, high};
+      if (counterBasis(null, measured, total, window) === 'same-counters') return transition;
+      // Check one older pair only when the absolute counters differ and
+      // the latest response could change the notice.
+      candidate = {model: p.model, measured, total, window, transition};
+      report = pending = null;
+      continue;
     }
     if (line.type === 'event_msg' && p.type === 'item_completed' &&
         p.turn_id === binding.turnId && p.thread_id === binding.sessionId &&
@@ -7750,7 +7785,7 @@ function toolWindowTransition(rows, binding, previous, now) {
     if (livePageStatus(rows[i], line, binding) === true) continue;
     if (line.type !== 'response_item' || !retryRecordIsBenign(rows[i], line)) return null;
   }
-  return null;
+  return candidate ? {needPrior: true} : null;
 }
 
 function rememberTurn(cache, key, value) {
@@ -8005,16 +8040,22 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tail = readSlice(fd, tailOffset, size - tailOffset);
       if (hasUnterminatedRecord(tail)) return {recentToolFailure: false};
       const rows = completeLines(tail, tailOffset, tailOffset > 0);
-      const windowTransition = options.checkWindow && tail.includes('model_context_window') &&
-        toolWindowTransition(rows, binding, options.previousWindow, Date.now());
+      const now = Date.now();
+      let windowTransition = options.checkWindow && tail.includes('model_context_window') &&
+        toolWindowTransition(rows, binding, options.previousWindow, now);
       let failure = recentToolFailureState(rows, binding);
-      if (failure === null && tailOffset > 0) {
+      // Share the single bounded lookback with failure detection. A conflict,
+      // a repeated warning or a missing current pair does not widen the read.
+      if ((failure === null || windowTransition?.needPrior) && tailOffset > 0) {
         const expandedOffset = Math.max(0, size - 64 * 1024);
         tail = Buffer.concat([readSlice(fd, expandedOffset, tailOffset - expandedOffset), tail]);
         tailOffset = expandedOffset;
-        failure = recentToolFailureState(completeLines(tail, tailOffset, tailOffset > 0), binding);
+        const expanded = completeLines(tail, tailOffset, tailOffset > 0);
+        if (failure === null) failure = recentToolFailureState(expanded, binding);
+        if (windowTransition?.needPrior) windowTransition = toolWindowTransition(expanded, binding, options.previousWindow, now);
         if (tailOffset === 0) head = tail;
       }
+      if (windowTransition?.needPrior) windowTransition = null;
       if (!failure?.failed && !windowTransition) return {recentToolFailure: false};
       toolFailureState = {...failure, windowTransition};
     }
@@ -8425,8 +8466,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       const owned = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
         (!prior || at >= prior.sampleAtMs) && nativeExecutionRecord(line, binding, currentTurn, currentRoot);
       if (owned && Object.hasOwn(line.payload, 'model')) requiresUsageModel = true;
+      // Pin the exact usage row across the asynchronous window check. Its
+      // offset, response ID and totals alone can survive a turn-count edit.
       typedUsage = owned && (!requiresUsageModel || line.payload.model === currentModel)
-        ? {at, spanStart, offset: row.offset, usage: line.payload.usage, responseId: line.payload.response_id} : null;
+        ? {at, spanStart, offset: row.offset, usage: line.payload.usage, responseId: line.payload.response_id,
+          threadCounts: line.payload.thread_token_usage, binding: row.offset + ':' + sha256(row.bytes)} : null;
       if (!typedUsage) {
         // Quarantine a fresh baseline only across a known, same-root model
         // conflict. It may describe the past after the active model returns.
@@ -8492,8 +8536,13 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     rebuildPending ||= beforeCompletion;
     responseSpanBytes = row.offset - (responseUsage?.spanStart ?? latestToken?.offset ?? row.offset);
+    const counters = responseUsage && completeCounts(info.total_token_usage) ? {
+      counterBasis: counterBasis(latestToken, responseUsage, info.total_token_usage, window),
+      responseId: responseUsage.responseId, threadCounts: responseUsage.threadCounts,
+      reported: info.total_token_usage, usageBinding: responseUsage.binding}
+      : responseUsage && latestToken?.counterBasis ? {counterBasis: 'unconfirmed'} : {};
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
-      sampleAtMs, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
+      sampleAtMs, ...counters, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     diagnosticPair = responseUsage && requiresUsageModel ? latestToken : null;
     pendingGeneration = null;
@@ -8520,7 +8569,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
     ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
-      sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`} : null;
+      sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`, binding: typedUsage.binding} : null;
   // This path is diagnostic only. The caller must wait for the new window.
   if (pendingUsage && !latestToken) latestToken = diagnosticPair;
   const unpaired = pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs);
@@ -8568,6 +8617,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     cumulativeTokens: latestToken.cumulative, cumulativeScope: 'session-cumulative-not-occupancy',
     windowTokens: latestToken.window, sampleAgeMs: now - observedAtMs, recordedHostVersion: meta.cli_version,
     ...(latestToken.typedUsageOffset !== undefined ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
+    ...(latestToken.counterBasis ? {counterBasis: latestToken.counterBasis,
+      ...(latestToken.counterBasis !== 'unconfirmed' ? {pairedUsageBinding: latestToken.usageBinding} : {})} : {}),
     hostSourceRef: liveHost.host?.sourceRef ?? null,
     ...(association ? {turnAssociation: association} : {}),
   });

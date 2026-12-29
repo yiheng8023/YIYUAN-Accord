@@ -140,7 +140,9 @@ For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
 before effects. An ordinary root MCP transfer requires current input, scoped
 quiescence and independent review. For pressure, use `prepare-if-needed`
-when offered and authorized. Reassess on a hold. On an owned App Server, use
+when offered and authorized. For a delayed window, set `waitForWindow` if
+available. Inspect the same operation while the source retains responsibility.
+Reassess on a hold. On an owned App Server, use
 `accord_request_handoff` when an eligible successor must take the sole-writer role.
 A helper has no lease. Denials follow the task. The owner binds transport,
 timing and recovery and drives preparation, reviewed commit and release.
