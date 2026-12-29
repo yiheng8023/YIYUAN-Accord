@@ -972,6 +972,14 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
             raise ValueError("invalid contemporary review")
+        comparison = item.get("definitionComparison", {})
+        if not isinstance(comparison, dict):
+            raise ValueError("invalid applicability comparison")
+        if "contemporary" in item or comparison.get("kind") == "contemporary-original-contribution":
+            delta = section.get("sourceDelta")
+            if (not isinstance(delta, dict) or set(delta) != {"sha256", "source"}
+                    or not _graph_digest(delta["sha256"]) or not _text(delta["source"])):
+                raise ValueError("contemporary review lacks a source delta")
         supplied = {name: item[name] for name in finding_fields & item.keys()}
         if not supplied and "derivedOutcomes" not in section:
             continue
@@ -1185,7 +1193,7 @@ def _release_relations(contract, admission, readback):
                 item = admission[section][key]
                 props[section] = {"originalSubject": item["original"]["subject"],
                                   "evidenceSha256": item["evidenceSha256"],
-                                  "sourceDelta": item["contemporary"].get("sourceDelta")}
+                                  "sourceDelta": item.get("contemporary", {}).get("sourceDelta")}
                 refs.append(report_ref(f"{section}/{key}"))
         case_id = node("case", key, case, pointer, props, *refs)
         edge(case_id, "case-in-scope", f"scope:{case['scope']}", pointer + "/scope")

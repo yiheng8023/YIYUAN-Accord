@@ -228,6 +228,7 @@ class ContemporaryContributionTests(unittest.TestCase):
     @fixtures.with_fixture_history
     def test_reviewed_derived_outcome_preserves_original_case_and_other_missing_results(self):
         current, case, record, observe = self.derived_fixture()
+        self.fixture.check_impact_review_time(current, case, observe)
         frozen = copy.deepcopy((case, record))
         report = self.fixture.assess(current, observe)
         self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
@@ -305,6 +306,45 @@ class ContemporaryContributionTests(unittest.TestCase):
         check(report)
         self.assertEqual(case['conditions']['liveDevelopmentBinding']['episodeId'],
                          report['currentApplicability'][base]['original']['episodeId'])
+        # A valid hash, a later local event or a matching independent
+        # interpretation must not turn an SDK handoff into a desktop one.
+        def change_origin(material, kind):
+            row = material['contemporary']['derivedOutcomes'][0]
+            first, last = row['chain'][0], row['chain'][-1]
+            effect = {'continuity': {'necessaryFreshTakeoverObserved': True}}
+            last['facts'] = {'case': base, 'entry': case['entry'], 'host': case['host'], 'effect': effect}
+            if kind == 'sdk':
+                last['facts']['entry'] = 'cx-sdk'
+            elif kind == 'host':
+                last['facts'] = {'host': 'antigravity', 'facts': {'effect': effect}}
+            elif kind == 'case':
+                effect['continuity']['case'] = 'v33-codex-sdk-lifecycle-01'
+            elif kind == 'wrapped':
+                effect['entry'] = 'cx-cli'
+                last['facts'] = {'effect': {'episodeId': last['episodeId'], 'value': effect}}
+            elif kind == 'prior':
+                first['facts']['entry'] = 'cx-sdk'
+            elif kind == 'sibling':
+                effect['other'] = {'entry': 'cx-sdk', 'host': 'codex'}
+            bind_derived_chain(material, row)
+            if kind in ('sdk', 'matching'):
+                del row['currentOutcome']
+
+        for kind in ('sdk', 'host', 'case', 'wrapped', 'prior', 'sibling', 'matching'):
+            with self.subTest(origin=kind):
+                data = copy.deepcopy(report)
+                item = data['currentApplicability'][base]
+                change_origin({'sources': item['derivedSourcePins'], 'contemporary': item['contemporary']}, kind)
+                if kind in ('sibling', 'matching'):
+                    check(data)
+                else:
+                    with self.assertRaises(ValueError):
+                        check(data)
+                actual = self.fixture.assess(current, self.mutate(
+                    observe, lambda material: change_origin(material, kind)))
+                self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
+                self.assertEqual(key in actual['currentApplicability'][base]['derivedOutcomes'],
+                                 kind in ('sibling', 'matching'))
         for damage in ('summary', 'episode', 'chain-episode', 'record', 'package', 'order',
                        'whole-episode', 'decision', 'stage', 'claim', 'subject', 'empty-subject',
                        'source-false', 'source-null', 'source-changed', 'current-false',
@@ -572,6 +612,7 @@ class ContemporaryContributionTests(unittest.TestCase):
     @fixtures.with_fixture_history
     def test_v3_parent_derived_outcome_keeps_same_episode_joint_gate_and_a08_prerequisites(self):
         current, case, record, observe = self.derived_fixture('v33-system-integration-live-development-01')
+        self.fixture.check_impact_review_time(current, case, observe, parent=True)
         frozen = copy.deepcopy(record)
         report = self.fixture.assess(current, observe)
         self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
@@ -742,6 +783,7 @@ class ContemporaryContributionTests(unittest.TestCase):
     @fixtures.with_fixture_history
     def test_explicit_current_review_retains_original_effect_without_new_outcome(self):
         current, case, record, legacy, observe = self.contemporary_fixture()
+        self.fixture.check_impact_review_time(current, case, observe)
         frozen = copy.deepcopy(record)
         old = self.fixture.assess(current, legacy)
         self.assertEqual(old['acceptedCases'], [])
@@ -839,6 +881,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         parent = 'v33-system-integration-live-development-01'
         with self.fixture.history():
             current, case, record, _, observe = self.contemporary_fixture(parent)
+            self.fixture.check_impact_review_time(current, case, observe, parent=True)
             report = self.fixture.assess(current, observe)
             self.assertEqual(report['acceptedCases'], [parent], report['caseRejections'])
             self.assertEqual(report['currentParentApplicability'][parent]['original']['episodeId'], record['episodeId'])

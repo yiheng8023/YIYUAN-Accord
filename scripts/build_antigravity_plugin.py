@@ -471,7 +471,9 @@ in the conversation. Keep the current writer until a verified receiver takes ove
 Long turns get progress checks at invocations 8, 32, 128 and each fourfold
 increase. Recheck changes and pauses before retrying or handing off.
 The hook cannot tell whether a prompt is new or how much context remains.
-Invalid counters, missing conversation IDs and events over 1 MiB produce no guidance.
+Invalid counters, a missing or blank `conversationId` and events over 1 MiB
+produce no guidance. If `rootConversationId` is missing or either ID is
+unreliable, a reminder can still flag an unconfirmed role. Do not take over.
 It saves no prompt or transcript and does not change permissions or restart work.
 If unavailable or disabled, preserve that choice. Use the rule and Skills and
 report missing coverage. Verify actual delivery in a fresh session per entry.

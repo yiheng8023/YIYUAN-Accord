@@ -2396,7 +2396,20 @@ For an execution role on an entry with multiple modes, set `profile.mode` to
 the observed host mode. The verifier checks selection in the current candidate
 and at the execution's source revision. In a joined system episode, establish
 authority and the writer before the action, connect the action to feedback and
-adoption, and verify the final post-state.
+adoption, and verify the final post-state. Each step must reach a distinct
+event. The same actor can participate more than once.
+
+Each impact review must cover the final qualification of its original case.
+Check all review times against both that decision and the candidate commit
+at whole-second resolution. Reject nonprinting characters in reviewer IDs.
+Different IDs alone cannot establish independence.
+
+Admission and graph readback check explicit case, host, entry and episode
+identities along the selected result path, including wrapped facts. A later
+judgment cannot turn another entry's observation into a result for this one.
+Unrelated siblings do not determine ownership. Version 1 contributes no
+contemporary source delta. Preserve the bound delta for versions 2 and 3.
+
 `obligationEvidenceRejectionCodes`, when present, is a sorted, deduplicated list
 of those static kind codes or `supplementary-base-case-not-admitted` from the
 first failed check. It aggregates across rejected witnesses without attributing

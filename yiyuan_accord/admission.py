@@ -120,7 +120,7 @@ _PROJECTION_FILE_FIELDS = {
     "legalFiles", "metadataFiles", "mechanismFiles", "referenceFiles", "supportingSkills",
 }
 _MISSING_OUTCOME = object()
-_FOREIGN_EPISODE = object()
+_FOREIGN_SOURCE = object()
 
 
 class _CaseRejection(ValueError):
@@ -185,13 +185,14 @@ def _outcome_pointer(pointer):
     return parts
 
 
-def _outcome_value(expected, pointer, *, episode=None):
+def _outcome_value(expected, pointer, *, identity=None):
     value = expected
     for part in (*_outcome_pointer(pointer), None):
-        if episode is not None and isinstance(value, dict) and (
-                value.get("episodeId", episode) != episode
-                or value.get("actualPhaseEpisodeId", episode) != episode):
-            return _FOREIGN_EPISODE
+        # Only explicit ownership on the selected path binds the result.
+        # A sibling can describe another participant or a comparison.
+        if identity and isinstance(value, dict) and any(
+                value.get(key, bound) != bound for key, bound in identity.items()):
+            return _FOREIGN_SOURCE
         if part is None:
             return value
         if isinstance(value, dict) and part in value:
@@ -202,23 +203,25 @@ def _outcome_value(expected, pointer, *, episode=None):
             return _MISSING_OUTCOME
 
 
-def _source_outcome(facts, pointer, episode):
+def _source_outcome(facts, pointer, episode, case):
     """Read the exact consequence in flat facts, a retained facet, or a full record."""
     facet_name = _outcome_pointer(pointer)[0]
+    identity = {"episodeId": episode, "actualPhaseEpisodeId": episode,
+                "case": case["id"], "host": case["host"], "entry": case["entry"]}
 
     observations = []
     for source in (facts, facts.get("facts")):
         if not isinstance(source, dict):
             continue
         facet = source.get(facet_name)
-        direct = _outcome_value(source, pointer, episode=episode)
-        if direct is _FOREIGN_EPISODE:
+        direct = _outcome_value(source, pointer, identity=identity)
+        if direct is _FOREIGN_SOURCE:
             return direct
         if direct is not _MISSING_OUTCOME:
             observations.append(direct is True)
         if isinstance(facet, dict) and "value" in facet:
-            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, episode=episode)
-            if wrapped is _FOREIGN_EPISODE:
+            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, identity=identity)
+            if wrapped is _FOREIGN_SOURCE:
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
                 observations.append(facet.get("episodeId") == episode and wrapped is True)
@@ -1671,9 +1674,9 @@ def derived_findings(case, obligations, original, rows, sources):
                     and isinstance(node["facts"], dict) and bool(node["facts"])
                     and sources[node["source"]]["sha256"] == _hash(node["facts"]))
             previous = node["sequence"]
-            value = _source_outcome(node["facts"], obligation["pointer"], original["episodeId"])
+            value = _source_outcome(node["facts"], obligation["pointer"], original["episodeId"], case)
             # A later local result cannot bind a foreign source to this business.
-            if observed is not _FOREIGN_EPISODE and value is not _MISSING_OUTCOME:
+            if observed is not _FOREIGN_SOURCE and value is not _MISSING_OUTCOME:
                 observed = value
         # A reviewed derivation may interpret historical facts in their native
         # form. Bind that interpretation to this obligation and the exact
@@ -1843,7 +1846,10 @@ def _current_impact(root, material, record, original_contract, original, contrac
         seen.add(pointer)
     if parent:
         _parent_bindings(material, record, case, refs, require, deferred_condition=deferred_condition)
-    digest = _evidence_review(material, contract['acceptance']['admission'], subject, now, candidate_time, require)
+    # The impact review signs the original final qualification. The review
+    # format has whole-second precision, even for a subsecond qualification.
+    earliest_review = max(candidate_time, qualified.replace(microsecond=0).timestamp())
+    digest = _evidence_review(material, contract['acceptance']['admission'], subject, now, earliest_review, require)
     if contemporary and not complete_contribution:
         # Preserve the caller's reviewed partial material without promoting it
         # to a whole original case or introducing partial-case coverage.
@@ -1965,6 +1971,9 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         previous = edge
         kinds.remove(edge["kind"])
     if joined:
+        events = [edges[0]["fromEvent"], *(edge["toEvent"] for edge in edges)]
+        require(all(event == event.strip() and event.isprintable() for event in events)
+                and len(set(events)) == len(events))
         sequence = [edge["kind"] for edge in edges]
         before_action = set(sequence[:sequence.index("action")])
         require({"authority", "single-writer"} <= before_action and not {"adoption", "feedback"} & before_action

@@ -190,11 +190,12 @@ def evaluate_review_bundle(bundle, subject_revision, subject_tree, *, policy=Non
         if (
             isinstance(reviewer, str)
             and reviewer == reviewer.strip()
+            and reviewer.isprintable()
             and 0 < len(reviewer) <= 128
         ):
             reviewers.append(reviewer)
         else:
-            errors.append(f"{label}.reviewerId must be a non-empty external identifier")
+            errors.append(f"{label}.reviewerId must be a non-empty printable external identifier")
 
         context = review.get("context")
         allowed = ({k: values[:1] for k, values in _CONTEXT_VALUES.items()}

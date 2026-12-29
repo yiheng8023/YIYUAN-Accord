@@ -1603,6 +1603,28 @@ class ReleaseGraphTests(unittest.TestCase):
                 observed = view()
                 self.assertTrue(observed["valid"], observed.get("error"))
                 self.assertEqual(observed["acceptance"]["hosts"], sorted(packages))
+                admission = report["evidenceAdmission"]
+                for section in ("currentApplicability", "currentParentApplicability"):
+                    # The v1 report predates the contemporary source delta.
+                    item = {"original": {"subject": readback["subject"]}, "evidenceSha256": "a" * 64,
+                            "current": {"subject": readback["subject"], "packageSha256": packages["codex"]}}
+                    admission[section] = {"codex": item}
+                    legacy = view()
+                    self.assertTrue(legacy["valid"], legacy.get("error"))
+                    props = next(n["properties"] for n in legacy["nodes"] if n["id"] == "case:codex")
+                    self.assertIsNone(props[section]["sourceDelta"])
+                    item["definitionComparison"] = {"kind": "contemporary-original-contribution"}
+                    self.assertFalse(view()["valid"])
+                    for bad in (None, {}, {"sourceDelta": {"source": "delta", "sha256": "not-a-hash"}}):
+                        item["contemporary"] = bad
+                        self.assertFalse(view()["valid"])
+                    delta = {"source": "delta", "sha256": "7" * 64}
+                    item["contemporary"] = {"sourceDelta": delta}
+                    result = view()
+                    self.assertTrue(result["valid"], result.get("error"))
+                    props = next(n["properties"] for n in result["nodes"] if n["id"] == "case:codex")
+                    self.assertEqual(props[section]["sourceDelta"], delta)
+                    del admission[section]
                 for owner in (report["evidenceAdmission"], readback):
                     for key in ("entry", "packageSha256", "host"):
                         owner["caseBindings"]["claude-code"][key] = bindings["codex"][key]

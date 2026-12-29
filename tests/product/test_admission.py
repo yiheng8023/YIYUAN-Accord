@@ -984,7 +984,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_review_must_be_current_independent_and_observer_checked(self):
         for reason in ("missing", "subject", "stale", "not-independent", "recheck",
-                       "one-reviewer", "dependent-axes", "legacy-schema"):
+                       "one-reviewer", "dependent-axes", "invisible-id", "legacy-schema"):
             with self.subTest(reason=reason):
                 def observer(request):
                     result = self.observer(request)
@@ -1003,6 +1003,8 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                                 row["reviewerId"] = "same-native-identity"
                         elif reason == "dependent-axes":
                             review["reviews"][2]["reviewerId"] = review["reviews"][1]["reviewerId"]
+                        elif reason == "invisible-id":
+                            review["reviews"][2]["reviewerId"] = review["reviews"][1]["reviewerId"] + "\u200b"
                         elif reason == "legacy-schema":
                             review["schema"] = "yiyuan-accord-external-review-bundle/v1"
                     elif reason == "recheck":
@@ -1727,6 +1729,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             review["evidenceSha256"] = digest
             for row in review["reviews"]:
                 row["evidenceSha256"] = digest
+                row["reviewedAt"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             material["reviewBundle"] = review
             state["material"] = material
             result["currentApplicability"] = {case["id"]: material}
@@ -1804,6 +1807,35 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         material["reviewBundle"]["evidenceSha256"] = digest
         for row in material["reviewBundle"]["reviews"]:
             row["evidenceSha256"] = digest
+
+    def check_impact_review_time(self, contract, case, base, *, parent=False):
+        # Only the evidence-specific review signs the original disposition.
+        # The ordinary candidate review may already have finished.
+        cutoff = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=30)
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cutoff + timedelta(seconds=2)
+
+        for delay in (-1, 0):
+            @revise_phase(base, "observe")
+            def revise(result):
+                material = result["parentApplicability" if parent else "currentApplicability"][case["id"]]
+                terminal = cutoff.replace(microsecond=900000).astimezone(timezone(timedelta(hours=8)))
+                material["original"]["qualification"]["qualifiedAt"] = terminal.isoformat()
+                self.sign_parent_material(material)
+                for index, row in enumerate(material["reviewBundle"]["reviews"]):
+                    reviewed = cutoff + timedelta(seconds=delay if index == 1 else 1)
+                    row["reviewedAt"] = reviewed.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            with self.subTest(delay=delay), patch("yiyuan_accord.admission.datetime", Later):
+                result = self.assess(contract, revise)
+                if delay == 0:
+                    self.assertEqual(result["errors"], [])
+                    self.assertEqual(result["acceptedCases"], [case["id"]])
+                else:
+                    self.assertNotIn(case["id"], result["acceptedCases"])
+                    self.assertIn("current-applicability-unsupported", result["caseRejections"][case["id"]])
 
     @staticmethod
     def canonical_bytes(value):
@@ -2227,6 +2259,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertEqual(report["acceptedCases"], [case_id])
                 self.assertEqual(record, frozen)
                 self.assertIn(case_id, report["currentParentApplicability"])
+                if case["scope"] == "v33-system-integration":
+                    self.check_impact_review_time(contract, case, observer, parent=True)
                 self.assertFalse(report["acceptanceRequirements"]["A08"]["complete"])
                 self.assertFalse(report["candidateEligible"])
                 self.assertNotIn(case_id, self.assess(contract, self.replay([record]))["acceptedCases"])
@@ -2421,6 +2455,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         with self.history():
             contract, case, record, base = self.parent_fixture(case_id)
             for kind in ("empty", "missing-kind", "disjoint-events", "disjoint-roles", "child-episode",
+                         "earlier-event", "closed-loop", "last-step-returns",
                          "reversed-order", "feedback-before-action", "adoption-before-feedback"):
                 @self.revise_parent(base, case_id)
                 def observer(material, result):
@@ -2429,6 +2464,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     elif kind == "missing-kind": edges.pop()
                     elif kind == "disjoint-events": edges[1]["fromEvent"] = "independent-child-event"
                     elif kind == "disjoint-roles": edges[1]["fromRole"] = "1"
+                    elif kind == "closed-loop":
+                        for i, edge in enumerate(edges):
+                            edge.update(fromEvent=str(i % 2), toEvent=str((i + 1) % 2))
+                    elif kind == "earlier-event":
+                        edges[3]["toEvent"] = edges[4]["fromEvent"] = edges[2]["fromEvent"]
+                    elif kind == "last-step-returns":
+                        edges[-1]["toEvent"] = edges[0]["fromEvent"]
                     elif kind == "reversed-order":
                         for edge, label in zip(edges, [edge["kind"] for edge in edges][::-1], strict=True):
                             edge["kind"] = label
@@ -2585,6 +2627,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     @with_fixture_history
     def test_current_impact_default_and_explicit_scoped_success(self):
         contract, case, record, observer = self.impact_fixture()
+        self.check_impact_review_time(contract, case, observer)
         frozen = deepcopy(record)
         legacy = self.assess(contract, self.replay([record]))
         self.assertEqual(legacy["acceptedCases"], [])
