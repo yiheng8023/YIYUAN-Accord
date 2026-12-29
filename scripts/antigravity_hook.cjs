@@ -34,25 +34,25 @@ function guidance(event) {
   const lines = ['Accord. Be concise.'];
   if (opening) {
     if (priorSteps || delegated) {
-      lines.push('Recover roles, order, corrections, pauses and exceptions from authorized originals before asking.');
+      lines.push('Check roles, order, corrections, pauses and exceptions in authorized originals.');
     }
     if (nonblank(event.lastUserInput)) {
-      lines.push('Compare the latest input with pending work. Apply changes and hold stale drafts.');
+      lines.push('Compare the latest input to open work and hold stale drafts.');
     }
-    lines.push('Check pending writes at the target before retry. New approval cannot settle old effects. Respect refusals.');
+    lines.push('Check pending writes at target before retry. New approval cannot settle old effects. Honor refusals.');
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
     lines.push('Recheck latest input and pauses. A repeated prompt grants no new authority. Hold stale drafts. Resolve unknown effects before retry.');
   }
-  if (large) lines.push('Large input. Check completeness.');
-  lines.push('Continue independent work.');
+  if (large) lines.push('Large input. Check gaps.');
+  lines.push('Continue independent work. Name who decides. Keep unknowns open. Honor reply permissions.');
   if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
-  else lines.push('A default folder grants no authority. Follow the task scope.');
+  else lines.push('A default folder grants no authority.');
 
   // A direct follow-up can reach a peer after the parent stopped. Its final
   // text may be delivered to the parent even when the peer sends no message.
-  lines.push('Idle notices can carry full replies. Withhold restricted text. Verify changes at source.');
+  lines.push('Idle notices can carry full replies. Withhold restricted text unless isolated. Verify changes at source.');
   if (!rootKnown) {
     lines.push('Source role unconfirmed. Preserve evidence and verify responsibility first. Assume no takeover.');
   } else if (delegated) {
@@ -60,12 +60,12 @@ function guidance(event) {
       ' Your parent may receive your reply even without tools. Delegation grants no takeover.');
   } else {
     if (large || priorSteps || !opening) {
-      lines.push('Check native window for next input, work and recovery reserve.');
+      lines.push('Check native window for next input, work, recovery reserve.');
     }
     const location = noWorkspace
-      ? ' in this conversation without creating files' : '';
+      ? ' in this conversation without files' : '';
     lines.push('Before loss, preserve goal, authority, roles, pauses, pending effects and next step' + location +
-      '. If needed, initiate handoff to an authorized receiver. Verify read-back, work and sole writer before release. Check progress after.');
+      '. If needed, hand off to an authorized receiver. Verify read-back, work and sole writer before release. Recheck progress.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

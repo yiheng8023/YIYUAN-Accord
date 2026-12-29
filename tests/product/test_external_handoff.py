@@ -1064,8 +1064,27 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(waiting['structuredContent']['phase'], 'awaiting-window')
         process.stdin.close()
         self.assertEqual(process.wait(timeout=8), 0)
-        self.append_paired_report(usage)
+        # A later transport may find a different counter origin. One
+        # sample is insufficient, and the old request must never resume.
+        self.append_paired_report(usage, offset=37)
         self.assert_unchanged(before)
+        self.assert_no_native_wire()
+        _, _, _, fresh = self.start_execution_wire()
+        old = waiting['structuredContent']['operationId']
+        self.assertTrue(fresh('inspect', operationId=old)['isError'])
+        unconfirmed = fresh('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(unconfirmed)
+        assert_fields(self, unconfirmed['structuredContent'], {'phase':'not-started',
+            'contextAssessment.reasons':['native-window-counters-unconfirmed']})
+        self.assert_unchanged(before)
+        self.assert_no_native_wire()
+        self.append_paired_report(self.append_pending_usage(4200), offset=37)
+        requested = fresh('prepare-if-needed', waitForWindow=True, **plan)
+        self.assert_mcp_success(requested)
+        new = requested['structuredContent']['operationId']
+        self.assertNotEqual(new, old)
+        review = self.wait_for_execution_review(fresh, new, stage='prepare')['reviewRequest']
+        self.execution_review(fresh, new, review, 'deny', 'end-fixture')
         self.assert_no_native_wire()
 
     def test_window_during_review_cannot_commit_an_earlier_decision(self):

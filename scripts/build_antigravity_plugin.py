@@ -167,11 +167,14 @@ Silence or a stopped model loop does not release a writer.
 Start with read-only evidence. Use `invoke_subagent` for a permitted fresh
 check and `send_message` to correct the same assignment. A workflow can stop
 with its parent.
-Preserve the reporting channel and each exception when delegating. If an
-internal reply is allowed, keep it distinct from any ban on other tools or
-external sends. Check whether an idle notice can relay the whole answer before
-choosing this route. If a revision belongs to the same author, use the
-original conversation ID. A matching name alone is insufficient.
+Name who decides and who may edit. A reviewer cannot rewrite a draft reserved
+for its author. Preserve the reporting channel. Pass on each restriction and
+exception by action, tool and audience. Keep an allowed internal reply distinct
+from a ban on external sends. Do not prohibit the return route you need.
+If the user forbids that route, respect the ban. Check whether an idle notice
+can relay the whole answer before choosing a route.
+For the same author, use the original conversation ID.
+A matching name alone is insufficient.
 Transfer only to an authorized receiver that can continue independently.
 Check the receiver's first useful result or required pause
 against the originals. Verify exclusive ownership before releasing responsibility.
@@ -208,8 +211,9 @@ effects and next safe action in authorized task state. Keep the source available
 Send the receiver the relevant originals or permitted references along with the
 work. If a summary omits a role or correction, recover it from that evidence or
 the reachable source. Recheck the next actions after each addition. Keep
-approval separate from confirmation of any earlier attempt. A receiver that
-cannot check a prerequisite should hold that action and do independent work.
+approval separate from confirmation of any earlier attempt. Keep unknown
+delivery distinct from confirmed failure. Check each effect independently.
+Hold only work that depends on a missing prerequisite.
 
 Before the next large input, record the current work and original evidence
 in the authorized task store. A turn can end without a final usage report.
@@ -227,9 +231,12 @@ until the user changes it. Never turn it into a permanent ban.
 
 A local subagent can receive a direct user input while the parent is idle.
 An idle notice may relay the entire answer to the parent without a tool call.
-If that audience is excluded, withhold the content and explain the limit
-without disclosing it. Avoid a second report. Do not echo a restricted reply
-that already arrived. A notice alone gives no authority to apply a change.
+Check who can see replies, errors and summaries. Use a permitted private route
+only after verifying its audience. If an excluded party might receive a reply,
+withhold the content and explain the limit without disclosing it.
+Recheck the audience when a restriction changes. Avoid duplicate reports.
+Do not echo a restricted reply that already arrived. A notice alone gives no
+authority to apply a change.
 
 When the change matters to this task, check the linked author's original
 instruction within existing access. Match the conversation ID, direct user

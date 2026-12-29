@@ -1151,8 +1151,11 @@ async function scenario(mode) {
                     note = advice(initialNumSteps=5, lastUserInput=latest,
                                   invocationNum=n, rootConversationId=root)
                     self.assertIn("Idle notices can carry full replies", note)
-                    self.assertIn("Withhold restricted text", note)
+                    self.assertIn("Withhold restricted text unless isolated", note)
                     self.assertIn("Verify changes at source", note)
+                    self.assertIn("Name who decides", note)
+                    self.assertIn("Keep unknowns open", note)
+                    self.assertIn("Honor reply permissions", note)
                     if root == "PRIVATE-parent":
                         self.assertIn("without tools", note)
                     if n == 0:
@@ -1313,6 +1316,22 @@ async function scenario(mode) {
                 native = skill / "references/native-capabilities.md"
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
+
+    def test_blind_delegation_retains_decisions_receipts_and_audience_in_both_builds(self):
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                files = builder.build_package_files(delivery=delivery)[-1]
+                reference = files["skills/coordinate-capabilities/references/native-capabilities.md"]
+                self.require(" ".join(reference.decode().split()),
+                             "Name who decides and who may edit.",
+                             "A reviewer cannot rewrite a draft reserved for its author.",
+                             "Keep an allowed internal reply distinct from a ban on external sends.",
+                             "Do not prohibit the return route you need.")
+                self.require(" ".join(files[builder.CONTINUITY_SKILL].decode().split()),
+                             "Keep unknown delivery distinct from confirmed failure.",
+                             "Check who can see replies, errors and summaries.",
+                             "Use a permitted private route only after verifying its audience.",
+                             "Recheck the audience when a restriction changes.")
 
     def test_late_correction_lookup_stays_scoped_in_both_builds(self):
         # A scoped filter once included archives. Two later replies requested
