@@ -799,13 +799,28 @@ class ObligationEvidenceTests(unittest.TestCase):
             check([other], False)
         row = {'obligation': key, 'case': other, 'criterion': obligation(self.contract, key)['source']}
         report['currentApplicability'] = {other: {'derivedOutcomes': [key], 'contemporary': {'derivedOutcomes': [row]}}}
-        check([other], True)
+        # A label-only interpretation cannot recover an unobserved pause.
+        check([other], False)
         with self.subTest('other case'), patch.dict(row, case=valid):
             check([other], False)
         report['currentApplicability'][valid] = {'contradictedOutcomes': [key]}
         check([other], False)
         report['currentParentApplicability'] = {valid: {}}
         check([other], False)
+
+    def test_supplement_cannot_replace_an_explicit_negative_or_unknown_expected_fact(self):
+        key = 'a01-ambiguous-goal-to-requirements'
+        rule = obligation(self.contract, key)
+        base = a._SUPPLEMENTAL_GOAL_POLICY['baseCase']
+        case = copy.deepcopy(admission_row(self.contract, 'cases', base))
+        extra = {'other': {'baseCase': base, 'supportedObligations': [key]}}
+        self.assertTrue(a._case_supports_obligation(case, rule, {}, extra))
+        for value in (False, None, 1):
+            case['expected']['effect']['goalInterpretation'] = {
+                'ambiguousIntentTranslatedToUsableRequirements': value}
+            for material in ({}, {'derivedOutcomes': [key]}):
+                with self.subTest(value=value, material=material):
+                    self.assertFalse(a._case_supports_obligation(case, rule, {base: material}, extra))
 
     def assert_correction_missing(self, report):
         self.assert_supplement_rejected(report)
@@ -1215,7 +1230,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                             row = {'case': base, 'obligation': key, 'criterion': obligation(contract, key)['source']}
                             facts = {'contemporary': {'derivedOutcomes': [row]}, 'derivedOutcomes': [key]}
                             with patch.dict(report, currentApplicability={base: facts}):
-                                self.check_links(contract, report, key, [base], True)
+                                self.check_links(contract, report, key, [base], False)
                                 with patch.dict(self.supplement(report), supportedObligations=[key]):
                                     self.check_links(contract, report, key, [base], False)
                                 facts.clear()

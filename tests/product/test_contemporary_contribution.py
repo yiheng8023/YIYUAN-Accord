@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.product import test_admission as fixtures
-from yiyuan_accord import admission
+from yiyuan_accord import admission, development
 
 
 def digest(value):
@@ -287,6 +287,64 @@ class ContemporaryContributionTests(unittest.TestCase):
                     observe, lambda material: damage(material, kind)))
                 self.assertEqual(report['acceptedCases'], [])
                 self.assertFalse(report['candidateEligible'])
+
+    @fixtures.with_fixture_history
+    def test_graph_replays_derived_handoff_facts_from_the_same_original(self):
+        key = 'a05-necessary-independent-takeover'
+        current, case, _, observe = self.derived_fixture(
+            function_case='v33-autonomous-continuity-live-development-01', selected=key)
+        report = self.fixture.assess(current, observe)
+        base = case['id']
+        self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'caseBindings': copy.deepcopy(report['caseBindings'])}
+        def check(data):
+            development._check_case_bindings(current, packages, data, view, pinned=True)
+
+        check(report)
+        for damage in ('summary', 'episode', 'chain-episode', 'record', 'package', 'order',
+                       'source-false', 'source-null', 'source-changed', 'current-false',
+                       'current-foreign', 'current-hash', 'missing-current', 'duplicate', 'unresolved'):
+            with self.subTest(damage=damage):
+                data = copy.deepcopy(report)
+                item = data['currentApplicability'][base]
+                rows = item['contemporary']['derivedOutcomes']
+                row = rows[0]
+                chain = row['chain']
+                current_facts = row['currentOutcome']['facts']
+                if damage == 'summary':
+                    rows[0] = {k: row[k] for k in ('case', 'obligation', 'criterion')}
+                elif damage == 'episode':
+                    row['episodeId'] = current_facts['episodeId'] = 'other-sdk'
+                    for node in chain:
+                        node['episodeId'] = 'other-sdk'
+                elif damage == 'chain-episode':
+                    chain[-1]['episodeId'] = 'other-sdk'
+                elif damage in ('record', 'package'):
+                    row[damage + 'Sha256'] = 'd' * 64
+                elif damage == 'order':
+                    chain[-1]['sequence'] = chain[0]['sequence']
+                elif damage in ('source-false', 'source-null'):
+                    chain[-1]['facts']['effect'] = {'continuity': {
+                        'necessaryFreshTakeoverObserved': False if damage == 'source-false' else None}}
+                    bind_derived_chain({'sources': item['derivedSourcePins']}, row)
+                elif damage == 'source-changed':
+                    chain[0]['facts']['goal'] = 'altered'
+                elif damage == 'current-false':
+                    current_facts['value'] = False
+                elif damage == 'current-foreign':
+                    current_facts['episodeId'] = 'other-sdk'
+                elif damage == 'current-hash':
+                    current_facts['originalSha256s'].reverse()
+                elif damage == 'missing-current':
+                    del row['currentOutcome']
+                elif damage == 'duplicate':
+                    rows.append(copy.deepcopy(row))
+                else:
+                    row['disposition'] = 'unresolved'
+                with self.assertRaises(ValueError):
+                    check(data)
 
     @fixtures.with_fixture_history
     def test_handoff_counterevidence_keeps_only_the_affected_obligation_open(self):

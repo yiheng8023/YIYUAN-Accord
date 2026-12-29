@@ -20,7 +20,7 @@ from .obligation_evidence import supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
-                        evidence_subject, obligation_sources, _entry_selection, _independent_obligation,
+                        evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY)
 
 
@@ -961,12 +961,19 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
     if direct.keys() & parents.keys():
         raise ValueError("ambiguous applicability owner")
     facts = direct | parents
+    finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
-        derived = item.get("contemporary", {}).get("derivedOutcomes", [])
-        supported = {row["obligation"] for row in derived if row["case"] == case
-                     and row.get("disposition", "current-applicable") == "current-applicable"
-                     and row["criterion"] == criteria[row["obligation"]]["source"]}
-        if not set(item.get("derivedOutcomes", [])) <= supported:
+        if case not in accepted or not isinstance(item, dict):
+            raise ValueError("applicability lacks an admitted case")
+        section = item.get("contemporary", {})
+        if not isinstance(section, dict):
+            raise ValueError("invalid contemporary review")
+        supplied = {name: item[name] for name in finding_fields & item.keys()}
+        if not supplied and "derivedOutcomes" not in section:
+            continue
+        findings = derived_findings(cases[case], criteria, item.get("original"),
+                                    section.get("derivedOutcomes"), item.get("derivedSourcePins", {}))
+        if supplied != findings:
             raise ValueError("derived obligation lacks a matching source")
     extra = admission.get("obligationEvidence", {})
     standalone = []

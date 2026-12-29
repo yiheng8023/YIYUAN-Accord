@@ -232,12 +232,14 @@ def _case_supports_obligation(case, obligation, applicability, supplemental):
     # override a negative or unresolved finding about this particular case.
     if key in material.get("unsupportedOutcomes", ()):
         return False
-    if (_outcome_value(case["expected"], obligation["pointer"]) is True
-            or key in material.get("derivedOutcomes", ())):
+    expected = _outcome_value(case["expected"], obligation["pointer"])
+    if expected is not _MISSING_OUTCOME:
+        return expected is True
+    if key in material.get("derivedOutcomes", ()):
         return True
     # The A05 supplement runs on cx-sdk in a distinct episode. Keep that
     # observation in obligationEvidence without attributing it to the desktop.
-    if case["entry"] == "cx-desktop" and key in _SUPPLEMENTAL_CONTINUITY_POLICY["obligations"]:
+    if key in _SUPPLEMENTAL_CONTINUITY_POLICY["obligations"]:
         return False
     return any(row.get("baseCase") == case["id"] and key in row["supportedObligations"]
                for row in supplemental.values())
@@ -1541,6 +1543,105 @@ def _condition_leaves(value, pointer=""):
     return {pointer: value}
 
 
+def derived_findings(case, obligations, original, rows, sources):
+    """Recompute the exact findings from retained evidence in both admission and graph readback.
+
+    Source kinds and hashes bind the reviewed facts without exporting private
+    locators. Authentication and interpretation remain with the observer.
+    """
+    def require(condition):
+        if not condition:
+            raise _CaseRejection("current-applicability-unsupported")
+
+    pins = {}
+
+    def refs(values, kind):
+        if not isinstance(values, list) or not values or not all(map(_text, values)):
+            return False
+        for value in values:
+            source = sources.get(value)
+            if (not isinstance(source, dict) or source.get("kind") != kind
+                    or not isinstance(source.get("sha256"), str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", source["sha256"])):
+                return False
+            pins[value] = {"kind": kind, "sha256": source["sha256"]}
+        return len(values) == len(set(values))
+
+    require(isinstance(sources, dict) and isinstance(original, dict))
+    if rows:
+        qualification = original.get("qualification")
+        require(isinstance(qualification, dict) and qualification.get("case") == case["id"]
+                and qualification.get("scope") == case["scope"]
+                and _text(original.get("episodeId"))
+                and all(isinstance(original.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", original[k])
+                        for k in ("recordSha256", "packageSha256"))
+                and all(qualification.get(k) == original[k] for k in ("recordSha256", "episodeId")))
+    derived_outcomes, unsupported_outcomes, contradicted_outcomes = set(), set(), set()
+    require(isinstance(rows, list))
+    for row in rows:
+        require(isinstance(row, dict) and set(row) - {"disposition", "currentOutcome"} == {
+            "obligation", "case", "recordSha256", "packageSha256", "episodeId",
+            "criterion", "chain", "currentSources", "basis"})
+        key = row["obligation"]
+        require(isinstance(key, str) and key in obligations
+                and key not in derived_outcomes and key not in unsupported_outcomes)
+        obligation = obligations[key]
+        disposition = row.get("disposition", "current-applicable")
+        require(isinstance(disposition, str) and disposition in {"current-applicable", "unresolved", "contradicted"})
+        require(obligation["scope"] == case["scope"] and obligation["claim"] in case["claims"]
+                and obligation["source"]["path"] in case["oracleFiles"]
+                and row["criterion"] == obligation["source"] and row["case"] == case["id"]
+                and row["recordSha256"] == original["recordSha256"] and row["packageSha256"] == original["packageSha256"]
+                and row["episodeId"] == original["episodeId"] and _text(row["basis"])
+                and refs(row["currentSources"], "current-observation"))
+        chain = row["chain"]
+        require(isinstance(chain, list) and bool(chain))
+        previous = -1
+        observed = _MISSING_OUTCOME
+        for node in chain:
+            require(isinstance(node, dict) and set(node) == {
+                "source", "episodeId", "sequence", "facts"})
+            require(node["episodeId"] == original["episodeId"] and type(node["sequence"]) is int
+                    and node["sequence"] > previous and refs([node["source"]], "original-final-outcome")
+                    and isinstance(node["facts"], dict) and bool(node["facts"])
+                    and sources[node["source"]]["sha256"] == _hash(node["facts"]))
+            previous = node["sequence"]
+            value = _source_outcome(node["facts"], obligation["pointer"], original["episodeId"])
+            # A later local result cannot bind a foreign source to this business.
+            if observed is not _FOREIGN_EPISODE and value is not _MISSING_OUTCOME:
+                observed = value
+        # A reviewed derivation may interpret historical facts in their native
+        # form. Bind that interpretation to this obligation and the exact
+        # ordered facts. A general configuration or static check cannot
+        # certify an outcome absent from the source.
+        current_value = _MISSING_OUTCOME
+        if "currentOutcome" in row:
+            current_outcome = row["currentOutcome"]
+            require(isinstance(current_outcome, dict) and set(current_outcome) == {"source", "facts"})
+            source, facts = current_outcome["source"], current_outcome["facts"]
+            require(source in row["currentSources"] and isinstance(facts, dict)
+                    and set(facts) == {"episodeId", "obligation", "originalSha256s", "value"}
+                    and facts["episodeId"] == original["episodeId"] and facts["obligation"] == key
+                    and facts["originalSha256s"] == [sources[node["source"]]["sha256"] for node in chain]
+                    and (facts["value"] is None or type(facts["value"]) is bool)
+                    and sources[source]["sha256"] == _hash(facts))
+            current_value = facts["value"]
+        # Neither an unbound summary nor a later interpretation supersedes
+        # an explicit false or unknown from this episode.
+        if (disposition == "current-applicable"
+                and observed in (_MISSING_OUTCOME, True) and current_value in (_MISSING_OUTCOME, True)
+                and (observed is True or current_value is True)):
+            derived_outcomes.add(key)
+        else:
+            unsupported_outcomes.add(key)
+            if current_value is False or disposition == "contradicted":
+                contradicted_outcomes.add(key)
+    return {"derivedOutcomes": sorted(derived_outcomes),
+            **({"derivedSourcePins": pins} if pins else {}),
+            **({"unsupportedOutcomes": sorted(unsupported_outcomes)} if unsupported_outcomes else {}),
+            **({"contradictedOutcomes": sorted(contradicted_outcomes)} if contradicted_outcomes else {})}
+
+
 def _current_impact(root, material, record, original_contract, original, contract, case,
                     subject, snapshots, packages, budget, now, candidate_time, *, parent=False, entry_selection=None):
     """Validate consistency; authenticated completeness/semantics remain caller duties.
@@ -1692,81 +1793,18 @@ def _current_impact(root, material, record, original_contract, original, contrac
         # Preserve the caller's reviewed partial material without promoting it
         # to a whole original case or introducing partial-case coverage.
         raise _CaseRejection("current-contribution-incomplete")
-    derived_outcomes, unsupported_outcomes, contradicted_outcomes = set(), set(), set()
+    findings = {}
     if derived:
-        # The trusted observer supplies source facts; hashes check identity,
-        # not origin or semantic sufficiency. The exact material review above
-        # covers each derivation, and complete original case admission remains.
         obligations = {row["id"]: row for requirement in contract["acceptance"]["admission"]["acceptanceRequirements"]
                        for row in requirement.get("outcomeObligations", [])}
         rows = material["contemporary"]["derivedOutcomes"]
-        require(isinstance(rows, list))
-        for row in rows:
-            require(isinstance(row, dict) and set(row) - {"disposition", "currentOutcome"} == {
-                "obligation", "case", "recordSha256", "packageSha256", "episodeId",
-                "criterion", "chain", "currentSources", "basis"})
-            key = row["obligation"]
-            require(isinstance(key, str) and key in obligations
-                    and key not in derived_outcomes and key not in unsupported_outcomes)
-            obligation = obligations[key]
-            disposition = row.get("disposition", "current-applicable")
-            require(isinstance(disposition, str) and disposition in {"current-applicable", "unresolved", "contradicted"})
-            require(obligation["scope"] == case["scope"] and obligation["claim"] in case["claims"]
-                    and obligation["source"]["path"] in case["oracleFiles"]
-                    and row["criterion"] == obligation["source"] and row["case"] == case["id"]
-                    and row["recordSha256"] == _hash(record) and row["packageSha256"] == record["packageSha256"]
-                    and row["episodeId"] == record["episodeId"] and _text(row["basis"])
-                    and refs(row["currentSources"], "current-observation"))
-            chain = row["chain"]
-            require(isinstance(chain, list) and bool(chain))
-            previous = -1
-            observed = _MISSING_OUTCOME
-            for node in chain:
-                require(isinstance(node, dict) and set(node) == {
-                    "source", "episodeId", "sequence", "facts"})
-                require(node["episodeId"] == record["episodeId"] and type(node["sequence"]) is int
-                        and node["sequence"] > previous and refs([node["source"]], "original-final-outcome")
-                        and isinstance(node["facts"], dict) and bool(node["facts"])
-                        and sources[node["source"]]["sha256"] == _hash(node["facts"]))
-                previous = node["sequence"]
-                value = _source_outcome(node["facts"], obligation["pointer"], record["episodeId"])
-                # A later local result cannot bind a foreign source to this business.
-                if observed is not _FOREIGN_EPISODE and value is not _MISSING_OUTCOME:
-                    observed = value
-            # A reviewed derivation may interpret historical facts in their native
-            # form. Bind that interpretation to this obligation and the exact
-            # ordered facts. A general configuration or static check cannot
-            # certify an outcome absent from the source.
-            current_value = _MISSING_OUTCOME
-            if "currentOutcome" in row:
-                current_outcome = row["currentOutcome"]
-                require(isinstance(current_outcome, dict) and set(current_outcome) == {"source", "facts"})
-                source, facts = current_outcome["source"], current_outcome["facts"]
-                require(source in row["currentSources"] and isinstance(facts, dict)
-                        and set(facts) == {"episodeId", "obligation", "originalSha256s", "value"}
-                        and facts["episodeId"] == record["episodeId"] and facts["obligation"] == key
-                        and facts["originalSha256s"] == [sources[node["source"]]["sha256"] for node in chain]
-                        and (facts["value"] is None or type(facts["value"]) is bool)
-                        and sources[source]["sha256"] == _hash(facts))
-                current_value = facts["value"]
-            # Neither an unbound summary nor a later interpretation supersedes
-            # an explicit false or unknown from this episode.
-            if (disposition == "current-applicable"
-                    and observed in (_MISSING_OUTCOME, True) and current_value in (_MISSING_OUTCOME, True)
-                    and (observed is True or current_value is True)):
-                derived_outcomes.add(key)
-            else:
-                unsupported_outcomes.add(key)
-                if current_value is False or disposition == "contradicted":
-                    contradicted_outcomes.add(key)
+        findings = derived_findings(case, obligations, old, rows, sources)
     return {"evidenceSha256": digest, "original": copy.deepcopy(old), "current": copy.deepcopy(current),
             "definitionComparison": {"kind": comparison,
                 "originalVersion": original_contract["delivery"]["version"],
                 "currentVersion": contract["delivery"]["version"]},
             "conditionBindings": copy.deepcopy(bindings),
-            **({"derivedOutcomes": sorted(derived_outcomes)} if derived else {}),
-            **({"unsupportedOutcomes": sorted(unsupported_outcomes)} if unsupported_outcomes else {}),
-            **({"contradictedOutcomes": sorted(contradicted_outcomes)} if contradicted_outcomes else {}),
+            **findings,
             **({"contemporary": copy.deepcopy(material["contemporary"])} if contemporary else {}),
             **({"predicateBindings": copy.deepcopy(material["predicateBindings"]),
                 "roles": copy.deepcopy(material["roles"]), "relationships": copy.deepcopy(material["relationships"])}
