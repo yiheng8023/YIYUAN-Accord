@@ -72,7 +72,9 @@ With or without a workspace, use authorized originals. A shared folder
 or recent chat cannot establish a handoff. Before loss or yielding,
 preserve decisions and sources, roles, workflow, pauses and pending effects.
 Keep a usable reference to the assignment and who receives the result.
-A later correction changes only the duties it covers.
+Apply corrections to dependent work. Check dates and queued sends
+even if the draft looks right. Keep corrections and holds on return.
+Check authority before changing shared queues.
 Allow for likely input and recheck on arrival. Prefer safe local recovery.
 If only a fresh receiver can help, initiate authorized handoff from this
 active task without waiting for a prompt. Trace dispatch to that receiver.
@@ -160,6 +162,5 @@ Follow that receiver through its first useful action or necessary hold. Keep
 recovery until takeover is verified. A receipt alone is insufficient.
 Independent work may continue. Parent release may terminate descendants.
 Check the same receiver's next result and support after release.
-Check dependent dates and queued sends even if the draft looks right.
-Returning to the source keeps corrections and holds. Reconcile effects before
-rollback. Honor budgets and pauses on both sides. Archive only on explicit request.
+Reconcile effects before rollback to avoid duplicates. Both sides must honor
+user budgets and pauses. Handoff grants no archiving authority.

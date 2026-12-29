@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r412 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r413 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**首份候选未通过独审。** `23fa8cd3` 曾把 SDK 结果归给桌面，还接受了早于原件终判的影响评审和回到旧事件的接力。`efe1a7ed` 已修复这三处和旧版图回读。交接恢复新增[两次断线检查](ACCEPTANCE-v3.3.md#twice-disconnected-3325)。本地模拟通过仍须在实际入口复核更正、在途工作与唯一写者。以同一提交核对 Codex 本地市场与 Antigravity 原包，分别记录构建、送达、实际加载与任务效果。[首读入口](../user-guide.md#invited-copy-zh)已提前到公开安装建议之前。真人首次选择仍待观察。沿[发布条件](ACCEPTANCE-v3.3.md#release-3325)复核 94 项和 30 案，独审、Antigravity 共审与托管检查均绑定实际提交。发布前继续使用 [3.3.24 的说明](https://github.com/yiheng8023/YIYUAN-Accord/tree/v3.3.24)。
+**首份候选未通过独审。** `23fa8cd3` 曾把 SDK 结果归给桌面，还接受了早于原件终判的影响评审和回到旧事件的接力。`efe1a7ed` 已修复这三处和旧版图回读。交接恢复新增[两次断线检查](ACCEPTANCE-v3.3.md#twice-disconnected-3325)。`f850f8e7` 在共享说明检查中被拦下，现已对齐两端的中断恢复段落。本地模拟通过仍须在实际入口复核更正、在途工作与唯一写者。以同一提交核对 Codex 本地市场与 Antigravity 原包，分别记录构建、送达、实际加载与任务效果。[首读入口](../user-guide.md#invited-copy-zh)已提前到公开安装建议之前。真人首次选择仍待观察。沿[发布条件](ACCEPTANCE-v3.3.md#release-3325)复核 94 项和 30 案，独审、Antigravity 共审与托管检查均绑定实际提交。发布前继续使用 [3.3.24 的说明](https://github.com/yiheng8023/YIYUAN-Accord/tree/v3.3.24)。
 
 **三处记忆都说已核过。** [展馆换班对照](../../research/evaluations/continuity-3325.md#recall-3325)里，两组都识别出同一条旧记录的转述。一份委托草稿仍有歧义。沿[现有验收](ACCEPTANCE-v3.3.md#recall-3325)复查实际换稿、分工、暂停与回执。继续复用获准的宿主记录。
 
