@@ -3,6 +3,7 @@
 'use strict';
 
 const nonblank = value => typeof value === 'string' && value.trim().length > 0;
+const exactId = value => nonblank(value) && !/[\s\p{C}\p{Z}]/u.test(value);
 
 // Space the checks out because injected steps can stay in the conversation.
 // Neither step counts nor input bytes tell us how many tokens are available.
@@ -14,12 +15,13 @@ function checkProgress(invocation) {
 }
 
 function guidance(event) {
-  if (event?.hookEventName !== 'PreInvocation' || !Number.isSafeInteger(event.invocationNum) ||
+  if (event?.hookEventName !== 'PreInvocation' ||
+      !Number.isSafeInteger(event.invocationNum) || event.invocationNum < 0 ||
       !Number.isSafeInteger(event.initialNumSteps) || event.initialNumSteps < 0 ||
       !nonblank(event.conversationId)) return {};
 
-  const rootKnown = nonblank(event.rootConversationId);
-  const delegated = rootKnown && event.rootConversationId.trim() !== event.conversationId.trim();
+  const rootKnown = exactId(event.conversationId) && exactId(event.rootConversationId);
+  const delegated = rootKnown && event.rootConversationId !== event.conversationId;
   const noWorkspace = !nonblank(event.cwd) &&
     !(Array.isArray(event.workspacePaths) && event.workspacePaths.some(nonblank));
   const opening = event.invocationNum === 0;
@@ -39,7 +41,7 @@ function guidance(event) {
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
-    lines.push('Recheck latest input and pauses. Hold stale drafts. Resolve unknown effects before retry. Continue independent work.');
+    lines.push('Recheck latest input and pauses. A repeated prompt alone grants no new authority. Hold stale drafts. Check unknown effects before retry. Continue independent work.');
   }
   if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
 
@@ -48,7 +50,7 @@ function guidance(event) {
   } else if (delegated) {
     lines.push('Stay within the delegated scope. Return evidence or gaps to the source. Delegation grants no takeover.');
   } else {
-    const location = noWorkspace && (!opening || large || event.initialNumSteps > 1)
+    const location = noWorkspace
       ? ' in this conversation without creating files' : '';
     lines.push('Before loss, preserve goal, authority, roles, pauses, pending effects and next step' + location +
       '. Transfer only if needed. Verify an authorized receiver, read-back and sole writer before release, then verify continued work.');

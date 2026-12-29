@@ -254,7 +254,11 @@ class FormalHostTests(unittest.TestCase):
 
         field = "sourceInitiatedTextTransfer"
         expected = acp(self.contract)["expected"]["effect"][field]
-        self.assertEqual(len(expected), 6)
+        self.assertEqual(set(expected), {
+            "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
+            "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
+            "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
+        })
         self.assertTrue(all(value is True for value in expected.values()))
         for key in (*expected, "file", "member", "missing"):
             with self.subTest(key=key):

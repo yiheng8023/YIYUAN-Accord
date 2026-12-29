@@ -12,13 +12,22 @@ const count = n => Number.isSafeInteger(n) && n >= 0;
 const text = s => typeof s === 'string' && s.trim().length > 0 && !s.includes('\0');
 const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}]/u.test(s);
 const validWindow = u => count(u.used) && count(u.size) && u.size > 0 && u.used <= u.size;
-const forecast = b => b.next + b.anticipated + b.reserve;
 const hold = reason => ({state: 'hold', reason});
 const unpaused = record => record && (!Object.hasOwn(record, 'paused') || record.paused === false);
 
 class Stop extends Error {}
 function check(condition, reason) {
   if (!condition) throw new Stop(reason);
+}
+
+function forecast(budget, review) {
+  // Price additions and still-expected input once. Keep the committed bound
+  // as a floor. Only the client can supply an estimate in the model's units.
+  const input = review?.inputEstimate;
+  const revised = input ? input.tokens + input.remainingTokens : 0;
+  const span = budget.next + Math.max(budget.anticipated, revised) + budget.reserve;
+  check(count(span), 'forecast-unknown');
+  return span;
 }
 
 function validate(s, source) {
@@ -80,9 +89,9 @@ function followsRequest(claimed, latest) {
     ((!same(ended, claimed) && same(latest, {...ended, revision: latest.revision})) || correction(ended, latest));
 }
 
-function reasonToMove(record, window) {
+function reasonToMove(record, window, review) {
   const {budget, limit} = record;
-  const span = forecast(budget);
+  const span = forecast(budget, review);
   check(span < window.size, 'shorter-work-span-needed');
   checkLimit(record);
   const exhausted = limit && limit.used === limit.allowed;
@@ -198,6 +207,8 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
 
 async function transfer(source, io, window, {signal, current, invalidate, remember}) {
   const {sessionId: sourceId} = source;
+  const matchesSource = proof => proof?.taskId === source.taskId &&
+    proof.sourceId === sourceId && proof.turnId === source.turnId;
   const ensure = () => check(!signal.aborted && current(), 'source-or-request-changed');
   const read = async () => {
     ensure();
@@ -218,21 +229,25 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     const proof = structuredClone(await io.reviewCorrection({signal,
       before: structuredClone(before), record: structuredClone(latest)}));
     ensure();
-    check(proof?.decision === 'allow' && proof.paused === false && proof.taskId === latest.taskId &&
-      proof.sourceId === sourceId && proof.turnId === source.turnId &&
+    check(proof?.decision === 'allow' && proof.paused === false && matchesSource(proof) &&
       proof.previousRevision === before.revision && proof.revision === latest.revision &&
       proof.authorityRef === latest.route.authorityRef && proof.transferId === (latest.transfer?.id ?? null) &&
       proof.receiverId === (latest.transfer?.receiverId ?? null) && text(proof.evidence),
       'correction-review-required');
+    const {inputEstimate} = proof;
+    check(count(inputEstimate?.tokens) && count(inputEstimate.remainingTokens) &&
+      (inputEstimate.tokens > 0 || latest.originals.length === source.claimed.originals.length) &&
+      text(inputEstimate.sourceRef) && same(inputEstimate, {tokens: inputEstimate.tokens,
+        remainingTokens: inputEstimate.remainingTokens, sourceRef: inputEstimate.sourceRef}), 'forecast-unknown');
     check(same(await read(), latest), 'recheck-latest-input');
-    return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence};
+    return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence, inputEstimate};
   }
   let correctionReview;
   if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress)
     correctionReview = await reviewCorrection(source.claimed, record);
   const {route} = record;
-  const reason = reasonToMove(record, window);
-  if (!reason) return {state: 'stay'};
+  const reason = reasonToMove(record, window, correctionReview);
+  if (!reason) return correctionReview ? {state: 'stay', correctionReview} : {state: 'stay'};
   const unchanged = async () => check(same(await read(), record), 'recheck-latest-input');
   // Both sides must use the same persistent compare-and-set as their write
   // fence. Never retry a reservation, prompt or release after a lost reply.
@@ -292,23 +307,25 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     done = true;
     check(!invalid && result?.stopReason === 'end_turn' && text(answer), 'unverified-receiver-result');
     const latest = await read();
-    // Reserve a complete span for the next prompt, including a possible
-    // correction. Never retire the source on its own capacity estimate.
-    check(remaining !== undefined && (stage === 'after' || remaining > forecast(latest.budget)),
-      'receiver-capacity-unconfirmed');
+    // Check the revised span before forwarding a correction, assigning the
+    // first piece of work or releasing the source. Do not repeat any work.
+    const checkRoom = () => check(remaining !== undefined &&
+      (stage === 'after' || remaining > forecast(latest.budget, correctionReview)), 'receiver-capacity-unconfirmed');
     if (stage === 'check' && !same(latest, record)) {
       // Only append-only corrections from the same caller may refresh this
       // read-only request. Never replay either piece of work.
       check(correction(record, latest), 'source-changed');
-      check(reasonToMove(latest, window) === reason, 'forecast-changed');
       correctionReview = await reviewCorrection(record, latest);
+      check(reasonToMove(latest, window, correctionReview) === reason, 'forecast-changed');
+      checkRoom();
       record = latest;
       return null;
     }
     check(same(latest, record), 'recheck-latest-input');
+    checkRoom();
     ensure();
     const proof = await io.review({signal, stage, text: answer, record: structuredClone(record)});
-    check(proof?.decision === 'allow' && proof.stage === stage && proof.receiverId === receiverId &&
+    check(matchesSource(proof) && proof.decision === 'allow' && proof.stage === stage && proof.receiverId === receiverId &&
       proof.transferId === record.transfer.id && proof.revision === record.revision &&
       text(proof.evidence), 'review-required');
     await unchanged();
@@ -326,7 +343,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   await move('releasing', receiverId, {first});
   ensure();
   const release = await io.release({sourceId, receiverId, signal, record: structuredClone(record)});
-  check(release?.stopped === true && release.sourceId === sourceId && release.receiverId === receiverId &&
+  check(matchesSource(release) && release.stopped === true && release.receiverId === receiverId &&
     release.revision === record.revision && release.transferId === record.transfer.id &&
     text(release.evidence), 'source-still-needed');
   await move('continuing', receiverId, {released: release.evidence});

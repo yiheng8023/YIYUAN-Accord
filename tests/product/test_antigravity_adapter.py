@@ -107,11 +107,20 @@ async function exercise(scenario) {
   let sourceNotify, unexpected, cancelledInFlight=false;
   let annotations=0;
   const changes=[];
-  const addedBefore=['entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction'];
-  const addedDuring=['late','new-pause','correction-replaced','older-review','absent-review'];
+  const addedBefore=['entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
+    'entry-room-append','entry-reforecast','entry-more-input','entry-large-append','entry-no-estimate',
+    'entry-bad-estimate','entry-no-remaining','entry-zero-cost'];
+  const addedDuring=['late','new-pause','correction-replaced','older-review','absent-review',
+    'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit','late-more-input'];
+  const invalidReview=['foreign-task','foreign-source','foreign-turn','missing-turn'];
+  const invalidExit=['other-task-exit','other-turn-exit','missing-task-exit'];
+  const correctionText = 'Change to 16:30 only.' +
+    (scenario.endsWith('large-append') ? ' scheduling'.repeat(4096) : '');
   const progressed=['entry-quota','manual-progress','manual-private-progress','manual-progress-drift'];
   if (scenario==='entry-held') state.paused=true;
-  if (['room','entry-room'].includes(scenario)) state.budget.anticipated=4;
+  if (['room','entry-room','entry-room-append','entry-reforecast','entry-large-append',
+       'entry-more-input','entry-no-estimate','entry-bad-estimate','entry-no-remaining',
+       'entry-zero-cost'].includes(scenario)) state.budget.anticipated=4;
   if (scenario==='entry-over') state.budget.anticipated=6;
   if (['entry-quota','entry-quota-change','entry-spent'].includes(scenario))
     state.limit={sessionId:'current',allowed:1,used:scenario==='entry-spent'?1:0,evidence:'quota'};
@@ -191,7 +200,7 @@ async function exercise(scenario) {
         inFlight=true;
         if (state.originals.length===3) assert.match(msg,/16:30/);
         if (['overflow','overbudget',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
-          state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':'Change to 16:30 only.'});
+          state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':correctionText});
           state.next='Present updated schedule.';state.after='Check revised notice.';
           if (scenario==='overflow') state.next='y'.repeat(131072);
           if (scenario==='overbudget') state.budget.next=95;
@@ -216,7 +225,8 @@ async function exercise(scenario) {
           const full=scenario==='full-at-check' || (scenario==='full-at-next' && stage==='working') ||
             (scenario==='full-at-after' && stage==='continuing');
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,
-            used:full?100:scenario==='tight-target'?50:scenario==='bad-target-usage'?-1:20}});
+            used:full?100:scenario==='tight-target'?50:scenario==='bad-target-usage'?-1:
+              scenario==='late-next-tight'&&stage==='working'?21:20}});
         }
         return {stopReason:scenario==='cancelled'?'cancelled':'end_turn'};
       }};
@@ -230,7 +240,16 @@ async function exercise(scenario) {
       const proof={taskId:record.taskId,sourceId:record.sourceId,turnId:record.turnId,
         revision:record.revision,previousRevision:before.revision,authorityRef:record.route.authorityRef,
         transferId:record.transfer?.id??null,receiverId:record.transfer?.receiverId??null,
-        decision:'allow',paused:record.originals.at(-1).text==='Pause now.',evidence:'checked-correction'};
+      decision:'allow',paused:record.originals.at(-1).text==='Pause now.',evidence:'checked-correction',
+      inputEstimate:{tokens:scenario.endsWith('large-append')?4096:scenario==='entry-reforecast'?5:
+        scenario==='late-tight'?35:['late-next-tight','late-more-input'].includes(scenario)?34:4,
+        remainingTokens:scenario.endsWith('more-input')?1:0,sourceRef:'reviewed input bound'}};
+      if (scenario.endsWith('no-estimate')) delete proof.inputEstimate;
+      if (scenario==='entry-no-remaining') delete proof.inputEstimate.remainingTokens;
+      if (scenario==='entry-zero-cost') proof.inputEstimate.tokens=0;
+      if (scenario==='manual-progress') proof.inputEstimate.tokens=0;
+      if (scenario==='late-wrong-unit') proof.inputEstimate.unit='bytes';
+      if (scenario==='entry-bad-estimate') proof.inputEstimate.tokens=Number.MAX_SAFE_INTEGER;
       if (scenario==='entry-unknown') delete proof.paused;
       if (record.progress==='Hold this new message locally.') proof.decision='hold';
       if (scenario==='manual-progress-drift') {
@@ -259,6 +278,9 @@ async function exercise(scenario) {
       if (scenario==='orphan-update') unexpected();
       if (scenario==='bad') return null;
       return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
+        taskId:scenario==='foreign-task'?'other-task':record.taskId,
+        sourceId:scenario==='foreign-source'?'peer':record.sourceId,
+        turnId:scenario==='foreign-turn'?'other-turn':scenario==='missing-turn'?undefined:record.turnId,
         transferId:record.transfer.id,receiverId:'successor',revision:scenario==='stale'?0:record.revision};
     },
     async release({sourceId,receiverId,record,signal}) {
@@ -270,6 +292,8 @@ async function exercise(scenario) {
         cancelledInFlight=signal.aborted;
       }
       return {sourceId,receiverId,stopped:scenario!=='live',evidence:'process exit',
+        taskId:scenario==='other-task-exit'?'other-task':scenario==='missing-task-exit'?undefined:record.taskId,
+        turnId:scenario==='other-turn-exit'?'other-turn':record.turnId,
         revision:scenario==='old-release'?record.revision-1:record.revision,
         transferId:scenario==='different-release'?'earlier':record.transfer.id};
     }
@@ -320,7 +344,7 @@ async function exercise(scenario) {
         if (scenario==='entry-route') {state.revision++;state.route.authorityRef='different grant'}
         if (scenario==='entry-revision') {state.revision--;state.progress='older draft'}
         if (addedBefore.includes(scenario)) {
-          state.revision++;state.originals.push({id:'three',text:scenario==='entry-pause'?'Pause now.':'Change to 16:30 only.'});
+          state.revision++;state.originals.push({id:'three',text:scenario==='entry-pause'?'Pause now.':correctionText});
           state.next='Present updated schedule.';state.after='Check revised notice.';
         }
         return terminal;
@@ -375,9 +399,17 @@ async function exercise(scenario) {
   if (progressed.includes(scenario)) assert.equal(changes.length,1);
   if (addedBefore.includes(scenario)||addedDuring.includes(scenario)) {
     assert.equal(changes.length,scenario==='absent-review'?0:1);
-    if (scenario==='late'||scenario==='entry-append') {
+    if (['late','entry-append','entry-reforecast','entry-more-input','late-next-tight'].includes(scenario)) {
       assert.equal(state.transfer.correctionReview.evidence,'checked-correction');
       assert.equal(state.transfer.correctionReview.revision,changes[0]);
+      assert.equal(state.transfer.correctionReview.inputEstimate.sourceRef,'reviewed input bound');
+      if (scenario==='entry-reforecast') {
+        assert.equal(state.budget.anticipated,4);
+        assert.equal(state.transfer.correctionReview.inputEstimate.tokens,5);
+      }
+      if (scenario==='late-next-tight') {
+        assert.equal(prompts,3);assert.equal(state.owner,'successor');assert.equal(closed,0);
+      }
     } else {
       assert.equal(prompts,addedBefore.includes(scenario)?0:1);
       assert.equal(state.owner,addedBefore.includes(scenario)?'current':null);
@@ -386,7 +418,7 @@ async function exercise(scenario) {
     }
   }
   if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota',
-       'entry-append','full-at-after','manual-progress'].includes(scenario)) {
+       'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.equal(result.receiverId,'successor');
     assert.equal(state.transfer.phase,'continued');
@@ -400,7 +432,7 @@ async function exercise(scenario) {
     if (scenario.startsWith('entry-'))
       assert.equal(state.transfer.reason,scenario==='entry-quota'?'source-turn-limit':'forecast');
     assert.ok(owners[0]===null&&!owners.includes('current'));
-  } else if (scenario==='room'||scenario==='entry-room') {
+  } else if (['room','entry-room','entry-room-append'].includes(scenario)) {
     assert.equal(result.state,'stay');assert.equal(connects,0);
   } else {
     assert.equal(result.state,'hold',scenario);
@@ -415,7 +447,7 @@ async function exercise(scenario) {
         'entry-revision'].includes(scenario))
       assert.equal(connects,0);
     if (['oversize','blocked'].includes(scenario)) assert.equal(state.transfer,null);
-    if (['deny','stale','late-tool','orphan-update','overflow','overbudget',...changed].includes(scenario)) {
+    if (['deny','stale','late-tool','orphan-update','overflow','overbudget',...changed,...invalidReview].includes(scenario)) {
       assert.equal(prompts,1);
       assert.equal(state.owner,null);
     }
@@ -446,8 +478,9 @@ async function exercise(scenario) {
         assert.equal(state.transfer.observedPhase,phase);
         assert.equal(state.transfer.receiverId,'successor');
       }
-    } else if (['live','old-release','different-release'].includes(scenario)) {
+    } else if (['live','old-release','different-release',...invalidExit].includes(scenario)) {
       assert.equal(prompts,2);assert.equal(closed,1);
+      assert.equal(state.owner,'successor');assert.equal(state.transfer.phase,'releasing');
     }
     else assert.equal(closed,0);
     if (scenario==='tool'||scenario==='large-answer') {
@@ -477,6 +510,10 @@ async function exercise(scenario) {
   'entry-held','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
   'manual-private-progress','manual-progress-drift',
   'new-pause','correction-replaced','older-review','absent-review',
+  'foreign-task','foreign-source','foreign-turn','missing-turn','other-task-exit','other-turn-exit','missing-task-exit',
+  'entry-room-append','entry-reforecast','entry-large-append','entry-no-estimate','entry-bad-estimate',
+  'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit',
+  'entry-more-input','entry-no-remaining','entry-zero-cost','late-more-input',
   'cancel-working','cancel-delivered','cancel-first','cancel-newer','abort-only']) {
     try { await exercise(s); }
     catch(e) { console.error(s, e.message); process.exitCode=1; }
@@ -524,6 +561,7 @@ async function exercise(scenario) {
                    "rootConversationId": "  PRIVATE-c  "})
         reminder = odd["injectSteps"][0]["systemMessage"]["systemMessage"]
         self.assertNotIn("delegated", reminder)
+        self.assertIn("unconfirmed", reminder)
         self.assertIn("workspace", reminder)
         self.assertIn("explicitly authorized", reminder)
         def advice(**changes):
@@ -540,7 +578,7 @@ async function exercise(scenario) {
         # Recent text can repeat. Do not infer a fresh correction or a workspace.
         self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
         no_folder = dict(cwd="", workspacePaths=[])
-        for when in ({"invocationNum": 8}, {"initialNumSteps": 5},
+        for when in ({}, {"invocationNum": 8}, {"initialNumSteps": 5},
                      {"lastUserInput": "a" * 65536}):
             top = advice(**no_folder, **when)
             self.assertIn("this conversation", top)
@@ -552,7 +590,15 @@ async function exercise(scenario) {
                 limited = advice(rootConversationId=parent, **no_folder, **when)
                 self.assertNotIn("authorized receiver", limited)
                 self.assertIn("no takeover", limited)
-        self.assertNotIn("this conversation", advice(**no_folder))
+        for n in (0, 8):
+            for key in ("conversationId", "rootConversationId"):
+                for malformed in (" PRIVATE-c", "PRIVATE-c ", "PRIVATE-c\u200b", "PRIVATE-c\x00"):
+                    with self.subTest(n=n, key=key, malformed=malformed):
+                        uncertain = advice(**{key: malformed}, invocationNum=n, **no_folder)
+                        self.assertIn("unconfirmed", uncertain)
+                        self.assertNotIn("authorized receiver", uncertain)
+                        self.assertIn("no takeover", uncertain)
+                        self.assertNotIn("PRIVATE", uncertain)
         self.assertNotIn("this conversation", advice(cwd="PRIVATE", workspacePaths=[], initialNumSteps=4))
         missing = dict(event)
         del missing["rootConversationId"]
@@ -565,6 +611,7 @@ async function exercise(scenario) {
             progress = advice(invocationNum=n)
             self.assertIn("preserve", progress)
             self.assertIn("latest input", progress)
+            self.assertIn("repeated", progress)
             self.assertIn("stale drafts", progress)
             self.assertIn("unknown", progress)
             self.assertIn("independent work", progress)

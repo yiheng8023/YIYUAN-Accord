@@ -277,13 +277,13 @@ Check that this entry can run Node.js and that the user accepts the hook.
 Each call starts Node. At invocation zero it selects fixed guidance for the
 current entry, including a completeness check for inputs of at least 64 KiB.
 Check the latest input against any pending handoff before acting. Hold stale
-drafts. A delegated or unknown role grants no takeover. If work might be lost
-and there is no workspace, preserve what the next worker needs in the same
-conversation. Keep the current writer unless a verified receiver takes over.
+drafts. Never trim or repair a session ID to infer ownership. A delegated
+or unknown role grants no takeover. Without a workspace, preserve continuity
+in the conversation. Keep the current writer until a verified receiver takes over.
 Long turns get progress checks at invocations 8, 32, 128 and each fourfold
 increase. Recheck changes and pauses before retrying or handing off.
 The hook cannot tell whether a prompt is new or how much context remains.
-Malformed events and events over 1 MiB produce no guidance.
+Invalid counters, missing conversation IDs and events over 1 MiB produce no guidance.
 It saves no prompt or transcript and does not change permissions or restart work.
 If unavailable or disabled, preserve that choice. Use the rule and Skills and
 report missing coverage. Verify actual delivery in a fresh session per entry.
@@ -440,7 +440,14 @@ In `io.reviewCorrection({{signal, before, record}})`, confirm the current
 permission, recipient and work. Return `decision: 'allow'`, `paused: false`,
 `evidence`, `previousRevision`, `revision`, `taskId`, `sourceId`, `turnId`,
 `authorityRef`, `transferId` and `receiverId`. Use null for the last two
-before the transfer starts. Without that review, keep the correction local.
+before the transfer starts. Include an `inputEstimate` with `tokens` for the
+cumulative additions beyond the original work, `remainingTokens` for distinct
+input still expected and a `sourceRef` for that estimate. Use the model's
+token units and count each input once. Include handoff overhead in the
+planned span. Without a supported bound, keep the correction local.
+Return the same task, turn, source, transfer, receiver and revision IDs
+in each `io.review` and `io.release` receipt.
+
 Clients that already send the prompt must provide the complete registered
 pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`
 when the client can give the adapter the original request.
