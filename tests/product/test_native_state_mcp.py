@@ -1853,6 +1853,14 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             return
         waiting = self.execution_until(fresh, operation_id, lambda x: x['reviewRequest'] is not None or
             x['phase'] in ('held', 'cancelled-held') and not x['busy'], timeout=phase_timeout)
+        if reader_mode == 'drift-initial':
+            assert_fields(self, waiting, {
+                'failure': 'target-reader-identity-changed', 'writer': original_writer,
+                'targetRecoveryResource.state': 'closed',
+            })
+            self.assertIsNone(waiting['reviewRequest'])
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+            return
         if reader_mode in ('empty', 'old-connection', 'prior-connection', 'bad-ref', 'missing', 'wrong', 'duplicate', 'extra', 'nonterminal'):
             self.assertIn(waiting['failure'], ('target-reader-identity-changed', 'target-activity-unresolved', 'target-terminal-evidence-mismatch'))
             assert_fields(self, waiting, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
@@ -1875,10 +1883,13 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 self.assertEqual(facts['turns'][0]['items'][0]['text'], 'Persistent original item')
         if reader_mode == 'drift':
             review = waiting['reviewRequest']
+            (self.root/'native-wire.jsonl.reader-reviewed').touch()
             rejected = self.execution_review(fresh, operation_id, review, 'allow', 'fixed-reader-review')
             self.assert_mcp_failure(rejected)
             stopped = fresh('inspect', operationId=operation_id)['structuredContent']
             assert_fields(self, stopped, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
+            self.assertIsNone(stopped['reviewRequest'])
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
             return
         if mode == 'cancel':
             stopped = fresh('cancel', operationId=operation_id, reason='Stop administrative recovery')['structuredContent']
@@ -7823,6 +7834,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     test_reconciliation_rejects_empty_reader_version = effect_case('source-intake-reader-empty')
     test_reconciliation_rejects_original_reader_connection = effect_case('source-intake-reader-old-connection')
     test_reconciliation_rejects_prior_reader_connection = effect_case('source-policy-reader-prior-connection')
+    test_reconciliation_rejects_reader_drift_during_initial_read = effect_case('source-intake-reader-drift-initial')
     test_reconciliation_rejects_reader_identity_drift = effect_case('source-intake-reader-drift')
     test_reconciliation_rejects_unbound_reader_request_reference = effect_case('source-intake-reader-bad-ref')
     test_reconciliation_rejects_missing_original_turn = effect_case('source-intake-reader-missing')

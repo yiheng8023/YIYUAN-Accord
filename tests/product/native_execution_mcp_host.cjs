@@ -2,6 +2,7 @@
 // Deterministic integration fixture: real MCP stdio plus a fixed native peer.
 // This is not a provider, model, GUI or actual human authorization observation.
 const path = require('node:path');
+const {existsSync} = require('node:fs');
 const bridge = require('../../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs');
 const capabilities = require('../../plugins/yiyuan-accord-codex/runtime/codex-capabilities.cjs');
 const {createOwnedNativeRunner} = require('../../plugins/yiyuan-accord-codex/runtime/external-handoff.cjs');
@@ -13,11 +14,16 @@ bridge.serve(process.stdin, process.stdout, 'fixed-execution-fixture', {
     const runner = await createOwnedNativeRunner({...opts, executable: process.execPath,
       args: [path.join(__dirname, 'external_handoff_host.cjs'), process.argv[2], mode],
       hostVersion: mode.startsWith('reader-') ? 'fixed-native-fixture-next' : 'fixed-native-fixture', cleanupTimeoutMs: 1000});
-    let version = mode === 'reader-empty' ? '' : runner.hostVersion, reads = 0;
+    let version = mode === 'reader-empty' ? '' : runner.hostVersion;
     return {...runner, connectionId: process.env.ACCORD_TEST_READER_CONNECTION_ID || runner.connectionId,
       get hostVersion() { return version; },
       request(method, params, deadline, beforeSend) {
-        if (method === 'thread/read' && ++reads === 2 && mode === 'reader-drift') version = 'drifted-reader';
+        // One snapshot may need several reads. Inject drift at the chosen
+        // boundary independently of the history format or page count.
+        if ((mode === 'reader-drift-initial' && (params?.includeTurns || method === 'thread/turns/list')) ||
+            (mode === 'reader-drift' && existsSync(process.argv[2] + '.reader-reviewed'))) {
+          version = 'drifted-reader';
+        }
         return runner.request(method, params, deadline, beforeSend ? ref => beforeSend(
           mode === 'reader-bad-ref' ? {...ref, connectionId: 'unbound-reader'} : ref) : undefined);
       }};

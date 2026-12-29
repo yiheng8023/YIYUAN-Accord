@@ -628,6 +628,52 @@ class ObligationEvidenceTests(unittest.TestCase):
                 report = self.assess_base(contract, case, observer)
                 self.assert_supplement_rejected(report)
 
+    @with_fixture_history
+    def test_resealed_roles_and_permissions_preserve_json_types(self):
+        contract, case, base, state = self.role_fixture()
+        def observe_base(request):
+            result = base(request)
+            if request['phase'] == 'observe':
+                result['records'] = [r for r in result['records'] if r['case'] == case['id']]
+            return result
+        for variant in ('matching', 'permission', 'confirmed-permission', 'bound-permission',
+                        'nested-permission', 'bound-profile', 'actual-profile', 'confirmed-profile',
+                        'bound-actor', 'confirmed-actor'):
+            with self.subTest(variant=variant):
+                def revise(w):
+                    bound, chosen, native = (node['facts'] for node in w['chain'][:3])
+                    planned = bound['expectedRoles']['executor']
+                    confirmed = chosen['confirmedExecutor']
+                    actual = w['execution']['roles']['executor']
+                    for role in (planned, actual, native, confirmed):
+                        role['profile']['limits'] = [{'write': False, 'count': 1}]
+                    for rights in (bound['rolePermissions']['executor'], chosen['confirmedPermissions'],
+                                   native['permissions']):
+                        rights['files'] = [{'write': False}]
+                    if variant == 'permission':
+                        native['permissions']['readOnly'] = 1
+                    elif variant == 'confirmed-permission':
+                        chosen['confirmedPermissions']['readOnly'] = 1
+                    elif variant == 'bound-permission':
+                        bound['rolePermissions']['executor']['readOnly'] = 1
+                    elif variant == 'nested-permission':
+                        native['permissions']['files'][0]['write'] = 0
+                    elif variant == 'bound-profile':
+                        planned['profile']['limits'][0]['write'] = 0
+                    elif variant == 'actual-profile':
+                        native['profile']['limits'][0]['count'] = True
+                    elif variant == 'confirmed-profile':
+                        confirmed['profile']['limits'][0]['count'] = 1.0
+                    elif variant == 'bound-actor':
+                        planned['actor'] = 'other-peer'
+                    elif variant == 'confirmed-actor':
+                        confirmed['actor'] = 'other-peer'
+                observer = self.revised_observer(observe_base, state, revise, refresh=True)
+                report = self.assess_base(contract, case, observer)
+                supported = self.IDS if variant == 'matching' else []
+                self.assertEqual(self.supplement(report).get('supportedObligations', []), supported)
+                self.assertEqual(set(self.IDS) - set(self.missing(report, 'A02')), set(supported))
+
     @staticmethod
     def seal(witness, state):
         digest = a._hash({k: v for k, v in witness.items() if k != 'reviewBundle'})
@@ -777,6 +823,76 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assert_supplement_rejected(report)
 
+    @with_fixture_history
+    def test_recheck_holds_only_dependent_supplements(self):
+        # Bind two operations to one candidate. Only the Skill needs the base.
+        with self.history():
+            _, correction = self.correction_fixture(lambda w: w['execution'].update(operationId='correction'))
+        contract, case, skill, _ = self.role_fixture()
+        oid = 'a04-actual-retroactive-correction'
+        for variant in ('complete', 'omitted', 'malformed', 'oversized', 'other-omitted',
+                        'unexpected', 'invalid-map', 'wrong-observation'):
+            with self.subTest(variant=variant):
+                def observer(request):
+                    result = skill(request)
+                    receipts = result['obligationEvidence']
+                    receipts['skill'] = receipts.pop('supplement-1')
+                    receipts.update(correction(request)['obligationEvidence'])
+                    if request['phase'] == 'observe':
+                        result['records'] = [r for r in result['records'] if r['case'] == case['id']]
+                    elif variant == 'omitted':
+                        del receipts['skill']
+                    elif variant == 'malformed':
+                        receipts['skill'] = []
+                    elif variant == 'oversized':
+                        receipts['skill']['current'] = 'x' * a._LIMIT
+                    elif variant == 'other-omitted':
+                        del receipts['supplement-1']
+                    elif variant == 'unexpected':
+                        receipts['unrequested'] = copy.deepcopy(receipts['skill'])
+                    elif variant == 'invalid-map':
+                        result['obligationEvidence'] = []
+                    elif variant == 'wrong-observation':
+                        result['observationSha256'] = '0' * 64
+                    return result
+                report = self.assess(contract, observer)
+                self.assertFalse(report['candidateEligible'])
+                if variant == 'wrong-observation':
+                    self.assertEqual(report['acceptedCases'], [])
+                    self.assert_supplement_rejected(report)
+                    continue
+                self.assert_base_admitted(case, report)
+                has_skill = variant in ('complete', 'other-omitted', 'unexpected')
+                has_correction = variant not in ('other-omitted', 'invalid-map')
+                expected = ({'skill'} if has_skill else set()) | ({'supplement-1'} if has_correction else set())
+                self.assertEqual(set(report.get('obligationEvidence', {})), expected, report['errors'])
+                self.assertEqual(set(report.get('obligationEvidenceRejections', {})),
+                                 {'skill', 'supplement-1'} - expected)
+                self.assertEqual(set(self.IDS) - set(self.missing(report, 'A02')), set(self.IDS) if has_skill else set())
+                self.assertEqual(oid not in self.missing(report, 'A04'), has_correction)
+                if has_correction:
+                    self.check_links(contract, report, oid, [], True)
+                self.assertEqual(report['errors'],
+                                 ['unexpected supplementary execution recheck'] if variant == 'unexpected' else [])
+
+    @with_fixture_history
+    def test_independent_correction_requires_exact_typed_declaration(self):
+        contract, observer = self.correction_fixture(lambda w: w['obligation'].update(expected=1))
+        self.assert_correction_missing(self.assess(contract, observer))
+
+    def test_recheck_cannot_introduce_unobserved_supplements(self):
+        case = next(c for c in policy_for(self.contract)['cases'] if c['scope'] == 'v33-dynamic-model-routing')
+        def observer(request):
+            result = self.observer(request)
+            if request['phase'] == 'observe':
+                result['records'] = [r for r in result['records'] if r['case'] == case['id']]
+            else:
+                result['obligationEvidence'] = {'unrequested': {}}
+            return result
+        report = self.assess_base(self.contract, case, observer)
+        self.assert_supplement_rejected(report)
+        self.assertEqual(report['errors'], ['unexpected supplementary execution recheck'])
+        self.assertFalse(report['candidateEligible'])
 
     def correction_fixture(self, change=lambda w: None):
         contract, case, base, state = self.flat_fixture()

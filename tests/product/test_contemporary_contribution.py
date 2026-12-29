@@ -942,6 +942,7 @@ class ContemporaryContributionTests(unittest.TestCase):
 
         valid = assess({'comparison': {'execution': {'reasoning': 'low'}}})
         self.assertIn(key, valid['currentApplicability'][base]['derivedOutcomes'])
+        episode = valid['currentApplicability'][base]['original']['episodeId']
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': valid['caseBindings'], 'subject': valid['currentApplicability'][base]['current']['subject']}
         for fields, supported in [
@@ -960,6 +961,12 @@ class ContemporaryContributionTests(unittest.TestCase):
             ({'effect': {'goalInterpretation': {'execution': {'model': None}}}}, False),
             ({'execution': {'roles': {'executor': {'profile': {'reasoning': 'low'}}}}}, False),
             ({'confirmedExecutor': {'collaborationMode': 'plan'}}, False),
+            ({'execution': {'sandbox': 'read-only'}, 'executor': {'sandbox': 'workspace-write'}}, False),
+            ({'conditions': {'execution': {'profile': {'sandbox': 'read-only'}}},
+              'facts': {'effect': {'goalInterpretation': {'confirmedExecutor': {'sandbox': 'other'}}}}}, False),
+            ({'conditions': {'liveDevelopmentBinding': {'episodeId': episode, 'actor': {'approvalPolicy': 'never'}}},
+              'roles': {'executor': {'approvalPolicy': 'always'}}}, False),
+            ({'execution': {'settings': {'local': True}}, 'executor': {'profile': {'settings': {'lang': 'fr'}}}}, True),
         ]:
             with self.subTest(fields=fields):
                 data = copy.deepcopy(valid)
@@ -972,6 +979,59 @@ class ContemporaryContributionTests(unittest.TestCase):
         invalid = assess({'execution': {'caseSha256': '1' * 64}})['currentApplicability'][base]
         self.assertNotIn(key, invalid['derivedOutcomes'])
         self.assertIn(key, invalid['unsupportedOutcomes'])
+
+    def test_executor_settings_without_a_prebound_worker_on_admission_and_replay(self):
+        for parent, base, key, facet, leaf in (
+                (False, 'v33-autonomous-continuity-live-development-01', 'a05-necessary-independent-takeover',
+                 'continuity', 'necessaryFreshTakeoverObserved'),
+                (True, 'v33-whole-host-lifecycle-current-development-02', 'a06-default-custom-install-load-use',
+                 'lifecycle', 'defaultAndCustomInstallTrustLoadUseObserved')):
+            with self.subTest(case=base), self.history():
+                current, case, _, observe = self.derived_fixture(
+                    base if parent else None, function_case=base, selected=key)
+                self.assertNotIn('worker', case['conditions'].get('execution', {}))
+                group = 'currentParentApplicability' if parent else 'currentApplicability'
+                packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+                actor = {'entry': case['entry'], 'actor': 'Alice'}
+                other = {'entry': case['entry'], 'actor': 'Bob', 'model': 'other'}
+
+                def retain(item, direct, profile):
+                    row = item['contemporary']['derivedOutcomes'][0]
+                    self.assertEqual(row['obligation'], key)
+                    row['chain'][0]['facts']['executor'] = other  # A separate observation.
+                    row['chain'][-1]['facts'] = {
+                        'model': 'business model', 'comparison': {'executor': other},
+                        'confirmedExecutor': {**actor, **direct, 'capture': 'selection'},
+                        'execution': {'roles': {'coordinator': other, 'executor': {
+                            **actor, 'profile': profile, 'capture': 'receipt'}}},
+                        'effect': {facet: {leaf: True}}}
+                    if parent:
+                        row['chain'][-1]['facts']['execution']['model'] = 'observer model'
+                    bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+                def assess(direct, profile):
+                    actual = self.fixture.assess(current, self.mutate(
+                        observe, lambda item: retain(item, direct, profile), parent=parent))
+                    self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
+                    return actual
+
+                report = assess({'model': 'one'}, {'model': 'one', 'reasoning': 'low'})
+                self.assertIn(key, report[group][base]['derivedOutcomes'])
+                view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                        'caseBindings': report['caseBindings'], 'subject': report[group][base]['current']['subject']}
+                development._check_case_bindings(current, packages, report, view, pinned=True)
+                for field, left, right in (
+                        ('model', 'one', 'two'), ('reasoning', 'low', 'high'),
+                        ('sandbox', 'read-only', 'workspace-write'), ('goalModeActive', False, 0),
+                        ('settings', {'network': True}, {'network': 1})):
+                    with self.subTest(graph=field):
+                        data = copy.deepcopy(report)
+                        retain(data[group][base], {field: left}, {field: right})
+                        with self.assertRaises(ValueError):
+                            development._check_case_bindings(current, packages, data, view, pinned=True)
+                rejected = assess({'sandbox': 'read-only'}, {'sandbox': 'workspace-write'})[group][base]
+                self.assertNotIn(key, rejected['derivedOutcomes'])
+                self.assertIn(key, rejected['unsupportedOutcomes'])
 
     @fixtures.with_fixture_history
     def test_derived_worker_must_preserve_declared_execution_settings_on_admission_and_replay(self):
@@ -1040,6 +1100,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ({'confirmedExecutor': {'model': 'other'}}, False),
                 ({'confirmedExecutor': actor, 'executor': {'profile': {'settings': {'lang': 'fr'}}}}, True),
                 ({'confirmedExecutor': actor, 'executor': {'profile': {'settings': {'local': False}}}}, False),
+                ({'confirmedExecutor': actor, 'executor': {'settings': {'local': 1}}}, False),
                 ({'confirmedExecutor': actor, 'executor': {'actor': ''}}, False),
                 ({'worker': actor, 'conditions': {'execution': {'executor': {'actor': 'Bob'}}}}, False),
                 ({'worker': actor, 'comparison': {'executor': {'actor': 'Bob'}}}, True),

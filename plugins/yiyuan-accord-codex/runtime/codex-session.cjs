@@ -13,6 +13,7 @@ const {createHash} = require('node:crypto');
 const {
   HANDOFF_PROPOSAL_TOOL,
   matchesPendingInput,
+  matchesCompletedHistory, readRecoveryThread,
   validateProposalRequest,
   runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
@@ -450,6 +451,36 @@ function createSession(options, restoreMode = false) {
     return value;
   }
 
+  function requireActiveTurn(threadId, turnId) {
+    ensureBindings();
+    if (typeof bound.targetTurnState === 'function' &&
+        Reflect.apply(bound.targetTurnState, undefined, [threadId, turnId])?.active !== true) {
+      throw new Error('request no longer belongs to an active turn');
+    }
+  }
+  // Terminal events are normal while waiting for activity, but revoke a
+  // pending owner response. Stop watching at dispatch, not after the peer
+  // has received the reply and is free to complete the turn.
+  async function answerOwner(request, context, {signal, check, scope} = {}) {
+    const {threadId, turnId, deadline} = context;
+    const current = () => requireActiveTurn(threadId, turnId);
+    const watch = typeof bound.watchActivity === 'function'
+      ? Reflect.apply(bound.watchActivity, undefined, [current]) : null;
+    try {
+      const active = signal && watch ? AbortSignal.any([signal, watch.signal]) : signal ?? watch?.signal;
+      current();
+      const body = requestBody(await callOwner(bound.ownerRequest,
+        [request, context], deadline, 'ownerRequest', active));
+      if (scope) await requireWritableScope(threadId, deadline, 'source-scope-after-owner-request');
+      active?.throwIfAborted();
+      check?.();
+      current();
+      return Reflect.apply(bound.respond, undefined, [request, body, deadline]);
+    } finally {
+      watch?.close();
+    }
+  }
+
   async function receiveBoundActivity(threadId, turnId, deadline, signal) {
     ensureBindings();
     const activity = await Reflect.apply(bound.receive, undefined,
@@ -500,6 +531,7 @@ function createSession(options, restoreMode = false) {
         throw new Error('connection returned invalid handoff activity');
       }
       const nativeRequest = immutable(activity.request);
+      requireActiveTurn(threadId, turnId);
       state = {...state, pendingRequest: nativeRequest};
       if (nativeRequest.method === 'item/tool/call' &&
           nativeRequest.params?.tool === CONTEXT_OBSERVATION_TOOL.name &&
@@ -514,12 +546,8 @@ function createSession(options, restoreMode = false) {
         await Reflect.apply(bound.respond, undefined, [nativeRequest, {result: {success: false,
           contentItems: [{type: 'inputText', text: JSON.stringify(payload)}]}}, deadline]);
       } else {
-        const ownerContext = {threadId, turnId, scopeRef, deadline, phase};
-        const body = requestBody(await callOwner(bound.ownerRequest,
-          [nativeRequest, ownerContext], deadline, 'ownerRequest', signal));
-        signal.throwIfAborted();
-        checkProposal();
-        await Reflect.apply(bound.respond, undefined, [nativeRequest, body, deadline]);
+        await answerOwner(nativeRequest, {threadId, turnId, scopeRef, deadline, phase},
+          {signal, check: checkProposal});
       }
       ensureBindings();
       signal.throwIfAborted();
@@ -760,6 +788,7 @@ function createSession(options, restoreMode = false) {
         throw new Error('current owner authority, state or writer differs from completed-turn plan');
       }
       await requireWritableScope(sourceThreadId, deadline, 'source-scope-before-owner-handoff');
+      if (adoptedGuard) await adoptedGuard.read(deadline);
       checkCurrent();
       state = {...state, ownerDecision: observation, phase: 'owner-handoff-running', transferCount: 1};
       const {releasedRecord, ...transfer} = await handoff(plan, {
@@ -814,26 +843,33 @@ function createSession(options, restoreMode = false) {
       ensureBindings();
       const sourceThreadId = await ensureSource(budget.monotonicDeadline);
       await requireWritableScope(sourceThreadId, budget.monotonicDeadline, 'source-scope-before-turn');
-      // Settlement restores the sole writer, not permission to ignore a
-      // correction queued before that writer's first ordinary request.
-      adoptedGuard?.();
-      adoptedGuard = null;
+      // Re-read the adopted thread before using it for a new forecast,
+      // and once more if the forecast yields while considering this input.
+      if (nextForecast || adoptedGuard) {
+        const sha256 = createHash('sha256').update(canonical({input, turn: turnOptions})).digest('hex');
+        state = {...state, phase: 'pending-input-check', pendingInputSha256: sha256};
+        if (adoptedGuard) await adoptedGuard.read(budget.monotonicDeadline);
+      }
       if (nextForecast) {
         // A completed forecast cannot reserve a future turn or know its actual
         // input. Recheck at the last source boundary before native dispatch.
         const prior = nextForecast;
         nextForecast = null;
         const offered = {input, turn: turnOptions};
-        const sha256 = createHash('sha256').update(canonical(offered)).digest('hex');
-        state = {...state, phase: 'pending-input-check', pendingInputSha256: sha256};
+        const sha256 = state.pendingInputSha256;
         prior.checkSample();
         if (prior.sourceThreadId !== sourceThreadId) throw new Error('forecast source differs');
         const outcome = await afterTerminal(sourceThreadId, prior.turnId, prior.terminal, budget, prior.completedModel,
           immutable({...offered, sha256}), prior.restored);
         if (outcome) return immutable({...outcome, inputSentToSource: false, pendingInputSha256: sha256});
         prior.checkSample();
+        if (adoptedGuard) await adoptedGuard.read(budget.monotonicDeadline);
         nextForecast.checkSample();
         nextForecast = null;
+      }
+      if (state.pendingInputSha256) {
+        adoptedGuard?.check();
+        adoptedGuard = null;
         const {pendingInputSha256, ...settled} = state;
         state = settled;
       }
@@ -893,6 +929,7 @@ function createSession(options, restoreMode = false) {
         const nativeRequest = immutable(activity.request);
         state = {...state, phase: 'server-request', pendingRequest: nativeRequest};
         try {
+          requireActiveTurn(sourceThreadId, turnId);
           if (nativeRequest.method === 'item/tool/call' &&
               nativeRequest.params?.tool === CONTEXT_OBSERVATION_TOOL.name &&
               nativeRequest.params?.namespace == null) {
@@ -1006,12 +1043,7 @@ function createSession(options, restoreMode = false) {
             deadline: budget.monotonicDeadline};
           await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
             'source-scope-before-owner-request');
-          const body = requestBody(await callOwner(bound.ownerRequest,
-            [nativeRequest, ownerContext], budget.monotonicDeadline, 'ownerRequest'));
-          await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
-            'source-scope-after-owner-request');
-          await Reflect.apply(bound.respond, undefined,
-            [nativeRequest, body, budget.monotonicDeadline]);
+          await answerOwner(nativeRequest, ownerContext, {scope: true});
           ensureBindings();
           state = {...state, phase: 'turn-running', pendingRequest: null};
         } catch (error) {
@@ -1080,15 +1112,28 @@ function createSession(options, restoreMode = false) {
         adoptionSourceGuard?.();
         checkReceiver();
       };
+      // An idle preview may conceal a completed steer in a different
+      // window. Match the reviewed inputs (including a revised instruction)
+      // on this connection without sending the history to the verifier.
+      const readReceiver = async (deadline, current = checkReceiver) => {
+        const read = await readRecoveryThread(targetThreadId, (method, params) => {
+          current();
+          return Reflect.apply(bound.request, undefined, [method, params, deadline]);
+        });
+        current();
+        const {turns, ...header} = read.thread;
+        if (header.status?.type !== 'idle' || header.ephemeral !== false) {
+          throw Object.assign(new Error('target is not the exact idle persistent writer'),
+            {code: 'TARGET_NOT_ADOPTABLE'});
+        }
+        if (!matchesCompletedHistory(ledger, plan, turns, turnId)) {
+          throw Object.assign(new Error('receiver history changed since release'),
+            {code: 'TARGET_BASIS_CHANGED'});
+        }
+        return immutable({...read, thread: header});
+      };
+      const targetRead = await readReceiver(budget.monotonicDeadline, checkAdoption);
       checkAdoption();
-      const targetRead = immutable(await Reflect.apply(bound.request, undefined,
-        ['thread/read', {threadId: targetThreadId}, budget.monotonicDeadline]));
-      ensureBindings();
-      if (targetRead?.thread?.id !== targetThreadId || targetRead.thread?.status?.type !== 'idle' ||
-          targetRead.thread?.ephemeral !== false) {
-        throw Object.assign(new Error('target is not the exact idle persistent writer'),
-          {code: 'TARGET_NOT_ADOPTABLE'});
-      }
       const facts = immutable({connectionId: bound.connectionId, hostVersion: bound.hostVersion,
         scopeRef, authorityRef: ledger.authorityRef, stateRef: ledger.stateRef,
         ...(ledger.ownerDecision ? {ownerDecision: ledger.ownerDecision} : {}),
@@ -1106,6 +1151,8 @@ function createSession(options, restoreMode = false) {
         throw Object.assign(new Error('adopt-target verifier did not authorize the current target'),
           {code: 'TARGET_ADOPTION_DENIED'});
       }
+      callbackDeadline(budget.monotonicDeadline, 'adopt-target verification');
+      await readReceiver(budget.monotonicDeadline, checkAdoption);
       state = {...state, phase: 'adopt-target-settle-pending', adoption: {
         transferId, targetThreadId, recordRevision: record.revision,
         verificationSourceRef: verdict.sourceRef, targetRead, verdict}};
@@ -1142,6 +1189,8 @@ function createSession(options, restoreMode = false) {
         throw Object.assign(new Error('settled scope readback differs'),
           {code: 'TARGET_SETTLE_UNKNOWN'});
       }
+      await readReceiver(budget.monotonicDeadline, checkAdoption);
+      checkAdoption();
       const transfers = retained.transfers.map(item => item.transferId === transferId ? immutable({
         ...item, settled: true, settleRevision: settled.revision,
         verificationSourceRef: verdict.sourceRef,
@@ -1155,7 +1204,7 @@ function createSession(options, restoreMode = false) {
         lastSafeReceipt: settled, transfers, adoptedFromTransferId: transferId};
       nextForecast = forecast ? {terminal: receiverTerminal, sourceThreadId: targetThreadId, turnId,
         completedModel: plan.target.model, checkSample: checkReceiver} : null;
-      adoptedGuard = forecast ? null : checkReceiver;
+      adoptedGuard = {read: readReceiver, check: checkReceiver};
       receiverTerminal = null;
       adoptionSourceGuard = null;
       return immutable({status: 'adopted', scopeRef, sourceThreadId: targetThreadId,

@@ -692,7 +692,10 @@ def _check_receiver_reads(requests, ack, history, events, release):
     """Bind intermediate reads to the completed prefix and account for every page."""
     tid, turns = history["id"], history["turns"]
     paged = history.get("historyMode") == "paginated"
-    windows = ((events[3][0], events[4][0], 1, 3), (events[5][0], release, 2, 1))
+    # After release, adoption reads before/after review and after settlement.
+    # The first ordinary input checks before estimating and again before use.
+    windows = ((events[3][0], events[4][0], 1, 3), (events[5][0], release, 2, 1),
+               (release, events[6][0], 2, 5))
     seen = set()
     for start, stop, count, checks in windows:
         reads = []
@@ -704,7 +707,7 @@ def _check_receiver_reads(requests, ack, history, events, release):
                 reads.append((i, row, result))
         expected = turns[:count]
         # Before release an extra header is supplied to the independent reviewer.
-        if count == 2:
+        if stop == release:
             if not reads or reads[0][1].get("method") != "thread/read":
                 raise ValueError("missing pre-release receiver state")
             reads.pop(0)
@@ -723,9 +726,14 @@ def _check_receiver_reads(requests, ack, history, events, release):
                 return result
 
             header = take("thread/read", {"threadId": tid})["thread"]
+            if (header.get("id") != tid or header.get("ephemeral") is not False
+                    or header.get("historyMode") != history.get("historyMode")
+                    or header.get("status", {}).get("type") != "idle"):
+                raise ValueError("receiver is not the original idle thread")
             if not paged:
                 full = take("thread/read", {"threadId": tid, "includeTurns": True})["thread"]
-                if full.get("turns") != expected:
+                if (full.get("id") != tid or full.get("ephemeral") is not False
+                        or full.get("status", {}).get("type") != "idle" or full.get("turns") != expected):
                     raise ValueError("receiver intake changed in history")
                 continue
             revision = None

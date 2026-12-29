@@ -1890,6 +1890,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             identities = [(entry, mode) for entry in entries for mode in [None, *modes.get(entry, [])]]
             if case["conditions"].get("entryEvidenceModel") == "responsibility-v1":
                 identities = [(entry, mode) for entry, mode in identities if mode or not modes.get(entry)]
+            if case["scope"] == "v33-system-integration":
+                # Attribute the synthetic work to the computer, even if a
+                # remote client appears first in the coverage declaration.
+                identities.sort(key=lambda pair: pair[0] != "cx-desktop")
             material["roles"] = [{"id": str(index), "entry": entry, "mode": mode,
                 "originalActor": "synthetic-old-" + entry, "currentActor": "synthetic-current-" + entry,
                 "responsibility": "continuing-applicability", "originalSources": ["final"],
@@ -2579,6 +2583,60 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 report = self.assess(contract, observer)
                 self.assertNotIn(case_id, report["acceptedCases"])
                 self.assertIn("current-applicability-unsupported", report["caseRejections"][case_id])
+
+    def test_integration_communication_does_not_supply_a_writer_or_execution(self):
+        from yiyuan_accord.admission import retained_origin_matches
+        case_id = "v33-system-integration-live-development-01"
+        with self.history():
+            contract, case, _, base = self.parent_fixture(case_id)
+
+            def arrange(material, bad):
+                def role(entry, mode=None):
+                    return next(r["id"] for r in material["roles"]
+                                if (r["entry"], r["mode"]) == (entry, mode))
+                mobile = role("chatgpt-mobile", "remote")
+                desktop = role("cx-desktop")
+                # A phone relays the instructions and receives the response.
+                # The host holds the writer and executes the work.
+                ids = [mobile, desktop, desktop, desktop, mobile, desktop, desktop]
+                if bad == "all":
+                    ids = [mobile] * len(ids)
+                if bad == "writer":
+                    ids[2] = mobile
+                if bad == "action":
+                    ids[2] = role("chatgpt-desktop", "remote")
+                if bad == "aggregate":
+                    ids[2] = role("chatgpt-mobile")
+                if bad == "action":
+                    # Both conditions must precede action. The writer and
+                    # action endpoints need not be adjacent to each other.
+                    material["relationships"][0]["kind"] = "single-writer"
+                    material["relationships"][1]["kind"] = "authority"
+                for i, edge in enumerate(material["relationships"]):
+                    edge.update(fromRole=ids[i], toRole=ids[i + 1])
+                for row in material["predicateBindings"]:
+                    if row["pointer"] == "/effect/requiredDutiesObserved/execution-configuration-and-code":
+                        row["role"] = mobile if bad in ("all", "predicate") else desktop
+                    if row["pointer"] == "/authority/singleWriterAndNecessaryAuthorityVerified":
+                        row["role"] = mobile if bad in ("all", "authority") else desktop
+
+            @self.revise_parent(base, case_id)
+            def valid(material, result):
+                arrange(material, None)
+            report = self.assess(contract, valid)
+            self.assertEqual(report["acceptedCases"], [case_id])
+            retained = report["currentParentApplicability"][case_id]
+            self.assertTrue(retained_origin_matches(contract, case, retained, parent=True))
+            for bad in ("all", "writer", "action", "aggregate", "predicate", "authority"):
+                @self.revise_parent(base, case_id)
+                def invalid(material, result):
+                    arrange(material, bad)
+                with self.subTest(change=bad, phase="observe"):
+                    self.assertNotIn(case_id, self.assess(contract, invalid)["acceptedCases"])
+                with self.subTest(change=bad, phase="replay"):
+                    changed = deepcopy(retained)
+                    arrange(changed, bad)
+                    self.assertFalse(retained_origin_matches(contract, case, changed, parent=True))
 
     def test_parent_applicability_integration_requires_original_connected_chain(self):
         case_id = "v33-system-integration-live-development-01"

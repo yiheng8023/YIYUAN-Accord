@@ -61,6 +61,20 @@ async function dispatch(client, params, record, live, options, method = 'session
   return result;
 }
 
+function validEstimate(input) {
+  return count(input?.tokens) && count(input.remainingTokens) && count(input.tokens + input.remainingTokens) &&
+    text(input.sourceRef) && same(input, {tokens: input.tokens, remainingTokens: input.remainingTokens,
+      sourceRef: input.sourceRef});
+}
+
+// The next terminal usage already includes the dispatched input. Both
+// registration paths carry only what is still expected and its basis.
+function followUpBudget(budget, review) {
+  const input = review?.inputEstimate;
+  check(validEstimate(input) && input.tokens > 0, 'forecast-unknown');
+  return {...budget, anticipated: input.remainingTokens, sourceRef: input.sourceRef};
+}
+
 function forecast(budget, review) {
   // Price additions and still-expected input once. Keep the committed bound
   // as a floor. Only the client can supply an estimate in the model's units.
@@ -88,6 +102,14 @@ function validate(s, source) {
     route.excluded.every(id), 'independent-route-unavailable');
   check(text(budget?.sourceRef) && [budget.next, budget.anticipated, budget.reserve].every(count) &&
     budget.next && budget.reserve && count(budget.next + budget.anticipated + budget.reserve), 'forecast-unknown');
+  // A local-only restriction alone does not imply an earlier turn. Check
+  // the registered estimate even when the client omitted the previous ID.
+  // A later correction gets a separate review against this baseline.
+  const review = request.inputReview;
+  if (Object.hasOwn(request, 'previous') || Object.hasOwn(request, 'window') ||
+      Object.hasOwn(review ?? {}, 'previousRevision') || Object.hasOwn(review ?? {}, 'inputEstimate')) {
+    check(same(budget, followUpBudget(budget, review)), 'forecast-unknown');
+  }
 }
 
 // Give the receiver no future assignment during a read-only check. The
@@ -380,14 +402,13 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       proof.receiverId === (latest.transfer?.receiverId ?? null) && text(proof.evidence),
       'correction-review-required');
     const {inputEstimate} = proof;
-    check(count(inputEstimate?.tokens) && count(inputEstimate.remainingTokens) &&
+    check(validEstimate(inputEstimate) &&
       // Each append requires an allowance beyond the already counted input.
       // An outstanding allowance can fall as the material actually arrives.
       (repeated
         ? inputEstimate.tokens >= previousEstimate.tokens && inputEstimate.remainingTokens >= previousEstimate.remainingTokens
-        : latest.originals.length === before.originals.length || inputEstimate.tokens > (previousEstimate?.tokens ?? 0)) &&
-      text(inputEstimate.sourceRef) && same(inputEstimate, {tokens: inputEstimate.tokens,
-        remainingTokens: inputEstimate.remainingTokens, sourceRef: inputEstimate.sourceRef}), 'forecast-unknown');
+        : latest.originals.length === before.originals.length || inputEstimate.tokens > (previousEstimate?.tokens ?? 0)),
+      'forecast-unknown');
     check(same(await read(), latest), 'recheck-latest-input');
     // The source can keep working on private material. Only a later
     // original expressly reviewed for disclosure can remove this limit.
@@ -782,10 +803,7 @@ function sourceFlow(source, client, io, watching) {
       sourceRequest.inputReview = inputReview;
       sourceRequest.window = prior.window;
       if (prior.reconnect) sourceRequest.reconnect = structuredClone(prior.reconnect);
-      // After this send the next native terminal usage includes this input.
-      // Carry forward only the amount that the reviewer still expects.
-      budget = {...budget, anticipated: inputReview.inputEstimate.remainingTokens,
-        sourceRef: inputReview.inputEstimate.sourceRef};
+      budget = followUpBudget(budget, inputReview);
     }
     const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest, budget};
     turns.add(turnId);
@@ -873,7 +891,7 @@ function sourceFlow(source, client, io, watching) {
       previous = undefined;
       active = AbortSignal.any([cancelled, signal].filter(Boolean));
       check(!prior.connection || prior.connection.live(), 'source-changed');
-      let ready;
+      let ready, nextBudget;
       const pending = {
         connection: prior.connection,
         sourceOnly: prior.sourceOnly,
@@ -892,11 +910,13 @@ function sourceFlow(source, client, io, watching) {
         },
         async stay(record, review, bounded) {
           check(review, 'correction-review-required');
-          if (!watching) ready = await register(data, record, bounded, prior, review);
+          if (watching) nextBudget = followUpBudget(record.budget, review);
+          else ready = await register(data, record, bounded, prior, review);
         },
       };
       const continuity = await decide(key, io, window, until, invalidated, active, pending);
-      if (watching || continuity.state !== 'stay') return {continuity};
+      if (continuity.state !== 'stay') return {continuity};
+      if (watching) return {continuity: {...continuity, nextBudget}};
       return await send(data, ready, active, onUpdate, prior);
     } catch (err) { return stop(err, active); }
   };

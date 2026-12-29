@@ -520,11 +520,21 @@ After `finish` returns `stay`, record the new original as for `prompt.next`.
 Call `observer.next({turnId, originalId}, params, {signal})` once within
 the original deadline. At the limit it can transfer after review. If
 `continuity.state` is `stay`, the observer does not register or send the
-new source request. Under the writer lock recheck revision, permission
-and remaining budget. Register the new request with the previous request
-in `sourceRequest.previous` and the returned `continuity.correctionReview`
-in `sourceRequest.inputReview`. Attach a new observer before dispatch.
-On transfer, hold or an uncertain outcome, do not send the source prompt.
+new source request. Under the writer lock recheck the revision, writer,
+permission and remaining capacity. In one update register the new request,
+put the previous request identity in `sourceRequest.previous`, store
+`continuity.correctionReview` in `sourceRequest.inputReview` and replace
+the record's `budget` with `continuity.nextBudget`. Attach a new observer
+to that exact record before dispatch. On transfer, hold or an uncertain
+outcome, do not send the source prompt.
+
+Both paths keep `next` and `reserve`. At registration, `budget.anticipated`
+and `budget.sourceRef` must match the new review's `inputEstimate.remainingTokens`
+and `inputEstimate.sourceRef`. The next usage report includes the dispatched
+input. Do not charge it again. A later original gets its own review and
+may leave a different amount outstanding, including zero. A missing or
+conflicting follow-up estimate makes `finish` hold the source request.
+Check the original record and actual effects before proceeding.
 
 On `hold`, read the actual record and inspect any pending effect. A
 `recheck` phase preserves the last observed writer and phase. A newer

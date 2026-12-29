@@ -24,6 +24,8 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 再给一个新目录配合 `--source-start --source-forecast transfer`，与 `equal` 比较。两次预计输入和原端任务相同。该选项只授权隔离试验创建一个空白接收会话，限同一只读目录和本地固定响应。独立复核还要检查原端终态后是否有追加、两端空闲回执、接收与首次续作、解除原端订阅、持久写权以及接收方随后完成的新一轮。任何一步不明都不能按交接成功处理。
 
+审批期间收到本回合的完成通知，就结束这次答复的资格。没有核实它仍在运行时，不重复发出停止请求。接管过程中还要对照接班会话已保存的历史，包含原端停笔后、接班人确认时和紧接着的下一轮发出前。核全页序、回合和实际输入。漏页或身份变化时暂停，保留已确认的效果与更正。没有写入宿主历史的草稿，无法用这项检查核实。
+
 <a id="acp-source-3325"></a>
 
 ## 让 Antigravity ACP 客户端在普通请求里保全并接续工作
@@ -112,7 +114,11 @@ const next = await prompt.next(
 
 已经自行派发的客户端可改用 `watchTurn(source, io, claimed)`。在发送前核准实际原话、写者和权限，原子登记这一次请求。把登记后的整份记录作为 `claimed`，其中的 `sourceRequest` 与 `source.sourceRequest` 都包含 `turnId`、最后一条原件的 `originalId` 和 `request`。最后一项取 `JSON.stringify(originalText)` 的 UTF-8 字节的 SHA-256 小写十六进制值。先订阅，再派发，按到达顺序调用 `update(params)`，最后用认证的终态调用一次 `finish(result)`。缺少发送前的记录就保留原任务，不能用结束时的内容补签。两种接法只选一种。
 
-自行派发时保留同一个观察器。若 `finish` 返回 `stay`，且要处理新收到的原件，可调用一次 `observer.next(identity, params, {signal})`。参数、二次核对和原定时限与下文的 `prompt.next` 相同。通过复核且原端已触限时，由观察器转交工作。仍有余量并返回 `{continuity: {state: 'stay', correctionReview}}` 时，观察器没有登记或派发新的原端请求。自行派发者在同一把写锁下核对当前版本与许可，将复核结果记入新请求的 `inputReview`，另用新观察器处理这次原端请求。遇到 `hold` 或回执丢失先核实际状态，不能重试旧窗口。
+自行派发时保留同一个观察器。若 `finish` 返回 `stay`，且要处理新收到的原件，可调用一次 `observer.next(identity, params, {signal})`。参数、二次核对和原定时限与 `prompt.next` 相同。通过复核且原端已触限时，由观察器转交工作。仍有余量并返回 `{continuity: {state: 'stay', correctionReview, nextBudget}}` 时，观察器没有登记或派发新的原端请求。
+
+自行派发者在同一把写锁下核对当前版本、写者、许可和余量。一次登记新请求，把上次请求的标识写入 `sourceRequest.previous`，把 `continuity.correctionReview` 写入 `sourceRequest.inputReview`，用 `continuity.nextBudget` 更新整条记录的 `budget`。按这份记录建立新观察器，订阅后再发。
+
+两种接法都保留 `next` 和 `reserve`。登记时 `budget.anticipated`、`budget.sourceRef` 分别取本次复核的 `inputEstimate.remainingTokens`、`inputEstimate.sourceRef`。例如，原先预计的 5 个词元已经收到，另预计还会收到 30 个。次轮用量已含前 5 个，只结转 30 个。再有新原件时另行复核，剩余预计量可以降到零。后续请求缺少估计或登记与估计矛盾时，`finish` 返回 `hold`。先核原登记与实际影响，不能重试旧窗口。
 
 | 客户端提供的能力 | 必须核实什么 |
 | --- | --- |

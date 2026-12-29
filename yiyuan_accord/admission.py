@@ -255,10 +255,20 @@ def _merge_executor_fields(bound, declared):
     return True
 
 
-def _source_roles_match(value, case, identity, choices, executor):
+# An execution receipt may state these settings even if the original case
+# did not prescribe them. Do not promote receipt prose or business fields.
+_EXECUTION_SETTINGS = frozenset({
+    "entryProtocol", "model", "modelProvider", "reasoning", "reasoningEffort",
+    "windowsSandbox", "sandbox", "sandboxMode", "approvalPolicy", "codexVersion",
+    "collaborationMode", "goalModeActive", "businessNetwork", "ephemeral",
+    "hookMode", "permissions", "settings", "usageCaps",
+})
+
+
+def _source_roles_match(value, case, identity, choices, executor, observer):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
-    host, entry = case["host"], case["entry"]
+    entry = case["entry"]
     execution = declared.get("execution", {})
     worker = execution.get("worker", {}) if isinstance(execution, dict) else {}
     if not isinstance(worker, dict):
@@ -267,17 +277,15 @@ def _source_roles_match(value, case, identity, choices, executor):
     if worker.get("entry", subject) != subject:
         return False
     subjects = [subject] if subject else _case_subject_entries(case)
-    # Some settings are bound alongside execution. Only an explicit execution
-    # or conditions block can assert them, not a like-named business fact.
-    settings = {key: declared[key] for key in (
-        "entryProtocol", "model", "reasoning", "windowsSandbox", "codexVersion",
-        "collaborationMode", "goalModeActive", "businessNetwork") if key in declared}
-    settings.update({k: v for k, v in execution.items() if k != "worker"})
+    fields = _EXECUTION_SETTINGS | (execution.keys() - {"worker"})
+    actor_fields = _EXECUTION_SETTINGS | worker.keys() | {"actor"}
+    if not worker and not subject and subjects == [entry]:
+        # Only a single execution shares its settings with the observing entry.
+        executor = observer
+        actor_fields |= fields
 
     def settings_match(actual):
-        keys = settings.keys() & actual.keys()
-        return _merge_executor_fields({k: copy.deepcopy(settings[k]) for k in keys},
-                                      {k: actual[k] for k in keys})
+        return _merge_executor_fields(observer, {k: actual[k] for k in fields & actual.keys()})
 
     def matches(role, expected):
         return _identity_matches(role, {**identity, "entry": expected})
@@ -287,13 +295,8 @@ def _source_roles_match(value, case, identity, choices, executor):
                 or not _narrow_executors(choices, actor, "entry")
                 or "actor" in actor and not _execution_id(actor["actor"])):
             return False
-        # A separately named worker need not share the observer's settings.
-        if not subject and subjects == [entry] and not (
-                settings_match(actor) and settings_match(actor.get("profile", {}))):
-            return False
-        # Worker settings may survive directly or in the executor profile.
-        # Other receipt metadata and other roles do not identify this actor.
-        direct = {key: actor[key] for key in actor.keys() & (worker.keys() | {"actor"})}
+        # Flat and profiled declarations describe one executor in this observation.
+        direct = {key: actor[key] for key in actor.keys() & actor_fields}
         return (_merge_executor_fields(executor, direct)
                 and _merge_executor_fields(executor, actor.get("profile", {})))
 
@@ -341,9 +344,9 @@ def _source_roles_match(value, case, identity, choices, executor):
     return True
 
 
-def _same_outcome_owner(value, identity, case, choices, executor):
+def _same_outcome_owner(value, identity, case, choices, executor, observer):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if not _source_roles_match(value, case, identity, choices, executor):
+    if not _source_roles_match(value, case, identity, choices, executor, observer):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -384,7 +387,9 @@ def _source_outcome(facts, pointer, original, case):
     modes = _case_selected_modes(case)
     choices = {(entry, mode) for entry in _case_subject_entries(case)
                for mode in modes.get(entry) or (None,)}
-    worker = case["conditions"].get("execution", {}).get("worker")
+    declared = case["conditions"]
+    execution = declared.get("execution", {})
+    worker = execution.get("worker")
     if isinstance(worker, dict) and worker.get("entry"):
         choices = {(worker["entry"], None)}
     # The remote client can attest its own communication. Installation,
@@ -393,12 +398,15 @@ def _source_outcome(facts, pointer, original, case):
                if entry_evidence_role(entry, mode) != "communication"
                or pointer in _entry_obligation_pointers({entry: [mode]}).values()}
 
-    # One source may retain the same execution on several levels. A later
-    # independent observation starts again from the original worker settings.
+    # One source may retain settings at several levels. A different observation
+    # starts again from the original case, even when it names this same entry.
+    settings = {k: declared[k] for k in _EXECUTION_SETTINGS & declared.keys()}
+    settings.update({k: v for k, v in execution.items() if k != "worker"})
+    observer = copy.deepcopy(settings)
     executor = copy.deepcopy(worker) if isinstance(worker, dict) else {}
 
     def owner(value):
-        return _same_outcome_owner(value, identity, case, choices, executor)
+        return _same_outcome_owner(value, identity, case, choices, executor, observer)
 
     observations = []
     for source in (facts, facts.get("facts")):
@@ -2280,6 +2288,16 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         if responsibility == "continuing-applicability":
             require(role["responsibility"] != "historical-execution" and _text(role["currentActor"]))
 
+    joined = case["scope"] == "v33-system-integration"
+
+    def can_execute(role_id):
+        role = by_id[role_id]
+        entry, mode = role["entry"], role["mode"]
+        # An aggregate cannot give an entry more power than its selected
+        # modes. A remote-only entry can relay authority and receive results.
+        candidates = [mode] if mode is not None else modes.get(entry) or [None]
+        return any(entry_evidence_role(entry, item) != "communication" for item in candidates)
+
     expected = _condition_leaves(case["expected"])
     # Only admission sees the raw facts. The graph rechecks each stored
     # value against the declaration and every role against the same edge set.
@@ -2300,6 +2318,10 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
                 and _json(row["currentValue"]) == _json(expected[pointer])
                 and refs(row["originalSources"], "original-final-outcome"))
         role = by_id[role_id]
+        if joined and pointer in {
+                "/authority/singleWriterAndNecessaryAuthorityVerified",
+                "/effect/requiredDutiesObserved/execution-configuration-and-code"}:
+            require(can_execute(role_id))
         parts = pointer.split("/")
         for entry in entries:
             if entry in parts:
@@ -2324,7 +2346,6 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         binding_responsibility(row, role, row["sources"])
     edges = material["relationships"]
     kinds = {"authority", "single-writer", "action", "feedback", "adoption", "poststate"}
-    joined = case["scope"] == "v33-system-integration"
     require(isinstance(edges, list) and (not joined or len(edges) == len(kinds)))
     previous = None
     for edge in edges:
@@ -2337,6 +2358,10 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
                 and refs(edge["sources"], "original-final-outcome"))
         require(not joined or previous is None or (previous["toEvent"], previous["toRole"])
                 == (edge["fromEvent"], edge["fromRole"]))
+        if joined and edge["kind"] == "single-writer":
+            require(can_execute(edge["toRole"]))
+        if joined and edge["kind"] == "action":
+            require(can_execute(edge["fromRole"]))
         previous = edge
         kinds.remove(edge["kind"])
     if joined:
@@ -2734,14 +2759,22 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 recheck_fields.add("obligationEvidence")
             elif "obligationEvidence" in data and "obligationEvidence" in recheck:
                 recheck_fields.add("obligationEvidence")
-            # A malformed optional recheck holds only supplementary obligations.
-            if witnesses:
+            # A recheck may confirm only observed witnesses. An unsolicited
+            # return blocks candidate eligibility without erasing valid work.
+            if policy["schema"] == CURRENT_SCHEMA and (witnesses or "obligationEvidence" in recheck):
                 checked_witnesses = recheck.get("obligationEvidence")
-                if not isinstance(checked_witnesses, dict) or set(checked_witnesses) != set(witnesses):
+                if not isinstance(checked_witnesses, dict):
                     checked_witnesses = {}
+                if "obligationEvidence" not in data or checked_witnesses.keys() - witnesses.keys():
+                    recheck_fields.add("obligationEvidence")
+                    case_errors.append("unexpected supplementary execution recheck")
                 for witness_id, result in list(supplemental.items()):
                     expected = {field: result[field] for field in ("evidenceSha256", "current")}
-                    if _json(checked_witnesses.get(witness_id)) != _json(expected):
+                    try:
+                        receipt = _json(checked_witnesses.get(witness_id))
+                    except ValueError:
+                        receipt = None  # The per-item limit applies to this receipt alone.
+                    if receipt != _json(expected):
                         supplemental.pop(witness_id)
                         supplemental_rejections[witness_id] = "supplementary-execution-changed"
                 # Keep legacy recheck shape checks separate from optional data.

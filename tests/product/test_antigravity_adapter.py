@@ -839,6 +839,117 @@ async function exercise(scenario, firstGrant=false, probe) {
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
+    def test_acp_follow_up_carries_only_the_reviewed_outstanding_input_on_both_paths(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {watchTurn,sourceTurn} = require(process.argv[2]);
+const hash = v => require('node:crypto').createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const sessionId='writer',taskId='notice',timeoutMs=5000;
+const texts=['Draft a notice.','Use the east gate.','Include the new date.'];
+const estimates=[null,{tokens:5,remainingTokens:30,sourceRef:'date and audience'},
+  {tokens:8,remainingTokens:0,sourceRef:'all details received'}];
+async function run(manual,room,change,third=false) {
+  let record={taskId,sourceId:sessionId,owner:sessionId,turnId:'t0',revision:1,transfer:null,
+    originals:[{id:'i0',text:texts[0]}],progress:'Draft pending.',next:'Draft.',after:'Verify.',
+    budget:{next:20,anticipated:5,reserve:10,sourceRef:'initial plan'},
+    route:{authorityRef:'internal work',cwd:process.cwd(),version:'1.6.4',mode:'default',
+      model:'fixed',excluded:[],textOnly:true}};
+  const sent=[],reviews=[],stages=[];
+  let endpoint;
+  function answer(onUpdate) {
+    sent.push(record.turnId);
+    onUpdate({sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'Draft.'}}});
+    const remaining=[75,room,31][sent.length-1];
+    onUpdate({sessionId,update:{sessionUpdate:'usage_update',size:100,used:100-remaining}});
+    return {stopReason:'end_turn'};
+  }
+  const client={async request(method,params,options) {
+    assert.equal(method,'session/prompt');
+    assert.equal(options.claimDispatch(record,params),true);
+    return answer(options.onUpdate);
+  }};
+  const io={
+    async read(){return structuredClone(record)},
+    async compareAndSet(before,next) {
+      assert.deepEqual(record,before);
+      // Stop at the first transfer attempt, before any receiver or disclosure.
+      if (next.transfer) {stages.push([next.transfer.phase,next.transfer.reason]);return false}
+      record=structuredClone(next);
+      return true;
+    },
+    async reviewCorrection({before,pendingRequest,previousEstimate}) {
+      assert.equal(previousEstimate,null);
+      reviews.push(pendingRequest.originalId);
+      return {taskId,sourceId:sessionId,turnId:record.turnId,previousRevision:before.revision,
+        revision:record.revision,authorityRef:record.route.authorityRef,transferId:null,receiverId:null,
+        decision:'allow',paused:false,evidence:'local approval',pendingRequest,
+        inputEstimate:estimates[reviews.length]};
+    },
+  };
+  let result;
+  for(let i=0;i<(third?3:2);i++) {
+    const turnId='t'+i,originalId='i'+i,identity={turnId,originalId};
+    const params={sessionId,prompt:[{type:'text',text:texts[i]}]};
+    if(i) {
+      assert.equal(result.state,'stay');
+      record.revision++;
+      record.originals.push({id:originalId,text:texts[i]});
+      result=(await endpoint.next(identity,params)).continuity;
+    }
+    if(manual) {
+      const sourceRequest={...identity,request:hash(texts[i])};
+      let budget=structuredClone(record.budget);
+      if(i) {
+        assert.equal(result.state,'stay');
+        assert.equal(record.turnId,'t'+(i-1));
+        const old=record.sourceRequest;
+        sourceRequest.previous={turnId:old.turnId,originalId:old.originalId,request:old.request};
+        sourceRequest.inputReview=result.correctionReview;
+        if(change) change(budget,sourceRequest);
+        else budget=result.nextBudget;
+      }
+      record={...record,turnId,sourceRequest,budget,revision:record.revision+1};
+      endpoint=watchTurn({taskId,sessionId,turnId,sourceRequest,timeoutMs},io,record);
+      result=await endpoint.finish(answer(endpoint.update));
+    } else if(!i) {
+      endpoint=sourceTurn({taskId,sessionId,...identity,timeoutMs},client,io);
+      result=(await endpoint(params)).continuity;
+    }
+    if(i&&!change) assert.deepEqual(record.budget,{next:20,reserve:10,
+      anticipated:estimates[i].remainingTokens,sourceRef:estimates[i].sourceRef});
+  }
+  assert.deepEqual(sent,third?['t0','t1','t2']:['t0','t1']);
+  assert.deepEqual(reviews,third?['i1','i2']:['i1']);
+  assert.equal(record.owner,sessionId);
+  assert.equal(record.transfer,null);
+  return {result,stages};
+}
+(async()=>{
+  const mismatches={
+    stale(){},reviewOnly(b,r){delete r.previous},
+    amount(b){b.sourceRef=estimates[1].sourceRef},basis(b){b.anticipated=30},
+    excessive(b){b.anticipated=40;b.sourceRef=estimates[1].sourceRef},
+    absent(b,r){delete r.inputReview},incomplete(b,r){delete r.inputReview.inputEstimate},
+    invalid(b,r){b.anticipated=30;b.sourceRef=estimates[1].sourceRef;r.inputReview.inputEstimate.tokens=0},
+  };
+  for(const [name,change] of Object.entries(mismatches)) {
+    const actual=await run(true,60,change);
+    assert.deepEqual(actual,{result:{state:'hold',reason:'unbound-source-request'},stages:[]},name);
+  }
+  for(const manual of [false,true]) {
+    for(const room of [59,60,61]) {
+      const actual=await run(manual,room);
+      assert.deepEqual(actual,room>60?{result:{state:'stay'},stages:[]}:
+        {result:{state:'hold',reason:'ownership-unresolved'},stages:[['opening','forecast']]});
+    }
+    assert.deepEqual(await run(manual,61,null,true),{result:{state:'stay'},stages:[]});
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_acp_client_can_report_silent_failures_without_a_handoff(self):
         script = r"""
 const assert = require('node:assert/strict');
@@ -1964,6 +2075,8 @@ async function test(mode) {
             self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
                          "For `prompt.next` and `observer.next`", "observer.next({turnId, originalId}",
                          "does not register or send", "sourceRequest.inputReview", "new observer",
+                         "continuity.nextBudget", "budget.anticipated", "budget.sourceRef",
+                         "inputEstimate.remainingTokens", "inputEstimate.sourceRef",
                          "claimed, before, record, previousEstimate, pendingRequest",
                          "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
                          "options.claimDispatch(currentRecord, params)", "no intervening wait",

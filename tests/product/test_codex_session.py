@@ -434,11 +434,27 @@ if (mode.startsWith('binding-')) {
     return reply;
   };
 }
+// A second window can change history without notifying this connection.
+let changedHistory = false;
+function changeHistory(point) {
+  if (changedHistory || !mode.includes('receiver-'+point+'-')) return;
+  const rows = completedInputs.get('target-1');
+  if (!rows?.length) throw Error('receiver history not available');
+  changedHistory = true;
+  if (mode.endsWith('paged-extra')) rows.push({id:'other',status:'completed',items:[]});
+  else rows.at(-1).items.push({type:'userMessage',content:[{type:'text',text:'Pause work.'}]});
+}
 const storedRecorder = openCarrierRecorder({path:databasePath, create:true});
 let beginCalls = 0, peerSettleResult;
 const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   settleCalls++;
-  return storedRecorder.settleOwnerTransfer(...args);
+  const settled = storedRecorder.settleOwnerTransfer(...args);
+  changeHistory('settle');
+  return settled;
+}, readScope(...args) {
+  const scope = storedRecorder.readScope(...args);
+  if (settleCalls) changeHistory('readback');
+  return scope;
 }, beginFromScope(id, digest, initial, scope) {
   beginCalls++;
   if (mode === 'after-begin-race' || mode === 'resolver-token-begin')
@@ -479,7 +495,7 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
 }};
 let scopeReads = 0, recordReads = 0, settleCalls = 0;
 let adoptionStarted = false, adoptionRecordChanged = false;
-const wrappedRecorder = ['scope-active','scope-after-terminal','decline-scope-change',
+const wrappedRecorder = mode.startsWith('adopt-receiver-') || ['scope-active','scope-after-terminal','decline-scope-change',
   'decline-scope-after-send','adopt-old-lease',
   'adopt-missing-tools','adopt-settle-loss','adopt-bad-settle','adopt-session-error','adopt-late-correction',
   'adopt-notice-settle','adopt-notice-read','adopt-notice-receiver-settle','adopt-notice-receiver-read',
@@ -501,6 +517,7 @@ const sessionRecorder = wrappedRecorder ? {
   settle(...args) {
     settleCalls++;
     const value = recorder.settle(...args);
+    changeHistory('settle');
     if (mode==='adopt-notice-settle') lateNotice('correction');
     if (mode==='adopt-notice-receiver-settle') lateNotice('queued','target-1');
     if (mode === 'adopt-settle-loss') throw new Error('settle acknowledgement lost');
@@ -572,6 +589,7 @@ const ownerOptions=budgetMode || mode.startsWith('mixed-') ? {sourceForecast:{
       if (turnId!=='target-turn-'+targetTurn || scope.writerThreadId!==sourceThreadId ||
           observation.conditions.threadId!==sourceThreadId || observation.windowTokens!==1100 ||
           (pending && pending.input[0].text!=='A new draft after adoption')) throw Error('wrong target basis');
+      if (pending) changeHistory('estimate');
       forecasts.push({target:turnId,pending:pending?.sha256});
       return {sourceRef:'owner:target',observationId:observation.observationId,
         ...(pending?{pendingInputSha256:pending.sha256}:{}),integrity:'verified',paused:false,
@@ -693,6 +711,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     }
     if (stage === 'adopt-target') {
       adoptionVerifyCalls++;
+      changeHistory('review');
       if (mode==='after-adopt-target-queue') lateNotice('queued','target-1');
       if (mode==='after-adopt-target-peer') lateNotice('queued','independent');
       if (mode==='after-adopt-target-turn')
@@ -747,6 +766,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         if (whileApproving==='edit') emit({method:'item/completed',params:{threadId,turnId,item:{
           type:'userMessage',id:'correction',content:[{type:'text',text:'Hold all drafts.'}]}}});
         if (whileApproving==='new') emit({method:'turn/started',params:{threadId,turn:{id:'superseding'}}});
+      if (['interrupted', 'failed', 'completed'].includes(whileApproving)) emit({method:'turn/completed',
+        params:{threadId,turn:{id:turnId,status:whileApproving,items:[]}}});
       });
       context.signal.addEventListener('abort',()=>{
         clearTimeout(timer);ownerAborted=true;resolve({result:{decision:'approved'}});
@@ -799,9 +820,10 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000}); }
       catch (e) { result.adoptionError = e.code; }
     if (result.adopted && mode==='after-adopt-target-late') lateNotice('queued','target-1');
+    if (result.adopted) changeHistory('next');
     if (result.adopted) {
       try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
-      catch (e) { if (mode!=='after-adopt-target-late') throw e; result.laterError=e.code; }
+      catch (e) { if (mode!=='after-adopt-target-late' && !changedHistory) throw e; result.laterError=e.code; }
     }
     } else if (budgetMode) {
       try {
@@ -809,6 +831,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       if (budgetMode.startsWith('adopt-')) {
         result.adopted=await session.adoptTarget({deadlineMs:Date.now()+5000});
         if (budgetMode==='adopt-changed') lateNotice('queued','target-1');
+          changeHistory('next');
         result.later=await session.run({input:'A new draft after adoption',deadlineMs:Date.now()+20000});
       }
         if (budgetMode.startsWith('next-')) {
@@ -884,6 +907,11 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         adoptionPrecondition ? 8000 : 3000;
       try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+adoptionDeadline}); }
       catch (error) { result.adoptionError = {code:error.code, state:error.state}; }
+    if (result.adopted && mode.includes('receiver-next-')) {
+      changeHistory('next');
+      try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
+      catch (e) { result.laterError=e.code; }
+    }
       if (mode === 'adopt-deadline-before-settle') {
         result.settleCallsAfterDeadline = settleCalls;
         result.statusAfterDeadline = session.snapshot().status;
@@ -943,6 +971,7 @@ const sourceMode=rawMode.startsWith('source-'), mode=sourceMode?rawMode.slice(7)
 const until=ms=>Date.now()+ms, mono=()=>performance.now()+5000;
 let threadStarts=0, targetTurn=0, proposalUsed=false;
 const oldCalls=[], delivered=[];
+let oldActivity;
 const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixture-host',
   async request(method,params){oldCalls.push({method,params:JSON.parse(JSON.stringify(params))});
     if(method==='thread/start'){const id=++threadStarts===1?'source-1':'target-1';return {thread:{id,ephemeral:false,status:{type:'idle'}},model:params.model};}
@@ -951,17 +980,22 @@ const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixtu
     if(method==='turn/start'){
       const id=params.threadId==='source-1'?'source-turn':`target-turn-${++targetTurn}`;
       if(params.threadId==='target-1')delivered.push({id,status:'completed',items:[{type:'userMessage',content:params.input}]});
+      oldActivity={threadId:params.threadId,turnId:id};
       return {turn:{id,status:'inProgress'}};
     }
     if(method==='thread/unsubscribe')return {status:'unsubscribed'};
     throw Error('unexpected old request:'+method);},
   async waitTerminal(threadId,turnId){return {method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed',items:[]}}};}},
-  watchActivity(){return {signal:new AbortController().signal,close(){}}},targetTurnState(){return null},
+  watchActivity(){return {signal:new AbortController().signal,close(){}}},
+  targetTurnState(threadId,turnId){
+    return oldActivity?.threadId===threadId && oldActivity.turnId===turnId ? {active:true} : null;
+  },
   receiverGuard(){return ()=>{}},
   proposalGuard(){return ()=>{}},
   async receiveTurnActivity(threadId,turnId){
     if(threadId==='source-1'&&!proposalUsed&&(!sourceMode||mode==='active')){proposalUsed=true;return {type:'request',request:{connectionId:'old-connection',hostVersion:'fixture-host',id:41,
       method:'item/tool/call',params:{threadId,turnId,callId:'proposal-call',tool:'accord_request_handoff',namespace:null,arguments:{reason:'fixed'}}}};}
+    oldActivity=null;
     return {type:'terminal',terminal:{method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed',items:[]}}}};
   },
   async respondRequest(){throw Error('unexpected response')},async replyContext(){throw Error('unexpected context')},
@@ -969,6 +1003,7 @@ const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixtu
     async respond(response){listener({connectionId:'old-connection',hostVersion:'fixture-host',method:'item/completed',params:{
       threadId:request.params.threadId,turnId:request.params.turnId,item:{type:'dynamicToolCall',id:request.params.callId,
       tool:request.params.tool,namespace:null,status:'completed',success:true,contentItems:response.result.contentItems}}});
+    oldActivity=null;
       listener({connectionId:'old-connection',hostVersion:'fixture-host',method:'turn/completed',params:{
         threadId:request.params.threadId,turn:{id:request.params.turnId,status:'completed',items:[]}}});},
     current};}
@@ -1161,7 +1196,7 @@ class CodexSourceSessionTests(unittest.TestCase):
 
     def test_receiver_change_during_approval_blocks_only_the_affected_turn(self):
         for path in ('after', 'resolver'):
-            for edge in ('echo', 'peer', 'queued', 'edit', 'new'):
+            for edge in ('echo', 'peer', 'queued', 'edit', 'new', 'interrupted', 'failed', 'completed'):
                 with self.subTest(path=path, edge=edge):
                     r = self.run_case(path + '-veto-recipient-' + edge)
                     changed = edge not in ('echo', 'peer')
@@ -1175,6 +1210,29 @@ class CodexSourceSessionTests(unittest.TestCase):
                         self.assertEqual(r['activeRecord']['state']['writer'], 'target')
                     else:
                         self.assertEqual(r['first']['status'], 'transferred')
+
+    def test_unchanged_summary_cannot_hide_new_history_across_adoption(self):
+        for prefix in ('after-adopt-target-', 'after-budget-adopt-', 'adopt-'):
+            for point in ('review', 'settle', 'readback', 'next', 'estimate'):
+                if point == 'estimate' and not prefix.startswith('after-budget'):
+                    continue
+                for change in ('edit', 'paged-extra'):
+                    with self.subTest(prefix=prefix, point=point, change=change):
+                        r = self.run_case(prefix + 'receiver-' + point + '-' + change)
+                        self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 3)
+                        self.assertEqual(r['settleCalls'], int(point != 'review'))
+                        self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                        self.assertNotIn('afterAdoption', r)
+                        self.assertNotIn('later', r)
+                        if point in ('settle', 'readback'):
+                            self.assertNotIn('adopted', r)
+                            self.assertEqual(r['snapshot']['phase'], 'adopt-target-settle-unknown')
+                        elif point == 'review':
+                            self.assertNotIn('adopted', r)
+                        else:
+                            self.assertEqual(r['adopted']['status'], 'adopted')
+                            self.assertEqual(r['snapshot']['status'], 'failed')
+                            self.assertEqual(len(r['snapshot']['pendingInputSha256']), 64)
 
     def test_receiver_is_checked_through_adoption_and_before_the_next_input(self):
         for edge in ('queue', 'turn', 'peer', 'late'):
@@ -1543,6 +1601,12 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 self.assertEqual(len(result['starts']), 1)
                 self.assertEqual(result['finalScope']['writerThreadId'], 'source-1')
                 self.assertIsNone(result['finalScope']['activeTransferId'])
+                if case == 'before-reverted':
+                    self.assertEqual(result['error']['code'], 'SERVER_REQUEST_FAILED')
+                    self.assertEqual(result['snapshot']['pendingRequest']['id'], 101)
+                    self.assertNotIn(101, [r['id'] for r in result['serverResponses']])
+                    self.assertFalse(result['ownerCalls'])
+                    continue
                 if case.startswith('before-') or case in ('pause', 'unknown', 'at-risk', 'missing-tail', 'missing-input',
                             'reroute', 'compaction', 'steer'):
                     self.assertEqual(result['first']['status'], 'held')

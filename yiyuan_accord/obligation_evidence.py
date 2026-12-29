@@ -96,6 +96,13 @@ def selected_executor_site(contract, host, site):
     return _selected_role_entry(contract, role, executes=True) and _executor_site(role) == site
 
 
+def _matches_declaration(actual, declared):
+    # A prospective role can omit a future actor. Every stated field must
+    # retain its signed JSON type, including inside profiles and lists.
+    return all(key in actual and a._json(actual[key]) == a._json(value)
+               for key, value in declared.items())
+
+
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
              *, base_materials, package_snapshots=None):
     schema = witness.get('schema') if isinstance(witness, dict) else None
@@ -205,11 +212,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
             and type(node['sequence']) is int and node['sequence'] > previous_sequence
             and refs([node['source']], 'execution-observation') and isinstance(node['facts'], dict)
             and sources[node['source']]['sha256'] == a._hash({k: v for k, v in node.items() if k != 'source'})
-            and all(node['facts'].get(k) == v for k, v in roles[role_name].items()))
+            and _matches_declaration(node['facts'], roles[role_name]))
         # A prospective business binding can precede the choice of method.
         # If it already names one, retain and verify both source identities.
         if kind != 'pre-effect-binding' or common.keys() & node['facts'].keys():
-            require(all(node['facts'].get(k) == v for k, v in common.items()))
+            require(_matches_declaration(node['facts'], common))
         at = a._fresh(node['at'], float('inf'), now)
         require(at is not None and (previous_time is None or at > previous_time))
         previous_sequence, previous_time = node['sequence'], at
@@ -240,9 +247,9 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(isinstance(expected, dict) and set(expected) in (
             {'actor', 'host', 'entry', 'profile'}, {'host', 'entry', 'profile'})
             and ('actor' in expected or name in {'executor', 'cleanup'} or continuity and name == 'source')
-            and all(actual[k] == value for k, value in expected.items())
+            and _matches_declaration(actual, expected)
             and isinstance(permissions[name], dict) and bool(permissions[name]))
-    require(all(node['facts'].get('permissions') == permissions[name]
+    require(all(a._json(node['facts'].get('permissions')) == a._json(permissions[name])
                 for node, name in zip(chain, role_names, strict=True)))
     committed = int(a._git(root, 'show', '-s', '--format=%ct', revision).strip())
     binding_at = a._fresh(binding['at'], float('inf'), now)
@@ -290,8 +297,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         selection_fields = set(selection)
         require(selection_fields - {'invocationReview', 'firstSelection'} == identity_fields | {'selectionAuthority', 'confirmedExecutor', 'confirmedPermissions'}
                 and selection['selectionAuthority'] == 'coordinator-delegated'
-                and selection['confirmedExecutor'] == roles['executor']
-                and selection['confirmedPermissions'] == permissions['executor'])
+                and a._json(selection['confirmedExecutor']) == a._json(roles['executor'])
+                and a._json(selection['confirmedPermissions']) == a._json(permissions['executor']))
         if explicit or 'invocationReview' in selection:
             review = selection.get('invocationReview')
             source_refs = {sources[key]['sourceRef'] for key in witness['invocationEvidence']['reviewSources']}
@@ -554,7 +561,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     oid = rule['obligation']
     obligation = next(o for r in policy['acceptanceRequirements']
                       if r['id'] == 'A04' for o in r['outcomeObligations'] if o['id'] == oid)
-    require(witness['obligation'] == obligation and obligation['scope'] == 'v33-systemic-correction'
+    require(a._json(witness['obligation']) == a._json(obligation) and obligation['scope'] == 'v33-systemic-correction'
             and obligation['claim'] == 'function' and obligation['expected'] is True)
     sources = witness['sources']
     refs = _source_references(sources, require)
