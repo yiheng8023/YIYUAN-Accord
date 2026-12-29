@@ -49,7 +49,7 @@ function guidance(event) {
   if (!rootKnown) {
     lines.push('Source role unconfirmed. Preserve evidence and verify responsibility first. Assume no takeover.');
   } else if (delegated) {
-    lines.push('Stay within the delegated scope. Return evidence or gaps to the source. Delegation grants no takeover.');
+    lines.push('Check your current assignment and delegated scope. Report only through an authorized channel. Delegation grants no takeover.');
   } else {
     if (large || !opening) {
       lines.push('Check native window data for next input, work and recovery reserve. Bytes cannot prove room.');

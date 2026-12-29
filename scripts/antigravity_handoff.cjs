@@ -20,6 +20,25 @@ function check(condition, reason) {
   if (!condition) throw new Stop(reason);
 }
 
+// The client owns the queue and store. In the same critical section as
+// the wire write it can check the current record and actual ACP parameters,
+// even if the read that admitted the request has since gone stale.
+async function dispatch(client, params, record, live, options) {
+  const {sessionId, prompt: [{text}]} = params;
+  let pending = true;
+  function claimDispatch(current, outgoing) {
+    if (!pending) return false;
+    pending = false;
+    return same(current, record) &&
+      same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) && live();
+  }
+  try {
+    return await client.request('session/prompt', params, {...options, claimDispatch});
+  } finally {
+    pending = false;
+  }
+}
+
 function forecast(budget, review) {
   // Price additions and still-expected input once. Keep the committed bound
   // as a floor. Only the client can supply an estimate in the model's units.
@@ -85,6 +104,13 @@ function correction(before, latest) {
     same(latest.originals.slice(0, before.originals.length), before.originals) &&
     same(latest, {...before, revision: latest.revision, originals: latest.originals,
       next: latest.next, after: latest.after});
+}
+
+// The owner can confirm the first delivery after a correction was priced.
+// That changes progress, not the pending input, permission or assignment.
+function progressOnly(before, latest) {
+  return latest.revision > before.revision && latest.progress !== before.progress &&
+    same(latest, {...before, revision: latest.revision, progress: latest.progress});
 }
 
 function checkLimit(record, starting = false) {
@@ -297,8 +323,9 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress) {
     // A correction already priced at end_turn still needs current permission.
     // Re-reading it adds no new bytes and cannot reduce the reviewed bound.
-    const repeated = observation.estimate && same(observation.ended, record);
-    const before = repeated ? source.claimed : observation.ended ?? source.claimed;
+    const {ended, estimate} = observation;
+    const repeated = estimate && same(ended.originals, record.originals);
+    const before = ended && ended.revision !== record.revision ? ended : source.claimed;
     correctionReview = await reviewCorrection(before, record, repeated);
   }
   const {route} = record;
@@ -360,10 +387,15 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       else if (!['session_info_update', 'available_commands_update'].includes(u.sessionUpdate)) invalid = true;
       if (invalid) invalidate();
     }
+    // The transport may queue a request. Bind permission and the exact
+    // payload to the revision it must check locally when dequeuing.
+    const receiverGuard = {taskId: record.taskId, sourceId, turnId: record.turnId,
+      revision: record.revision, authorityRef: route.authorityRef, owner: record.owner,
+      transferId: record.transfer.id, receiverId, phase: record.transfer.phase, request: digest(body)};
     ensure();
-    const result = await client.request('session/prompt', {
+    const result = await dispatch(client, {
       sessionId: receiverId, prompt: [{type: 'text', text: body}],
-    }, {signal, onUpdate});
+    }, record, () => !signal.aborted && current(), {signal, onUpdate, receiverGuard});
     done = true;
     check(!invalid && result?.stopReason === 'end_turn' && text(answer), 'unverified-receiver-result');
     const latest = await read();
@@ -483,7 +515,8 @@ function sourceTurn(source, client, io) {
       io.read({signal: AbortSignal.any([signal, deadline])}), false) : await io.read({signal});
     check(same(claimed, live) && !signal?.aborted &&
       (!prior || performance.now() < prior.until), 'ownership-unresolved');
-    const result = await client.request('session/prompt', msg, {signal, sourceGuard, onUpdate(event) {
+    const ready = () => !signal?.aborted && (!prior || performance.now() < prior.until);
+    const result = await dispatch(client, msg, claimed, ready, {signal, sourceGuard, onUpdate(event) {
       observer.update(event);
       onUpdate?.(event);
     }});
@@ -529,7 +562,8 @@ function sourceTurn(source, client, io) {
           const last = record.originals.at(-1);
           check(record.originals.length === key.claimed.originals.length + 1 &&
             last.id === data.request.originalId && last.text === data.msg.prompt[0].text &&
-            (same(ended, record) || correction({...ended, progress: record.progress}, record)),
+            (same(ended, record) || progressOnly(ended, record) ||
+              correction({...ended, progress: record.progress}, record)),
             'recheck-latest-input');
           check(Buffer.byteLength(last.text) <= 128 * 1024, 'material-too-large');
         },

@@ -171,6 +171,8 @@ Check the receiver's first useful result or required pause
 against the originals. Verify exclusive ownership before releasing responsibility.
 Check survival after release through the same receiver's next result or required
 pause. A fork, helper, queued message or same-session resume cannot prove takeover.
+After a direct message or restart, check the original scope, who now owns
+the work and where replies are allowed. An old reporting route may be closed.
 
 An authorized ACP client can use the packaged text adapter on an ordinary
 prompt. Confirm it is connected to this request. Check native usage, forecast
@@ -292,13 +294,23 @@ the last usage report and includes registration and readback. Check the new
 input against that window before deciding which session receives it.
 On transfer, `pendingRequest` identifies the unsent input. Only the earlier
 request has an answer. A restart cannot reconstruct a live window.
+If the new original arrived before the answer, record confirmed progress
+afterwards with a higher revision. Keep the same original and assignment.
+Review the new record before sending. Preserve both prior input estimates.
 
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
-At dispatch, check the local `options.sourceGuard` against the active writer,
-task, session, turn, revision, permission and request digest. Reject a stale
-record. Keep the guard local and send only the ACP parameters on the wire.
+Before each actual `session/prompt` write, dequeue the request and check
+the live permissions and writer under your store's lock. While still holding
+it, call `options.claimDispatch(currentRecord, params)` once. Write only
+on true, with no intervening wait. On false, stop and reconcile. The check
+compares the whole record, payload, cancellation and applicable deadline.
+`options.sourceGuard` identifies the registered source request.
+`options.receiverGuard` also identifies the transfer, receiver, owner and
+phase. Read-only checks have no writer. Only the receiver owns subsequent
+work. Keep options local and send only the ACP parameters on the wire.
+The adapter cannot enforce a transport queue that skips this check.
 Forward late updates to the original handler and unexpected receiver events
 to `onUnexpectedUpdate` on the connection. Honor the abort signal even
 while reserving work or releasing a writer.

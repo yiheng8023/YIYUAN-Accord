@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r384 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r385 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -8,7 +8,9 @@
 
 **先查用户改口后谁还在办事。** 两个普通桌面分别观察一次没有项目资料的任务。临时改期、暂停外发、追加独立工作，核对旧动作有没有停、剩下的事有没有办、交权后能否继续。先找宿主已有入口。保留原端时要标明待办。仅有新会话、提醒或一份交接稿，都不能替代接班结果。
 
-**新输入先交给谁？** [Antigravity 客户端](../task-state-clients.md#acp-source-3325)可在发送前用同一连接的上次终态重估。暂停直达在途请求。继续拿[受控对照和普通命令行结果](../../research/evaluations/continuity-3325.md#preflight-3325)查真实调度、实际耗用、未决影响与普通桌面接入。
+**谁收到了最后的更正？** [同一名 Antigravity 同伴](../../research/evaluations/continuity-3325.md#dispatch-time-3325)在原进程退出后续办了内页。接收人由试验指定。继续查普通任务能否主动选到合适的接收人、用户改口后该向谁回报。Codex 同时出现工具失败和余量恢复时先报失败，复核下一次预警。
+
+**请求排队期间，许可还有效吗？** [Antigravity 客户端](../task-state-clients.md#acp-source-3325)先按真实终态和预计输入选择去向，出队时再核。继续查[三种去向](../../research/evaluations/continuity-3325.md#preflight-3325)与客户端真正送出的请求。分别观察更正先到、交付后记、暂停和回执未知。
 
 **原端还够不够做下一步？** Codex 已把余量判断接到[根任务的交接入口](../task-state-clients.md#conditional-prepare-3325)。[受控复核](../../research/evaluations/continuity-3325.md#conditional-prepare-3325)发现建好空目标后还要重查余量。继续查普通任务是否主动发起、是否漏掉更正，分开核对有检查点和无项目的入口。
 

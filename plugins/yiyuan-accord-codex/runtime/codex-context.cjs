@@ -7789,11 +7789,12 @@ function toolRecoveryNotice(event, commandId, notifiedFailures = null, windowChe
   const notices = result.notices || [];
   const delivered = notifiedFailures instanceof Map ? (notifiedFailures.get(turnKey) ?? []) : [];
   const selected = selectPendingToolFailure(result.failures || [], notices, delivered, commandId);
-  if (!selected) {
-    if (!result.windowTransition) return null;
+  // A failure notice takes priority. Record a verified recovery silently,
+  // but keep a simultaneous pressure notice pending until it can be shown.
+  if (result.windowTransition && (!selected || !result.windowTransition.high)) {
     rememberTurn(windowChecks, turnKey, result.windowTransition);
-    return result.windowTransition.high ? WINDOW_NOTICE : null;
   }
+  if (!selected) return result.windowTransition?.high ? WINDOW_NOTICE : null;
   if (notifiedFailures instanceof Map) {
     const afterNoticeOffset = notices.at(-1)?.offset ?? -1;
     const next = [...delivered, {key: selected.key, offset: selected.offset, afterNoticeOffset,

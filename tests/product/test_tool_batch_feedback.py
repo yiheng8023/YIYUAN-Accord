@@ -211,6 +211,14 @@ function begin(){
 const check=begin(), p=check(pair()), firstSizes=sizes, repeat=check(pair(2200)), repeatSizes=sizes;
 const reset=check(pair(1500)), next=check(pair(2001)), notices=begin();
 const failed=notices([...pair(),hard()]), after=notices([]);
+function recoveryWithFailure(used,conflict=false) {
+  const call=begin(), low=pair(used);
+  if(conflict) low.at(-1).payload.info.model='other';
+  const failedCall=record('event_msg',{type:'item_completed',thread_id,turn_id,
+    item:{type:'McpToolCall',id:'mcp-error',status:'failed'}});
+  return [call(pair()),call([...low,failedCall]),call(pair(2200)),call([])];
+}
+const recovery=[recoveryWithFailure(1500),recoveryWithFailure(1501),recoveryWithFailure(1500,true)];
 const negatives={};
 for(const [label,change] of Object.entries({
  stale:r=>r[0].timestamp=new Date(now-600000).toISOString(),
@@ -241,7 +249,7 @@ negatives.unknown=begin()(pair(),{},{threadId:thread_id,callId:'fake'});
 negatives.other=begin()(pair(),{cwd:require('node:path').dirname(base.cwd)});
 const progress=begin()([...pair(),clock(),record('response_item',{type:'custom_tool_call'}),
      ...pair(2300).slice(0,1)]);
-console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress}));
+console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery}));
 """
             result = subprocess.run(
                 ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
@@ -255,6 +263,9 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             self.assertEqual(data['next'], data['p'])
             self.assertIn('a recent tool failed', data['failed'])
             self.assertEqual(data['after'], data['p'])
+            for i, expected in enumerate((data['p'], None, None)):
+                with self.subTest(recovery=i):
+                    self.assertEqual(data['recovery'][i], [data['p'], data['failed'], expected, None])
             self.assertEqual(data['progress'], data['p'])
             self.assertEqual({k: v for k, v in data['negatives'].items() if v}, {})
 

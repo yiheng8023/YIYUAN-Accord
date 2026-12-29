@@ -615,18 +615,20 @@ async function scenario(mode) {
     route:{authorityRef:'internal drafts',cwd:process.cwd(),version:'1.6.4',mode:'default',
       model:'fixed',excluded:['li'],textOnly:true}};
   let sourceCalls=0,opened=0,checks=0,exits=0,notices=0,reviewed=0,firstNotify,oldProof;
-  let timedOut = false;
+  let timedOut = false, declined = false;
   const block = signal => new Promise(resolve=>{
     const timer=setTimeout(resolve,550);
     signal.addEventListener('abort',()=>{clearTimeout(timer);timedOut=true;resolve()},{once:true});
   });
   const sent=[], receipts=[], controller=new AbortController();
+  const progressAfterAnswer = mode.startsWith('early-final-');
   const append = () => {
-    record.revision++; record.progress='The first draft was delivered.';
+    record.revision++;
+    if (!progressAfterAnswer) record.progress='The first draft was delivered.';
     record.originals.push({id:'b',text:input});
     record.next='Revise the draft.';record.after='Verify the time.';
   };
-  const client={async request(method,p,{onUpdate,signal,sourceGuard}) {
+  const client={async request(method,p,{onUpdate,signal,sourceGuard,claimDispatch}) {
     assert.equal(method,'session/prompt');
     if (mode==='guard' && record.turnId==='second') {
       assert.deepEqual(sourceGuard,{taskId:record.taskId,sourceId:id,turnId:'second',
@@ -634,6 +636,17 @@ async function scenario(mode) {
     }
     assert.equal(p.sessionId,record.owner);
     assert.equal(record.sourceRequest.request,hash(p.prompt[0].text));
+    if (mode==='guard'||(mode==='queued-expired' && record.turnId==='second')) {
+      if (mode==='queued-expired') {
+        const {performance}=require('node:perf_hooks'), now=performance.now.bind(performance);
+        Object.defineProperty(performance,'now',{configurable:true,value:()=>now()+20000});
+        try {
+          if (!claimDispatch(copy(record),p)) {declined=true;throw Error('not dispatched')}
+        } finally {delete performance.now}
+      }
+      assert.equal(claimDispatch(copy(record),p),true);
+      assert.equal(claimDispatch(copy(record),p),false);
+    }
     if (++sourceCalls===1) firstNotify=onUpdate;
     if (mode==='old-report') {
       const result=respond(id,onUpdate,'Draft only.',60);
@@ -686,7 +699,14 @@ async function scenario(mode) {
     async reviewCorrection({claimed,before,record:seen,previousEstimate,pendingRequest}) {
       assert.deepEqual(seen,record);reviewed++;
       assert.equal(claimed.sourceRequest.originalId,mode==='third' && reviewed===2?'b':'a');
-      if ((mode.startsWith('early-') || mode==='progress') && reviewed===2)
+      if (progressAfterAnswer && reviewed===2) {
+        assert.deepEqual(previousEstimate,{tokens:8,remainingTokens:1,sourceRef:'bounded change'});
+        assert.equal(before.revision,seen.revision-1);
+        assert.deepEqual(before.originals,seen.originals);
+        assert.equal(before.progress,'Draft in progress.');
+        assert.equal(seen.progress,'The first draft was delivered.');
+        assert.deepEqual(pendingRequest,{...revision,request:hash(input)});
+      } else if ((mode.startsWith('early-') || mode==='progress') && reviewed===2)
         assert.equal(previousEstimate?.tokens,9);
       const proof={...receipt(),previousRevision:before.revision,authorityRef:record.route.authorityRef,
         paused:mode==='undecided',decision:'allow',inputEstimate:{
@@ -695,10 +715,20 @@ async function scenario(mode) {
           mode.startsWith('early-') || mode==='progress' || mode==='third' || mode==='stop-next' ||
           ['slack','lost','lost-claim','pause-claim','old-event-claim',
            'stop-lost','stop-lost-claim','late-while-sending','slow-claim','slow-read',
-           'changed-after-claim','guard'].includes(mode)?9:
+           'changed-after-claim','guard','queued-expired'].includes(mode)?9:
           mode==='too-big'?71:mode==='equal'?10:mode==='more'?8:11,
           remainingTokens:mode==='more'?2:0,sourceRef:'bounded change'}};
       if (pendingRequest) proof.pendingRequest=copy(pendingRequest);
+      if (progressAfterAnswer) {
+        proof.inputEstimate.tokens=8;
+        proof.inputEstimate.remainingTokens=1;
+        if (reviewed===2) {
+          if (mode==='early-final-move') proof.inputEstimate.tokens=9;
+          if (mode==='early-final-less') proof.inputEstimate.tokens=7;
+          if (mode==='early-final-omit') proof.inputEstimate.remainingTokens=0;
+          if (mode==='early-final-stop') proof.paused=true;
+        }
+      }
       if (mode==='early-proof' && reviewed===1) oldProof=copy(proof);
       if (mode==='early-proof' && reviewed===2) return oldProof;
       if (mode==='wrong-proof') proof.pendingRequest={...pendingRequest,turnId:'other'};
@@ -711,9 +741,28 @@ async function scenario(mode) {
     async connect(){
       opened++;
       assert.equal(record.owner,null);
-      return {async request(method,p,{onUpdate}){
+      return {async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
         if (method==='initialize') return {protocolVersion:1,agentInfo:{version:'1.6.4',name:'Antigravity ACP Server'}};
         if (method==='session/new') return {sessionId:'new',modes:{currentModeId:'default'},models:{currentModelId:'fixed'}};
+        if (mode==='early-final-move' || mode.startsWith('queue-')) {
+          assert.deepEqual(Object.keys(p).sort(),['prompt','sessionId']);
+          const liveGuard=()=>({taskId:record.taskId,sourceId:id,turnId:record.turnId,
+            revision:record.revision,authorityRef:record.route.authorityRef,owner:record.owner,
+            transferId:record.transfer.id,receiverId:record.transfer.receiverId,
+            phase:record.transfer.phase,request:hash(p.prompt[0].text)});
+          assert.deepEqual(receiverGuard,liveGuard());
+          // A queued transport must compare the local guard at its own send point.
+          await Promise.resolve();
+          if (mode==='queue-'+record.transfer.phase) {
+            record.revision++;record.route.authorityRef='local only';
+          }
+          if (mode==='queue-text') p.prompt[0].text+=' unrelated';
+          if (mode==='queue-paused') record.paused=true;
+          assert.equal(signal.aborted,false);
+          const allowed=claimDispatch(copy(record),p);
+          assert.equal(claimDispatch(copy(record),p),false);
+          if (!allowed) {declined=true;throw Error('not dispatched')}
+        }
         sent.push(p);
         const body=JSON.parse(p.prompt[0].text.split('\n').at(-1));
         const last = mode==='third'?'Keep the last time and check the draft.':input;
@@ -755,6 +804,13 @@ async function scenario(mode) {
   assert.equal(sourceCalls,1);
   assert.equal(typeof endpoint.next,'function');
   if (!mode.startsWith('early-')) append();
+  if (progressAfterAnswer) {
+    record.revision++;
+    if (mode!=='early-final-noop') record.progress='The first draft was delivered.';
+    if (mode==='early-final-change') record.after='Publish instead.';
+    if (mode==='early-final-local') record.route.authorityRef='local only';
+    if (mode==='early-final-replace') record.originals[0].text='Unrelated';
+  }
   if (first.continuity.correctionReview) first.continuity.correctionReview.inputEstimate.tokens=0;
   if (mode==='expired') {
     const {performance} = require('node:perf_hooks');
@@ -773,7 +829,21 @@ async function scenario(mode) {
   assert.equal((await call()).continuity.state,'hold');
   const result=await attempt;
   if (mode==='expired') delete require('node:perf_hooks').performance.now;
-  const moved=['equal','over','more'].includes(mode);
+  if (mode.startsWith('queue-')) {
+    const modified=['queue-text','queue-paused'].includes(mode);
+    const phase=modified?'checking':mode.slice(6);
+    assert.equal(result.continuity.state,'hold');
+    assert.equal(declined,true);
+    if (!modified) assert.equal(record.route.authorityRef,'local only');
+    assert.equal(record.transfer.phase,phase);
+    assert.equal(sent.length,['checking','working','continuing'].indexOf(phase));
+    assert.equal(record.owner,phase==='checking'?null:'new');
+    assert.equal(exits,phase==='continuing'?1:0);
+    assert.equal(sourceCalls,1);
+    assert.equal((await call()).continuity.state,'hold');
+    return;
+  }
+  const moved=['equal','over','more','early-final-move'].includes(mode);
   if (moved) {
     assert.equal(result.continuity.state,'continued');
     assert.equal(result.result,undefined);
@@ -782,15 +852,16 @@ async function scenario(mode) {
     assert.equal(record.owner,'new');assert.equal(record.transfer.phase,'continued');
     assert.equal(record.sourceRequest.originalId,'a');
     assert.equal(record.transfer.window.used,60);
-    assert.equal(record.transfer.correctionReview.inputEstimate.tokens+(mode==='more'?2:0),mode==='over'?11:10);
-  } else if (['slack','early-exact','third','guard'].includes(mode)) {
+    const estimate=record.transfer.correctionReview.inputEstimate;
+    assert.equal(estimate.tokens+estimate.remainingTokens,mode==='over'?11:10);
+  } else if (['slack','early-exact','third','guard','early-final-stay'].includes(mode)) {
     assert.equal(result.continuity.state,'stay');
     assert.equal(notices,2);
     assert.deepEqual(result.result,{stopReason:'end_turn'});
     assert.equal(record.sourceRequest.originalId,'b');assert.equal(record.turnId,'second');
-    assert.equal(record.budget.anticipated,0);
+    assert.equal(record.budget.anticipated,progressAfterAnswer?1:0);
     assert.equal(record.sourceRequest.previous.originalId,'a');
-    assert.equal(record.sourceRequest.inputReview.inputEstimate.tokens,9);
+    assert.equal(record.sourceRequest.inputReview.inputEstimate.tokens,progressAfterAnswer?8:9);
     if (mode==='third') {
       assert.equal((await call()).continuity.state,'hold');
       assert.equal((await endpoint.next({...revision,turnId:'repeated'},msg)).continuity.state,'hold');
@@ -817,6 +888,7 @@ async function scenario(mode) {
     if (['pause','superseded','rebind','old-event','wrong','repeat'].includes(mode)) assert.equal(reviewed,0);
     if (mode==='too-big') assert.equal(result.continuity.reason,'shorter-work-span-needed');
     if (mode==='material') assert.equal(result.continuity.reason,'material-too-large');
+    if (mode==='queued-expired') assert.equal(declined,true);
     if (mode==='expired') assert.equal(result.continuity.reason,'source-window-expired');
     if (mode==='changed-after-claim') {
       assert.equal(result.continuity.reason,'ownership-unresolved');
@@ -834,16 +906,23 @@ async function scenario(mode) {
       assert.equal(record.paused,true);
     }
     if (mode==='progress' || mode==='early-reprice') assert.equal(result.continuity.reason,'forecast-unknown');
+    if (mode==='early-final-less'||mode==='early-final-omit') assert.equal(result.continuity.reason,'forecast-unknown');
+    if (mode==='early-final-stop') assert.equal(result.continuity.reason,'correction-review-required');
+    if (['early-final-change','early-final-local','early-final-replace','early-final-noop'].includes(mode))
+      assert.equal(reviewed,1);
   }
   assert.equal((await call()).continuity.state,'hold');
   assert.equal(sent.length,moved?3:0);
   assert.equal(opened,moved?1:0);
-  assert.equal(sourceCalls,['slack','early-exact','lost','stop-next','stop-lost','late-while-sending','guard'].includes(mode)?2:1);
+  assert.equal(sourceCalls,['slack','early-exact','early-final-stay','lost','stop-next','stop-lost','late-while-sending','guard'].includes(mode)?2:1);
 }
 (async()=>{
   for(const mode of ['slack','equal','over','more','too-big','material','missing','pause','rebind',
     'undecided','superseded','newer','cancel','repeat','wrong','old-event','late-event',
     'lost','lost-claim','pause-claim','old-event-claim','third','expired','early-exact','early-reprice',
+    'early-final-stay','early-final-move','early-final-less','early-final-omit','early-final-stop',
+    'early-final-change','early-final-local','early-final-replace','early-final-noop',
+    'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
     'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
     'slow-claim','slow-read','early-proof','wrong-proof','changed-after-claim','guard']){
     try { await scenario(mode); } catch(e) {console.error(mode,e);process.exitCode=1}
@@ -918,6 +997,10 @@ async function scenario(mode) {
                 self.assertNotIn("authorized receiver", limited)
                 self.assertIn("no takeover", limited)
         for n in (0, 8):
+            delegated = advice(invocationNum=n, rootConversationId="PRIVATE-parent")
+            self.assertIn("current assignment", delegated)
+            self.assertIn("authorized channel", delegated)
+            self.assertNotIn("Return evidence or gaps to the source", delegated)
             for key in ("conversationId", "rootConversationId"):
                 for malformed in (" PRIVATE-c", "PRIVATE-c ", "PRIVATE-c\u200b", "PRIVATE-c\x00"):
                     with self.subTest(n=n, key=key, malformed=malformed):
@@ -986,7 +1069,8 @@ async function scenario(mode) {
         for package in (preview, files):
             self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
                          "claimed, before, record, previousEstimate, pendingRequest",
-                         "options.sourceGuard", "JSON.stringify(text)",
+                         "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
+                         "options.claimDispatch(currentRecord, params)", "no intervening wait",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 
