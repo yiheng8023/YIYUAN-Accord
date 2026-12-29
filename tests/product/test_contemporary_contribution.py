@@ -311,7 +311,27 @@ class ContemporaryContributionTests(unittest.TestCase):
             result = {'necessaryFreshTakeoverObserved': True}
             last['facts'] = {'effect': {'continuity': result}, 'subject': copy.deepcopy(original['subject']),
                              'conditions': copy.deepcopy(case['conditions'])}
-            if damage == 'revision':
+            if damage.startswith('execution-'):
+                execution = {k: copy.deepcopy(original[k]) for k in ('episodeId', 'subject', 'packageSha256')}
+                execution['roles'] = {'executor': {'host': case['host'], 'entry': case['entry']}}
+                if damage == 'execution-episode':
+                    execution['episodeId'] = 'unrelated'
+                elif damage == 'execution-package':
+                    execution['packageSha256'] = '1' * 64
+                elif damage == 'execution-tree':
+                    execution['subject']['tree'] = '0' * 40
+                elif damage in ('execution-actor', 'execution-other', 'execution-comparison'):
+                    execution['roles']['executor']['entry'] = 'cx-sdk'
+                    if damage != 'execution-actor':
+                        execution['episodeId'] = 'another-episode'
+                elif damage == 'execution-roles':
+                    execution['roles'] = None
+                if damage == 'execution-comparison':
+                    result['comparison'] = {'execution': execution}
+                else:
+                    owner = last['facts']['conditions'] if damage == 'execution-tree' else last['facts']
+                    owner['execution'] = execution
+            elif damage == 'revision':
                 last['facts']['subject']['revision'] = '0' * 40
             elif damage == 'tree':
                 result['subject'] = {**original['subject'], 'tree': '0' * 40}
@@ -341,9 +361,11 @@ class ContemporaryContributionTests(unittest.TestCase):
             bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
             del row['currentOutcome']
 
-        matches = ('matching', 'comparison', 'comparison-actor', 'legacy')
+        matches = ('matching', 'comparison', 'comparison-actor', 'legacy', 'execution-ok', 'execution-comparison')
+        mismatches = ('execution-other', 'execution-episode', 'execution-tree', 'execution-package',
+                      'execution-actor', 'execution-roles')
         for damage in (*matches, 'revision', 'tree', 'earlier', 'episode', 'decision', 'context',
-                       'actor', 'malformed', 'foreign-host', 'earlier-actor'):
+                       'actor', 'malformed', 'foreign-host', 'earlier-actor', *mismatches):
             with self.subTest(original=damage):
                 data = copy.deepcopy(report)
                 change(data['currentApplicability'][base], damage)
@@ -364,7 +386,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                     active[damage + 'Sha256'] = '1' * 64
                 with self.assertRaises(ValueError):
                     replay(data)
-        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor'):
+        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other'):
             with self.subTest(admission=damage):
                 actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
@@ -821,6 +843,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             roles = {'observerEntry': observer, 'subjectEntry': worker}
             for owner, valid in [
                 (roles, True), ({'execution': execution}, True), ({'conditions': {'execution': execution}}, True),
+                ({'execution': {'roles': {'coordinator': {'entry': observer}, 'executor': {'entry': worker}}}}, True),
+                ({'execution': {'roles': {'executor': {'entry': observer}}}}, False),
+                ({'execution': {'roles': {'executor': {'host': 'antigravity', 'entry': worker}}}}, False),
                 ({'entry': worker, **roles}, False), ({'subjectEntry': observer}, False),
                 ({'observerEntry': worker}, False), ({'execution': {'entry': worker}}, False),
                 ({'conditions': {'execution': {'worker': {'entry': observer}}}}, False),
@@ -862,6 +887,29 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'obligationToCase': report.get('obligationToCase', {}),
                         'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
                 development._check_case_bindings(current, packages, report, view, pinned=True)
+                for damage in ('missing', 'downgrade', 'version', 'kind', 'direct'):
+                    altered = copy.deepcopy(report)
+                    item = altered['currentParentApplicability'][case['id']]
+                    if damage == 'direct':
+                        altered['currentApplicability'] = {case['id']: item}
+                        del altered['currentParentApplicability'][case['id']]
+                        for binding in item['conditionBindings']:
+                            del binding['role'], binding['originalSources']
+                        for field in ('predicateBindings', 'roles', 'relationships'):
+                            del item[field]
+                        item['claimLimit'] = 'historical-single-entry-function-current-applicability-not-new-execution-or-parent-coverage'
+                    elif damage == 'version':
+                        item['definitionComparison']['currentVersion'] = 'unrelated'
+                    elif damage == 'kind':
+                        item['definitionComparison']['kind'] = 'unsupported'
+                    else:
+                        del item['contemporary']
+                        if damage == 'missing':
+                            del item['definitionComparison']
+                        else:
+                            item['definitionComparison']['kind'] = 'same-base-artifact-identity'
+                    with self.subTest(report=damage), self.assertRaises(ValueError):
+                        development._check_case_bindings(current, packages, altered, view, pinned=True)
                 rows = supported['contemporary']['contributions']
                 for mutation in ('missing', 'duplicate', 'pointer', 'contradicted', 'unresolved', 'source', 'basis'):
                     changed = copy.deepcopy(rows)

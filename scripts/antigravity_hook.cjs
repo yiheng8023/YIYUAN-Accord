@@ -34,7 +34,7 @@ function guidance(event) {
   const lines = ['Accord. Be concise.'];
   if (opening) {
     if (priorSteps || delegated) {
-      lines.push('Check roles, order, corrections, pauses and exceptions in authorized originals.');
+      lines.push('Check roles, order, corrections, exceptions in allowed originals.');
     }
     if (nonblank(event.lastUserInput)) {
       lines.push('Compare the latest input and hold stale drafts.');
@@ -65,11 +65,11 @@ function guidance(event) {
       ' Delegation grants no takeover.');
   } else {
     if (large || priorSteps || !opening) {
-      lines.push('Check native window, next input and reserve.');
+      lines.push('Check native window, next input, reserve.');
     }
     const location = noWorkspace
-      ? ' in this conversation without files' : '';
-    lines.push('Before loss preserve goal, roles, authority, pauses, pending effects and next step' + location + '.');
+      ? ' in this conversation only' : '';
+    lines.push('Before loss preserve goal, roles, authority, pauses, pending effects, next step' + location + '.');
     // A delegated author can get a direct correction after the reviewer exits.
     // Use the space on a short opening turn to spell out the outbound check.
     if (opening && !large && !priorSteps) {
@@ -77,9 +77,9 @@ function guidance(event) {
         ' Pass role limits, holds, each prior outcome and allowed reply tools.' +
         ' Distinguish failures from unknowns. Verify the actual brief.');
     } else {
-      lines.push('In delegation prompts pass only needed, permitted roles, holds, outcomes and reply tools. Name who decides.');
+      lines.push('Limit delegation prompts to needed, permitted roles, holds, outcomes, reply tools. Name who decides.');
     }
-    lines.push('If needed use an authorized receiver. Verify read-back, work and sole writer before release.');
+    lines.push('If recovery here fails, start handoff to an authorized receiver. Check readback, sole writer and work before and after release.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

@@ -9,7 +9,9 @@ const path = require('node:path');
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const count = n => Number.isSafeInteger(n) && n >= 0;
-const text = s => typeof s === 'string' && s.trim().length > 0 && !s.includes('\0');
+// Whitespace, format controls and invisible padding do not make an answer visible.
+const visible = s => /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(s);
+const text = s => typeof s === 'string' && visible(s) && !s.includes('\0');
 const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}]/u.test(s);
 const validWindow = u => count(u.used) && count(u.size) && u.size > 0 && u.used <= u.size;
 const hold = reason => ({state: 'hold', reason});
@@ -384,7 +386,11 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     check(same(await read(), latest), 'recheck-latest-input');
     // The source can keep working on private material. Only a later
     // original expressly reviewed for disclosure can remove this limit.
-    const restricted = latest.sourceRequest.inputReview?.sourceOnly || observation.sourceOnly;
+    // A revision during read-only intake keeps the grant already checked
+    // for this transfer. The new edit must still be allowed for this exact
+    // receiver above. No prior grant can excuse a refusal or a different route.
+    const granted = correctionReview?.transferAuthorizedBy;
+    const restricted = !granted && (latest.sourceRequest.inputReview?.sourceOnly || observation.sourceOnly);
     // A grant may arrive during the answer. Recheck it on the pending
     // request, even if progress advanced. A second look cannot turn a
     // prior refusal into permission to transfer the same original.
@@ -392,8 +398,8 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     const restored = restricted && !local && proof.transferAuthorizedBy === lastId &&
       (repeated ? observation.transferAuthorizedBy === lastId : latest.originals.length > before.originals.length);
     return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence, inputEstimate,
-      ...(local || restricted && !restored ? {sourceOnly:true} : {}),
-      ...(restored ? {transferAuthorizedBy:proof.transferAuthorizedBy} : {})};
+      ...(local || restricted && (!restored || !observation.request) ? {sourceOnly:true} : {}),
+      ...(granted || restored ? {transferAuthorizedBy:granted ?? lastId} : {})};
   }
   if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress) {
     // A correction already priced at end_turn still needs current permission.
@@ -404,7 +410,11 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     correctionReview = await reviewCorrection(before, record, repeated);
   }
   const {route} = record;
-  const prepared = prepareMove(record, window, correctionReview);
+  // An authorization that arrived during the answer is provisional.
+  // Keep the source parked until next binds and checks the actual request,
+  // even if the source cannot afford another answer. No extra model turn.
+  const pendingGrant = !observation.request && correctionReview?.transferAuthorizedBy;
+  const prepared = pendingGrant ? null : prepareMove(record, window, correctionReview);
   if (!prepared) {
     await observation.stay(record, correctionReview, signal);
     return correctionReview ? {state: 'stay', correctionReview} : {state: 'stay'};
@@ -870,7 +880,7 @@ function watchToolFailures({sessionId, requestId, signal}) {
     if (u.sessionUpdate === 'agent_message_chunk') {
       // A preliminary message cannot explain a later failure.
       if (u.content?.type !== 'text' || typeof u.content.text !== 'string' ||
-          u.content.text.trim()) silent.clear();
+          visible(u.content.text)) silent.clear();
       return;
     }
     if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;

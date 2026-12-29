@@ -190,7 +190,17 @@ def _outcome_pointer(pointer):
     return parts
 
 
-def _source_roles_match(value, case, episode):
+def _identity_matches(value, identity):
+    """Match declared original references without requiring optional fields."""
+    if not isinstance(value, dict) or any(value.get(k, v) != v for k, v in identity.items()):
+        return False
+    subject = value.get("subject")
+    return not isinstance(subject, dict) or all(
+        subject.get(part, identity[key]) == identity[key]
+        for part, key in (("revision", "evaluatedRevision"), ("tree", "evaluatedTree")))
+
+
+def _source_roles_match(value, case, identity):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
     host, entry = case["host"], case["entry"]
@@ -204,40 +214,42 @@ def _source_roles_match(value, case, episode):
     subjects = [subject] if subject else _case_subject_entries(case)
 
     def matches(role, expected):
-        return (isinstance(role, dict) and role.get("host", host) == host
-                and role.get("entry", expected) == expected)
+        return _identity_matches(role, {**identity, "entry": expected})
 
     # Execution bindings can be retained on their own or in a full case.
     for node in (value, value.get("conditions")):
         if not isinstance(node, dict):
             continue
-        if (node.get("observerEntry", entry) != entry
+        if (not _identity_matches(node, identity) or node.get("observerEntry", entry) != entry
                 or "subjectEntry" in node and node["subjectEntry"] not in subjects
-                or not _episode_matches(node, episode)):
+                or not _episode_matches(node, identity["episodeId"])):
             return False
         for binding, role in (("liveDevelopmentBinding", "actor"),
                               ("currentDecisionBinding", "observerCarrier")):
             actual = node.get(binding, {})
-            if role in actual and not matches(actual[role], entry):
+            if (not matches(actual, entry) or role in actual and not matches(actual[role], entry)):
                 return False
         actual = node.get("execution", {})
         if not matches(actual, entry):
             return False
         if "worker" in actual and (not subject or not matches(actual["worker"], subject)):
             return False
+        # Execution receipts name their own actors. A supplemental executor
+        # cannot stand in for the case observer or its declared worker.
+        if "roles" in actual:
+            roles = actual["roles"]
+            if not isinstance(roles, dict) or "executor" not in roles:
+                return False
+            for name, actor in roles.items():
+                allowed = subjects if name == "executor" else [entry]
+                if not any(matches(actor, candidate) for candidate in allowed):
+                    return False
     return True
 
 
 def _same_outcome_owner(value, identity, case):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if any(value.get(key, bound) != bound for key, bound in identity.items()):
-        return False
-    subject = value.get("subject")
-    if isinstance(subject, dict) and any(
-            field in subject and subject[field] != identity[key]
-            for field, key in (("revision", "evaluatedRevision"), ("tree", "evaluatedTree"))):
-        return False
-    if not _source_roles_match(value, case, identity["episodeId"]):
+    if not _source_roles_match(value, case, identity):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -1723,7 +1735,22 @@ def _known_limits_match(negatives, refs):
         for row in negatives)
 
 
-def retained_origin_matches(case, item, *, parent=False, selection=None):
+def _applicability_route(contract, case, parent, contemporary):
+    """Use the declared case and scope for initial admission and graph readback."""
+    if not parent:
+        return _impact_eligible(contract, case)
+    claim = _PARENT_CLAIMS.get(case["scope"])
+    if case["scope"] == _SDK_LIFECYCLE_SCOPE:
+        # SDK lifecycle requires the complete v2/v3 contribution, never v1.
+        if not contemporary or case["host"] != "codex" or case["entry"] != "cx-sdk":
+            return False
+        claim = "package-lifecycle"
+    return (claim is not None and contract["schema"] == "yiyuan-accord-development/v5"
+            and contract["acceptance"]["admission"]["schema"] == CURRENT_SCHEMA
+            and case["claims"] == [claim])
+
+
+def retained_origin_matches(contract, case, item, *, parent=False, selection=None):
     """Even an empty derivation retains an original verdict and role bindings."""
     original = item.get("original")
     if not _original_qualification_matches(case, original):
@@ -1747,10 +1774,22 @@ def retained_origin_matches(case, item, *, parent=False, selection=None):
     # The one allowed change of conditions retires the old local Work
     # entry. Rebuild just that ordered list from the retained pointers.
     try:
+        comparison = item["definitionComparison"]
+        require(isinstance(comparison, dict) and set(comparison) == {"kind", "originalVersion", "currentVersion"}
+                and _text(comparison["originalVersion"])
+                and comparison["currentVersion"] == contract["delivery"]["version"])
+        contemporary = comparison["kind"] == "contemporary-original-contribution"
+        require(contemporary == ("contemporary" in item)
+                and _applicability_route(contract, case, parent, contemporary))
+        if not contemporary:
+            old, new = comparison["originalVersion"], comparison["currentVersion"]
+            require((comparison["kind"] == "same-base-artifact-identity"
+                     and _normalized_cache_version(old) == _normalized_cache_version(new))
+                    or (comparison["kind"] == "authorized-v33-final-candidate" and new == "3.3.0"
+                        and re.fullmatch(r"3\.3\.0-dev\.[1-9][0-9]*(?:\+codex\.[0-9]{14})?", old)))
         conditions = case["conditions"]
         deferred = None
-        if (parent and item.get("definitionComparison", {}).get("kind") == "contemporary-original-contribution"
-                and len(item["conditionBindings"]) != len(_condition_leaves(conditions))):
+        if parent and contemporary and len(item["conditionBindings"]) != len(_condition_leaves(conditions)):
             stem = "/selectedModes/chatgpt-desktop/"
             rows = {row["pointer"]: row["originalValue"] for row in item["conditionBindings"]}
             old_case = copy.deepcopy(case)
@@ -1759,8 +1798,6 @@ def retained_origin_matches(case, item, *, parent=False, selection=None):
             require(deferred is not None)
             conditions = old_case["conditions"]
         _condition_bindings(item, conditions, parent, retained, require)
-        contemporary = item.get("definitionComparison", {}).get("kind") == "contemporary-original-contribution"
-        require(contemporary == ("contemporary" in item))
         if contemporary:
             require(_complete_contributions(item["contemporary"]["contributions"],
                                             _condition_leaves(case["expected"]), retained, require))
@@ -1925,19 +1962,8 @@ def _current_impact(root, material, record, original_contract, original, contrac
         | ({"contemporary"} if contemporary else set()))
     require(contemporary or material["schema"] == ("yiyuan-accord-parent-applicability/v1" if parent
                                                  else "yiyuan-accord-current-applicability/v1"))
-    if parent:
-        claim = _PARENT_CLAIMS.get(case["scope"])
-        # SDK reuse requires the complete v2/v3 bridge; v1 stays closed.
-        if contemporary and case["scope"] == _SDK_LIFECYCLE_SCOPE:
-            claim = "package-lifecycle"
-            require(all(v["host"] == "codex" and v["entry"] == "cx-sdk"
-                        for v in (original, case)))
-        require(claim is not None and original_contract["schema"] == contract["schema"]
-                == "yiyuan-accord-development/v5" and all(
-                c["acceptance"]["admission"]["schema"] == CURRENT_SCHEMA
-                and v["claims"] == [claim] for c, v in ((original_contract, original), (contract, case))))
-    else:
-        require(_impact_eligible(original_contract, original) and _impact_eligible(contract, case))
+    require(_applicability_route(original_contract, original, parent, contemporary)
+            and _applicability_route(contract, case, parent, contemporary))
     deferred_condition = None
     if contemporary and _json(original) != _json(case):
         deferred_condition = _deferred_work_local_condition(original, case, entry_selection) if parent else None

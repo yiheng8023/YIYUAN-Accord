@@ -7743,8 +7743,11 @@ function toolUsageMatches(rows, before, binding, model, responseId, pendingId) {
     if (line?.type === 'event_msg' && p?.type === 'model_rerouted') {
       return p.to_model === model && inputOwnerMatches(line, binding.sessionId, binding.turnId);
     }
+    // A repeated start for this same turn does not start a new context.
+    // Preserve earlier IDs and the latest actual model selection.
     if (line?.type === 'compacted' || line?.type === 'session_meta' ||
-        line?.type === 'event_msg' && ['context_compacted', 'task_started'].includes(p?.type)) break;
+        line?.type === 'event_msg' && (p?.type === 'context_compacted' ||
+          p?.type === 'task_started' && !inputOwnerMatches(line, binding.sessionId, binding.turnId))) break;
   }
   return true;
 }
@@ -7762,15 +7765,18 @@ function toolWindowTransition(rows, binding, previous, now) {
     const at = Date.parse(line?.timestamp), ordinal = line?.ordinal;
     // A complete absolute match can stand on its own at the start of
     // a span. Do not cross a turn or rebuild to borrow a predecessor.
+    const start = line?.type === 'event_msg' && p?.type === 'task_started';
+    const repeatedStart = start && inputOwnerMatches(line, binding.sessionId, binding.turnId);
     if (candidate?.exact && !report && (now - at > 60000 || p?.role === 'user' ||
         ['compacted', 'session_meta', 'turn_context'].includes(line?.type) ||
-        line?.type === 'event_msg' && ['context_compacted', 'model_rerouted', 'task_started'].includes(p?.type))) {
+        start && !repeatedStart || line?.type === 'event_msg' && ['context_compacted', 'model_rerouted'].includes(p?.type))) {
       return candidate.transition;
     }
     if (!p || !integer(ordinal) || !integer(at) || at > now || now - at > 60000 ||
         !rolloutUtcTime(line.timestamp) || next && (ordinal + 1 !== next.ordinal || at > next.at) ||
         !inputOwnerMatches(line, binding.sessionId, binding.turnId)) return null;
     next = {ordinal, at};
+    if (repeatedStart) continue;
     if (tokenCountEvent(line)) {
       const info = p.info;
       if (report || !integer(info?.model_context_window) || !info.model_context_window ||
@@ -8560,6 +8566,13 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       latestToken = null;
       pendingGeneration = 'unknown-token-count';
       continue;
+    }
+    // The detailed format belongs to this execution, even when another
+    // model produced its first full report. Preserve the format floor only,
+    // never that model's values or a usable measurement.
+    if (!counterReference && completeCounts(info.total_token_usage) &&
+        executionIdsMatch(info, binding.sessionId, currentTurn, currentRoot)) {
+      counterReference = {counterBasis: 'unconfirmed'};
     }
     if (!windowOwnerMatches(event, binding.sessionId, currentTurn, currentRoot, currentModel, responseUsage?.responseId)) {
       diagnosticPair = null;

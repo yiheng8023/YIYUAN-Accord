@@ -472,7 +472,11 @@ when a new original expressly authorizes the recipient, disclosure and
 work may you return `decision: 'allow'` and set `transferAuthorizedBy` to
 that new original's ID. If it arrived during the prior answer, check
 permission again for the pending request and cite the same new ID in
-both decisions. If a restriction arrives during transfer, stop
+both decisions. A `stay` with a provisional grant keeps the source in
+charge even at its limit. Call `prompt.next` once with the already
+recorded original for that second check before opening a receiver.
+During read-only intake, check later edits against the same recipient
+and scope. Keep the verified grant for edits it covers. Stop on revocation
 and reconcile the writer and earlier disclosures before any further work.
 
 Each `io.review` and `io.release` receipt must match the record's `taskId`,

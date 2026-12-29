@@ -700,6 +700,10 @@ function run(events, expected=[], mode='normal') {
 }
 run([start,fail],[call]);
 run([msg('Checking.'),start,fail,msg('  '),progress,metadata],[call]);
+for (const hidden of ['\u200b', ' \u2060\ufeff\u00ad', '\u200d\ufe0f\u200e', '\u2800']) {
+  run([start,fail,msg(hidden),metadata],[call]);
+}
+for (const seen of ['失败', '🪶', 'خطأ', 'A\u200b']) run([start,fail,msg(seen)]);
 run([{...msg(''),content:{type:'image'}},start,fail,{sessionUpdate:'current_mode_update'}],[call]);
 run([start,{...fail,status:'pending'},fail,{sessionUpdate:'usage_update',size:100,used:99}],[call]);
 const other = {...start,toolCallId:'second',status:'completed'};
@@ -1171,7 +1175,10 @@ async function test(mode) {
   const original='Draft only. No tools. Tuesday.', correction='Move to Friday. Keep everything else.';
   const answer='Tuesday ✨ 🛶';
   const during=mode.startsWith('local-during-');
-  const grant='A new reviewer can check the draft.';
+  const amend=mode.startsWith('local-during-amend'), urgent=mode.startsWith('local-during-tight');
+  const grant='This reviewer may take over the whole draft and any later date edits.';
+  const revoked=mode.endsWith('-revoke');
+  const reviewIds=[];
   let state = {taskId:'draft',sourceId:'author',turnId:'one',owner:'author',revision:0,transfer:null,
     originals:[{id:'a',text:original}],progress:'Draft underway',next:'Draft.',after:'Review.',
     budget:{next:20,anticipated:10,reserve:10,sourceRef:'review'},
@@ -1183,7 +1190,7 @@ async function test(mode) {
   const origin={connectionId:'old',version:'1.6.5',cwd:process.cwd(),session};
   const entry={taskId:'draft',sessionId:'author',turnId:'one',originalId:'a',timeoutMs:5000,origin};
   const drift=mode.startsWith('wire-'), delivered=[];
-  const proof=()=>({taskId:'draft',sourceId:'author',turnId:'one',revision:state.revision,
+  const proof=()=>({taskId:'draft',sourceId:'author',turnId:state.turnId,revision:state.revision,
     receiverId:'peer',transferId:state.transfer.id,evidence:'observed'});
   if(mode==='unbound')delete entry.origin;
   let beforeNotify, loadNotify, loads=0, prompts=[], checks=0, opened=0;
@@ -1241,8 +1248,15 @@ async function test(mode) {
    const costed=early&&(!pendingRequest||mode==='costed-same');
    const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
    const current=record.turnId==='two';
+   if (current) reviewIds.push([record.originals.at(-1).id,pendingRequest?.originalId]);
+   if (record.transfer) {
+     assert.ok(amend);
+     assert.equal(record.transfer.correctionReview.transferAuthorizedBy,'c');
+     return {...proof(),authorityRef:'private',decision:revoked?'source-only':'allow',paused:false,pendingRequest,
+       previousRevision:before.revision,inputEstimate:{tokens:25,remainingTokens:0,sourceRef:'edit'}};
+   }
    const local=mode.startsWith('local-') && !current ||
-     current && (mode==='local-during-deny' && !!pendingRequest || mode==='local-during-late' && !pendingRequest);
+     current && ((mode==='local-during-deny'||urgent&&revoked) && !!pendingRequest || mode==='local-during-late' && !pendingRequest);
    const grantId=pendingRequest && mode==='local-during-stale'?'b':'c';
    const reopen=current && (mode==='local-reopen'||during && (mode!=='local-during-omit'||!pendingRequest));
    return {taskId:'draft',sourceId:'author',turnId:record.turnId,decision:local?'source-only':'allow',
@@ -1255,7 +1269,7 @@ async function test(mode) {
     },
   async connect(){
     opened++;
-    if(!drift) throw Error('controlled unavailable receiver');
+    if(!drift&&!amend) throw Error('controlled unavailable receiver');
     return {async request(method,p,opts) {
       if(method==='initialize') return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.5'}};
       if(method==='session/new') return {sessionId:'peer',models:{currentModelId:'candidate'},modes:{currentModeId:'default'}};
@@ -1263,6 +1277,13 @@ async function test(mode) {
       if(mode==='wire-'+phase)fresh.connectionId='other';
       if(!opts.claimDispatch(state,p))throw Error('declined');
       delivered.push(phase);
+      if(amend&&phase==='checking')state={...state,revision:state.revision+1,originals:[
+        ...state.originals,{id:'d',text:revoked?'Stop sharing; keep this private.':'Change Friday to Saturday.'}]};
+      if(amend&&phase==='checking-update'){
+        assert.equal(state.transfer.correctionReview.transferAuthorizedBy,'c');
+        assert.ok(p.prompt[0].text.includes('Saturday'));
+        throw Error('updated prompt observed');
+      }
       const words=phase==='checking'?JSON.stringify(['Draft','Author','Then review','Friday','No tools','None','Draft.']):'Friday';
       opts.onUpdate({...part('agent',words),sessionId:'peer'});
       opts.onUpdate({...usage(20),sessionId:'peer'});
@@ -1291,7 +1312,7 @@ async function test(mode) {
    if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
    if(mode.startsWith('costed-')) append();
     beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
-    beforeNotify(usage(mode==='local-after'&&prompts.length===2?85:50));return {stopReason:'end_turn'};
+    beforeNotify(usage(mode==='local-after'&&prompts.length===2?85:urgent&&prompts.length===2?70:50));return {stopReason:'end_turn'};
   }};
   const fresh={connectionId:mode==='same'?'old':'new',version:mode==='version'?'1.6.6':'1.6.5',
     cwd:mode==='workspace'?process.cwd()+'-elsewhere':process.cwd(),loadSession:mode!=='resume',
@@ -1367,6 +1388,20 @@ async function test(mode) {
       if(during){
         if(mode==='local-during-progress')state={...state,revision:state.revision+1,progress:'Draft checked.'};
         const step=await handler.next({turnId:'three',originalId:'c'},msg(grant));
+        if(amend||urgent){
+          assert.equal(opened,urgent&&revoked?0:1);
+          assert.deepEqual(reviewIds,amend?[['c',undefined],['c','c'],['d','c']]:[['c',undefined],['c','c']]);
+          if(amend)assert.deepEqual(delivered,revoked?['checking']:['checking','checking-update']);
+          if(urgent&&revoked){
+            assert.equal(step.continuity.reason,'transfer-not-authorized');
+            assert.equal(state.owner,'author');assert.equal(state.transfer,null);
+          }else{
+            assert.equal(state.owner,null);
+            assert.equal(state.transfer.correctionReview.transferAuthorizedBy,'c');
+            assert.equal(state.transfer.pendingRequest.originalId,'c');
+          }
+          return;
+        }
         const moves=['local-during-move','local-during-progress'].includes(mode);
         assert.equal(opened,moves?1:0);
         if(moves){
@@ -1483,6 +1518,7 @@ async function test(mode) {
   'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
   'original-id','original-cwd','original-version','original-ok','first-queue',
   'local-only','local-tight','local-after','local-reopen',
+  'local-during-tight','local-during-tight-revoke','local-during-amend','local-during-amend-revoke',
   'local-during-move','local-during-progress','local-during-stay','local-during-deny',
   'local-during-stale','local-during-omit','local-during-late','metadata','foreign-note','new-mode',
   'count-new','count-zero','count-new-progress','count-zero-progress','costed-same','costed-less','costed-remaining']){
@@ -1569,6 +1605,12 @@ async function test(mode) {
         # The first outbound task can be the only context the author gets.
         # A direct correction need not arrive while the caller is still running.
         first = advice()
+        for stage in ({}, {"initialNumSteps": 5}, {"invocationNum": 8}, {"lastUserInput": "a" * 65536}):
+            primary = advice(**stage)
+            self.assertIn("If recovery here fails, start handoff to an authorized receiver", primary)
+            self.assertIn("readback, sole writer and work before and after release", primary)
+            for parent in (None, "PRIVATE-parent"):
+                self.assertNotIn("start handoff", advice(rootConversationId=parent, **stage))
         for phrase in ("delegation prompt", "only permitted context needed later",
                        "role limits, holds, each prior outcome", "allowed reply tools",
                        "Distinguish failures from unknowns", "Verify the actual brief"):
@@ -1613,7 +1655,7 @@ async function test(mode) {
         for when in ({}, {"invocationNum": 8}, {"initialNumSteps": 5},
                      {"lastUserInput": "a" * 65536}):
             top = advice(**no_folder, **when)
-            self.assertIn("this conversation", top)
+            self.assertIn("this conversation only", top)
             self.assertIn("pending effects", top)
             self.assertIn("sole writer", top)
             self.assertIn("authorized receiver", top)

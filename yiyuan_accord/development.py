@@ -1071,7 +1071,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                                                  readback.get("subject"), packages[cases[case]["host"]]):
                 raise ValueError("applicability differs from the current subject, entry or definition")
             selection = _entry_selection(policy, entries, surfaces.get("modeCatalog")) if case in parents else None
-            if not retained_origin_matches(cases[case], item, parent=case in parents, selection=selection):
+            if not retained_origin_matches(contract, cases[case], item, parent=case in parents, selection=selection):
                 raise ValueError("applicability differs from the original qualification or assigned roles")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
