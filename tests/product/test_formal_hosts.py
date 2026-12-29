@@ -199,6 +199,19 @@ class FormalHostTests(unittest.TestCase):
             with self.subTest(entry=case['entry']):
                 self.assertFalse({guide, *routes} - set(case['oracleFiles']))
 
+    def test_codex_first_contact_tracks_the_declared_local_marketplace(self):
+        contract, _, cases = self.copy_scope("v33-codex-cli-ordinary-delivery")
+        case, = (c for c in cases if "readme-first-use" in c["scenarios"])
+        delivery = next(p for p in contract["delivery"]["hostProjections"] if p["id"] == "codex")
+        path = delivery["marketplace"]
+        self.assertIn(path, case["oracleFiles"])
+        case["oracleFiles"].remove(path)
+        self.assertEqual(admission_contract_errors(contract, historical=True), [])
+        self.assertIn("local marketplace", str(admission_contract_errors(contract)))
+        case["oracleFiles"].append(path)
+        delivery["marketplace"] = "another/marketplace.json"
+        self.assertIn("local marketplace", str(admission_contract_errors(contract)))
+
     def test_first_contact_requires_a_new_reader_at_the_actual_entry(self):
         for scope, entry, other in (("v33-codex-cli-ordinary-delivery", "cx-cli", "cx-desktop"),
                                     ("v33-ag-first-use", "ag-desktop", "ag-cli")):

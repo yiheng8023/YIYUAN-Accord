@@ -8233,6 +8233,7 @@
             "README.md",
             "README.zh-CN.md",
             "docs/user-guide.md",
+            ".agents/plugins/marketplace.json",
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
           ],
@@ -8587,7 +8588,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r399",
+    "revision": "r400",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

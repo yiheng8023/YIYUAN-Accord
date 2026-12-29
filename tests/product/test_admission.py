@@ -1468,6 +1468,28 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                                    for name, value in request["cases"][record["case"]]["case"]["expected"].items()}
         return result
 
+    def test_cli_first_use_cannot_reuse_a_different_local_marketplace(self):
+        cli = "v33-cli-first-use-01"
+        projection = next(p for p in self.contract["delivery"]["hostProjections"]
+                          if p["id"] == "codex")
+        path = projection["marketplace"]
+        with self.history():
+            capture, records = self.capture()
+            self.assertIn(cli, self.assess(self.contract, capture)["acceptedCases"])
+            # Change only the discovery surface outside the installed package.
+            marketplace = self.root / path
+            contents = json.loads(marketplace.read_bytes())
+            contents["plugins"][0]["category"] = "Productivity"
+            marketplace.write_text(json.dumps(contents, ensure_ascii=False, indent=2) + "\n",
+                                   encoding="utf-8")
+            self.git("add", "--", path)
+            self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "commit", "--quiet", "-m", "Change only the local marketplace")
+            self.assertEqual(self.git("diff", "--name-only", "HEAD^", "HEAD"), path)
+            report = self.assess(self.contract, self.replay(records()))
+            self.assertEqual(report["caseRejections"].get(cli), ["execution-dependency-changed"])
+            self.assertIn("v33-ag-first-use-01", report["acceptedCases"])
+
     def test_first_contact_rejects_prior_reading_and_other_entry_facts(self):
         changes = {"v33-cli-first-use-01": {"observedEntry": "cx-desktop"},
                    "v33-ag-first-use-01": {"previouslyReadGuide": True}}

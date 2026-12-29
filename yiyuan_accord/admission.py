@@ -639,6 +639,13 @@ def _formal_host_errors(contract, policy, *, historical):
                     return [f"{case['id']} must verify continuation without asking for or relying on a restatement"]
             if "readme-first-use" not in case["scenarios"]:
                 continue
+            if case["host"] == "codex":
+                # The local marketplace is outside the installed package tree.
+                # A byte-identical package can still have a different entry.
+                marketplace = next((p.get("marketplace") for p in contract["delivery"]["hostProjections"]
+                                    if p["id"] == "codex"), None)
+                if not _locator(marketplace) or marketplace not in case["oracleFiles"]:
+                    return [f"{case['id']} must bind the local marketplace used for first contact"]
             effect = case["expected"]["effect"]
             reader = {"observedEntry": case["entry"], "humanReader": True,
                       "previouslyReadGuide": False, "previouslyUsedAccord": False}
