@@ -250,7 +250,7 @@ The [user guide](user-guide.md#english-user-guide) carries installation, Hook
 trust, privacy and actual entry conditions. ChatGPT desktop Codex, Codex CLI and
 the selected VS Code extension path reuse applicable common mechanisms. Work
 Local can use these mechanisms when its orchestration and execution are local.
-Work Local remains outside the 3.3.24 release scope. Reconcile upstream IDE plugin
+Work Local remains outside the 3.3.25 release scope. Reconcile upstream IDE plugin
 restrictions and native IDE observations by build and function.
 The package's command Hooks and MCP Hooks use local orchestration. Eligible
 cloud-orchestrated Work can use administrator-managed Global MCP Hooks. [OpenAI

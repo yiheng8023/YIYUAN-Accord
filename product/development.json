@@ -2,7 +2,7 @@
   "schema": "yiyuan-accord-development/v5",
   "productId": "yiyuan-accord",
   "phase": "whole-system-optimization-and-functional-closure",
-  "status": "in-development",
+  "status": "candidate-frozen",
   "predecessorSnapshot": "2d09d6d089453d165f5bacb6c1f1492ddfc618aa:product/program.json#/maintenanceCycle/closeoutSnapshot",
   "authority": {
     "basis": "The maintainer authorized 3.3.25 after acceptance, in the existing 3.3.24 distribution and installation scopes. Recheck later corrections, withdrawals and actual prerequisites before each affected action. Personal trust remains with the user.",
@@ -51,7 +51,7 @@
   "cycle": {
     "id": "v3.3-ordinary-entry-functional-development",
     "targetVersion": "3.3.25",
-    "versionState": "development-target-not-published",
+    "versionState": "final-candidate-not-publication-proof",
     "existingHosts": [
       "codex",
       "antigravity"
@@ -59,7 +59,7 @@
     "additionalHostAdaptation": "qualification-only",
     "qualificationHosts": ["claude", "pi", "deepseek-harness"],
     "scopeRule": "Codex and Google Antigravity are both required for this development cycle. Check Desktop, interactive and non-interactive CLI, the official VS Code extension and shared effects separately. Standalone ACP is not an editor result. Keep Claude Code, Pi and DeepSeek Harness in separate qualification. Preserve earlier evidence within its verified scope. Shared defects block all affected packages. Require independent review and an Antigravity review of the same frozen candidate in the pull request.",
-    "sourceDecision": "Use v3.3.24 for both public installation paths. Local development packages have no release status.",
+    "sourceDecision": "Verify both 3.3.25 packages at one candidate commit in isolated environments. Keep v3.3.24 as the public source until v3.3.25 is published and verified.",
     "claudeAdaptation": "candidate-only",
     "futureAdaptationVersion": "undecided",
     "futureAdaptationCandidates": [
@@ -137,15 +137,15 @@
     ]
   },
   "delivery": {
-    "version": "3.3.25-dev.1",
+    "version": "3.3.25",
     "publicInstallationSource": "473ad70bae3ac81a676e9a3e14463796089004c0",
     "rule": "Install from the published tag. Verify installed bytes, actual loading and task effects at the relevant entry. Keep other host previews distinct from released packages.",
     "hostProjections": [
       {
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
-        "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "783ad4d6a110949c6c77dc1fdbae5d2795332da5eb541d2eb192394b35398bc7",
+        "packageVersion": "3.3.25",
+        "packageSha256": "2b18318e705e97892291a87a4b99c88117ef6d4aa8d321f9b355cc7b5d7354dc",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -204,8 +204,8 @@
       {
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
-        "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "b931935a6ac58fe192e470b1bccf2786ae01b4a6a11289d848e9ebbe8a6a5a17",
+        "packageVersion": "3.3.25",
+        "packageSha256": "95a54eb31f72239d10515a7f2f5087cde464257f06f273507a36b5da3bce65ae",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -8655,7 +8655,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r409",
+    "revision": "r410",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

@@ -189,10 +189,29 @@ class FormalHostTests(unittest.TestCase):
         guide = 'docs/user-guide.md'
         routes = {'README.md': 'invited-copy', 'README.zh-CN.md': 'invited-copy-zh'}
         text = (ROOT / guide).read_text(encoding='utf-8')
+        market = '.agents/plugins/marketplace.json'
+        catalog = json.loads((ROOT / market).read_text(encoding='utf-8'))
+        plugin, = (p for p in catalog['plugins'] if p['name'] == 'yiyuan-accord-codex')
+        source = plugin['source']['path'].removeprefix('./')
+        self.assertTrue((ROOT / source / '.codex-plugin/plugin.json').is_file())
         for readme, anchor in routes.items():
             with self.subTest(readme=readme):
-                self.assertEqual((ROOT / readme).read_text(encoding='utf-8').count(f']({guide}#{anchor})'), 1)
-                self.assertEqual(text.count(f'<a id="{anchor}"></a>'), 1)
+                page = (ROOT / readme).read_text(encoding='utf-8')
+                link = f']({guide}#{anchor})'
+                self.assertEqual(page.count(link), 1)
+                # Show the local route before any example prompt that directs
+                # the reader to the public repository or a marketplace command.
+                for line in page.partition(link)[0].splitlines():
+                    if line.lstrip().startswith('> '):
+                        self.assertNotIn('yiheng8023/YIYUAN-Accord', line)
+                    self.assertFalse(line.lstrip().startswith('codex plugin '))
+                tag = f'<a id="{anchor}"></a>'
+                self.assertEqual(text.count(tag), 1)
+                invitation = text.split(tag, 1)[1].split('\n### ', 2)[1]
+                for item in (market, source, f"{plugin['name']}@{catalog['name']}",
+                             '.agents/plugins/yiyuan-accord-antigravity', 'build.json', 'PreInvocation'):
+                    self.assertIn(item, invitation)
+                self.assertNotIn('refs/tags/', invitation)
         cases = [c for c in self.policy['cases'] if 'readme-first-use' in c['scenarios']]
         self.assertEqual({c['entry'] for c in cases}, {'ag-desktop', 'cx-cli'})
         for case in cases:

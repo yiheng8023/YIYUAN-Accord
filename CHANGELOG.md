@@ -1,5 +1,13 @@
 # 更新日志
 
+## 3.3.25
+
+以[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)为准。发布前沿用 [3.3.24](https://github.com/yiheng8023/YIYUAN-Accord/tree/v3.3.24)。[受邀试用](docs/user-guide.md#invited-copy-zh)只核对随附的同版副本。
+
+- **Google Antigravity 增加调用前提醒。** 新增的 Hook 需要 Node.js，可提醒 agent 核对最新输入、更正与在途操作。安装前请自行决定是否允许。ZIP 顶层只有一个插件文件夹，构建记录保存在原包注释中。[安装和更新](docs/user-guide.md#ag-install-zh)
+- **长对话与交接。** Codex 复查迟到的窗口报告，在余量不足时提醒核对下一步与恢复所需空间。交接要核实最新任务、接收方做出的结果和谁还能写。普通桌面能否自主接班，请查[相应入口的观察](research/evaluations/continuity-3325.md#direct-reply-3325)。
+- **更正与复用。** 长委托有删节时标明缺失部分，只补必要内容。复用旧经验时核对原始出处，更正涉及的分工和结果随之重查，仍适用的决定继续有效。[换班对照](research/evaluations/continuity-3325.md#recall-3325)
+
 ## 3.3.24
 
 先核对[发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)。发布前沿用 3.3.23。发布后，ChatGPT/Codex 从正式标签安装，Google Antigravity 从同版发行页下载 ZIP。[使用指南](docs/user-guide.md)
