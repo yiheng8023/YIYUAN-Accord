@@ -1655,6 +1655,11 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       ensureBinding('proposal-channel');
       checkChannelCallbacks();
     }
+    function invalidateSource() {
+      if (!accepting || fault) return;
+      sourceVeto = fault = channelError('PROPOSAL_SOURCE_CHANGED', 'source events do not belong to the queued response');
+      wake();
+    }
     function observe(envelope) {
       if (!accepting || fault || !plainObject(envelope)) return;
       const params = envelope.params;
@@ -1672,10 +1677,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
             envelope.hostVersion !== connectionBinding.hostVersion) {
           throw channelError('PROPOSAL_EVENT_BINDING_CHANGED', 'proposal event connection differs');
         }
-        if (!responseStarted || changed) {
-          sourceVeto = channelError('PROPOSAL_SOURCE_CHANGED', 'source events do not belong to the queued response');
-          throw sourceVeto;
-        }
+        if (!responseStarted || changed) return invalidateSource();
         const event = immutable({method: envelope.method, params});
         if (canonical(event).length > MAX_TEXT) {
           throw channelError('PROPOSAL_EVENT_TOO_LARGE', 'proposal receipt exceeds the bounded event size');
@@ -1704,7 +1706,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       proposalChannelCheck = checkChannelCallbacks;
       // subscribe must replay the caller's ordered journal from this exact
       // request and attach live delivery without a gap (including reconnects).
-      unsubscribe = Reflect.apply(callbacks.subscribe, undefined, [observe, boundRequest]);
+      unsubscribe = Reflect.apply(callbacks.subscribe, undefined, [observe, boundRequest, invalidateSource]);
       if (typeof unsubscribe !== 'function') {
         throw channelError('INVALID_PROPOSAL_SUBSCRIPTION', 'subscribe must return its exact synchronous release function');
       }

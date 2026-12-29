@@ -46,6 +46,7 @@ function createOwnedAppServerConnection(options) {
     for (const abort of [...aborters]) abort(broken);
     input = Buffer.alloc(0);
     listeners.clear();
+    guards.clear();
     detach();
   }
   function assertLive() { if (closed) throw new Error('owned connection is closed'); if (broken) throw broken; }
@@ -108,7 +109,7 @@ function createOwnedAppServerConnection(options) {
       deliver(record);
       // Proposal listeners must see the event before its guard is sampled.
       // Also sample server requests and replies, not only notifications.
-      for (const check of [...guards]) check();
+      for (const check of [...guards]) check(record);
     }
   }
   function onData(chunk) {
@@ -268,6 +269,12 @@ function createOwnedAppServerConnection(options) {
     if (!anchor || !text(threadId) || !text(turnId)) throw new Error('proposal anchor unavailable');
     return sourceGuardSince(anchor, threadId, false, null, turnId);
   }
+  function invalidatesSourceRpc(record, threadId, activeTurn) {
+    const {message} = record;
+    return reboundThreads.get(record) === threadId ||
+      message.params?.threadId === threadId && Object.hasOwn(message, 'id') &&
+      (!activeTurn || message.params.turnId != null && message.params.turnId !== activeTurn);
+  }
   function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
@@ -281,12 +288,10 @@ function createOwnedAppServerConnection(options) {
       }
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
         const record = journal[i];
-        if (reboundThreads.get(record) === threadId) throw new Error('source binding changed after its anchor');
         const {sequence: n, message} = record;
-        if (message.params?.threadId === threadId &&
-            (Object.hasOwn(message, 'id') && (!activeTurn || message.params.turnId != null &&
-              message.params.turnId !== activeTurn) ||
-             message.method === 'turn/started' || sourceBasisChanged(message) ||
+        if (invalidatesSourceRpc(record, threadId, activeTurn) ||
+            message.params?.threadId === threadId &&
+            (message.method === 'turn/started' || sourceBasisChanged(message) ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
                /^(item|rawResponseItem)\//.test(message.method)) ||
              message.method === 'turn/completed' && (!terminal || canonical(message.params) !== canonical(terminal.params)))) {
@@ -341,7 +346,39 @@ function createOwnedAppServerConnection(options) {
     return write(response, deadline, 'proposal response write');
   }
   function proposalChannel(nativeRequest, current) { if (typeof current !== 'function') throw new TypeError('proposal current reader is required'); return frozen({
-    subscribe(listener, suppliedAnchor) { assertLive(); const anchor = requestAnchor(nativeRequest); if (!anchor) throw new Error('proposal anchor is unavailable'); if (typeof listener !== 'function' || requestAnchor(suppliedAnchor) !== anchor) throw new Error('proposal anchor differs from request'); const start = journal.indexOf(anchor) + 1; const live = (event) => listener(event); listeners.add(live); try { for (let i = start; i < journal.length; i++) { const message = journal[i].message; if (text(message.method) && !Object.hasOwn(message, 'id')) live(frozen({connectionId, hostVersion, method: message.method, params: message.params})); } } catch (error) { listeners.delete(live); throw error; } return () => listeners.delete(live); },
+    subscribe(listener, suppliedAnchor, invalidate) {
+      assertLive();
+      const anchor = requestAnchor(nativeRequest);
+      if (!anchor) throw new Error('proposal anchor is unavailable');
+      if (typeof listener !== 'function' || requestAnchor(suppliedAnchor) !== anchor ||
+          invalidate !== undefined && typeof invalidate !== 'function') {
+        throw new Error('proposal anchor differs from request');
+      }
+      const start = journal.indexOf(anchor) + 1;
+      const live = event => listener(event);
+      const {threadId, turnId} = anchor.message.params;
+      // A successful start/resume reply is not a settings notification.
+      // Check these and conflicting RPC requests in the same ordered stream
+      // without manufacturing a native event or consuming the owner's RPC.
+      const check = record => {
+        if (invalidate && invalidatesSourceRpc(record, threadId, turnId)) {
+          try { invalidate(); } catch (error) { fail(error); }
+        }
+      };
+      const stop = () => { listeners.delete(live); guards.delete(check); };
+      listeners.add(live);
+      guards.add(check);
+      try {
+        for (let i = start; i < journal.length; i++) {
+          const record = journal[i], message = record.message;
+          check(record);
+          if (text(message.method) && !Object.hasOwn(message, 'id')) {
+            live(frozen({connectionId, hostVersion, method: message.method, params: message.params}));
+          }
+        }
+      } catch (error) { stop(); throw error; }
+      return stop;
+    },
     respond: (response, deadline) => respondOwned(nativeRequest, response, deadline),
     current(deadline) { assertLive(); if (!Number.isFinite(deadline) || performance.now() >= deadline) return Promise.reject(new Error('proposal current deadline exceeded')); return Promise.resolve(current(deadline)); },
   }); }

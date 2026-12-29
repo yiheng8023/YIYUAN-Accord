@@ -7728,28 +7728,38 @@ function toolNotice(value) {
 
 // A usage sample cannot override the model selected by the host. Only
 // consult declarations already in this read, within the same generation.
-function toolUsageMatches(rows, before, binding, model, responseId, pendingId) {
+function sameToolContext(line, binding, model) {
+  const p = line?.payload;
+  return p?.turn_id === binding.turnId && inputOwnerMatches(line, binding.sessionId, binding.turnId) &&
+    (!Object.hasOwn(p, 'cwd') || text(p.cwd) && samePath(p.cwd, binding.cwd)) &&
+    (!Object.hasOwn(p, 'model') || p.model === model);
+}
+
+// Find the boundary once for both the response IDs and the cumulative
+// counters. A repeated declaration is not a reset. If an older declaration
+// differs, the first declaration in the new context starts the new range.
+function toolUsageBoundary(rows, before, binding, model, responseId, pendingId) {
+  let selectedAt = null, reusedAt = -1;
+  const boundary = index => index === null || reusedAt > index ? null : index;
   for (let i = before - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
-    // Checking only the preceding pair misses A, B, A. Inspect the same
-    // bounded rows used for the model, without an extra transcript read.
-    if (line?.type === 'token_usage_record' &&
+    if (reusedAt < 0 && line?.type === 'token_usage_record' &&
         (p?.response_id === responseId || pendingId && p?.response_id === pendingId) &&
-        nativeExecutionRecord(line, binding, binding.turnId, binding.turnId)) return false;
+        nativeExecutionRecord(line, binding, binding.turnId, binding.turnId)) reusedAt = i;
     if (line?.type === 'turn_context') {
-      return p?.turn_id === binding.turnId && inputOwnerMatches(line, binding.sessionId, binding.turnId) &&
-        (!Object.hasOwn(p, 'model') || p.model === model);
+      if (!sameToolContext(line, binding, model)) return boundary(selectedAt);
+      if (p.model === model) selectedAt = i;
+      continue;
     }
     if (line?.type === 'event_msg' && p?.type === 'model_rerouted') {
-      return p.to_model === model && inputOwnerMatches(line, binding.sessionId, binding.turnId);
+      return boundary(p.to_model === model && inputOwnerMatches(line, binding.sessionId, binding.turnId)
+        ? i : selectedAt);
     }
-    // A repeated start for this same turn does not start a new context.
-    // Preserve earlier IDs and the latest actual model selection.
     if (line?.type === 'compacted' || line?.type === 'session_meta' ||
         line?.type === 'event_msg' && (p?.type === 'context_compacted' ||
-          p?.type === 'task_started' && !inputOwnerMatches(line, binding.sessionId, binding.turnId))) break;
+          p?.type === 'task_started' && !inputOwnerMatches(line, binding.sessionId, binding.turnId))) return boundary(i);
   }
-  return true;
+  return boundary(-1);
 }
 
 // On the existing short tool read, assess the last complete pair. A new
@@ -7767,8 +7777,13 @@ function toolWindowTransition(rows, binding, previous, now) {
     // a span. Do not cross a turn or rebuild to borrow a predecessor.
     const start = line?.type === 'event_msg' && p?.type === 'task_started';
     const repeatedStart = start && inputOwnerMatches(line, binding.sessionId, binding.turnId);
-    if (candidate?.exact && !report && (now - at > 60000 || p?.role === 'user' ||
-        ['compacted', 'session_meta', 'turn_context'].includes(line?.type) ||
+    const sameContext = candidate && !report && line?.type === 'turn_context' &&
+      sameToolContext(line, binding, candidate.model);
+    const sameInput = candidate && !report && line?.type === 'response_item' &&
+      p?.type === 'message' && p.role === 'user' && inputOwnerMatches(line, binding.sessionId, binding.turnId);
+    if (candidate && i === candidate.boundary) return candidate.exact && !report ? candidate.transition : null;
+    if (candidate?.exact && !report && (now - at > 60000 || p?.role === 'user' && !sameInput ||
+        line?.type === 'turn_context' && !sameContext || ['compacted', 'session_meta'].includes(line?.type) ||
         start && !repeatedStart || line?.type === 'event_msg' && ['context_compacted', 'model_rerouted'].includes(p?.type))) {
       return candidate.transition;
     }
@@ -7776,7 +7791,9 @@ function toolWindowTransition(rows, binding, previous, now) {
         !rolloutUtcTime(line.timestamp) || next && (ordinal + 1 !== next.ordinal || at > next.at) ||
         !inputOwnerMatches(line, binding.sessionId, binding.turnId)) return null;
     next = {ordinal, at};
-    if (repeatedStart) continue;
+    // Compare complete pairs only. Never join a measurement to a window
+    // across a steering input or repeated context declaration.
+    if (repeatedStart || sameContext || sameInput) continue;
     if (tokenCountEvent(line)) {
       const info = p.info;
       if (report || !integer(info?.model_context_window) || !info.model_context_window ||
@@ -7806,13 +7823,14 @@ function toolWindowTransition(rows, binding, previous, now) {
         const basis = counterBasis(prior, candidate.measured, candidate.total, candidate.window);
         return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
       }
-      if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window) ||
-          !toolUsageMatches(rows, i, binding, p.model, p.response_id, pending?.response_id)) return null;
+      if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window)) return null;
+      const boundary = toolUsageBoundary(rows, i, binding, p.model, p.response_id, pending?.response_id);
+      if (boundary === null) return null;
       const transition = {ordinal: report.ordinal, high};
       // Even when both totals coincide, a visible preceding pair can
       // contradict this transition. Check before consuming or rearming it.
       const exact = counterBasis(null, measured, total, window) === 'same-counters';
-      candidate = {model: p.model, measured, total, window, transition, exact};
+      candidate = {model: p.model, measured, total, window, transition, exact, boundary};
       report = pending = null;
       continue;
     }

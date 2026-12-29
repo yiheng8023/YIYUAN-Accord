@@ -462,8 +462,9 @@ token units and count each input once. Include handoff overhead in the
 planned span. Without a supported bound, keep the correction local.
 Use `claimed` as the dispatch baseline. Keep any earlier estimate for
 the same revision. Count a new addition beyond that estimate.
-For `prompt.next`, validate and return the exact `pendingRequest` with its
-new `turnId`, `originalId` and `request` digest. A previous approval is insufficient.
+For `prompt.next` and `observer.next`, validate and return the exact
+`pendingRequest` with its new `turnId`, `originalId` and `request` digest.
+A previous approval is insufficient.
 
 If only the source may work, return `decision: 'source-only'` with the
 other fields above before transfer. Retain `sourceRequest.inputReview.sourceOnly`
@@ -473,8 +474,8 @@ work may you return `decision: 'allow'` and set `transferAuthorizedBy` to
 that new original's ID. If it arrived during the prior answer, check
 permission again for the pending request and cite the same new ID in
 both decisions. A `stay` with a provisional grant keeps the source in
-charge even at its limit. Call `prompt.next` once with the already
-recorded original for that second check before opening a receiver.
+charge even at its limit. Call the same prompt or observer's `next` once
+with the recorded original for that second check before opening a receiver.
 During read-only intake, check later edits against the same recipient
 and scope. Keep the verified grant for edits it covers. Stop on revocation
 and reconcile the writer and earlier disclosures before any further work.
@@ -494,9 +495,21 @@ After `next`, verify the old writer's exit. Return `stopped: true` and
 supplied. A missing receipt holds the work. Check actual delivery, exit
 and ownership without repeating a prompt, assignment or stop.
 
-Clients that already send the prompt must provide the complete registered
-pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`
-when the client can give the adapter the original request.
+Choose one dispatch path. Use `sourceTurn` when the adapter can send the
+original request. If the client sends it, register it first. Pass the full
+pre-dispatch record to `watchTurn(source, io, claimed)`. Keep the returned
+observer. Subscribe before sending, forward ordered updates to `observer.update`
+and call `observer.finish(result)` once with the verified terminal reply.
+
+After `finish` returns `stay`, record the new original as for `prompt.next`.
+Call `observer.next({turnId, originalId}, params, {signal})` once within
+the original deadline. At the limit it can transfer after review. If
+`continuity.state` is `stay`, the observer does not register or send the
+new source request. Under the writer lock recheck revision, permission
+and remaining budget. Register the new request with the previous request
+in `sourceRequest.previous` and the returned `continuity.correctionReview`
+in `sourceRequest.inputReview`. Attach a new observer before dispatch.
+On transfer, hold or an uncertain outcome, do not send the source prompt.
 
 On `hold`, read the actual record and inspect any pending effect. A
 `recheck` phase preserves the last observed writer and phase. A newer

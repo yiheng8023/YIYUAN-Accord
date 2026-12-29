@@ -251,6 +251,8 @@ async function exercise(scenario) {
           state.transfer.phase==='working'?'next':'after']);
         if (msg.includes('retained-secret')) throw Error('private');
         notify=onUpdate;
+        assert.match(msg,/You are the designated receiver/);
+        assert.match(msg,/Superseded material is history/);
         assert.match(msg,/Lin checks times only/);
         assert.match(msg,/Old receipt unknown/);
         const material=JSON.parse(msg.split('\n').at(-1));
@@ -260,7 +262,12 @@ async function exercise(scenario) {
         assert.equal(material.progress,state.progress);
         if (state.transfer.phase.startsWith('checking')) {
           assert.match(msg,/one short phrase/);
+          assert.match(msg,/You have no writing authority yet/);
+          assert.doesNotMatch(msg,/You alone write/);
           assert.doesNotMatch(msg,/Present (updated |the )?schedule\.|Check (revised|the final) notice\./);
+        } else {
+          assert.match(msg,/You alone write/);
+          assert.doesNotMatch(msg,/no writing authority yet/);
         }
         assert.doesNotMatch(msg,/Hold this new message locally/);
         if (scenario==='timeout') return new Promise(()=>{});
@@ -1793,6 +1800,8 @@ async function test(mode) {
                      "transition rules", f"version `{manifest['version']}`")
         for package in (preview, files):
             self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
+                         "For `prompt.next` and `observer.next`", "observer.next({turnId, originalId}",
+                         "does not register or send", "sourceRequest.inputReview", "new observer",
                          "claimed, before, record, previousEstimate, pendingRequest",
                          "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
                          "options.claimDispatch(currentRecord, params)", "no intervening wait",

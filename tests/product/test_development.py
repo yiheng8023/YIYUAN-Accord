@@ -1731,7 +1731,7 @@ class ReleaseGraphTests(unittest.TestCase):
             declaration = {"schema": development.CURRENT_SCHEMA,
                 "scopes": [{"id": "ordinary", "claims": ["function", "lifecycle"]},
                            {"id": "isolated", "claims": ["function", "lifecycle"]}],
-                "cases": [{"id": "example", "scope": "ordinary"}],
+                "cases": [{"id": "example", "scope": "ordinary", "claims": ["function"]}],
                 "requiredCoverage": {"function": ["ordinary"]},
                 "acceptanceRequirements": [{"id": "A01", "requiredCoverage": {"function": ["ordinary"]},
                     "outcomeObligations": [{"id": "result", "scope": "ordinary", "claim": "function"}]}]}

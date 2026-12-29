@@ -837,6 +837,65 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return current, case, record, legacy, observed
 
+    @fixtures.with_fixture_history
+    def test_parent_outcome_follows_selected_executor_entry_and_mode(self):
+        base, key = 'v33-whole-host-lifecycle-current-development-02', 'a06-default-custom-install-load-use'
+        current, case, _, observe = self.derived_fixture(base)
+        desktop = 'chatgpt-desktop'
+        self.assertEqual(case['conditions']['selectedModes'][desktop], ['remote'])
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+
+        def change(item, kind):
+            row = item['contemporary']['derivedOutcomes'][0]
+            self.assertEqual(row['obligation'], key)
+            executor = {'host': 'codex', 'entry': desktop, 'profile': {'mode': 'remote'}}
+            effect = {'lifecycle': {'defaultAndCustomInstallTrustLoadUseObserved': True}}
+            facts = {'subjectEntry': desktop, 'execution': {'roles': {'executor': executor}}, 'effect': effect,
+                     'comparison': {'execution': {'roles': {'executor': {'entry': desktop, 'mode': 'work-local'}}}}}
+            if kind == 'local':
+                executor['profile']['mode'] = 'work-local'
+            elif kind == 'conflicting':
+                executor['mode'] = 'chat'
+            elif kind == 'mobile':
+                executor['entry'] = 'chatgpt-mobile'
+            elif kind == 'blank':
+                executor['mode'] = None
+            elif kind == 'legacy':
+                del executor['profile']
+            elif kind == 'wrapped':
+                del facts['execution']
+                executor['mode'] = 'work-local'
+                effect['execution'] = {'roles': {'executor': executor}}
+                facts['effect'] = {'episodeId': item['original']['episodeId'], 'value': effect}
+            row['chain'][-1]['facts'] = facts
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+            del row['currentOutcome']
+
+        def assess(kind):
+            return self.fixture.assess(current, self.mutate(observe, lambda item: change(item, kind), parent=True))
+
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+        self.assertIn(key, report['currentParentApplicability'][base]['derivedOutcomes'])
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'caseBindings': report['caseBindings'],
+                'subject': report['currentParentApplicability'][base]['current']['subject']}
+        for kind in ('remote', 'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
+            valid = kind in ('remote', 'legacy')
+            with self.subTest(graph=kind):
+                data = copy.deepcopy(report)
+                change(data['currentParentApplicability'][base], kind)
+                if valid:
+                    development._check_case_bindings(current, packages, data, view, pinned=True)
+                else:
+                    with self.assertRaises(ValueError):
+                        development._check_case_bindings(current, packages, data, view, pinned=True)
+            if kind in ('remote', 'local'):
+                with self.subTest(admission=kind):
+                    actual = assess(kind)
+                    self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
+                    self.assertEqual(key in actual['currentParentApplicability'][base]['derivedOutcomes'], valid)
+
     def test_capacity_evidence_uses_the_declared_worker_and_observer_in_their_own_roles(self):
         policy = json.loads((Path(__file__).resolve().parents[2] / 'product/development.json')
                             .read_text(encoding='utf-8'))['acceptance']['admission']
@@ -899,11 +958,25 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
                 development._check_case_bindings(current, packages, report, view, pinned=True)
                 for damage in ('missing', 'downgrade', 'version', 'kind', 'direct',
-                               'outcome', 'context', 'qualification', 'analysis', 'source-delta'):
+                               'outcome', 'context', 'qualification', 'analysis', 'source-delta',
+                               'same-package', 'same-tree', 'same-definition', 'same-version'):
                     altered = copy.deepcopy(report)
                     item = altered['currentParentApplicability'][case['id']]
                     finding = item['contemporary']['contributions'][0]
-                    if damage == 'outcome':
+                    if damage in ('same-package', 'same-tree', 'same-definition', 'same-version'):
+                        old, now = item['original'], item['current']
+                        old['subject']['revision'] = now['subject']['revision']
+                        if damage != 'same-tree':
+                            old['subject']['tree'] = now['subject']['tree']
+                        old['qualification']['subject'] = copy.deepcopy(old['subject'])
+                        for field in ('definitionSha256', 'packageSha256'):
+                            if not field.startswith(damage[5:]):
+                                old[field] = now[field]
+                        if damage != 'same-version':
+                            item['definitionComparison']['originalVersion'] = item['definitionComparison']['currentVersion']
+                        if damage == 'same-definition':
+                            old['definitionSha256'] = 'c' * 64
+                    elif damage == 'outcome':
                         finding['currentSources'] = finding['originalSources']
                     elif damage == 'context':
                         item['current']['context']['authority'] = finding['originalSources']

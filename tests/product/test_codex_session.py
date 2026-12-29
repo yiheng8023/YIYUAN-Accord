@@ -177,7 +177,11 @@ function handle(frame) {
     }
     if (frame.id === 104 || frame.id === 105) queueMicrotask(() => emit({method:'turn/completed',
       params:{threadId:'source-1', turn:{id:'source-turn-1', status:'completed', items:[]}}}));
-    if (frame.id === 102 || frame.id === 103) queueMicrotask(() => {
+    if (frame.id === 102 || frame.id === 103) queueMicrotask(async () => {
+      if (mode.startsWith('moving-rebind-')) {
+        const threadId = mode === 'moving-rebind-peer' ? 'independent' : 'source-1';
+        await nativeConnection.transport.request('thread/resume', {threadId}, performance.now()+2000);
+      }
       emit({method:'item/completed', params:{threadId:'source-1', turnId:'source-turn-1',
         item:{type:'dynamicToolCall', id:frame.id === 103 ? 'later-handoff-call' : 'handoff-call', tool:'accord_request_handoff',
           namespace:null, status:'completed', success:true,
@@ -222,6 +226,9 @@ function handle(frame) {
         turn:{id:'target-turn-3', status:'completed', items:[]}}});
     });
     return;
+  }
+  if (frame.method === 'thread/resume' && mode.startsWith('moving-rebind-')) {
+    return response(frame, {thread:{id:frame.params.threadId}, model:'replacement'});
   }
   if (frame.method === 'thread/start') {
     starts.push(frame.params);
@@ -1221,6 +1228,22 @@ class CodexSourceSessionTests(unittest.TestCase):
                 self.assertEqual(r["snapshot"]["phase"], "adopt-target-settle-unknown")
                 self.assertEqual(r["finalScope"]["writerThreadId"], "target-1")
                 self.assertIsNone(r["finalScope"]["activeTransferId"])
+
+    def test_proposal_tracks_source_binding_through_terminal(self):
+        for who in ("source", "peer"):
+            with self.subTest(who=who):
+                r = self.run_case(f"moving-rebind-{who}")
+                methods = [m.get("method") for m in r["sent"]]
+                self.assertEqual(methods.count("thread/resume"), 1)
+                self.assertEqual(r["planCalls"], 1)
+                if who == "peer":
+                    self.assertEqual(r["first"]["status"], "transferred")
+                    continue
+                self.assertEqual(len(r["starts"]), 1)
+                self.assertEqual(methods.count("turn/start"), 1)
+                self.assertNotIn("thread/unsubscribe", methods)
+                self.assertEqual(r["snapshot"]["status"], "failed")
+                self.assertEqual(r["second"], "SESSION_FAILED")
 
     def test_proposal_fault_stops_source_and_target_request_effects_at_live_boundaries(self):
         for phase, request_id in (('source', 105), ('target', 200)):

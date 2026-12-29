@@ -253,12 +253,12 @@ const progress=begin()([...firstHigh,clock(),record('response_item',{type:'custo
      ...pair(2300,firstHigh).slice(0,1)]);
 // A stale total that started ahead can land exactly on today's thread count.
 // It must neither consume a high notice nor rearm it on a stale low.
-function collision(used) {
+function collision(used, between=[]) {
   const call=begin(), older=pair(used,used<2000?firstHigh:undefined);
   const current=pair(used,older), real=pair(2300,current);
   const prior=used<2000 ? call(firstHigh) : null;
   older.at(-1).payload.info.total_token_usage={...current[0].payload.thread_token_usage};
-  return [prior,call([...older,...current]),call(real),call([])];
+  return [prior,call([...older,...between,...current]),call(real),call([])];
 }
 const collisions=[collision(2001),collision(1400)];
 const genuine=pair(2100,firstHigh);
@@ -309,6 +309,19 @@ const increments=[shifted(1750,2001),shifted(1750,2001,(a,b)=>b.at(-1).payload.i
   shifted(1750,2001,(a,b)=>a.at(-1).payload.info.model_context_window=3500),
   shifted(1750,2001,(a,b)=>a.push(record('event_msg',{type:'context_compacted'})))];
 const turn=(model='test-model',turn=turn_id)=>record('turn_context',{turn_id:turn,model,cwd:base.cwd});
+const newContext=[];
+for (const toLow of [false,true]){
+  const call=begin(), prior=pair(toLow ? 2100 : 1400);
+  const current=pair(toLow ? 1400 : 2100,prior);
+  current[0].payload.response_id=prior[0].payload.response_id;
+  const a=call([turn(),...prior]), b=call([turn(),...current]), c=call(pair(2100,current));
+  newContext.push([!!a,!!b,!!c]);
+}
+const reread=begin()([turn(),...firstHigh,turn(),...duplicate]);
+const valid=begin()([turn(),...firstHigh,turn(),...genuine]);
+collisions.push(collision(2001,[turn()]),collision(1400,[turn()]));
+const steering=record('response_item',{type:'message',role:'user',turn_id,content:[]});
+collisions.push(collision(2001,[steering,turn()]),collision(1400,[steering,turn()]));
 const rerouted=to_model=>record('event_msg',{type:'model_rerouted',turn_id,to_model});
 function withModel(ctx, series, pre=[]) {
  const probe=begin();
@@ -344,7 +357,7 @@ const bindings=[
  withModel([turn('other')],[...firstHigh,genuine[0]])
 ];
 console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,bindings,
-  extended,extendedSizes,overLimit,overLimitSizes,collisions,exact,gaps,repeats}));
+  extended,extendedSizes,overLimit,overLimitSizes,collisions,reread,valid,newContext,exact,gaps,repeats}));
 """
             result = subprocess.run(
                 ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
@@ -353,6 +366,10 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             self.assertEqual(data['p'], 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.')
             self.assertEqual(data['firstSizes'], [16384, 65536])
             self.assertEqual(data['repeats'], [[False, False, True], [True, False, False]] * 4)
+            for case, expected in (("reread", None), ("valid", data["p"]),
+                                   ("newContext", [[False, False, True], [True, False, False]])):
+                with self.subTest(repeated_context=case):
+                    self.assertEqual(data[case], expected)
             # A contradictory host model cannot consume the next good
             # notice, or rearm an existing one on a spurious low reading.
             rejected = [False, True, [16384]]
@@ -372,7 +389,7 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             self.assertEqual(data['progress'], data['p'])
             self.assertEqual(data['exact'], data['p'])
             self.assertEqual(data['collisions'], [[None, None, data['p'], None],
-                                                   [data['p'], None, None, None]])
+                                                   [data['p'], None, None, None]] * 3)
             self.assertEqual(data['increments'], [data['p'], None, None, None, None, None, None])
             self.assertEqual(data['extended'], data['p'])
             self.assertEqual(data['extendedSizes'], [16384, 49152, 65536])

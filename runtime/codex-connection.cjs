@@ -1,3 +1,3 @@
 'use strict';
-// Packaged implementation SHA256: 332ab5aa0cbea7d890a24483ab76fa9ed08929e22fbd2946d23fa4ee76d133ce
+// Packaged implementation SHA256: 8e2933955f884aeed3f3b50bb714d0b24abaaf82ba533c7f7d80c93d741270ec
 module.exports = require('../plugins/yiyuan-accord-codex/runtime/codex-connection.cjs');

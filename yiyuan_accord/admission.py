@@ -200,7 +200,23 @@ def _identity_matches(value, identity):
         for part, key in (("revision", "evaluatedRevision"), ("tree", "evaluatedTree")))
 
 
-def _source_roles_match(value, case, identity):
+def _narrow_executors(choices, actor, field):
+    """Intersect explicit declarations on one outcome path, never its comparisons."""
+    for entry, mode in tuple(choices):
+        if field in actor and actor[field] != entry:
+            choices.discard((entry, mode))
+            continue
+        # Only mixed entries have a mode catalog. A legacy receipt may
+        # omit mode, but two explicit locations must agree with selection.
+        if mode is not None:
+            profile = actor.get("profile")
+            if (actor.get("mode", mode) != mode
+                    or isinstance(profile, dict) and profile.get("mode", mode) != mode):
+                choices.discard((entry, mode))
+    return bool(choices)
+
+
+def _source_roles_match(value, case, identity, choices):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
     host, entry = case["host"], case["entry"]
@@ -221,7 +237,7 @@ def _source_roles_match(value, case, identity):
         if not isinstance(node, dict):
             continue
         if (not _identity_matches(node, identity) or node.get("observerEntry", entry) != entry
-                or "subjectEntry" in node and node["subjectEntry"] not in subjects
+                or not _narrow_executors(choices, node, "subjectEntry")
                 or not _episode_matches(node, identity["episodeId"])):
             return False
         for binding, role in (("liveDevelopmentBinding", "actor"),
@@ -244,12 +260,14 @@ def _source_roles_match(value, case, identity):
                 allowed = subjects if name == "executor" else [entry]
                 if not any(matches(actor, candidate) for candidate in allowed):
                     return False
+                if name == "executor" and not _narrow_executors(choices, actor, "entry"):
+                    return False
     return True
 
 
-def _same_outcome_owner(value, identity, case):
+def _same_outcome_owner(value, identity, case, choices):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if not _source_roles_match(value, case, identity):
+    if not _source_roles_match(value, case, identity, choices):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -260,12 +278,12 @@ def _same_outcome_owner(value, identity, case):
     return True
 
 
-def _outcome_value(expected, pointer, *, identity=None, case=None):
+def _outcome_value(expected, pointer, *, owner=None):
     value = expected
     for part in (*_outcome_pointer(pointer), None):
         # Only explicit ownership on the selected path binds the result.
         # A sibling can describe another participant or a comparison.
-        if identity and isinstance(value, dict) and not _same_outcome_owner(value, identity, case):
+        if owner is not None and isinstance(value, dict) and not owner(value):
             return _FOREIGN_SOURCE
         if part is None:
             return value
@@ -287,18 +305,28 @@ def _source_outcome(facts, pointer, original, case):
                 "evaluatedTree": original["subject"]["tree"],
                 **{k: original[k] for k in ("packageSha256", "recordSha256", "definitionSha256")}}
 
+    modes = case["conditions"].get("selectedModes", {})
+    choices = {(entry, mode) for entry in _case_subject_entries(case)
+               for mode in modes.get(entry) or (None,)}
+    worker = case["conditions"].get("execution", {}).get("worker")
+    if isinstance(worker, dict) and worker.get("entry"):
+        choices = {(worker["entry"], None)}
+
+    def owner(value):
+        return _same_outcome_owner(value, identity, case, choices)
+
     observations = []
     for source in (facts, facts.get("facts")):
         if not isinstance(source, dict):
             continue
         facet = source.get(facet_name)
-        direct = _outcome_value(source, pointer, identity=identity, case=case)
+        direct = _outcome_value(source, pointer, owner=owner)
         if direct is _FOREIGN_SOURCE:
             return direct
         if direct is not _MISSING_OUTCOME:
             observations.append(direct is True)
         if isinstance(facet, dict) and "value" in facet:
-            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, identity=identity, case=case)
+            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, owner=owner)
             if wrapped is _FOREIGN_SOURCE:
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
@@ -1823,6 +1851,13 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
         require(isinstance(comparison, dict) and set(comparison) == {"kind", "originalVersion", "currentVersion"}
                 and _text(comparison["originalVersion"])
                 and comparison["currentVersion"] == contract["delivery"]["version"])
+        current = item["current"]
+        if original["subject"]["revision"] == current["subject"]["revision"]:
+            # A release graph can lack the original checkout. Even then
+            # one revision cannot have two trees or host projections.
+            require(all(original[key] == current[key] for key in
+                        ("subject", "definitionSha256", "packageSha256"))
+                    and comparison["originalVersion"] == comparison["currentVersion"])
         contemporary = comparison["kind"] == "contemporary-original-contribution"
         require(contemporary == ("contemporary" in item)
                 and _applicability_route(contract, case, parent, contemporary))
