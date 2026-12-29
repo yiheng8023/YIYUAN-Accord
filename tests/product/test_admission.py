@@ -1603,6 +1603,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             manifest.write_text(json.dumps(contents), encoding='utf-8')
             self.update_package_identity(contract)
         self.commit(contract)
+        self.assertLessEqual((self.root / DEVELOPMENT_FILE).stat().st_size, a._LIMIT)
         capture, records = self.capture()
         original_report = self.assess(contract, capture)
         self.assertIn(case["id"], original_report["acceptedCases"], original_report)
@@ -1637,6 +1638,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         if 'packageFiles' in case:
             self.git('update-index', '--chmod=+x', '--', helper.relative_to(self.root).as_posix())
         self.commit(contract)
+        self.assertLessEqual((self.root / DEVELOPMENT_FILE).stat().st_size, a._LIMIT)
         state = {}
 
         def observer(request):
@@ -1982,7 +1984,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         contract = deepcopy(self.contract)
         case_id = 'v33-system-integration-live-development-01'
         case = admission_row(contract, 'cases', case_id)
-        case['conditions']['syntheticCapacity'] = {str(i): '界' * 800 for i in range(100)}
+        # Keep the twin contract below the source limit. In each binding,
+        # two 600-character values plus 1,600 of basis still total 2,800.
+        case['conditions']['syntheticCapacity'] = {str(i): '界' * 600 for i in range(100)}
         twin_case = deepcopy(case)
         twin_case['id'] += '-capacity-twin'
         if twin:
@@ -2000,7 +2004,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 material = result['parentApplicability'][case_id]
                 for row in material['conditionBindings']:
                     if row['pointer'].startswith('/syntheticCapacity/'):
-                        row['basis'] = '界' * 1200
+                        row['basis'] = '界' * 1600
                 self.sign_parent_material(material)
                 if twin:
                     from yiyuan_accord.admission import _definition, _hash
