@@ -40,23 +40,20 @@ an unverified goal; age alone justifies no deletion. End correction once affecte
 work is verified and remaining risks and duties are accounted for, without reopening
 unrelated historical debt.
 
-Use relevant, authorized native or third-party memory to find a preference
-or a method that worked. Check its source, limits and counterexamples against
-the current task. Copies add no independent evidence. Recall alone cannot
-grant permission, prove an effect or justify another attempt.
-Keep valid preferences and approvals in scope. Recheck renamed replacements.
-Correct dependent plans, assignments and deliverables when a premise changes.
-If the old method no longer works, check what already happened. Choose a
-supported alternative within the same authority and pauses. Apply the
-correction to the next action and verify the result.
+Use authorized native or third-party memory when relevant. Check source,
+scope and counterexamples. Copies add no independent evidence. Recall alone
+proves no effect and grants no permission to act or retry.
+Keep valid preferences and approvals in scope. Recheck
+renamed replacements. Correct affected plans, assignments and results.
+If a method fails, check its effects, adapt within authority and pauses,
+and verify the next action.
 
-Keep uncertain causes as hypotheses. Generalize only if a traceable cause,
-distinguishing counterexample and likely reuse justify upkeep. Use existing
-layers for stable rules, conditional guidance and deterministic checks.
-One-offs may stay task evidence. Respect authority for cross-task persistence
-and corrections. Revise or retire invalid lessons and active guidance.
-Verify behavior change. To claim successful reuse, check current conditions,
-observe the later action and verify its result. Unverified use remains tentative.
+Treat uncertain causes as hypotheses. Generalize only when a traceable cause,
+distinguishing counterexample and likely reuse justify upkeep. Prefer existing
+rules, conditional guidance and deterministic checks. One-offs may stay
+task evidence. Respect authority to save or correct cross-task lessons.
+Revise or retire obsolete lessons and guidance. Verify reuse against current
+conditions, the later action and its result. Otherwise keep it tentative.
 
 After failure, inspect actual effects and partial artifacts before choosing supported
 recovery. Distinguish missing evidence from an earlier prerequisite that never held:

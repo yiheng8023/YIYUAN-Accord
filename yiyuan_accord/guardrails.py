@@ -877,9 +877,13 @@ def check_generated_projection(projection, files, digest, version, *, checkout=N
     skills = [expected["skill"], *expected["supportingSkills"]]
     members = {expected["manifest"], expected["contract"], *skills, *expected["legalFiles"],
                *expected["referenceFiles"], *expected["metadataFiles"], *expected["mechanismFiles"]}
-    if (projection != expected or members != files.keys()
-            or any(len(files[path]) > expected["maxSkillBytes"] for path in skills)):
+    if projection != expected or members != files.keys():
         raise ValueError("generated package differs from the declared host projection")
+    limit = expected["maxSkillBytes"]
+    for path in skills:
+        size = len(files[path])
+        if size > limit:
+            raise ValueError(f"generated Skill exceeds budget: {path} ({size} > {limit} bytes)")
 
 
 def _generated_host(root, projection, identity, errors):
@@ -1163,8 +1167,11 @@ def validate_host_projection(
     if valid_skill_budget:
         for locator in supporting_locators:
             path = repository_relative_path(root, locator)
-            if path is not None and path.is_file() and path.stat().st_size > max_bytes:
-                errors.append(f"{prefix} supporting Skill exceeds budget: {locator}")
+            if path is not None and path.is_file():
+                size = path.stat().st_size
+                if size > max_bytes:
+                    errors.append(f"{prefix} supporting Skill exceeds budget: {locator} "
+                                  f"({size} > {max_bytes} bytes)")
     if package_digest != projection.get("packageSha256"):
         errors.append(f"{prefix} package digest is not approved by program")
     forbidden = projection.get("forbiddenPaths")

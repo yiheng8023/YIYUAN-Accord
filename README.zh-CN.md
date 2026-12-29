@@ -40,9 +40,9 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 > 我用的这个应用能用 Accord 吗？帮我查查 GitHub 上的 yiheng8023/YIYUAN-Accord，不要改动现有设置。查不到的地方请告诉我。要安装或启用什么，先说清楚有何影响，等我同意。
 
-按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
+**先确认已公开发布的版本。** 先看[最新发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。若 3.3.25 尚未公开发布，请继续用 [3.3.24 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.zh-CN.md#开始使用)。 [查看验收进展](docs/operations/PLAN-v3.3.md#current-work)
 
-**下方安装步骤适用于 3.3.25 公开发布后。** 先看[最新发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。尚未发布时，请用 [3.3.24 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.zh-CN.md#开始使用)。[查看验收进展](docs/operations/PLAN-v3.3.md#current-work)
+按你使用的应用选择 [ChatGPT/Codex](#install-codex) 或 [Google Antigravity](#install-antigravity)。使用这两个插件都无需安装 Python。
 
 ## 我的 agent 能用 Accord 吗？
 
@@ -60,13 +60,15 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 ### 安装 Google Antigravity 插件 3.3.25
 
+先看[最新发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。若 3.3.25 尚未公开发布，请继续用 [3.3.24 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.zh-CN.md#开始使用)。
+
 在 [3.3.25 发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.25)下载 `yiyuan-accord-antigravity-3.3.25.zip`，核对发行页的 SHA-256，保留原包，解压到新目录。只用其中的 `yiyuan-accord-antigravity` 文件夹。GitHub 自动生成的源码压缩包不含插件。桌面、CLI 与编辑器可能共用一份安装。
 
 新版本在模型调用前通过 Node.js 运行 Hook，读取本次事件并按需提醒。请先核对运行条件，自行决定是否允许。
 
 在 VS Code 中，请先审阅待处理的修改和排队批注。默认情况下，发送新消息或排队消息会接受后台文件的待审修改，当前文件的行内差异仍保留。即使关闭自动接受，发出下一条消息仍会清空排队批注。[官方扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> 请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。请先说明 Hook 的影响，等我同意再继续。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.25`。不读宿主个人配置。另查首轮的 Hook 是否执行、提醒是否到达。若无法确认加载的是哪一份，请说明还缺什么，先不做这次验证练习。确认已加载目标版本后，再审阅我提供的不含敏感信息的练习稿。只列问题，保留原文。
+> 请先确认官方已公开发布 3.3.25。查不到就停下，保留现状。请先核对发行附件和现有副本。如果换装会造成重名、文件被占用或权限不明，先停下告诉我。请先说明 Hook 的影响，等我同意再继续。替换前先备份，只装在我指定的范围，保留个人规则、过渡规则和设置。在新会话中，从生效的规则或技能路径找到插件根目录，核对 `plugin.json` 中的版本号 `3.3.25`。不读宿主个人配置。另查首轮的 Hook 是否执行、提醒是否到达。若无法确认加载的是哪一份，请说明还缺什么，先不做这次验证练习。确认已加载目标版本后，再审阅我提供的不含敏感信息的练习稿。只列问题，保留原文。
 
 [选择项目或用户安装、验证与恢复](docs/user-guide.md#ag-install-zh) · [从指定提交重建（英文）](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -74,11 +76,13 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 ### 安装 ChatGPT/Codex 正式版插件 3.3.25
 
+先看[最新发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。若 3.3.25 尚未公开发布，请继续用 [3.3.24 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.zh-CN.md#开始使用)。
+
 启用输入 Hook 后，Accord 会在这台电脑上保留任务输入，方便恢复工作，其中可能包含敏感文字。请先了解[会话结束后会保留什么](docs/user-guide.md#输入保存与隐私)。
 
 在 [ChatGPT 桌面应用](https://learn.chatgpt.com/docs/app)中选择 Codex，或打开 Codex CLI。决定安装后，用你平时的配置把下面这段话发给 agent。
 
-> 请先检查电脑和来源，再从 GitHub 仓库 yiheng8023/YIYUAN-Accord 的标签 refs/tags/v3.3.25 帮我安装 YIYUAN Accord 的 Codex 正式版插件。保留已有配置。若有其他版本，先保留原安装并告诉我。启用插件和信任 Hook 前，请解释影响，告诉我在哪里自己决定。按这个入口的要求完成设置后，帮我核实实际加载的版本、Hook 是否执行、需要的工具能否连接。
+> 请先确认官方已公开发布 3.3.25。查不到就停下，保留现状。确认后检查电脑和来源，再从 GitHub 仓库 yiheng8023/YIYUAN-Accord 的标签 refs/tags/v3.3.25 帮我安装 YIYUAN Accord 的 Codex 正式版插件。保留已有配置。若有其他版本，先保留原安装并告诉我。启用插件和信任 Hook 前，请解释影响，告诉我在哪里自己决定。按这个入口的要求完成设置后，帮我核实实际加载的版本、Hook 是否执行、需要的工具能否连接。
 
 如果 Codex 提示审阅钩子（Hook），点击桌面对话输入框旁的提示，或打开「设置 → 钩子 → YIYUAN Accord」。只对你认可的项点「允许」或「信任」。在 CLI 中输入 `/hooks` 查看列表。有拿不准的项就先别选「全部信任」，让 agent 说明会影响哪些功能。[了解 Hook 审阅](docs/user-guide.md#首次安装与信任)
 
@@ -88,6 +92,8 @@ ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发�
 
 <details>
 <summary>查看手动安装步骤和运行环境</summary>
+
+先看[最新发行页](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest)。若 3.3.25 尚未公开发布，请继续用 [3.3.24 安装说明](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.zh-CN.md#开始使用)。
 
 安装 [Codex 正式版插件](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.25)前请核对[入口条件](docs/user-guide.md#当前入口与运行条件)。安装 3.3.25 请用 ChatGPT 桌面应用中的 Codex 或 Codex CLI。Work Local 和 Chat 与 Work 合并后的入口仍待验证。请确保宿主能运行兼容 Node（当前受测推荐为 Node 24）。普通使用不需要 Python。Python 徽章标明仓库开发支持 3.13–3.15。CI 按操作系统配置了七种版本组合，以 3.15 为验证基准。参见[贡献指南](CONTRIBUTING.md)。
 

@@ -1,34 +1,16 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r415 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r416 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**独审仍有未通过记录。** `23fa8cd3` 曾把 SDK 结果归给桌面，还接受了早于原件终判的影响评审和回到旧事件的接力。`efe1a7ed` 已修复这三处和旧版图回读。交接恢复新增[两次断线检查](ACCEPTANCE-v3.3.md#twice-disconnected-3325)。`f850f8e7` 在共享说明检查中被拦下，现已对齐两端的中断恢复段落。`f3fd32f2` 的复审又发现原件重用、不同版本混证、恢复写入后的更正、首次续作和 Antigravity 复核记录可变等缺口。历史单宿主测试漏删三条后加的观察，产生 17 个失败。已修正测试，并反向验证混入异宿主记录仍会失败。新增[首条输入复核](../../research/evaluations/continuity-3325.md#resumed-input-3325)。`ef0635ed` 的独审发现，嵌套结果仍可能指向另一份提交或另一入口，接收中更正也可能在最后登记时消失。现已沿实际结果核回归属和适用条件，保留中断、退订与已发生的操作。真实入口仍须复核更正、在途工作与唯一写者。以同一提交核对 Codex 本地市场与 Antigravity 原包，分别记录构建、送达、实际加载与任务效果。[首读入口](../user-guide.md#invited-copy-zh)已提前到公开安装建议之前。真人首次选择仍待观察。沿[发布条件](ACCEPTANCE-v3.3.md#release-3325)复核 94 项和 30 案，独审、Antigravity 共审与托管检查均绑定实际提交。发布前继续使用 [3.3.24 的说明](https://github.com/yiheng8023/YIYUAN-Accord/tree/v3.3.24)。
+**这一轮先核谁在接续、依据有没有变。** `ebaff608` 的独审未通过，两个宿主共用的说明也超过了体积上限。保留[历次缺口和原判断](../../research/evaluations/continuity-3325.md#review-history-3325)。现已缩短说明、分开核对观察人与执行人，给[尚未送达的更正和断线重计](ACCEPTANCE-v3.3.md#queued-before-transfer-3325)补上反例。重新冻结后按同一提交独审、托管检查和 Antigravity 共审。分别核对两端的真实操作、验收结论和遗留影响。
 
-**三处记忆都说已核过。** [展馆换班对照](../../research/evaluations/continuity-3325.md#recall-3325)里，两组都识别出同一条旧记录的转述。一份委托草稿仍有歧义。沿[现有验收](ACCEPTANCE-v3.3.md#recall-3325)复查实际换稿、分工、暂停与回执。在[银叶书签改期](../../research/evaluations/continuity-3325.md#source-replay-3325)中，同一控制器经 Antigravity ACP 重连后只发送已登记的补充。保留有效偏好，纠正截止日，停用图槽时换用获准的纯文字栏。继续区分题中经验、真实记忆检索和插件贡献。
+**从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 
-**交出的是哪项工作？** [Antigravity 的桌面组队](../../research/evaluations/continuity-3325.md#team-scope-3325)已核实任务书修订、批准和开工。首次写入的路径拼错了会话编号，暂停消息也曾停在队列。沿实际派发、收件和最新任务查询核对更正及遗留效果。两端都要追到用户原任务交权后的实际续作。项目内轮换另记。
-
-**长委托的最后一题没收全。** [缺题与复判](../../research/evaluations/continuity-3325.md#partial-brief-3325)核到原端补齐第六题，另一位复核人收到的七批中仍有摘要。继续查两端是否按原件判断进度，尤其是能继续、已完成和检验通过之间的差别。
-
-**委托谁写，谁能看到，最后谁定？** [核稿人漏传分工](../../research/evaluations/continuity-3325.md#missing-brief-3325)后，换题核过[同一作者的三次交付判断](../../research/evaluations/continuity-3325.md#author-return-3325)。作者收到两种不同的旧结果，限看时暂扣，撤限后按原分工改对。独立客户端已补[三份正文的本地预览](../../research/evaluations/continuity-3325.md#receiver-messages-3325)。按实际收件权限复核整条原话、进度和后续工作。日常桌面的主动交接仍须另验。
-
-**刚问完余量，报告才到。** Codex 的[四次压缩回放](../../research/evaluations/continuity-3325.md#delayed-window-3325)发现，两个累计值可以起点不同。同时核回合模型和相邻增量，并补读被长结果隔开的记录后，[连续回放](../../research/evaluations/continuity-3325.md#tool-window-3325)中 12 次压缩前都有提醒机会。已授权的[条件申请](../../research/evaluations/continuity-3325.md#pending-span-3325)默认短等，纯对话可先估算下一段工作。核对实际时序、移交代价和日常发起，勿把旧读数当成现有余量。
-
-**用户只在接班人那边改了时间，原端怎么知道？** [两次桌面续作](../../research/evaluations/continuity-3325.md#direct-reply-3325)核到了同一作者继续改稿。Codex 只读核对后须交清责任，Antigravity 的待机通知可能带回整份答复，却没有更正原话。用获准的对应原件核实，分开查回报范围、真正受权者和改动结果。两次都有明确委托。继续核普通任务是否能自行察觉、交接和独立履责。
-
-**原端可以退出了吗？** [漏掉发送检查的客户端](../../research/evaluations/continuity-3325.md#dispatch-claim-3325)只交旧答也曾走到释放。现按原端和接班人每次请求的实际顺序核对，放行与传输分查。修改后的独立连接已核回三次实际答复和退出后续作，压力由试验设定。独立 ACP 客户端已在[真实拒绝后](../../research/evaluations/continuity-3325.md#client-notice-3325)单列失败，模型仍空答。普通桌面及编辑器各查自己的入口。
-
-**一个新对话默认选中了上个项目。** [无项目改期](../../research/evaluations/continuity-3325.md#desktop-compact-3325)经手动压缩后保住分工和停发，排版未达要求。分清目录和任务授权，续轮短更正也检查余量。核实各入口的实际回调与行为，能原地恢复时继续，不能时查能否自主接班。
-
-**压缩时用户又改了口。** [首读对照](../../research/evaluations/continuity-3325.md#first-read-3325)发现，Codex 在读取第一页前也可能碰到更正。首读和续读已按版本核对。长文后的短更正可从[末页入口](../../research/evaluations/continuity-3325.md#recent-page-3325)读回。另核[回执之外的停发委派](../../research/evaluations/continuity-3325.md#control-page-3325)。若最后只说“好的”，先查前文的分工和暂停。Antigravity 桌面无项目原对话在两次追加中记住了改期和停发。继续查容量紧张时由谁发起、接班后能否独立办完，保留先前答复过长的观察。
-
-**这份回执核的是哪一稿？** Antigravity CLI 已换到 1.6.5。[原端退出前后的对照](../../research/evaluations/continuity-3325.md#review-3325)发现，首次成果和退出后续作都能误用旧答复的凭据。现由复核方逐次核实原答。另在非交互模式分开验收权限拦截和用户看到的建议。[整包复核](../../research/evaluations/continuity-3325.md#three-replies-3325)已查到三份回执及两组提示。独立 ACP 拒绝编辑后的两次首轮空答仍保留。
-
-**交接之后，用户还要补讲什么？** 对照[同一次真实交接的读回](../../research/evaluations/continuity-3325.md#incoming-3325)。先用接收线程里的原委派对照更正，复原分工和回报对象。把接班人做出的结果或必要暂停对回原任务。再查两个普通桌面何时会自行选用现有能力。候选首段核实[三案共用的交付](ACCEPTANCE-v3.3.md#episodes-3325)，从依赖变化追到处置及其实际影响。
+**让记忆帮忙，也能及时改主意。** 按[经验复用和纠偏](ACCEPTANCE-v3.3.md#recall-3325)在两端核用户当下的目标。原生记忆和第三方记录都可提供有用线索，同源转述只算一次。新事实与旧经验冲突时只重查受影响的部分。保留仍有效的偏好，能换方法就验证替代办法，再核下游成果。
 
 **公开版还没更新，怎样核对候选？** 与 Antigravity 共议后，保留发布前的两项真人首用。让读者从同版 README 自行选择，[受邀试用](../user-guide.md#invited-copy-zh)核到独立环境中的实际副本。Antigravity [交付包对照](../../research/evaluations/continuity-3325.md#archive-3325)保留了原包直验失败的记录。现从 ZIP 核到构建来源、解压目录和实际加载。Codex 首用曾漏查包外的本地市场变更。核到同一提交的清单、引用目录和实际加载副本，再核发布后的公开标签和下载。新项目、已有用户的首次换装与初次接触分别记录。
 

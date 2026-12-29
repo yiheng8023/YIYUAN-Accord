@@ -40,9 +40,9 @@ Here’s one possible draft.
 
 > Can I use Accord in this app? Check yiheng8023/YIYUAN-Accord on GitHub. Don’t change my settings. Tell me what you can’t verify. Before installing or enabling anything, explain the impact and wait for my approval.
 
-Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
+**Check the available version before installing.** Check the [latest release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) first. Until 3.3.25 is public, use the [3.3.24 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.md#get-started). [Follow the review](docs/operations/PLAN-v3.3.md#current-work)
 
-**Use the steps below only after 3.3.25 is published.** Check the [latest release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest). Until then, use the [3.3.24 installation guide](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.md#get-started). [Follow the review](docs/operations/PLAN-v3.3.md#current-work)
+Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigravity). Neither plugin requires Python.
 
 ## Where can I use Accord?
 
@@ -60,13 +60,15 @@ ChatGPT/Codex and Google Antigravity have released plugins. Source previews are 
 
 ### Install the Google Antigravity plugin 3.3.25
 
+Check the [latest release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) first. Until 3.3.25 is public, use the [3.3.24 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.md#get-started).
+
 Download `yiyuan-accord-antigravity-3.3.25.zip` from the [3.3.25 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.25). Check its SHA-256 against the release. Keep the original and extract it into a new folder. Use only the `yiyuan-accord-antigravity` directory inside. GitHub’s automatic source archives omit the generated plugin. Desktop, the CLI and editors can share an installation.
 
 The new Hook runs on Node.js before model calls. It reads the event and can return a reminder. Check the requirements and decide whether to allow it.
 
 Review pending changes and queued comments before sending a message in VS Code. By default, a new or queued message accepts pending edits in background files and leaves the active inline diff open. The next message clears queued comments even when automatic acceptance is off. [VS Code extension behavior](https://antigravity.google/docs/ide/extensions/vscode/)
 
-> Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Explain the Hook and wait for my consent. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.25` in its `plugin.json`. Leave personal host settings unread. Check separately whether the Hook ran and its reminder arrived on the first turn. If you can’t identify the active copy, tell me what’s missing and pause this practice check. Once you confirm the target version is loaded, review the non-sensitive sample I provide. List issues and leave the draft unchanged.
+> Confirm that the official 3.3.25 release is public. If you can’t verify it, stop without changing anything. Check the release asset and existing copies. Stop and tell me if installation would create a duplicate, files are locked or permissions are unclear. Explain the Hook and wait for my consent. Back up before replacing a copy. Install only where I asked and keep my personal rules, transition rules and settings. In a fresh session, use the active rule or Skill path to find the plugin root. Check for version `3.3.25` in its `plugin.json`. Leave personal host settings unread. Check separately whether the Hook ran and its reminder arrived on the first turn. If you can’t identify the active copy, tell me what’s missing and pause this practice check. Once you confirm the target version is loaded, review the non-sensitive sample I provide. List issues and leave the draft unchanged.
 
 [Choose a scope, verify or restore](docs/user-guide.md#ag-install-en) · [Rebuild from a specific commit](docs/architecture.md#build-the-antigravity-delivery-package)
 
@@ -74,11 +76,13 @@ Review pending changes and queued comments before sending a message in VS Code. 
 
 ### Install the 3.3.25 release for ChatGPT/Codex
 
+Check the [latest release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) first. Until 3.3.25 is public, use the [3.3.24 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.md#get-started).
+
 When you enable the input Hook, Accord stores your task input on this computer for recovery. It may include sensitive text. [Review what is kept after a session](docs/user-guide.md#input-retention-and-privacy) before you decide.
 
 Select Codex in the [ChatGPT desktop app](https://learn.chatgpt.com/docs/app) or open Codex CLI. If you want to proceed, send this request from the profile where you want to use Accord.
 
-> Please check this computer and the source, then help me install YIYUAN Accord for Codex from refs/tags/v3.3.25 in yiheng8023/YIYUAN-Accord on GitHub. Preserve my settings. If another version is installed, leave it in place and tell me. Before enabling the plugin or trusting Hooks, explain the effects and show me where to decide. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
+> Confirm that the official 3.3.25 release is public. If you can’t verify it, stop without changing anything. Check this computer and the source, then help me install YIYUAN Accord for Codex from refs/tags/v3.3.25 in yiheng8023/YIYUAN-Accord on GitHub. Preserve my settings. If another version is installed, leave it in place and tell me. Before enabling the plugin or trusting Hooks, explain the effects and show me where to decide. After setup, verify which version loaded, whether the Hooks ran and whether the required tools connected.
 
 If Codex asks you to review Hooks, use the indicator beside the desktop chat input or open **Settings → Hooks → YIYUAN Accord**. Choose **Allow** or **Trust** only for Hooks you accept. In the CLI, review the list with `/hooks`. If you’re unsure about any item, skip **Trust all** and ask the agent which features depend on it. [How Hook review works](docs/user-guide.md#first-installation-and-trust)
 
@@ -88,6 +92,8 @@ For a task run both ways, compare what each agent delivered and the time and tok
 
 <details>
 <summary>Manual installation steps and runtime requirements</summary>
+
+Check the [latest release](https://github.com/yiheng8023/YIYUAN-Accord/releases/latest) first. Until 3.3.25 is public, use the [3.3.24 instructions](https://github.com/yiheng8023/YIYUAN-Accord/blob/v3.3.24/README.md#get-started).
 
 For the [released Codex plugin](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.25), check the [entry requirements](docs/user-guide.md#current-entries-and-runtime). For 3.3.25, use Codex in the ChatGPT desktop app or Codex CLI. Work Local and the combined Chat and Work experience have yet to be verified. The host needs a compatible Node executable. Node 24 is the current tested recommendation. Ordinary use does not require Python. The Python badge covers repository development on 3.13–3.15. CI is configured for seven OS/version combinations, with 3.15 as the validation baseline. See [Contributing](CONTRIBUTING.md).
 

@@ -1,0 +1,41 @@
+{
+  "subject": {
+    "revision": "473ad70bae3ac81a676e9a3e14463796089004c0",
+    "tree": "688f32e7fb1a2a6e5172e86a7a80fd5474b817e0"
+  },
+  "packageSha256": "bc4345049a0b9333b4814b357c5f6314ba943cfdc48364f6a329f74c2f33d28e",
+  "sources": {
+    "LICENSE": "e96259009082f81ae1ec256200c6bb8606095ba8447ab13b644a8466cab8d653",
+    "NOTICE": "294c4534842c20c9e732e6c696e89cc92fe4040da9bcc4dca471dadf7f06100b",
+    "plugins/yiyuan-accord-codex/assets/yiyuan-nexus-logo-light.svg": "382a28a3a269e6af595248547789078ae81b9ea5210c28f33fe38685b6be9649",
+    "product/plugin-metadata.json": "337862d2353d7ae79230a589bb5ea6544d6d04a8076df684a8065828082b3426",
+    "product/skill-sources/coordinate-capabilities.md": "9ab145d3c43790754959faefe48f9256d17d02f1674216867576516fddf939cb",
+    "product/skill-sources/deliver-demand-driven-outcome.md": "c8953dd97e4b875059f4d7562d4ad3042b598fc2c3b9da6e856d32e2f0d2f2a1",
+    "product/skill-sources/maintain-task-continuity.md": "60e9273a1e907ef976a67d707443c57f8c051060eb54f6f1eb69e8785ff78deb",
+    "product/skill-sources/manage-plugin-lifecycle.md": "132cfb0730f65832dc269603bc23aa5ec12fbb6ad4004f9e1b0e2325aa792315",
+    "product/skill-sources/meta-guidance.md": "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c",
+    "product/skill-sources/meta-guidance.zh-CN.md": "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64",
+    "product/skill-sources/verify-and-close-outcome.md": "3ea602753b0ba6660f7cc51c8fe6c155a7bca8c2f847217793114a908cc0a4b6",
+    "scripts/accord_skill_sources.py": "99dfda9b874e115c4f810c4abb6a2c23f215ed939a6d58b6db3e4a15353b596a",
+    "scripts/build_antigravity_plugin.py": "a8be5f3b0dd9949cae82e331ae3d23e1434dc3e05b40b20a9e2fda94e2817442"
+  },
+  "accordSourceVersion": "3.3.24",
+  "packageVersion": "3.3.24",
+  "hostAdapter": "antigravity",
+  "packageFiles": {
+    "plugin.json": "b604dc0d0ce5c5076c88433f5aed0bea8e7e74938a6c1112c5d19057aba7876e",
+    "LICENSE": "e96259009082f81ae1ec256200c6bb8606095ba8447ab13b644a8466cab8d653",
+    "NOTICE": "294c4534842c20c9e732e6c696e89cc92fe4040da9bcc4dca471dadf7f06100b",
+    "README.md": "d2b97845b28d861c76a7e2d41b57f919726c1858a466f6d112b55a036889e7d5",
+    "rules/AGENTS.md": "bd98caf47b62fd1d45c2120c22530f2489ffc7786d3eb85298644d8de8cb505a",
+    "assets/yiyuan-nexus-logo-light.svg": "382a28a3a269e6af595248547789078ae81b9ea5210c28f33fe38685b6be9649",
+    "skills/coordinate-capabilities/SKILL.md": "9ab145d3c43790754959faefe48f9256d17d02f1674216867576516fddf939cb",
+    "skills/maintain-task-continuity/SKILL.md": "2fe29983a2f745c0c28bae1cf13e78f567f32b938d5541728564fa7c3b53f222",
+    "skills/verify-and-close-outcome/SKILL.md": "3ea602753b0ba6660f7cc51c8fe6c155a7bca8c2f847217793114a908cc0a4b6",
+    "skills/deliver-demand-driven-outcome/references/meta-guidance.md": "eb45ed9eb1a598c4c02a8112c4a314bdc437cbcdb9619f3205c5e9f97e26f36c",
+    "skills/deliver-demand-driven-outcome/references/meta-guidance.zh-CN.md": "7f374ce1fa8b0656d364a5352b3059c9cc22ea0f591bee095ac83d1297d5fa64",
+    "skills/deliver-demand-driven-outcome/SKILL.md": "690032355a804844b47b761d602bc04033c66f0e3f7c732ae65eed1c923899f4",
+    "skills/coordinate-capabilities/references/native-capabilities.md": "9e99da65cf366d352a80ffb18e49f4d46d7d9ee65323e7a651c32db5b71b1dcb",
+    "skills/manage-plugin-lifecycle/SKILL.md": "07a177511f66762bab7965003c461b57ce65622b9205d8a4ff5b65d8f4087399"
+  }
+}

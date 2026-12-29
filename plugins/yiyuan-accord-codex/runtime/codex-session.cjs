@@ -12,6 +12,7 @@ const {performance} = require('node:perf_hooks');
 const {createHash} = require('node:crypto');
 const {
   HANDOFF_PROPOSAL_TOOL,
+  matchesPendingInput,
   validateProposalRequest,
   runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
@@ -672,7 +673,7 @@ function createSession(options, restoreMode = false) {
     const actual = await callOwner(bound.current, [{...facts, deadline}], deadline, 'current');
     checkCurrent();
     if (!plainObject(actual) || actual.scopeRef !== scopeRef || actual.writerThreadId !== sourceThreadId ||
-        (evidence.pending && actual.pendingInputSha256 !== evidence.pending.sha256) ||
+        !matchesPendingInput(actual, evidence.pending?.sha256) ||
         actual.authorityRef !== basis.authorityRef || actual.stateRef !== basis.stateRef ||
         actual.paused !== false) return {decision: 'hold-source', sourceRef, reason: 'current-source-changed'};
     if (assessment.decision === 'continue-bounded') return {decision: 'continue-source', sourceRef, reason};
@@ -742,7 +743,7 @@ function createSession(options, restoreMode = false) {
       const current = await callOwner(bound.current, [{...evidence, ownerDecision: observation, deadline}],
         deadline, 'current');
       if (!plainObject(current) || current.scopeRef !== scopeRef || current.writerThreadId !== sourceThreadId ||
-          (pending && current.pendingInputSha256 !== pending.sha256) ||
+          !matchesPendingInput(current, pending?.sha256) ||
           current.authorityRef !== plan.authorityRef || current.stateRef !== plan.stateRef ||
           (forecast ? current.paused !== false : current.paused === true)) {
         throw new Error('current owner authority, state or writer differs from completed-turn plan');
@@ -940,7 +941,7 @@ function createSession(options, restoreMode = false) {
               // also report pause and pending input. Never project a veto away.
               if (!plainObject(facts) || ((forecast || Object.hasOwn(facts, 'paused') ||
                   Object.hasOwn(facts, 'pendingInputSha256')) && facts.paused !== false) ||
-                  (Object.hasOwn(facts, 'pendingInputSha256') && facts.pendingInputSha256 !== null)) {
+                  !matchesPendingInput(facts)) {
                 throw new Error('proposal cannot proceed with paused, unknown or pending source input');
               }
               const {paused, pendingInputSha256, ...identity} = facts;
@@ -1084,8 +1085,7 @@ function createSession(options, restoreMode = false) {
         'verify:adopt-target'));
       ensureBindings();
       if (verdict?.decision !== 'allow' || verdict.scopeRef !== scopeRef ||
-          (ledger.ownerDecision?.pendingInputSha256 &&
-            verdict.pendingInputSha256 !== ledger.ownerDecision.pendingInputSha256) ||
+          !matchesPendingInput(verdict, ledger.ownerDecision?.pendingInputSha256) ||
           verdict.authorityRef !== ledger.authorityRef || verdict.stateRef !== ledger.stateRef ||
           typeof verdict.sourceRef !== 'string' || !verdict.sourceRef.trim() ||
           verdict.adoptionAuthorized !== true || verdict.singleWriter !== true ||
@@ -1263,7 +1263,7 @@ function createSession(options, restoreMode = false) {
         budget.monotonicDeadline, 'verify:restore-prepare'));
       ensureBindings();
       if (prepared?.decision !== 'allow' || prepared.scopeRef !== scopeRef ||
-          (pendingDigest && prepared.pendingInputSha256 !== pendingDigest) ||
+          !matchesPendingInput(prepared, pendingDigest) ||
           prepared.authorityRef !== authorityRef || prepared.stateRef !== stateRef ||
           typeof prepared.sourceRef !== 'string' || !prepared.sourceRef.trim() ||
           prepared.pauseStateVerified !== true || prepared.priorControllerQuiesced !== true ||
@@ -1349,7 +1349,7 @@ function createSession(options, restoreMode = false) {
         budget.monotonicDeadline, 'verify:restore-resumed'));
       ensureBindings();
       if (restored?.decision !== 'allow' || restored.scopeRef !== scopeRef ||
-          (pendingDigest && restored.pendingInputSha256 !== pendingDigest) ||
+          !matchesPendingInput(restored, pendingDigest) ||
           restored.authorityRef !== authorityRef || restored.stateRef !== stateRef ||
           typeof restored.sourceRef !== 'string' || !restored.sourceRef.trim() ||
           typeof restored.nativeToolEvidenceRef !== 'string' ||

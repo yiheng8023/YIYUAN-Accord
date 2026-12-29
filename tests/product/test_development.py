@@ -474,6 +474,23 @@ class NativeOnboardingContractTests(unittest.TestCase):
                 commands = [line.split() for line in lines if line.lstrip().startswith(command)]
                 self.assertEqual([expected] * count, commands)
 
+    def test_3325_install_links_and_copyable_requests_preserve_publication_prerequisite(self):
+        if self.delivery['version'] != '3.3.25':
+            self.skipTest("Applies to the 3.3.25 installation path")
+        for filename, stop in (('README.md', 'stop'), ('README.zh-CN.md', '停')):
+            text = (ROOT / filename).read_text(encoding='utf-8')
+            fallback = '/blob/v3.3.24/' + filename
+            self.assertLess(text.index(fallback), text.index('](#install-'))
+            for host, action in (('antigravity', 'yiyuan-accord-antigravity-3.3.25.zip'),
+                                 ('codex', 'refs/tags/v3.3.25')):
+                with self.subTest(file=filename, host=host):
+                    section = text.split(f'<a id="install-{host}"></a>', 1)[1]
+                    lead = section.split(action, 1)[0]
+                    self.assertIn(fallback, lead)
+                    prompt = next(line for line in section.splitlines() if line.startswith('> '))
+                    self.assertIn('3.3.25', prompt)
+                    self.assertIn(stop, prompt.lower().split(action)[0])
+
     def test_onboarding_is_explicit_and_preserves_the_previous_adapter_contract(self):
         options = dict(development_schema=V5_SCHEMA, startup_entry=True, meta_guidance=True,
                        input_state_notice=True)
@@ -1214,6 +1231,108 @@ class DevelopmentContractTests(ContractTestCase):
 
 
 class ReleaseGraphTests(unittest.TestCase):
+    def test_published_3324_graph_uses_the_published_build_record_without_running_old_code(self):
+        revision = '473ad70bae3ac81a676e9a3e14463796089004c0'
+        with patch.object(package_builder('plugins/yiyuan-accord-antigravity'), 'build_package_files',
+                          side_effect=AssertionError('the current builder cannot attest the old package')):
+            graph = self._view(revision=revision)
+            self.assertEqual(graph['state'], 'declared')
+            self.assertEqual(graph['subject']['revision'], revision)
+            self.assertEqual(len([n for n in graph['nodes'] if n['kind'] == 'case']), 29)
+            self.assertEqual(graph['subject']['packageSha256ByHost']['antigravity'],
+                             'bc4345049a0b9333b4814b357c5f6314ba943cfdc48364f6a329f74c2f33d28e')
+            self.assertEqual(graph['sources']['publishedBuild']['sha256'],
+                             'd0a76c06525815036a5c946582c6baac23c23732703c309e0f758dbcc9ac01f0')
+            path = 'plugins/yiyuan-accord-antigravity/plugin.json'
+            focused = self._view(revision=revision, focus=path)
+            self.assertEqual(focused['sources']['focusedFile']['sha256'],
+                             'b604dc0d0ce5c5076c88433f5aed0bea8e7e74938a6c1112c5d19057aba7876e')
+            self.assertIn('build.json', focused['sources']['focusedFile']['locator'])
+        with patch('yiyuan_accord.development._bounded_regular_bytes', return_value=(b'{}', None)):
+            self.assertFalse(query_release_graph(ROOT, revision=revision)['valid'])
+
+    def test_reported_3324_supplement_is_not_current_desktop_evidence(self):
+        revision = '473ad70bae3ac81a676e9a3e14463796089004c0'
+        contract = self._contract(revision)
+        policy = contract['acceptance']['admission']
+        rule = policy['supplementalContinuityEvidence']
+        base, keys = rule['baseCase'], rule['obligations']
+        case = next(row for row in policy['cases'] if row['id'] == base)
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        bindings = admission.case_bindings({base: case}, [base], packages)
+        subject = {'revision': revision, 'tree': '688f32e7fb1a2a6e5172e86a7a80fd5474b817e0'}
+        supplement = {'baseCase': base, 'episodeId': 'another-episode', 'supportedObligations': list(keys),
+                      'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
+        report = {'acceptedCases': [base], 'caseBindings': bindings, 'candidateEligible': False,
+                  'obligationEvidence': {'sdk': supplement}}
+        view = {'observedObligations': keys, 'obligationToCase': {k: [base] for k in keys},
+                'subject': subject, 'caseBindings': bindings}
+
+        def check(data, *, history):
+            development._check_case_bindings(contract, packages, data, view, True, published_3324=history)
+
+        check(report, history=True)
+        with self.assertRaises(ValueError):
+            check(report, history=False)
+        for change in ('missing', 'partial', 'base', 'unbound', 'subject', 'package', 'duplicate'):
+            data = deepcopy(report)
+            row = data['obligationEvidence']['sdk']
+            if change == 'missing':
+                data['obligationEvidence'].clear()
+            elif change == 'partial':
+                row['supportedObligations'].pop()
+            elif change == 'base':
+                row['baseCase'] = 'different-case'
+            elif change == 'subject':
+                row['current']['subject']['tree'] = '0' * 40
+            elif change == 'package':
+                row['current']['packageSha256'] = packages['antigravity']
+            elif change == 'duplicate':
+                data['obligationEvidence']['other'] = deepcopy(row)
+            else:
+                row['episodeId'] = ''
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(data, history=True)
+        contract['delivery']['version'] = '3.3.25'
+        with self.assertRaises(ValueError):
+            check(report, history=True)
+
+    def test_historical_readback_checks_only_the_retained_chain_and_interpretation(self):
+        criterion = {'path': 'a.md'}
+        criteria = {'k': {'scope': 's', 'claim': 'function', 'source': criterion}}
+        case = {'id': 'example', 'scope': 's', 'claims': ['function'], 'oracleFiles': ['a.md']}
+        origin = {'recordSha256': '1' * 64, 'packageSha256': '2' * 64, 'episodeId': 'work'}
+        raw = {'recordSha256': '3' * 64, 'phase': 'one'}
+        node = {'sequence': 1, 'episodeId': 'work', 'source': 'event', 'facts': raw}
+        verdict = {'originalSha256s': [admission._hash(raw)], 'value': True, 'obligation': 'k', 'episodeId': 'work'}
+        evidence = {**origin, 'case': 'example', 'criterion': criterion, 'obligation': 'k', 'chain': [node],
+                    'basis': 'original interpretation', 'currentSources': ['review'],
+                    'disposition': 'current-applicable', 'currentOutcome': {'source': 'review', 'facts': verdict}}
+
+        def check(item):
+            return development._reported_outcomes_3324(case, criteria, origin, [item])
+
+        self.assertEqual(check(evidence), {'derivedOutcomes': ['k']})
+        with self.assertRaises(ValueError):
+            development._reported_outcomes_3324(case, criteria, origin, {})
+        pending = dict(evidence, disposition='unresolved')
+        pending.pop('currentOutcome')
+        self.assertEqual(check(pending), {'derivedOutcomes': [], 'unsupportedOutcomes': ['k']})
+        for change in ('fact', 'order', 'episode', 'verdict', 'reference'):
+            row = deepcopy(evidence)
+            if change == 'fact':
+                row['chain'][0]['facts']['phase'] = 'later'
+            elif change == 'order':
+                row['chain'].append(deepcopy(node))
+            elif change == 'episode':
+                row['chain'][0]['episodeId'] = 'different'
+            elif change == 'verdict':
+                row['currentOutcome']['facts']['value'] = False
+            else:
+                row['currentOutcome']['source'] = 'foreign'
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(row)
+
     def _view(self, root=ROOT, **query):
         view = query_release_graph(root, **query)
         self.assertTrue(view["valid"], view.get("error"))
@@ -2919,6 +3038,35 @@ class DevelopmentDeliveryTests(unittest.TestCase):
         with patch.object(control, "_read_json", side_effect=read):
             report = self.report()
         self.assertTrue(report["valid"], report["errors"])
+
+    def test_generated_skill_size_and_projection_mismatch_are_distinct(self):
+        from yiyuan_accord.guardrails import check_generated_projection, package_content_sha256
+
+        for projection, package, builder, _ in package_sources(self.contract):
+            if not builder:
+                continue
+            _, manifest, _, members = builder.build_package_files(delivery=True)
+            files = {f"{package}/{name}": data for name, data in members.items()}
+            path = next(p for p in projection["supportingSkills"] if "/verify-and-close-outcome/" in p)
+            limit = projection["maxSkillBytes"]
+            version = manifest["version"]
+
+            def check(*, mismatch=False):
+                digest = package_content_sha256(files, files.__getitem__)
+                current = {**projection, "packageSha256": "0" * 64 if mismatch else digest}
+                check_generated_projection(current, files, digest, version)
+
+            with self.subTest(path=path):
+                files[path] = b"x" * (limit - 3) + "文".encode("utf-8")
+                check()
+                with self.assertRaisesRegex(ValueError, "generated package differs"):
+                    check(mismatch=True)
+                files[path] += b"x"
+                with self.assertRaises(ValueError) as raised:
+                    check()
+                self.assertIn(path, str(raised.exception))
+                self.assertIn(f"{limit + 1} > {limit}", str(raised.exception))
+                self.assertNotIn("generated package differs", str(raised.exception))
 
     def test_descriptor_cannot_hide_prerequisites_or_claim_effects(self):
         for projection, _, builder, _ in package_sources(self.contract):

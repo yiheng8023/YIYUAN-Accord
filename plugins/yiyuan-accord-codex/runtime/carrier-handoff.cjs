@@ -20,6 +20,14 @@ const {performance} = require('node:perf_hooks');
 const MAX_TEXT = 1024 * 1024;
 const MAX_REF = 4096;
 const MAX_TIMER_MS = 0x7fffffff;
+
+// No pending original is also a binding. An owner may learn of a queued
+// correction before the native connection receives a corresponding event.
+function matchesPendingInput(report, expected = null) {
+  return report != null && (Object.hasOwn(report, 'pendingInputSha256')
+    ? report.pendingInputSha256 : null) === expected;
+}
+
 // A user can steer the same turn without starting another one. A model,
 // settings or context change also invalidates a decision made on the old
 // source. The caller first matches the thread on its bound connection.
@@ -574,7 +582,7 @@ function bindRecoveryOwner(owner, state, plan, reject) {
   check();
   return {check, afterCommit, verify(verdict) {
     check();
-    if (owner.decision.pendingInputSha256 && verdict?.pendingInputSha256 !== owner.decision.pendingInputSha256)
+    if (!matchesPendingInput(verdict, owner.decision.pendingInputSha256))
       reject('VERIFICATION_DENIED', 'recovery did not account for the pending input');
   }};
 }
@@ -954,7 +962,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         result.intakeEffectsVerified === true;
     }
     if (!allowed || !requestContextValid || result.scopeRef !== plan.scopeRef ||
-        (ownerDecision?.pendingInputSha256 && result.pendingInputSha256 !== ownerDecision.pendingInputSha256) ||
+        !matchesPendingInput(result, ownerDecision?.pendingInputSha256) ||
         result.authorityRef !== plan.authorityRef ||
         result.stateRef !== plan.stateRef || typeof result.sourceRef !== 'string' ||
         !result.sourceRef.trim() || result.sourceRecoveryReady !== true ||
@@ -2697,5 +2705,5 @@ function errorData(error) {
   return data;
 }
 
-module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
+module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
   reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, CarrierHandoffError};

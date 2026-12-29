@@ -1447,7 +1447,12 @@ function forecastCompletedTurn(sample, basis, pendingInputSha256 = null, now = D
       !text(basis.sourceRef) || !text(basis.authorityRef) || !text(basis.stateRef))
     return hold('completed-source-not-reconciled');
   let estimates = basis.estimates;
-  if (pendingInputSha256 !== null) {
+  if (pendingInputSha256 === null) {
+    // A standing token estimate can outlive the last offer. Only a
+    // reported original conflicts with the absence of a pending request.
+    if (Object.hasOwn(basis, 'pendingInputSha256') && basis.pendingInputSha256 !== null)
+      return hold('pending-input-not-reconciled');
+  } else {
     // The offered input has not reached the native thread. Count it in this
     // span, in addition to any further input expected before the next stop.
     const tokens = estimates?.pendingInputTokens;

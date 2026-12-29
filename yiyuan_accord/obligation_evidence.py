@@ -22,8 +22,12 @@ _MANAGED = 'yiyuan-accord-obligation-execution-evidence/v1'
 
 def supplement_basis(contract, case, selected):
     """Bind supplementary claims to the original case and enabled declaration."""
+    return _supplement_basis(contract, case, selected, a._SUPPLEMENTAL_CONTINUITY_POLICY)
+
+
+def _supplement_basis(contract, case, selected, continuity):
     policy = contract['acceptance']['admission']
-    goal, continuity = a._SUPPLEMENTAL_GOAL_POLICY, a._SUPPLEMENTAL_CONTINUITY_POLICY
+    goal = a._SUPPLEMENTAL_GOAL_POLICY
     key, scope = case['id'], case['scope']
     if scope == 'v33-dynamic-model-routing':
         schema, requirement, allowed = _MANAGED, 'A02', _ALLOWED

@@ -16,12 +16,13 @@ from urllib.parse import urlsplit
 from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
                        external_product_references_errors)
 from .guardrails import check_generated_projection, projection_package
-from .obligation_evidence import supplement_basis
+from .obligation_evidence import supplement_basis, _supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
-                        _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
+                        _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
+                        _PREVIOUS_CONTINUITY_POLICY, _hash,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
-                        _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches)
+                        _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
 
 
 DEVELOPMENT_FILE = "product/development.json"
@@ -909,6 +910,9 @@ def verify_development(root):
 
 _GRAPH_LABEL_FIELDS = {"host": "host", "entry": "entry", "claim": "claims", "duty": "duties"}
 _GRAPH_EVIDENCE_LIMIT = 16 * 1024 * 1024
+_RELEASE_3324 = "473ad70bae3ac81a676e9a3e14463796089004c0"
+_BUILD_3324 = "docs/releases/v3.3.24-antigravity-build.json"
+_BUILD_3324_SHA256 = "d0a76c06525815036a5c946582c6baac23c23732703c309e0f758dbcc9ac01f0"
 
 
 def _graph_evidence(path, digest):
@@ -939,9 +943,55 @@ def _graph_root_is_bound(receipt, version, legacy_192):
             and type(receipt.get("inputCount")) is int and receipt["inputCount"] > 0)
 
 
-def _check_case_bindings(contract, packages, admission, readback, pinned):
+def _reported_outcomes_3324(case, criteria, original, rows):
+    """Compare the retained v3.3.24 interpretation and its ordered fact hashes.
+
+    That report exported neither source identities nor independent pins.
+    It cannot be requalified as current evidence. In particular an individual
+    event's recordSha256 was not the digest of the whole accepted case.
+    """
+    if not isinstance(rows, list):
+        raise ValueError("invalid historical outcomes")
+    supported, unresolved = set(), set()
+    for row in rows:
+        key = row["obligation"]
+        criterion = criteria[key]
+        chain = row["chain"]
+        if (key in supported | unresolved or row["case"] != case["id"]
+                or criterion["scope"] != case["scope"] or criterion["claim"] not in case["claims"]
+                or criterion["source"] != row["criterion"] or criterion["source"]["path"] not in case["oracleFiles"]
+                or any(row[k] != original[k] for k in ("episodeId", "packageSha256", "recordSha256"))
+                or not _strings(row["currentSources"]) or not _text(row["basis"])
+                or not isinstance(chain, list) or not chain or not _strings([n["source"] for n in chain])):
+            raise ValueError("historical outcome is not bound to the reported case")
+        previous = -1
+        for node in chain:
+            if (node["episodeId"] != original["episodeId"] or type(node["sequence"]) is not int
+                    or node["sequence"] <= previous or not isinstance(node["facts"], dict) or not node["facts"]):
+                raise ValueError("historical derivation chain differs")
+            previous = node["sequence"]
+        if row["disposition"] == "unresolved" and "currentOutcome" not in row:
+            unresolved.add(key)
+            continue
+        finding = row["currentOutcome"]
+        facts = finding["facts"]
+        if (row["disposition"] != "current-applicable" or finding["source"] not in row["currentSources"]
+                or facts["obligation"] != key or facts["episodeId"] != original["episodeId"]
+                or facts["originalSha256s"] != [_hash(n["facts"]) for n in chain] or facts["value"] is not True):
+            raise ValueError("historical interpretation differs from the retained facts")
+        supported.add(key)
+    return {"derivedOutcomes": sorted(supported),
+            **({"unsupportedOutcomes": sorted(unresolved)} if unresolved else {})}
+
+
+def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
+    if published_3324 and (readback["subject"]["revision"] != _RELEASE_3324
+                           or contract["cycle"]["targetVersion"] != "3.3.24"
+                           or contract["delivery"]["version"] != "3.3.24"
+                           or policy["supplementalContinuityEvidence"] != _PREVIOUS_CONTINUITY_POLICY):
+        raise ValueError("historical evidence does not belong to this release")
     cases = {row["id"]: row for row in policy["cases"]}
     scopes = {row["id"]: row for row in policy["scopes"]}
     surfaces = contract["capabilityMap"]["entrySurfaces"]
@@ -972,10 +1022,12 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
         # Older graph-only records predate the cycle and context fields.
         # Replaying a current report requires the same declaration and entry
         # as initial admission, even when no derived finding is supplied.
-        if ("cycle" in contract and ("subject" in readback or "current" in item or pinned)
-                and not current_applicability_matches(contract, cases[case], item.get("current"),
-                                                      readback.get("subject"), packages[cases[case]["host"]])):
-            raise ValueError("applicability differs from the current subject, entry or definition")
+        if "cycle" in contract and ("subject" in readback or "current" in item or pinned):
+            if not current_applicability_matches(contract, cases[case], item.get("current"),
+                                                 readback.get("subject"), packages[cases[case]["host"]]):
+                raise ValueError("applicability differs from the current subject, entry or definition")
+            if not retained_origin_matches(cases[case], item, parent=case in parents):
+                raise ValueError("applicability differs from the original qualification or assigned roles")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
             raise ValueError("invalid contemporary review")
@@ -991,19 +1043,37 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
         if not supplied and "derivedOutcomes" not in section:
             continue
         # Older published projections retained local keys, not alias groups.
-        prior = contract.get("cycle", {}).get("targetVersion") in ("3.3.22", "3.3.23", "3.3.24")
-        findings = derived_findings(cases[case], criteria, item.get("original"),
-                                    section.get("derivedOutcomes"), item.get("derivedSourcePins", {}),
-                                    legacy_pins=prior)
+        target = contract.get("cycle", {}).get("targetVersion")
+        prior = target in ("3.3.22", "3.3.23", "3.3.24") and contract["delivery"]["version"] == target
+        if published_3324:
+            findings = _reported_outcomes_3324(cases[case], criteria, item["original"], section["derivedOutcomes"])
+        else:
+            findings = derived_findings(cases[case], criteria, item.get("original"),
+                                        section.get("derivedOutcomes"), item.get("derivedSourcePins", {}),
+                                        legacy_pins=prior)
         if supplied != findings:
             raise ValueError("derived obligation lacks a matching source")
     extra = admission.get("obligationEvidence", {})
     standalone = []
+    reported = {}
+    episodes = set()
     for row in extra.values():
         if "baseCase" not in row:
             standalone.append(row)
         elif "evidenceKind" in row or row["baseCase"] not in accepted:
             raise ValueError("invalid supplementary base")
+        elif published_3324:
+            base = row["baseCase"]
+            _supplement_basis(contract, cases[base], row["supportedObligations"], _PREVIOUS_CONTINUITY_POLICY)
+            if (row["current"]["subject"] != readback["subject"]
+                    or row["current"]["packageSha256"] != accepted[base]["packageSha256"]
+                    or not _text(row["episodeId"]) or not _graph_digest(row["evidenceSha256"])
+                    or row["episodeId"] in episodes
+                    or row["episodeId"] == facts.get(base, {}).get("original", {}).get("episodeId")):
+                raise ValueError("historical supplement lacks a distinct execution")
+            episodes.add(row["episodeId"])
+            for key in row["supportedObligations"]:
+                reported.setdefault(key, set()).add(base)
         else:
             supplement_basis(contract, cases[row["baseCase"]], row.get("supportedObligations"))
     if standalone:
@@ -1016,12 +1086,13 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
     contradicted = {oid for key in accepted for oid in facts.get(key, {}).get("contradictedOutcomes", [])}
     for oid, keys in mapping.items():
         sources, _, independent = obligation_sources(cases, accepted, criteria[oid], facts, extra)
+        sources.update(reported.get(oid, ()))
         if oid in contradicted or not _strings(keys, empty=independent) or not set(keys) <= sources:
             raise ValueError("observed obligation lacks matching evidence")
     return accepted, entries
 
 
-def _graph_run(run, pins, subject, contract, packages):
+def _graph_run(run, pins, subject, contract, packages, *, published_3324=False):
     policy = contract["acceptance"]["admission"]
     if len(packages) > 1 and (not _strings(policy.get("requiredHosts"))
                               or set(policy["requiredHosts"]) != packages.keys()):
@@ -1070,7 +1141,8 @@ def _graph_run(run, pins, subject, contract, packages):
     pinned = len(packages) > 1 or any("caseBindings" in view for view in (admission, readback))
     linked = pinned or any("obligationToCase" in view for view in (admission, readback))
     if linked:
-        accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned)
+        accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned,
+                                                 published_3324=published_3324)
     for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
         for key, item in admission.get(section, {}).items():
             current = item["current"]
@@ -1089,13 +1161,13 @@ _PACKAGE_LINKS = {"mechanismFiles": "declares-package-mechanism-file",
                   "referenceFiles": "declares-package-reference-file"}
 
 
-def _release_relations(contract, admission, readback):
+def _release_relations(contract, admission, readback, *, published_3324=False):
     nodes, edges = {}, []
     policy = contract["acceptance"]["admission"]
     requirements = policy["acceptanceRequirements"]
     base = "/acceptance/admission"
     if any("entryEvidenceModel" in row.get("conditions", {}) for row in [*policy["scopes"], *policy["cases"]]):
-        if errors := admission_contract_errors(contract):
+        if errors := admission_contract_errors(contract, historical=published_3324):
             raise ValueError(errors[0])
 
     def node(kind, key, row, pointer, properties, *evidence):
@@ -1253,6 +1325,13 @@ def _release_relations(contract, admission, readback):
             if readback:
                 refs.append({"source": "readback", "pointer": "/observedObligations"})
             properties = {"state": state}
+            if (published_3324 and readback and item_id in observed
+                    and item_id in _PREVIOUS_CONTINUITY_POLICY["obligations"]
+                    and any(item_id in row["supportedObligations"]
+                            for row in admission.get("obligationEvidence", {}).values()
+                            if row.get("baseCase") == _PREVIOUS_CONTINUITY_POLICY["baseCase"])):
+                properties.update(historicalOnly=True, reportedSupplementEntry="cx-sdk")
+                refs.append(report_ref("obligationEvidence"))
             labels = {"claims": [item["claim"]]}
             parts = item.get("pointer", "").split("/")
             if "pointer" in item:
@@ -1397,19 +1476,57 @@ def read_delivery_package(root, host):
     return subject, _declared_packages(root, revision, delivery, check_checkout=True)[host]
 
 
-def _focused_file(root, revision, path, snapshots):
+def _published_graph_packages(root, subject, contract):
+    """Check v3.3.24's published build receipt. Never execute Git-supplied renderers.
+
+    This read-only path supplies hashes, never files to package, admit or install.
+    The build.json member is copied verbatim from the official release archive.
+    """
+    raw = _graph_evidence(Path(__file__).resolve().parents[1] / _BUILD_3324, _BUILD_3324_SHA256)
+    build = _strict_json_object(raw.decode("utf-8"))
+    delivery = contract["delivery"]
+    codex, ag = delivery["hostProjections"]
+    prefix = projection_package(ag) + "/"
+    members = {prefix + name: value for name, value in build["packageFiles"].items()}
+    paths = {ag["manifest"], ag["contract"], ag["skill"]}
+    for group in _PROJECTION_FILE_FIELDS:
+        paths.update(ag[group])
+    digest = sha256(b"".join(name.encode() + b"\0" + bytes.fromhex(members[name])
+                             for name in sorted(members))).hexdigest()
+    if (subject != build["subject"] or subject["revision"] != _RELEASE_3324
+            or contract["cycle"]["targetVersion"] != "3.3.24" or delivery["version"] != "3.3.24"
+            or contract["acceptance"]["admission"]["supplementalContinuityEvidence"] != _PREVIOUS_CONTINUITY_POLICY
+            or (codex["id"], ag["id"]) != ("codex", build["hostAdapter"])
+            or ag["packageVersion"] != build["packageVersion"] or paths != members.keys()
+            or digest != build["packageSha256"] or digest != ag["packageSha256"]):
+        raise ValueError("published build does not match this release")
+    inputs = build["sources"]
+    data, _ = _batch_blobs(root, [f"{_RELEASE_3324}:{name}" for name in inputs])
+    if [sha256(blob).hexdigest() for blob in data] != list(inputs.values()):
+        raise ValueError("published build does not match the original Git sources")
+    snapshots = _declared_packages(root, _RELEASE_3324, {**delivery, "hostProjections": [codex]})
+    snapshots[ag["id"]] = {"sha256": digest, "publishedFiles": members, "prefix": prefix}
+    return snapshots
+
+
+def _focused_file_digest(root, revision, path, snapshots):
     locator = f"{revision}:{path}"
     for package in snapshots.values():
+        if path in package.get("publishedFiles", {}):
+            key = path.removeprefix(package["prefix"]).replace("~", "~0").replace("/", "~1")
+            return f"{_BUILD_3324}#/packageFiles/{key}", package["publishedFiles"][path]
+        if "files" not in package:
+            continue
         if path in package["files"]:
             if "sources" in package:
                 locator = "generated:" + locator
-            return locator, package["files"][path]
+            return locator, sha256(package["files"][path]).hexdigest()
     entry = _git(root, "ls-tree", "-z", revision, "--", path)
     metadata, _, name = entry.partition(b"\t")
     if (name != path.encode() + b"\0"
             or metadata.split()[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"])):
         raise ValueError("focused file must be a regular Git blob at the selected revision")
-    return locator, _git(root, "cat-file", "blob", locator)
+    return locator, sha256(_git(root, "cat-file", "blob", locator)).hexdigest()
 
 
 def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
@@ -1438,16 +1555,20 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         if contract["schema"] != V5_SCHEMA or contract["acceptance"]["admission"]["schema"] != CURRENT_SCHEMA:
             raise ValueError("the Git subject uses an unsupported development or acceptance format")
         delivery = contract["delivery"]
-        snapshots = _declared_packages(root, subject["revision"], delivery)
+        published_3324 = subject["revision"] == _RELEASE_3324
+        snapshots = (_published_graph_packages(root, subject, contract) if published_3324
+                     else _declared_packages(root, subject["revision"], delivery))
         packages = {k: v["sha256"] for k, v in snapshots.items()}
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
+        if published_3324:
+            sources["publishedBuild"] = {"locator": _BUILD_3324, "sha256": _BUILD_3324_SHA256}
         admission = readback = None
         if run is not None:
             run = Path(run).absolute()
-            admission, readback = _graph_run(run, pins, subject, contract, packages)
+            admission, readback = _graph_run(run, pins, subject, contract, packages, published_3324=published_3324)
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
-        nodes, edges = _release_relations(contract, admission, readback)
+        nodes, edges = _release_relations(contract, admission, readback, published_3324=published_3324)
         selected = set(nodes)
         if focus:
             matches = [node_id for node_id, node in nodes.items() if focus in (node_id, node["key"])]
@@ -1470,8 +1591,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                           and rel["type"] == "case-in-scope"}
                 selected.update(rel["from"] for rel in edges if rel["to"] in scopes
                                 and rel["type"] == "obligation-in-scope")
-                locator, raw = _focused_file(root, subject["revision"], nodes[focal]["key"], snapshots)
-                sources["focusedFile"] = {"locator": locator, "sha256": sha256(raw).hexdigest()}
+                locator, digest = _focused_file_digest(root, subject["revision"], nodes[focal]["key"], snapshots)
+                sources["focusedFile"] = {"locator": locator, "sha256": digest}
                 nodes[focal]["sourceRefs"].append({"source": "focusedFile", "pointer": ""})
             elif nodes[focal]["kind"] != "scenario":
                 # Other cases in a selected scope may exercise different conditions.
@@ -1497,7 +1618,12 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
                      edges=[rel for rel in edges if rel["from"] in selected and rel["to"] in selected],
                      acceptance=({**({"host": next(iter(packages))} if len(packages) == 1 else {"hosts": sorted(packages)}),
                                   **{key: admission[key] for key in ("progress", "candidateEligible")},
-                                  "obligationsRechecked": readback is not None} if admission else None))
+                          "obligationsRechecked": readback is not None and not published_3324} if admission else None))
+        if published_3324 and admission:
+            graph["acceptance"]["historicalOnly"] = True
+            graph["acceptance"]["claimLimit"] = (
+                "Original v3.3.24 report only. Source pins were not retained. "
+                "The A05 SDK supplement does not establish a current Desktop takeover.")
     except ValueError as error:
         graph["error"] = str(error)
     except (LookupError, AttributeError, TypeError, OSError, subprocess.SubprocessError):

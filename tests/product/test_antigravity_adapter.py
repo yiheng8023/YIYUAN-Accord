@@ -1203,11 +1203,19 @@ async function test(mode) {
         unanswered:mode==='sent'?'unknown':binding.unanswered?'never-dispatched':'none',
         ...(stage==='after-load' && mode!=='no-current' ? {capacityRef:'current-accounting'}:{})};
     },
-    async reviewCorrection({before,record,pendingRequest}){
+  async reviewCorrection({before,record,pendingRequest,previousEstimate}){
+   const progress=mode.startsWith('count-'), early=mode.startsWith('costed-');
+   if ((progress||early) && pendingRequest) {
+    assert.equal(previousEstimate.tokens,early?8:0);
+    assert.equal(previousEstimate.remainingTokens,early?1:10);
+   }
+   const costed=early&&(!pendingRequest||mode==='costed-same');
+   const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
       return {taskId:'draft',sourceId:'author',turnId:'one',decision:'allow',paused:false,pendingRequest,
         previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
-        receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'?20:8,
-        remainingTokens:0,sourceRef:'bound'}};
+    receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'?20:unpriced?0:
+     mode==='costed-less'&&pendingRequest?7:8,
+     remainingTokens:unpriced?10:costed?1:0,sourceRef:'bound'}};
     },
     async open(){ opened++;throw Error('controlled unavailable receiver'); }
   };
@@ -1215,7 +1223,9 @@ async function test(mode) {
   const old={connectionId:'old',async request(method,p,opts) {
     assert.equal(method,'session/prompt');assert.deepEqual(p,msg(original));
     assert.ok(opts.claimDispatch(state,p));prompts.push(p.prompt[0].text);
-    beforeNotify=opts.onUpdate;
+   beforeNotify=opts.onUpdate;
+   if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
+   if(mode.startsWith('costed-')) append();
     beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
     beforeNotify(usage());return {stopReason:'end_turn'};
   }};
@@ -1262,14 +1272,15 @@ async function test(mode) {
       return ack;
     }
   };
-  const handler=sourceTurn(entry,old,io);
+ const append=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'b',text:correction}]};
+ const handler=sourceTurn(entry,old,io);
   const first=await handler(msg(original));assert.equal(first.continuity.state,'stay');
   if(mode==='expired')Object.defineProperty(performance,'now',{configurable:true,value:()=>1e12});
   if(mode==='pause')state={...state,revision:state.revision+1,paused:true};
-  const append=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'b',text:correction}]};
   const next=()=>handler.next({turnId:'two',originalId:'b'},msg(correction));
-  const registered=['pending-correction','sent','replaced','rewound','pending-progress'].includes(mode);
-  if(registered)append();
+ const registered=['pending-correction','sent','replaced','rewound','pending-progress',
+  'count-new','count-zero','count-zero-progress','count-new-progress'].includes(mode)||mode.startsWith('costed-');
+ if(registered&&!mode.startsWith('costed-'))append();
   if(mode==='rewound')state={...state,revision:state.revision+1};
   if(mode==='multiple'){append();state.originals.push({id:'c',text:'One more update.'})}
   if(mode==='old-stopped')beforeNotify(usage());
@@ -1284,7 +1295,7 @@ async function test(mode) {
     'multiple'].includes(mode))assert.equal(loads,0);
   if(mode==='multiple')assert.equal(checks,0);
   const good=['ok','pending-correction','late','after-cas','after-claim','tight','replaced',
-    'rewound','pending-progress','client-changed'].includes(mode);
+  'rewound','pending-progress','client-changed'].includes(mode)||mode.startsWith('costed-')||mode.startsWith('count-');
   assert.equal(restored.state,good?'restored':'hold',JSON.stringify(restored));
   if(good) {
     assert.equal(checks,2);assert.equal(loads,1);
@@ -1293,15 +1304,16 @@ async function test(mode) {
   if(!registered && mode!=='multiple')append();
   if(mode==='replaced')state={...state,revision:state.revision+1,next:'Different work.'};
   if(mode==='rewound')state={...state,revision:state.revision-1};
-  if(mode==='pending-progress')state={...state,revision:state.revision+1,progress:'Draft checked.'};
+ if(mode.endsWith('-progress'))state={...state,revision:state.revision+1,progress:'Draft checked.'};
   if(mode==='client-changed')fresh.connectionId='unknown';
   const result=await next();
-  if(mode==='ok'||mode==='pending-correction'||mode==='pending-progress'){
+ if(['ok','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
     assert.equal(result.continuity.state,'stay',JSON.stringify(result));
     assert.equal(state.sourceRequest.reconnect.connectionId,'new');
     assert.equal(state.sourceRequest.reconnect.capacityRef,'current-accounting');
     assert.deepEqual(prompts,[original,correction]);
   }else{
+  if(mode.startsWith('costed-')||mode.startsWith('count-'))assert.equal(result.continuity.reason,'forecast-unknown');
     assert.equal(result.continuity.state,'hold');assert.deepEqual(prompts,[original]);
   }
   assert.equal((await handler.reconnect(fresh)).state,'hold');
@@ -1315,7 +1327,8 @@ async function test(mode) {
     'foreign','model','mode','option','reverse','duplicate','no-user','no-answer','wrong-user','wrong-answer',
     'tool','early-usage','no-ack','dupe-ack','late-content','foreign-event','no-usage','different','double-usage',
     'changed-ack','lost','abort','later-stop','no-current','mutate','late','after-cas','after-claim','tight',
-    'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed']){
+  'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed',
+  'count-new','count-zero','count-new-progress','count-zero-progress','costed-same','costed-less','costed-remaining']){
     try{await test(m)}catch(e){console.error(m,e);process.exitCode=1}
   }
 })();

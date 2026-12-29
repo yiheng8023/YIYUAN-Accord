@@ -620,10 +620,9 @@ async function recoverSource(origin, old, fresh, prior, io, cancelled) {
     const after = await review('after-load');
     check(active() && before.lineageRef === after.lineageRef, 'source-changed');
     check(text(after.capacityRef), 'current-capacity-required');
-    // Anchor next to what was just confirmed, including an already
-    // registered input. Comparing only to the first answer would permit a
-    // replacement task or earlier revision to slip through as a new edit.
-    return {connected, record, reconnect:{connectionId, previousConnectionId:origin.connectionId,
+    // The confirmed revision guards against rollback. The answer's record
+    // still identifies the originals already covered by the last estimate.
+    return {connected, confirmed:record, reconnect:{connectionId, previousConnectionId:origin.connectionId,
       revision:record.revision, lineageRef:after.lineageRef, unanswered,
       before:before.evidence, after:after.evidence, capacityRef:after.capacityRef}};
   }, true);
@@ -748,6 +747,7 @@ function sourceTurn(source, client, io) {
     try {
       const data = message(identity, params);
       const {key, window, until, invalidated, cancelled, record: ended} = prior;
+      const confirmed = prior.confirmed ?? ended;
       // An old delivery can arrive after a later stay. It has no claim
       // on the window that belongs to the next distinct original.
       check(!key.claimed.originals.some(item => item.id === data.request.originalId) &&
@@ -763,8 +763,8 @@ function sourceTurn(source, client, io) {
           const last = record.originals.at(-1);
           check(record.originals.length === key.claimed.originals.length + 1 &&
             last.id === data.request.originalId && last.text === data.msg.prompt[0].text &&
-            (same(ended, record) || progressOnly(ended, record) ||
-              correction({...ended, progress: record.progress}, record)),
+            (same(confirmed, record) || progressOnly(confirmed, record) ||
+             correction({...confirmed, progress: record.progress}, record)),
             'recheck-latest-input');
           check(Buffer.byteLength(last.text) <= 128 * 1024, 'material-too-large');
         },

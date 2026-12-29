@@ -1527,6 +1527,17 @@ two node IDs, properties and source references. A source reference pairs a
 source name with a JSON Pointer. A filtered result includes only edges whose
 two endpoints remain in the view. Query results can include isolated nodes.
 
+To read the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)
+from a maintenance checkout, select its exact commit. The graph checks the
+[published Antigravity build record](releases/v3.3.24-antigravity-build.json)
+against the original Git inputs and package digests. It runs no historical
+builder. With the two pinned reports, `historicalOnly` retains that release's
+verdict and `obligationsRechecked` remains false. The report retained ordered
+fact hashes but omitted the source identities needed for a fresh review.
+Three A05 results used an SDK supplement. Check `reportedSupplementEntry`
+before attributing work to the desktop. Current admission still requires
+evidence for the assigned entry.
+
 - From a maintenance checkout, run
   `python -B -m yiyuan_accord release-graph --revision HEAD --focus A06 --json`.
   To trace how the product should discover a suitable Skill, use

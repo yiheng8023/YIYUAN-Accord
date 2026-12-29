@@ -319,6 +319,19 @@ class ContemporaryContributionTests(unittest.TestCase):
                 first['facts']['subject'] = {**original['subject'], 'tree': '0' * 40}
             elif damage == 'episode':
                 last['facts']['conditions']['liveDevelopmentBinding']['episodeId'] = 'other'
+            elif damage in ('actor', 'malformed', 'foreign-host', 'earlier-actor'):
+                live = last['facts']['conditions']['liveDevelopmentBinding']
+                if damage == 'earlier-actor':
+                    first['facts']['conditions'] = {'liveDevelopmentBinding': {
+                        'episodeId': live['episodeId'], 'actor': {'entry': 'cx-sdk'}}}
+                else:
+                    live['actor'] = {'actor': {'entry': 'cx-sdk'}, 'malformed': None,
+                                     'foreign-host': {'host': 'antigravity'}}[damage]
+            elif damage == 'comparison-actor':
+                result['comparison'] = {'conditions': {'liveDevelopmentBinding': {
+                    'episodeId': original['episodeId'], 'actor': {'entry': 'cx-sdk'}}}}
+            elif damage == 'legacy':
+                del last['facts']['conditions']['liveDevelopmentBinding']['actor']
             elif damage == 'decision':
                 result['conditions'] = {'currentDecisionBinding': {'episodeId': 'other'}}
             elif damage == 'context':
@@ -328,11 +341,13 @@ class ContemporaryContributionTests(unittest.TestCase):
             bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
             del row['currentOutcome']
 
-        for damage in ('matching', 'comparison', 'revision', 'tree', 'earlier', 'episode', 'decision', 'context'):
+        matches = ('matching', 'comparison', 'comparison-actor', 'legacy')
+        for damage in (*matches, 'revision', 'tree', 'earlier', 'episode', 'decision', 'context',
+                       'actor', 'malformed', 'foreign-host', 'earlier-actor'):
             with self.subTest(original=damage):
                 data = copy.deepcopy(report)
                 change(data['currentApplicability'][base], damage)
-                if damage in ('matching', 'comparison'):
+                if damage in matches:
                     replay(data)
                 else:
                     with self.assertRaises(ValueError):
@@ -349,12 +364,12 @@ class ContemporaryContributionTests(unittest.TestCase):
                     active[damage + 'Sha256'] = '1' * 64
                 with self.assertRaises(ValueError):
                     replay(data)
-        for damage in ('matching', 'episode', 'revision'):
+        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor'):
             with self.subTest(admission=damage):
                 actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
                 self.assertEqual(key in actual['currentApplicability'][base]['derivedOutcomes'],
-                                 damage == 'matching')
+                                 damage in matches)
 
     @fixtures.with_fixture_history
     def test_graph_replays_derived_handoff_facts_from_the_same_original(self):
@@ -383,6 +398,10 @@ class ContemporaryContributionTests(unittest.TestCase):
             check(old)
         previous = copy.deepcopy(current)
         previous['cycle']['targetVersion'] = '3.3.24'
+        old['currentApplicability'][base]['current']['definitionSha256'] = admission._definition(previous, case)
+        with self.assertRaises(ValueError):
+            development._check_case_bindings(previous, packages, old, view, pinned=True)
+        previous['delivery']['version'] = '3.3.24'
         old['currentApplicability'][base]['current']['definitionSha256'] = admission._definition(previous, case)
         development._check_case_bindings(previous, packages, old, view, pinned=True)
         # A valid hash, a later local event or a matching independent
@@ -697,7 +716,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                 function_case='v33-dynamic-routing-current-development-02', selected=key)
             variants = (('flat', True), ('flat', False), ('record', False), ('facet', False),
                         ('direct', False), ('wrapped', False), ('wrapped', True),
-                        ('wrapped-record', False), ('nested', False), ('sibling', True))
+                    ('wrapped-record', False), ('nested', False), ('sibling', True),
+                    ('observer', False), ('observer', True))
             for shape, same_episode in variants:
                 def use_archived_source(material):
                     row = material['contemporary']['derivedOutcomes'][0]
@@ -707,6 +727,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                     observed = {'ordinaryNeedToExternalComparisonAndDispositionObserved': True}
                     facet = {'ecosystemDiscovery': observed}
                     wrapped = {'episodeId': row['episodeId'], 'value': {**facet, **mark}}
+                    carrier = {'entry': case['entry'] if same_episode else 'cx-sdk'}
                     node['facts'] = {
                         'flat': mark, 'record': {'facts': mark},
                         'facet': {'effect': {**wrapped, **mark}},
@@ -715,6 +736,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'wrapped-record': {'facts': {'effect': wrapped}},
                         'nested': {'effect': {'ecosystemDiscovery': {**observed, 'episodeId': phase}}},
                         'sibling': {'effect': {**facet, 'other': {'episodeId': 'different-episode'}}},
+                        'observer': {'effect': {**facet, 'conditions': {'currentDecisionBinding': {
+                            'episodeId': row['episodeId'], 'observerCarrier': carrier}}}},
                     }[shape]
                     bind_derived_chain(material, row)
 
@@ -770,6 +793,35 @@ class ContemporaryContributionTests(unittest.TestCase):
             return result
         return current, case, record, legacy, observed
 
+    def test_capacity_evidence_uses_the_declared_worker_and_observer_in_their_own_roles(self):
+        policy = json.loads((Path(__file__).resolve().parents[2] / 'product/development.json')
+                            .read_text(encoding='utf-8'))['acceptance']['admission']
+        original = {'episodeId': 'run', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        for job, key in [('resource-pressure', 'a07-os-and-host-workload-adaptation'),
+                         ('environment-adaptation', 'a06-changed-environment-actual-adaptation')]:
+            case = next(c for c in policy['cases'] if c['id'] == f'v33-{job}-current-capacity-02')
+            pointer = next(o['pointer'] for r in policy['acceptanceRequirements']
+                           for o in r['outcomeObligations'] if o['id'] == key)
+            execution = case['conditions']['execution']
+            observer, worker = execution['entry'], execution['worker']['entry']
+            self.assertEqual((observer, worker), ('cx-desktop', 'cx-sdk'))
+            _, _, group, outcome = pointer.split('/')
+            roles = {'observerEntry': observer, 'subjectEntry': worker}
+            for owner, valid in [
+                (roles, True), ({'execution': execution}, True), ({'conditions': {'execution': execution}}, True),
+                ({'entry': worker, **roles}, False), ({'subjectEntry': observer}, False),
+                ({'observerEntry': worker}, False), ({'execution': {'entry': worker}}, False),
+                ({'conditions': {'execution': {'worker': {'entry': observer}}}}, False),
+                ({'execution': {'worker': {'host': 'antigravity'}}}, False),
+                ({'execution': {'worker': None}}, False),
+                ({'comparison': {'observerEntry': worker, 'subjectEntry': observer}}, True),
+            ]:
+                with self.subTest(job=job, shape=list(owner), valid=valid):
+                    facts = {'effect': {group: {outcome: True, **owner}}}
+                    self.assertIs(admission._source_outcome(facts, pointer, original, case),
+                                  True if valid else admission._FOREIGN_SOURCE)
+
     def test_sdk_lifecycle_complete_contemporary_bridge_preserves_original_identity(self):
         for version in (2, 3):
             with self.subTest(version=version), self.fixture.history():
@@ -794,6 +846,34 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertEqual(case['conditions']['execution']['resourceController'], 'windows-job-object')
                 supported = report['currentParentApplicability'][case['id']]
                 self.assertIn('complete-package-changed', supported['reconciledReasons'])
+                packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+                view = {'observedObligations': list(report.get('obligationToCase', {})),
+                        'obligationToCase': report.get('obligationToCase', {}),
+                        'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
+                development._check_case_bindings(current, packages, report, view, pinned=True)
+                for change in ('decision', 'missing', 'stage', 'case', 'host', 'qualifiedAt',
+                               'responsibility', 'failure', 'resolution'):
+                    with self.subTest(corruption=change):
+                        broken = copy.deepcopy(report)
+                        retained = broken['currentParentApplicability'][case['id']]
+                        if change == 'missing':
+                            del retained['original']
+                        elif change == 'host':
+                            row = next(r for r in retained['conditionBindings'] if r['pointer'] == '/execution/host')
+                            row['originalValue'] = 'antigravity'
+                        elif change == 'responsibility':
+                            row = next(r for r in retained['conditionBindings'] if r['pointer'] == '/execution/entry')
+                            row['responsibility'] = 'unknown'
+                        elif change in ('failure', 'resolution'):
+                            row = retained['original']['qualification']['knownFailuresAndLimits'][0]
+                            if change == 'failure':
+                                row['disposition'] = 'unresolved'
+                            else:
+                                row.update(disposition='resolved-before-final-case-qualification', resolutionSources=[])
+                        else:
+                            retained['original']['qualification'][change] = 'rejected'
+                        with self.assertRaises(ValueError):
+                            development._check_case_bindings(current, packages, broken, view, pinned=True)
                 self.assertFalse(report['functionalCompletion'])
                 self.assertFalse(report['candidateEligible'])
                 self.assertFalse(report['acceptanceRequirements']['A06']['complete'])

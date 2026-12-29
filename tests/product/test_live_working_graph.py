@@ -603,6 +603,25 @@ class LiveWorkingGraphTests(unittest.TestCase):
         self.assertFalse((ws / cancelled).exists())
         self.assertEqual(calls, [pending])
 
+    def test_external_action_respects_the_same_verified_target_as_a_write(self):
+        graph, ws = self.sample_handoff()
+        target = "step1-deliverable.md"
+        for stage, source in (("open", graph), ("closed", closed_step1(graph))):
+            with self.subTest(stage=stage):
+                actions = [
+                    {"id": "same", "kind": "external", "targetPath": target},
+                    {"id": "other", "kind": "external", "targetPath": "step2-summary.md"},
+                    {"id": "domain", "kind": "external", "domain": "independent"},
+                    {"id": "read", "kind": "read", "targetPath": target},
+                ]
+                result = lwg.reconcile_handoff_on_target(export_for_antigravity(source), ws, actions)
+                self.assertEqual(_decs(result), {
+                    "same": "blocked_existing_effect_needs_review", "other": "allow_independent_action",
+                    "domain": "allow_independent_action", "read": "allow_read",
+                })
+                self.assertEqual((result["allowedActions"], result["blockedActions"]), (3, 1))
+                self.assertEqual(result["invariantViolations"], [])
+
     def test_pending_action_id_or_pause_is_not_a_duplicate_delivery(self):
         graph, ws = self.sample_handoff()
         for state in (graph, closed_step1(graph)):

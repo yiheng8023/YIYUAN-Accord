@@ -499,6 +499,11 @@ the assessment and returns the same idle-source plan described above. Return
 insufficient transfer room stops dispatch. For this option `current` must
 confirm `paused: false` along with the scope, writer, authority and state.
 
+If a correction is queued outside the native thread, report its digest even
+before dispatch. Without a matching offer, that digest stops preparation,
+handoff or resumption. When nothing is pending, omit `pendingInputSha256`
+or return `null`. A standing size estimate alone identifies no original.
+
 Before sending the next input on a retained source, the owner receives
 `context.pending` with the actual `input`, `turn` options and their canonical
 SHA-256. Check the original and any changed duty, permission or pause. Include

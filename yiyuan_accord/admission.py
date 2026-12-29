@@ -185,7 +185,45 @@ def _outcome_pointer(pointer):
     return parts
 
 
-def _same_outcome_owner(value, identity):
+def _source_roles_match(value, case, episode):
+    """Check explicit roles on the selected path, not peer observations."""
+    declared = case["conditions"]
+    host, entry = case["host"], case["entry"]
+    execution = declared.get("execution", {})
+    worker = execution.get("worker", {}) if isinstance(execution, dict) else {}
+    if not isinstance(worker, dict):
+        return False
+    subject = declared.get("subjectEntry", worker.get("entry"))
+    if worker.get("entry", subject) != subject:
+        return False
+    subjects = [subject] if subject else case.get("subjectEntries", [entry])
+
+    def matches(role, expected):
+        return (isinstance(role, dict) and role.get("host", host) == host
+                and role.get("entry", expected) == expected)
+
+    # Execution bindings can be retained on their own or in a full case.
+    for node in (value, value.get("conditions")):
+        if not isinstance(node, dict):
+            continue
+        if (node.get("observerEntry", entry) != entry
+                or "subjectEntry" in node and node["subjectEntry"] not in subjects
+                or not _episode_matches(node, episode)):
+            return False
+        for binding, role in (("liveDevelopmentBinding", "actor"),
+                              ("currentDecisionBinding", "observerCarrier")):
+            actual = node.get(binding, {})
+            if role in actual and not matches(actual[role], entry):
+                return False
+        actual = node.get("execution", {})
+        if not matches(actual, entry):
+            return False
+        if "worker" in actual and (not subject or not matches(actual["worker"], subject)):
+            return False
+    return True
+
+
+def _same_outcome_owner(value, identity, case):
     """Read declared ownership at this node, never an unrelated comparison."""
     if any(value.get(key, bound) != bound for key, bound in identity.items()):
         return False
@@ -194,8 +232,7 @@ def _same_outcome_owner(value, identity):
             field in subject and subject[field] != identity[key]
             for field, key in (("revision", "evaluatedRevision"), ("tree", "evaluatedTree"))):
         return False
-    conditions = value.get("conditions")
-    if isinstance(conditions, dict) and not _episode_matches(conditions, identity["episodeId"]):
+    if not _source_roles_match(value, case, identity["episodeId"]):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -206,12 +243,12 @@ def _same_outcome_owner(value, identity):
     return True
 
 
-def _outcome_value(expected, pointer, *, identity=None):
+def _outcome_value(expected, pointer, *, identity=None, case=None):
     value = expected
     for part in (*_outcome_pointer(pointer), None):
         # Only explicit ownership on the selected path binds the result.
         # A sibling can describe another participant or a comparison.
-        if identity and isinstance(value, dict) and not _same_outcome_owner(value, identity):
+        if identity and isinstance(value, dict) and not _same_outcome_owner(value, identity, case):
             return _FOREIGN_SOURCE
         if part is None:
             return value
@@ -238,13 +275,13 @@ def _source_outcome(facts, pointer, original, case):
         if not isinstance(source, dict):
             continue
         facet = source.get(facet_name)
-        direct = _outcome_value(source, pointer, identity=identity)
+        direct = _outcome_value(source, pointer, identity=identity, case=case)
         if direct is _FOREIGN_SOURCE:
             return direct
         if direct is not _MISSING_OUTCOME:
             observations.append(direct is True)
         if isinstance(facet, dict) and "value" in facet:
-            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, identity=identity)
+            wrapped = _outcome_value({facet_name: facet["value"]}, pointer, identity=identity, case=case)
             if wrapped is _FOREIGN_SOURCE:
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
@@ -1658,6 +1695,60 @@ def _original_qualification_matches(case, original):
             and qualification["decision"] == "accepted" and qualification["stage"] == "final-case-qualification")
 
 
+def _known_limits_match(negatives, refs):
+    return isinstance(negatives, list) and all(
+        isinstance(row, dict) and set(row) == {"sources", "disposition", "basis", "resolutionSources"}
+        and refs(row["sources"]) and _text(row["basis"])
+        and row["disposition"] in {"outside-case-claim", "resolved-before-final-case-qualification"}
+        and (row["resolutionSources"] == [] if row["disposition"] == "outside-case-claim"
+             else refs(row["resolutionSources"], "original-final-outcome"))
+        for row in negatives)
+
+
+def retained_origin_matches(case, item, *, parent=False):
+    """Even an empty derivation retains an original verdict and role bindings."""
+    original = item.get("original")
+    if not _original_qualification_matches(case, original):
+        return False
+    verdict = original["qualification"]
+
+    def retained(refs, kind=None):
+        # The report keeps the names. Only admission sees the source files
+        # needed to recheck their kinds and content.
+        return (isinstance(refs, list) and bool(refs) and all(_text(ref) for ref in refs)
+                and len(set(refs)) == len(refs))
+
+    if (not retained(verdict["sources"]) or not retained(verdict["finalOutcomeSources"])
+            or not _known_limits_match(verdict["knownFailuresAndLimits"], retained)
+            or _fresh(verdict["qualifiedAt"], float("inf"), datetime.now(timezone.utc)) is None):
+        return False
+    # Historical responsibilities can have no current value. The original
+    # role is still pinned, as is a role asserted to continue to apply.
+    paths = {"/execution/host", "/execution/entry", "/execution/worker/entry",
+             "/liveDevelopmentBinding/actor/entry", "/currentDecisionBinding/observerCarrier/entry",
+             "/observerEntry", "/subjectEntry"}
+    expected = {p: v for p, v in _condition_leaves(case["conditions"]).items() if p in paths}
+    rows = item.get("conditionBindings")
+    responsibilities = {"historical-execution", "continuing-applicability"}
+    if parent:
+        responsibilities.add("actual-current-reassessment")
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("pointer"), str):
+            return False
+        path = row["pointer"]
+        if path not in paths:
+            continue
+        if (path not in expected or row.get("responsibility") not in responsibilities
+                or row.get("originalValue") != expected[path]
+                or row.get("responsibility") == "continuing-applicability"
+                and row.get("currentValue") != expected[path]):
+            return False
+        del expected[path]
+    return not expected
+
+
 def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=False):
     """Recompute the exact findings from retained evidence in both admission and graph readback.
 
@@ -1840,14 +1931,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
     # The caller must disclose all known failures/limits, including orthogonal
     # episode closeout failures. An early PASS relabelled as final is insufficient.
     # Completeness and claim attribution are reviewed semantic source duties.
-    negatives = qualification["knownFailuresAndLimits"]
-    require(isinstance(negatives, list))
-    for row in negatives:
-        require(isinstance(row, dict) and set(row) == {"sources", "disposition", "basis", "resolutionSources"}
-                and refs(row["sources"]) and _text(row["basis"])
-                and row["disposition"] in {"outside-case-claim", "resolved-before-final-case-qualification"}
-                and (row["resolutionSources"] == [] if row["disposition"] == "outside-case-claim"
-                     else refs(row["resolutionSources"], "original-final-outcome")))
+    require(_known_limits_match(qualification["knownFailuresAndLimits"], refs))
     qualified = _fresh(qualification["qualifiedAt"], float("inf"), now)
     require(qualified is not None and qualified >= _fresh(record["observedAt"], float("inf"), now))
     current = material["current"]

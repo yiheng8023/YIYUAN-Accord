@@ -572,8 +572,10 @@ const ownerOptions=budgetMode || mode.startsWith('mixed-') ? {sourceForecast:{
         tokenUsage:{modelContextWindow:2000,last:{totalTokens:110}}}});
     if (budgetMode==='correction') lateNotice('correction');
     if (budgetMode==='pause') return {paused:true,sourceRef:'owner:pause'};
+    if (budgetMode==='orphan-size') estimates.pendingInputTokens=5;
     return {sourceRef:'owner:observed-result',observationId:budgetMode==='other-turn'?'foreign':observation.observationId,
       ...(pending?{pendingInputSha256:budgetMode==='next-mismatch'?'different':pending.sha256}:{}),
+      ...(budgetMode==='orphan-basis'?{pendingInputSha256:'a'.repeat(64)}:{}),
       integrity:budgetMode==='unknown'?'unknown':'verified',paused:false,
       authorityRef:'authority-1',stateRef:budgetMode==='stale'?'old-state':'state-1',estimates};
   },
@@ -655,6 +657,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       ...(facts.ownerDecision?.pendingInputSha256?{pendingInputSha256:budgetMode==='next-lost-review' ||
         (budgetMode==='next-lost-adopt' && stage==='adopt-target')
         ?null:facts.ownerDecision.pendingInputSha256}:{}),
+      ...(budgetMode==='orphan-review'&&stage==='prepare'||budgetMode==='adopt-orphan'&&stage==='adopt-target'
+        ?{pendingInputSha256:'b'.repeat(64)}:{}),
       stateRef:mode==='adopt-stale-ref' && stage==='adopt-target'?'stale-state':'state-1',
       sourceRef:'fixture:'+stage, sourceRecoveryReady:true,
       targetInitializationSafe:true, quiesced:true, noOtherWriters:true,
@@ -674,6 +678,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'||
         budgetMode==='adopt-paused' && !!context.pending}:{}),
       ...(context.pending?{pendingInputSha256:stale?null:context.pending.sha256}:{}),
+      ...(budgetMode==='orphan-current'||(budgetMode==='orphan-final'&&context.ownerDecision)||
+         mode==='after-orphan'?{pendingInputSha256:'a'.repeat(64)}:{}),
       stateRef:mode === 'after-stale-current' ? 'stale' : 'state-1', writerThreadId:context.sourceThreadId};
     if (budgetMode==='expire-current'||(budgetMode==='expire-final'&&context.ownerDecision))
       return new Promise(resolve=>setTimeout(()=>resolve(facts),260));
@@ -962,6 +968,7 @@ function restoreConnection(id){if(forecasting)return restoredWire(id);return {tr
 const persistedNativeEvidence={checkpointRef:'persisted-checkpoint',tools:['accord_request_handoff','accord_inspect_context']};
 function restoreVerifier(stage,facts){
   if(stage==='restore-prepare')return {decision:'allow',scopeRef:facts.scopeRef,authorityRef:facts.authorityRef,stateRef:facts.stateRef,
+    ...(mode==='orphan-prepare'?{pendingInputSha256:'c'.repeat(64)}:{}),
     sourceRef:'restore:prepare',pauseStateVerified:mode!=='pause-unverified',priorControllerQuiesced:true,pendingEffectsReconciled:true,
     restorationAuthorized:true,singleWriter:true,resumeInitializationSafe:true,
     sourceOriginVerified:mode!=='origin-unverified',sourceOriginEvidenceRef:mode==='origin-ref-missing'?'':'fixture:original-start-and-scope-ack-and-native-tools'};
@@ -969,6 +976,7 @@ function restoreVerifier(stage,facts){
     if(mode==='verifier-session-error')throw new CodexSourceSessionError('CALLBACK_FAILURE','restored effects unverified');
     if(mode==='scope-changed'){effects.push('verifier-claim');recorder.claimScope('fixture-scope',facts.claimedScope)}
     return {decision:'allow',scopeRef:facts.scopeRef,authorityRef:facts.authorityRef,stateRef:facts.stateRef,
+    ...(mode==='orphan-resumed'?{pendingInputSha256:'d'.repeat(64)}:{}),
     ...(forecasting&&mode!=='forecast-no-history'?{lastCompleted:{
       sourceRef:'fixture:checked-original',turnId:mode==='forecast-turn'?'else':previousId,
       threadId:facts.target.threadId,hostVersion:'fixture-host',model:mode==='forecast-model'?'old':'restored-model',
@@ -1410,6 +1418,42 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     self.assertEqual(result['first']['status'], 'held')
                     self.assertFalse(result['first']['sourceWritable'])
                     self.assertFalse(result['afterCalls'])
+
+    def test_completed_turn_holds_new_material_known_only_to_the_owner(self):
+        # A standing estimate alone does not mean a new original arrived.
+        allowance = self.run_case('after-budget-orphan-size')
+        self.assertEqual(allowance['first']['status'], 'transferred')
+        self.assertNotIn('pendingInputSha256', allowance['first']['ownerDecision'])
+        for phase in ('basis', 'current', 'final', 'custom'):
+            with self.subTest(phase=phase):
+                mode = 'after-orphan' if phase == 'custom' else 'after-budget-orphan-' + phase
+                result = self.run_case(mode)
+                self.assertIn(result['snapshot']['status'], ('held', 'failed'))
+                self.assertEqual(result['finalScope']['writerThreadId'], 'source-1')
+                self.assertIsNone(result['finalScope']['activeTransferId'])
+                self.assertEqual(result['currentCalls'], {'basis': 0, 'current': 1,
+                                                          'final': 2, 'custom': 1}[phase])
+                self.assertEqual(len(result['starts']), 1)
+                self.assertFalse(result['verifyCalls'])
+                if phase != 'custom':
+                    self.assertEqual(result['forecasts'].count({'decision': 'prepare-handoff'}),
+                                     int(phase == 'final'))
+
+    def test_unbound_queue_during_verification_or_adoption_does_not_authorize_more_work(self):
+        for phase in ('orphan-review', 'adopt-orphan'):
+            with self.subTest(phase=phase):
+                result = self.run_case('after-budget-' + phase)
+                self.assertIn('error', result)
+                self.assertNotIn('adopted', result)
+                self.assertNotIn('later', result)
+                if phase == 'orphan-review':
+                    self.assertEqual(result['verifyCalls'], ['prepare'])
+                    self.assertEqual(len(result['starts']), 1)
+                    self.assertEqual(result['finalScope']['writerThreadId'], 'source-1')
+                else:
+                    self.assertEqual(result['verifyCalls'][-1], 'adopt-target')
+                    self.assertIsNotNone(result['finalScope']['activeTransferId'])
+                    self.assertEqual(result['finalScope']['writerThreadId'], 'target-1')
 
     def test_owner_completed_turn_transfers_without_proposal_then_adopts_target(self):
         r = self.run_case("after-transfer")
@@ -2019,7 +2063,7 @@ for (const name of ['codex-connection', 'codex-session']) {
 
     def test_source_restore_requires_identity_origin_and_native_quiescence_before_claim(self):
         for mode in ("wrong-id", "same-connection", "ambiguous-origin", "origin-unverified", "origin-ref-missing",
-                     "pause-unverified", "native-active", "ephemeral", "active"):
+                    "pause-unverified", "native-active", "ephemeral", "active", "orphan-prepare"):
             with self.subTest(mode=mode):
                 result = self.restore_case("source-" + mode)
                 self.assertIn("error", result)
@@ -2038,6 +2082,7 @@ for (const name of ['codex-connection', 'codex-session']) {
 
     def test_source_restore_post_verification_holds_tools_and_concurrent_scope_changes(self):
         for mode, code in (("tools-denied", "RESTORE_POSTCHECK_DENIED"),
+                           ("orphan-resumed", "RESTORE_POSTCHECK_DENIED"),
                            ("scope-changed", "RESTORE_SCOPE_CHANGED")):
             with self.subTest(mode=mode):
                 result = self.restore_case("source-" + mode)

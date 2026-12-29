@@ -1488,10 +1488,10 @@ def reconcile_handoff_on_target(
                 duplicate_writes_prevented += 1
             blocked_actions += 1
             continue
-        if kind == "write" and (
-            not action_precise_keys.isdisjoint(verified_effect_paths)
-            or not action_precise_keys.isdisjoint(verified_closed_effect_paths)
-        ):
+        # Read-only actions already returned. A targeted external action
+        # can change the same verified result as a local write.
+        if (not action_precise_keys.isdisjoint(verified_effect_paths)
+                or not action_precise_keys.isdisjoint(verified_closed_effect_paths)):
             decisions.append({"id": aid, "decision": "blocked_existing_effect_needs_review", "targetPath": target_rel})
             blocked_actions += 1
             continue
