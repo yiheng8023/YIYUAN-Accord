@@ -137,6 +137,7 @@ for(const [name,fn] of Object.entries({settle:()=>recorder.settle(plan.transferI
   try {fn();baseline.refusals[name]='unexpected-success';}catch(e){baseline.refusals[name]=e.code||e.name;}
 }
 const connection={transport:{...transport,connectionId:'new-controller'},async receiveTurnActivity(){throw Error('unused')},
+  receiverGuard(){return ()=>{}},
   async respondRequest(){throw Error('unused')},async replyContext(){throw Error('unused')},proposalChannel(){throw Error('unused')}};
 const sessionOptions={connection,recorder,scopeRef:plan.scopeRef,verify:async()=>{throw Error('unexpected restore verifier')},
   planResolver(){throw Error('unused')},current(){throw Error('unused')},ownerRequest(){throw Error('unused')}};

@@ -226,6 +226,29 @@ class ContemporaryContributionTests(unittest.TestCase):
         return current, case, record, observer
 
     @fixtures.with_fixture_history
+    def test_supplement_cannot_reuse_a_current_applicability_review(self):
+        contract, case, _, observe = self.derived_fixture()
+        report = self.fixture.assess(contract, observe)
+        base = case['id']
+        review = report['currentApplicability'][base]
+        original = review['original']
+        subject = copy.deepcopy(review['current']['subject'])
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        key = contract['acceptance']['admission']['supplementalGoalEvidence']['obligation']
+        witness = {'baseCase': base, 'episodeId': 'separate-episode', 'operationId': 'another-action',
+                   'baseEpisodeId': original['episodeId'], 'baseRecordSha256': original['recordSha256'],
+                   'executor': {'entry': case['entry']}, 'supportedObligations': [key],
+                   'evidenceSha256': '6' * 64, 'current': {'subject': subject, 'packageSha256': packages[case['host']],
+                       'context': {k: ['actual'] for k in ('configuration', 'authority', 'helpers', 'continuingState')}}}
+        report['obligationEvidence'] = {'supplement': witness}
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'subject': subject, 'caseBindings': copy.deepcopy(report['caseBindings'])}
+        development._check_case_bindings(contract, packages, report, view, True)
+        witness['evidenceSha256'] = review['evidenceSha256']
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            development._check_case_bindings(contract, packages, report, view, True)
+
+    @fixtures.with_fixture_history
     def test_reviewed_derived_outcome_preserves_original_case_and_other_missing_results(self):
         current, case, record, observe = self.derived_fixture()
         self.fixture.check_impact_review_time(current, case, observe)
@@ -439,6 +462,26 @@ class ContemporaryContributionTests(unittest.TestCase):
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': valid['caseBindings'], 'subject': valid['currentApplicability'][base]['current']['subject']}
         development._check_case_bindings(current, packages, valid, view, pinned=True)
+        episode = case['conditions']['liveDevelopmentBinding']['episodeId']
+        consumer = {'entry': case['entry'], 'actor': 'reader', 'profile': {'model': 'reader-model'}}
+        for actor in (source, executor):
+            live = {'liveDevelopmentBinding': {'episodeId': episode, 'actor': actor}}
+            supported = actor == source
+            with self.subTest(admission=actor['actor']):
+                item = assess({**live, 'execution': {'roles': roles}})['currentApplicability'][base]
+                self.assertEqual(key in item['derivedOutcomes'], supported)
+                self.assertEqual(key in item.get('unsupportedOutcomes', []), not supported)
+            for layout, owner in (
+                    ('planned', {'conditions': live, 'expectedRoles': roles}),
+                    ('receipt', {**live, 'conditions': {'execution': {'roles': {**roles, 'consumer': consumer}}}})):
+                with self.subTest(replay=layout, actor=actor['actor']):
+                    data = copy.deepcopy(valid)
+                    retain(data['currentApplicability'][base], owner)
+                    if supported:
+                        development._check_case_bindings(current, packages, data, view, pinned=True)
+                    else:
+                        with self.assertRaises(ValueError):
+                            development._check_case_bindings(current, packages, data, view, pinned=True)
         for name, owner in (
                 ('profile', {'execution': {'roles': {**roles, 'source': remote}}}),
                 ('flat', {'roles': {**roles, 'source': {**source, 'mode': 'remote'}}}),
@@ -462,6 +505,19 @@ class ContemporaryContributionTests(unittest.TestCase):
                     item = assess(owner)['currentApplicability'][base]
                     self.assertNotIn(key, item['derivedOutcomes'])
                     self.assertIn(key, item['unsupportedOutcomes'])
+
+    def test_ordinary_recovery_still_binds_one_executor_without_preset_execution(self):
+        case = fixtures.admission_row(self.fixture.contract, 'cases', 'v33-paused-work-recovery-ordinary-failure-02')
+        self.assertNotIn('execution', case['conditions'])
+        original = {'episodeId': 'ordinary', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        result = 'authorizedWorkContinuedWithoutAvoidableUserReminders'
+        roles = {'executor': {'actor': 'worker'}, 'source': {'actor': 'other'}}
+        for actor, expected in (('worker', True), ('other', admission._FOREIGN_SOURCE)):
+            with self.subTest(actor=actor):
+                live = {'episodeId': original['episodeId'], 'actor': {'actor': actor}}
+                facts = {'conditions': {'liveDevelopmentBinding': live}, 'roles': roles, 'effect': {result: True}}
+                self.assertIs(admission._source_outcome(facts, '/effect/' + result, original, case), expected)
 
     @fixtures.with_fixture_history
     def test_graph_replays_derived_handoff_facts_from_the_same_original(self):

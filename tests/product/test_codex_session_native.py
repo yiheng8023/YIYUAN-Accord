@@ -688,17 +688,86 @@ def _check_quiet_source(later_events, source_id):
         raise ValueError("source changed after the forecast turn")
 
 
-def _check_receiver_reads(requests, ack, history, events, release):
+def _check_source_reads(requests, ack, history, events, target_start, release):
+    """Compare every source check with the last completed turn of that source."""
+    sid, turns = history["id"], history["turns"]
+    if (not turns or turns[-1].get("status") != "completed"
+            or turns[-1].get("id") != events[1][1]["params"]["turn"]["id"]
+            or history.get("historyMode") not in (None, "legacy", "paginated")):
+        raise ValueError("source history differs from the completed turn")
+    paged = history.get("historyMode") == "paginated"
+    # The source must stay current through setup, intake, continuation and release.
+    expected = [(start, stop) for start, stop, checks in (
+        (events[1][0], target_start, 3), (target_start, events[2][0], 1),
+        (events[3][0], events[4][0], 5), (events[5][0], release, 2)) for _ in range(checks)]
+    seen, last, revision = set(), -1, None
+    for row in requests:
+        if row.get("method") not in ("thread/read", "thread/turns/list") or row["params"]["threadId"] != sid:
+            continue
+        index, result = ack(row)
+        page = row["method"] == "thread/turns/list"
+        if not page and (not row["params"].get("includeTurns") or index > release):
+            continue
+        if len(seen) == len(expected) or row["id"] in seen or last >= index:
+            raise ValueError("unexpected or repeated source check")
+        start, stop = expected[len(seen)]
+        if not start < index < stop or paged != page:
+            raise ValueError("source check is out of sequence")
+        if paged:
+            if (row["params"] != {"threadId": sid, "sortDirection": "desc", "itemsView": "full", "limit": 1}
+                    or not isinstance(result.get("data"), list) or len(result["data"]) != 1
+                    or (result.get("nextCursor", False) is not None if len(turns) == 1 else
+                        not isinstance(result.get("nextCursor"), str) or not result["nextCursor"].strip())):
+                raise ValueError("source page differs from the completed turn")
+            if not seen:
+                revision = result.get("itemsRevision")
+            if (revision != result.get("itemsRevision")
+                    or revision is not None and (not isinstance(revision, str) or not revision.strip())):
+                raise ValueError("source history revision changed")
+            tip = dict(result["data"][0])
+            if tip.get("metadata") is None and "metadata" not in turns[-1]:
+                tip.pop("metadata", None)
+            if tip != turns[-1] or tip.get("itemsView") != "full":
+                raise ValueError("source tip changed")
+        elif (row["params"] != {"threadId": sid, "includeTurns": True}
+              or result["thread"].get("turns") != turns):
+            raise ValueError("source turn changed")
+        last = index
+        seen.add(row["id"])
+    if len(seen) != len(expected):
+        raise ValueError("missing source check")
+    return seen
+
+
+def _check_receiver_reads(requests, ack, history, events, release, source, target_start, *, after_release=None):
     """Bind intermediate reads to the completed prefix and account for every page."""
     tid, turns = history["id"], history["turns"]
-    paged = history.get("historyMode") == "paginated"
     # After release, adoption reads before/after review and after settlement.
     # The first ordinary input checks before estimating and again before use.
     # Before continuation, re-read across acceptance, writer transfer and
     # durable authorization. Check both sides of release authorization too.
-    windows = ((events[3][0], events[4][0], 1, 5), (events[5][0], release, 2, 2),
-               (release, events[6][0], 2, 5))
-    seen = set()
+    stop_after, after_checks = after_release or (events[6][0], 5)
+    windows = ((events[1][0], events[2][0], 0, 1),
+               (events[3][0], events[4][0], 1, 5), (events[5][0], release, 2, 2),
+               (release, stop_after, 2, after_checks))
+    seen = _check_source_reads(requests, ack, source, events, target_start, release)
+    headers = [(events[1][0], target_start)] * 2 + [(events[3][0], events[4][0]), (events[5][0], release)]
+    for row in requests:
+        if row.get("method") != "thread/read" or row["params"].get("threadId") != source["id"]:
+            continue
+        index, reply = ack(row)
+        if not events[1][0] < index < release or row["params"].get("includeTurns"):
+            continue
+        thread = reply["thread"]
+        if (not headers or not headers[0][0] < index < headers[0][1] or row["id"] in seen
+                or row["params"] != {"threadId": source["id"]} or thread.get("id") != source["id"]
+                or thread.get("status", {}).get("type") != "idle" or thread.get("ephemeral") is not False
+                or thread.get("historyMode") != source.get("historyMode")):
+            raise ValueError("unexpected source state at this handoff stage")
+        headers.pop(0)
+        seen.add(row["id"])
+    if headers:
+        raise ValueError("missing source state at a handoff stage")
     for start, stop, count, checks in windows:
         reads = []
         for row in requests:
@@ -708,60 +777,80 @@ def _check_receiver_reads(requests, ack, history, events, release):
             if start < i < stop and row["params"]["threadId"] == tid:
                 reads.append((i, row, result))
         expected = turns[:count]
-        # Before release an extra header is supplied to the independent reviewer.
-        if stop == release:
-            if not reads or reads[0][1].get("method") != "thread/read":
-                raise ValueError("missing pre-release receiver state")
-            reads.pop(0)
-        if len(reads) != checks * (2 + (2 * count if paged else 0)):
-            raise ValueError("unexpected receiver read count")
-        last = start
-        for _ in range(checks):
-            def take(method, params):
-                nonlocal last
-                i, row, result = reads.pop(0)
-                if (i <= last or row["method"] != method or row["params"] != params
-                        or row["id"] in seen):
-                    raise ValueError("receiver read order, identity or scope differs")
-                last = i
-                seen.add(row["id"])
-                return result
-
-            header = take("thread/read", {"threadId": tid})["thread"]
-            if (header.get("id") != tid or header.get("ephemeral") is not False
-                    or header.get("historyMode") != history.get("historyMode")
-                    or header.get("status", {}).get("type") != "idle"):
-                raise ValueError("receiver is not the original idle thread")
-            if not paged:
-                full = take("thread/read", {"threadId": tid, "includeTurns": True})["thread"]
-                if (full.get("id") != tid or full.get("ephemeral") is not False
-                        or full.get("status", {}).get("type") != "idle" or full.get("turns") != expected):
-                    raise ValueError("receiver intake changed in history")
-                continue
-            revision = None
-            for scan in range(2):
-                cursor = None
-                for index, turn in enumerate(expected):
-                    params = {"threadId": tid, "sortDirection": "asc", "itemsView": "full", "limit": 1}
-                    if cursor is not None:
-                        params["cursor"] = cursor
-                    page = take("thread/turns/list", params)
-                    if not scan and not index:
-                        revision = page.get("itemsRevision")
-                    if page.get("itemsRevision") != revision or len(page["data"]) != 1:
-                        raise ValueError("receiver page revision or length differs")
-                    item = dict(page["data"][0])
-                    if item.get("metadata") is None and "metadata" not in turn:
-                        item.pop("metadata", None)
-                    cursor = page["nextCursor"]
-                    if (item != turn or item.get("itemsView") != "full" or
-                            (cursor is not None if index + 1 == count else
-                             not isinstance(cursor, str) or not cursor.strip())):
-                        raise ValueError("receiver page or cursor differs")
-            if header != take("thread/read", {"threadId": tid})["thread"]:
-                raise ValueError("receiver changed while reading")
+        # Before first intake and release an extra header is supplied to the independent reviewer.
+        if not count or stop == release:
+            if (not reads or reads[0][1].get("method") != "thread/read"
+                    or reads[0][1]["params"] != {"threadId": tid} or reads[0][2]["thread"].get("id") != tid):
+                raise ValueError("missing initial receiver state")
+            seen.add(reads.pop(0)[1]["id"])
+        _check_history_scans(reads, history, expected, start, checks, seen)
     if any(row["id"] not in seen for row in requests if row.get("method") == "thread/turns/list"):
         raise ValueError("unexpected receiver page")
+    return seen
+
+
+def _check_history_scans(reads, history, expected, start, checks, seen):
+    tid, count = history["id"], len(expected)
+    paged = history.get("historyMode") == "paginated"
+    if len(reads) != checks * (2 + (2 * max(1, count) + int(count == 0) if paged else 0)):
+        raise ValueError("unexpected receiver read count")
+    last = start
+    for _ in range(checks):
+        def take(method, params):
+            nonlocal last
+            i, row, result = reads.pop(0)
+            if (i <= last or row["method"] != method or row["params"] != params
+                    or row["id"] in seen):
+                raise ValueError("receiver read order, identity or scope differs")
+            last = i
+            seen.add(row["id"])
+            return result
+
+        header = take("thread/read", {"threadId": tid, **({} if count else {"includeTurns": True})})["thread"]
+        if (header.get("id") != tid or header.get("ephemeral") is not False
+                or header.get("historyMode") != history.get("historyMode")
+                or not count and (header.get("turns") != [] or header.get("preview"))
+                or header.get("status", {}).get("type") != "idle"):
+            raise ValueError("receiver is not the original idle thread")
+        if not paged:
+            full = take("thread/read", {"threadId": tid, "includeTurns": True})["thread"]
+            if (full.get("id") != tid or full.get("ephemeral") is not False
+                    or full.get("status", {}).get("type") != "idle" or full.get("turns") != expected):
+                raise ValueError("receiver intake changed in history")
+            continue
+        if not count:
+            header = take("thread/read", {"threadId": tid})["thread"]
+            if (header.get("id") != tid or header.get("ephemeral") is not False
+                    or header.get("status", {}).get("type") != "idle" or header.get("historyMode") != "paginated"
+                    or header.get("turns") != [] or header.get("preview") or header.get("forkedFromId") is not None):
+                raise ValueError("receiver header no longer describes an empty thread")
+        revision = None
+        for scan in range(2):
+            cursor = None
+            for index, turn in enumerate(expected or [None]):
+                params = {"threadId": tid, "sortDirection": "asc", "itemsView": "full", "limit": 1}
+                if cursor is not None:
+                    params["cursor"] = cursor
+                page = take("thread/turns/list", params)
+                if not scan and not index:
+                    revision = page.get("itemsRevision")
+                if (page.get("itemsRevision") != revision or not isinstance(page.get("data"), list)
+                        or len(page["data"]) != (1 if count else 0)):
+                    raise ValueError("receiver page revision or length differs")
+                if not count:
+                    if page.get("nextCursor", False) is not None:
+                        raise ValueError("empty receiver history has a continuation")
+                    continue
+                item = dict(page["data"][0])
+                if item.get("metadata") is None and "metadata" not in turn:
+                    item.pop("metadata", None)
+                cursor = page["nextCursor"]
+                if (item != turn or item.get("itemsView") != "full" or
+                        (cursor is not None if index + 1 == count else
+                         not isinstance(cursor, str) or not cursor.strip())):
+                    raise ValueError("receiver page or cursor differs")
+        if header != take("thread/read", {"threadId": tid})["thread"]:
+            raise ValueError("receiver changed while reading")
 
 
 def _inspect_forecast_transfer(root, manifest, result, requests, received, starts, turns, source_turn):
@@ -806,7 +895,7 @@ def _inspect_forecast_transfer(root, manifest, result, requests, received, start
     if len(events) != 8 or len(history["turns"]) != 3:
         raise ValueError("forecast transfer turn count differs")
     _check_quiet_source(received[events[1][0] + 1:], sid)
-    _check_receiver_reads(requests, ack, history, events, release)
+    _check_receiver_reads(requests, ack, history, events, release, result["history"]["thread"], target_start)
     reads = [(i, row["params"]["threadId"], reply["thread"])
              for row in requests if row.get("method") == "thread/read" for i, reply in [ack(row)]]
     if (any(thread.get("id") != owner or owner not in (sid, tid) or thread["status"].get("type") != "idle"
@@ -1047,7 +1136,7 @@ def _inspect_source_context_exchange(root, thread_id, turn_id, count):
         raise ValueError("source provider context identity differs")
 
 
-def _inspect_restored_offer(prior_rows, requests, received, result, old_turn, thread_id, resume, start):
+def _check_restored_reads(requests, received, history, resume, start, *, forecast):
     def reply_index(request):
         rows = [n for n, row in enumerate(received)
                 if row.get("id") == request.get("id") and "result" in row and "method" not in row]
@@ -1055,17 +1144,35 @@ def _inspect_restored_offer(prior_rows, requests, received, result, old_turn, th
             raise ValueError("restored first offer RPC acknowledgement differs")
         return rows[0]
 
-    reads = [row for row in requests[requests.index(resume) + 1:requests.index(start)]
-             if row.get("method") == "thread/read" and row.get("params", {}).get("threadId") == thread_id]
-    if len(reads) != 2 or reads[1]["params"].get("includeTurns") is not True:
+    tid, turns = history["id"], history["turns"]
+    reads = [(reply_index(row), row) for row in requests[requests.index(resume) + 1:requests.index(start)]
+             if row.get("method") in ("thread/read", "thread/turns/list")]
+    # The owner independently checks history between the initial scan and
+    # the post-claim readback. A forecast adds a final pre-send scan.
+    review = 1 + 2 + (2 * len(turns) if history.get("historyMode") == "paginated" else 0)
+    first, sent = reply_index(resume), reply_index(start)
+    if (len(reads) <= review or resume["params"]["threadId"] != tid or start["params"]["threadId"] != tid
+            or reads[0][1]["method"] != "thread/read" or reads[0][1]["params"] != {"threadId": tid}
+            or reads[review][1]["method"] != "thread/read"
+            or reads[review][1]["params"] != {"threadId": tid, "includeTurns": True}):
         raise ValueError("restored first offer lacks native readback")
-    first, idle, history, sent = map(reply_index, [resume, *reads, start])
-    if (not first < idle < history < sent or
-            received[first]["result"].get("model") != "fixture-no-model" or
-            received[idle]["result"].get("thread", {}).get("status", {}).get("type") != "idle" or
-            any(received[n]["result"].get("thread", {}).get("id") != thread_id for n in (first, idle, history)) or
-            received[history]["result"]["thread"].get("turns") != [old_turn]):
+    idle, checked = reads[0][0], reads[review][0]
+    indices = [first, *(i for i, _ in reads), sent]
+    if (indices != sorted(set(indices)) or received[first]["result"].get("model") != "fixture-no-model"
+            or received[idle]["result"].get("thread", {}).get("status", {}).get("type") != "idle"
+            or received[first]["result"].get("thread", {}).get("id") != tid
+            or received[idle]["result"]["thread"].get("id") != tid
+            or received[checked]["result"].get("thread") != history):
         raise ValueError("restored first offer readback differs")
+    for group, anchor, scans in ((reads[1:review], idle, 1), (reads[review + 1:], checked, 3 if forecast else 2)):
+        _check_history_scans([(i, row, received[i]["result"]) for i, row in group],
+                             history, turns, anchor, scans, set())
+    return first, idle, sent
+
+
+def _inspect_restored_offer(prior_rows, requests, received, result, old_turn, thread_id, resume, start):
+    first, idle, sent = _check_restored_reads(requests, received, result["historyBefore"]["thread"],
+                                              resume, start, forecast=True)
     prior = [(n, row["params"]) for n, row in enumerate(prior_rows)
              if row.get("method") == "thread/tokenUsage/updated" and row["params"]["threadId"] == thread_id]
     completed = [n for n, row in enumerate(prior_rows) if row.get("method") == "turn/completed"
@@ -1428,6 +1535,8 @@ def _inspect_restore_evidence(root: Path, manifest: dict, post: dict,
         matched = response_by_id.get(_rpc_id(request["id"]), [])
         if len(matched) != 1 or "result" not in matched[0] or "error" in matched[0]:
             raise ValueError("cold native RPC response is missing, duplicated or failed")
+    _check_restored_reads(requests, received, result["historyBefore"]["thread"],
+                          resumes[0], turns[0], forecast=False)
     resume_receipt = response_by_id[_rpc_id(resumes[0]["id"])][0]["result"]
     if (_recorded_relative(resume_receipt.get("cwd", ""), manifest) != ("workspace",)
             or {key: resume_receipt.get(key) for key in ("model", "modelProvider", "approvalPolicy")} != {
@@ -1481,6 +1590,52 @@ def _inspect_restore_evidence(root: Path, manifest: dict, post: dict,
     return {"valid": True, "mode": "restore", "providerRequests": COLD_PROVIDER_REQUESTS,
             "threadId": writer, "transfers": 2,
             "claimLimit": "Read-only cold artifact inspection; no crash, Goal or other host-state migration, model or product acceptance claim."}
+
+
+def _hot_history_reads(requests, received, histories, ordered_ids, starts):
+    """Check two transfers where the first receiver becomes the next source."""
+    responses = {_rpc_id(row["id"]): (i, row["result"]) for i, row in enumerate(received)
+                 if "id" in row and "method" not in row}
+
+    def ack(row):
+        return responses[_rpc_id(row["id"])]
+
+    events = [(i, row) for i, row in enumerate(received)
+              if row.get("method") in ("turn/started", "turn/completed")]
+    releases = [ack(row)[0] for row in requests if row.get("method") == "thread/unsubscribe"]
+    ids = [ordered_ids[i] for i in (0, 1, 1, 1, 2, 2)]
+    if (len(events) != 12 or len(releases) != 2
+            or [(row["method"], row["params"]["threadId"]) for _, row in events] != [
+                (method, tid) for tid in ids for method in ("turn/started", "turn/completed")]):
+        raise ValueError("handoff event order differs")
+    for tid in ordered_ids:
+        turns = histories[tid]["thread"]["turns"]
+        observed = [row["params"]["turn"]["id"] for _, row in events if row["method"] == "turn/completed"
+                    and row["params"]["threadId"] == tid]
+        if [t["id"] for t in turns] != observed:
+            raise ValueError("handoff history order differs")
+    final = requests[-3:]
+    if (any(row.get("method") != "thread/read" or row["params"].get("includeTurns") is not True
+            for row in final) or {row["params"]["threadId"] for row in final} != set(ordered_ids)):
+        raise ValueError("final native history request set differs")
+    first_final = min(ack(row)[0] for row in final)
+    remaining = {_rpc_id(row["id"]) for row in requests[:-3]
+                 if row.get("method") in ("thread/turns/list", "thread/read")}
+    for n, release in enumerate(releases):
+        section = events[n * 6:n * 6 + 6]
+        start, stop = section[1][0], events[6][0] if not n else first_final
+        target_start = ack(starts[n + 1])[0]
+        if not start < target_start < section[2][0] < section[5][0] < release < stop:
+            raise ValueError("handoff release order differs")
+        reads = [row for row in requests if row.get("method") in ("thread/read", "thread/turns/list")
+                 and start < ack(row)[0] < stop]
+        seen = _check_receiver_reads(reads, ack, histories[ordered_ids[n + 1]]["thread"], section,
+                                     release, histories[ordered_ids[n]]["thread"], target_start,
+                                     after_release=(stop, 4 if not n else 3))
+        remaining.difference_update(map(_rpc_id, seen))
+    if remaining:
+        raise ValueError("unexpected handoff history request")
+    return final
 
 
 def inspect_evidence(value):
@@ -1639,9 +1794,15 @@ def inspect_evidence(value):
         if not isinstance(turn_id, str) or len(terminals) != 1 or terminals[0]["params"]["turn"].get("status") != "completed":
             raise ValueError("turn/start raw receipt or exact terminal differs")
         turn_receipts.append((thread_id, turn_id))
-    history_reads = [row for row in requests if row.get("method") == "thread/read"
-                     and row.get("params", {}).get("includeTurns") is True]
-    if len(history_reads) != 3:
+    # Choose the read protocol from the retained fixture, independently of
+    # the captured requests. A missing read must never select the earlier rule.
+    fixture = ast.parse(read_regular(snapshot / "tests/product/test_codex_session_native.py", 1024 * 1024))
+    if any(isinstance(node, ast.FunctionDef) and node.name == "_check_source_reads" for node in fixture.body):
+        history_reads = _hot_history_reads(requests, received, histories, ordered_ids, starts)
+    else:
+        history_reads = [row for row in requests if row.get("method") == "thread/read"
+                         and row.get("params", {}).get("includeTurns") is True]
+    if len(history_reads) != 3 or {row["params"]["threadId"] for row in history_reads} != set(ordered_ids):
         raise ValueError("final native history read set differs")
     for row in history_reads:
         thread_id = row["params"].get("threadId")
@@ -1874,6 +2035,83 @@ def native_integration(codex_value, evidence_value, restore_from=None,
 
 
 class CodexSessionNativeOfflineTests(unittest.TestCase):
+    def test_source_checks_cover_both_the_original_and_a_later_writer(self):
+        events = [(i, {"params": {"turn": {"id": "last"}}}) for i in (1, 2, 12, 14, 30, 33)]
+        params = {"threadId": "source", "sortDirection": "desc", "limit": 1, "itemsView": "full"}
+        turn = {"id": "last", "status": "completed", "itemsView": "full", "items": []}
+        requests = [{"id": n, "method": "thread/turns/list", "params": params}
+                    for n in (3, 4, 5, 8, 15, 17, 19, 21, 23, 34, 35)]
+        for previous in ([], [{**turn, "id": "earlier"}]):
+            with self.subTest(previous=len(previous)):
+                history = {"id": "source", "historyMode": "paginated", "turns": previous + [turn]}
+                page = {"data": [{**turn, "metadata": None}], "nextCursor": "older" if previous else None}
+
+                def verify(rows=requests, **change):
+                    def ack(row):
+                        return row["id"], ({**page, **change} if row["id"] == 19 else page)
+                    return _check_source_reads(rows, ack, history, events, 7, 38)
+
+                self.assertEqual(verify(), {r["id"] for r in requests})
+                with self.assertRaises(ValueError):
+                    verify(requests[1:])
+                with self.assertRaises(ValueError):
+                    verify(data=[{**turn, "items": [{"type": "userMessage"}]}])
+                with self.assertRaises(ValueError):
+                    verify(itemsRevision="different")
+                with self.assertRaises(ValueError):
+                    verify(nextCursor=None if previous else "unexpected")
+                with self.assertRaises(ValueError):
+                    verify([*requests[:-1], {**requests[-1], "id": 38}])
+
+    def test_restored_reads_bind_each_history_scan_to_the_approved_thread(self):
+        for paged in (False, True):
+            for forecast in (False, True):
+                with self.subTest(paged=paged, forecast=forecast):
+                    requests, received = [], []
+                    params = {"threadId": "writer"}
+                    header = {"id": "writer", "ephemeral": False, "status": {"type": "idle"}}
+                    if paged:
+                        header["historyMode"] = "paginated"
+                    turn = {"id": "prior", "itemsView": "full", "items": [], "status": "completed"}
+                    history = {**header, "turns": [turn]}
+
+                    def record(method, arguments, result):
+                        key = str(len(requests))
+                        requests.append({"id": key, "method": method, "params": arguments})
+                        received.append({"id": key, "result": result})
+
+                    def scan():
+                        record("thread/read", params, {"thread": header})
+                        if paged:
+                            for _ in range(2):
+                                record("thread/turns/list", {**params, "sortDirection": "asc",
+                                       "itemsView": "full", "limit": 1}, {"data": [turn], "nextCursor": None})
+                            record("thread/read", params, {"thread": header})
+                        else:
+                            record("thread/read", {**params, "includeTurns": True}, {"thread": history})
+
+                    record("thread/resume", params, {"thread": header, "model": "fixture-no-model"})
+                    record("thread/read", params, {"thread": header})
+                    scan()
+                    record("thread/read", {**params, "includeTurns": True}, {"thread": history})
+                    for _ in range(3 if forecast else 2):
+                        scan()
+                    record("turn/start", params, {"turn": {"id": "next"}})
+
+                    def verify(rows):
+                        _check_restored_reads(rows, received, history, requests[0], requests[-1], forecast=forecast)
+
+                    verify(requests)
+                    with self.assertRaises(ValueError):
+                        verify(requests[:-2] + requests[-1:])
+                    changed = {**turn, "items": [{"type": "userMessage"}]}
+                    if paged:
+                        received[-3]["result"]["data"] = [changed]
+                    else:
+                        received[-2]["result"]["thread"] = {**history, "turns": [changed]}
+                    with self.assertRaises(ValueError):
+                        verify(requests)
+
 
     def test_completed_source_remains_quiet_until_the_end_of_the_trace(self):
         idle = {"method": "thread/status/changed", "params": {"threadId": "s", "status": {"type": "idle"}}}

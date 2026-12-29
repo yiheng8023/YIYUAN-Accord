@@ -336,6 +336,7 @@ async function runFinalizationSqlite(config) {
     }
     if(method==='thread/resume'){resumed=true;return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'}}};}
     throw Error('unexpected sqlite native method:'+method);},async waitTerminal(){throw Error('unused')}},
+    receiverGuard(){return ()=>{}},
     async receiveTurnActivity(){throw Error('unused')},async respondRequest(){throw Error('unused')},
     async replyContext(){throw Error('unused')},proposalChannel(){throw Error('unused')}};
   const verify=async(stage,facts)=>{

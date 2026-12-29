@@ -272,6 +272,7 @@ function handle(frame) {
       if (mode === 'concurrent') setTimeout(answer, 20); else queueMicrotask(answer);
     } else {
       const id = `target-${++targetCreated}`;
+      completedInputs.set(id, []);
       if (mode === 'after-target-receipt-change') invalidateProposalSource();
       response(frame, {thread:{id, status:{type:'idle'}, ephemeral:false},
       cwd:frame.params.cwd, model:frame.params.model, approvalPolicy:frame.params.approvalPolicy,
@@ -289,6 +290,11 @@ function handle(frame) {
       }
     if (frame.params.threadId === 'source-1') {
       const id = `source-turn-${++sourceTurn}`;
+    if (mode!=='after-budget-next-recover') {
+      const rows=completedInputs.get('source-1') || [];
+      rows.push({id,status:'completed',items:[{type:'userMessage',content:frame.params.input}]});
+      completedInputs.set('source-1',rows);
+    }
       if (mode === 'malformed-turn') return response(frame, {turn:{status:'inProgress'}});
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
@@ -366,9 +372,24 @@ function handle(frame) {
     }
     return;
   }
+    if (mode.includes('origin-') && mode.includes('-paged-') && frame.params.threadId==='source-1') {
+      if (frame.method==='thread/read') {
+        if (frame.params.includeTurns) throw Error('full source history is unnecessary');
+        return response(frame,{thread:{id:'source-1',historyMode:'paginated',
+          ephemeral:false,status:{type:'idle'},turns:[]}});
+      }
+      if (frame.method==='thread/turns/list') {
+        const rows=completedInputs.get('source-1');
+        if (frame.params.sortDirection!=='desc'||frame.params.limit!==1||frame.params.itemsView!=='full')
+          throw Error('expected latest source turn only');
+        return response(frame,{data:[{...rows.at(-1),itemsView:'full'}],
+          nextCursor:rows.length>1?'prior':null});
+      }
+    }
     if (mode.includes('receiver-') && mode.includes('-paged-') && frame.params.threadId === 'target-1') {
       if (frame.method === 'thread/read') return response(frame, {thread:{id:'target-1', historyMode:'paginated',
-        ephemeral:false,status:{type:'idle'},turns:[]}});
+        // The first full read can use its own second for createdAt.
+      createdAt:frame.params.includeTurns ? 101 : 100,ephemeral:false,status:{type:'idle'},turns:frame.params.includeTurns ? completedInputs.get('target-1') : []}});
       if (frame.method === 'thread/turns/list') {
         const rows=completedInputs.get('target-1'), i=Number(frame.params.cursor || 0);
         return response(frame, {data:rows.slice(i,i+1).map(row=>({...row,itemsView:'full'})),
@@ -497,8 +518,20 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   }
   if (releasing && mode.endsWith('-release-commit')) invalidateProposalSource();
   const committed = storedRecorder.compareAndSet(...args);
+    if (!changedHistory && mode.includes('origin-'+args[2].phase+'-')) {
+      const rows=completedInputs.get('source-1');
+      const item={type:'userMessage',content:[{type:'text',text:'Pause this work.'}]};
+      if (mode.endsWith('replace')) rows.at(-1).items=[item];
+      else rows.push({id:'another',status:'completed',items:[item]});
+      changedHistory=true;
+    }
   // A second window saved the correction before this commit was acknowledged.
   if (args[2].intakeTurns?.length) changeHistory(args[2].phase);
+    else if (args[2].phase === 'starting-intake' && mode.includes('receiver-first-intake-')) {
+      completedInputs.get('target-1').push({id:'outside',status:'completed',
+        items:[{type:'userMessage',content:[{type:'text',text:'Stop receiving.'}]}]});
+      changedHistory=true;
+    }
   if (releasing && mode === 'after-release-peer') {
     const peer = openCarrierRecorder({path:databasePath, create:false});
     try {
@@ -985,9 +1018,9 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.changedHistory = changedHistory;
     result.peerSettleResult = peerSettleResult;
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
-    if (mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
+    if (mode.startsWith('origin-') || mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
       result.finalScope = recorder.readScope('fixture-scope');
-    if ((veto || mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('resolver-release-')) && result.finalScope?.activeTransferId)
+    if ((veto || mode.startsWith('origin-') || mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('resolver-release-')) && result.finalScope?.activeTransferId)
       result.activeRecord = recorder.read(result.finalScope.activeTransferId, 'fixture-scope');
     if (mode==='resolver-revoked') result.resolverAborted=ownerAborted;
     if (veto) {
@@ -1016,16 +1049,16 @@ const slowRecordMs=Number(process.argv[5]||0);
 const sourceMode=rawMode.startsWith('source-'), mode=sourceMode?rawMode.slice(7):rawMode;
 const until=ms=>Date.now()+ms, mono=()=>performance.now()+5000;
 let threadStarts=0, targetTurn=0, proposalUsed=false;
-const oldCalls=[], delivered=[];
+const oldCalls=[], delivered=[], originalTurns=[];
 let oldActivity;
 const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixture-host',
   async request(method,params){oldCalls.push({method,params:JSON.parse(JSON.stringify(params))});
     if(method==='thread/start'){const id=++threadStarts===1?'source-1':'target-1';return {thread:{id,ephemeral:false,status:{type:'idle'}},model:params.model};}
     if(method==='thread/read')return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'},
-      ...(params.includeTurns&&params.threadId==='target-1'?{turns:delivered}:{})}};
+      ...(params.includeTurns?{turns:params.threadId==='target-1'?delivered:originalTurns}:{})}};
     if(method==='turn/start'){
       const id=params.threadId==='source-1'?'source-turn':`target-turn-${++targetTurn}`;
-      if(params.threadId==='target-1')delivered.push({id,status:'completed',items:[{type:'userMessage',content:params.input}]});
+      (params.threadId==='target-1'?delivered:originalTurns).push({id,status:'completed',items:[{type:'userMessage',content:params.input}]});
       oldActivity={threadId:params.threadId,turnId:id};
       return {turn:{id,status:'inProgress'}};
     }
@@ -1075,6 +1108,19 @@ const oldSession=createCodexSourceSession({connection:oldConnection,recorder,sco
   ownerRequest(){return {error:{code:-1,message:'unexpected'}}}});
 let resumeCalls=0,claimCalls=0,restoredTurnStarts=0,resumed=false,resumeParamsSeen=null,effects=[],restoreReadParams=[];
 const forecasting=mode.startsWith('forecast-'), previousId=sourceMode?'source-turn':'target-turn-2';
+const guarded=mode.startsWith('guard-'), paged=mode.includes('-paged-');
+let approved=false;
+const restoredTurns=sourceMode?[{id:previousId,status:'completed',items:[
+  {type:'userMessage',content:[{type:'text',text:'propose'}]}]}]:delivered;
+function changeRestored(kind){
+  const threadId=kind==='peer'?'unrelated':sourceMode?'source-1':'target-1';
+  const item={type:'userMessage',content:[{type:'text',text:'Pause this work.'}]};
+  if(kind==='silent')restoredTurns.at(-1).items.push(item);
+  else if(kind==='pause')publish({method:'item/completed',params:{threadId,turnId:previousId,item}});
+  else if(kind==='clear')publish({method:'thread/goal/cleared',params:{threadId}});
+  else if(kind==='usage')publish({method:'thread/tokenUsage/updated',params:{threadId,turnId:previousId,tokenUsage:usage}});
+  else publish({method:'thread/queue/changed',params:{threadId}});
+}
 const usage={modelContextWindow:4096,last:{totalTokens:1000},total:{totalTokens:12345}};
 let publish;
 function restoredWire(connectionId){
@@ -1083,13 +1129,25 @@ function restoredWire(connectionId){
   const stdout=new PassThrough();
   publish=message=>stdout.write(JSON.stringify(message)+'\n');
   const stdin=new Writable({write(chunk,_,done){
-    const {id,method,params:{threadId}}=JSON.parse(chunk);
+    const {id,method,params}=JSON.parse(chunk), {threadId}=params;
     const notify=(method,body)=>publish({method,params:{threadId,...body}});
     const thread={id:threadId,ephemeral:false,status:{type:'idle'},model:'restored-model'};
-    if(method==='thread/read')publish({id,result:{thread}});
+    if(method==='thread/read'){
+      if(paged)thread.historyMode='paginated';
+      if(params.includeTurns){
+        if(paged)throw Error('paged history requires turn pages');
+        thread.turns=restoredTurns;
+        if(mode==='guard-missing')delete thread.turns;
+      }
+      publish({id,result:{thread}});
+    }else if(method==='thread/turns/list'&&paged){
+      const index=Number(params.cursor||0);
+      const data=restoredTurns.slice(index,index+1).map(turn=>({...turn,itemsView:'full'}));
+      publish({id,result:{data,nextCursor:index+1<restoredTurns.length?String(index+1):null}});
+    }
     else if(method==='thread/resume'){
       ++resumeCalls;
-      if(mode==='forecast-queued')notify('thread/queue/changed',{});
+      if(mode==='forecast-queued'||mode==='guard-early')notify('thread/queue/changed',{});
       if(mode==='forecast-peer')notify('thread/queue/changed',{threadId:'unrelated'});
       if(mode==='forecast-early')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
       publish({id,result:{thread,model:thread.model}});
@@ -1107,14 +1165,15 @@ function restoredWire(connectionId){
   }});
   return createOwnedAppServerConnection({stdin,stdout,connectionId,hostVersion:'fixture-host'});
 }
-function restoreConnection(id){if(forecasting)return restoredWire(id);return {transport:{connectionId:id,hostVersion:'fixture-host',
+function restoreConnection(id){if(forecasting||guarded)return restoredWire(id);return {transport:{connectionId:id,hostVersion:'fixture-host',
   async request(method,params){
     if(method==='thread/read'){restoreReadParams.push(JSON.parse(JSON.stringify(params)));return {thread:{id:params.threadId,ephemeral:mode==='ephemeral',status:{type:mode==='native-active'?'active':resumed?'idle':'notLoaded'},
-      cwd:'C:/restored',model:'restored-model',reasoningEffort:'high'}};}
+      cwd:'C:/restored',model:'restored-model',reasoningEffort:'high',...(params.includeTurns?{turns:restoredTurns}:{})}};}
     if(method==='thread/resume'){resumeCalls++;effects.push('resume');resumeParamsSeen=JSON.parse(JSON.stringify(params));resumed=true;if(mode==='resume-loss'){const e=Error('resume ack lost');e.rpcRequest={connectionId:id,hostVersion:'fixture-host',requestId:'resume-1',method};throw e;}
       return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'}},cwd:params.cwd,model:params.model,reasoningEffort:params.config?.model_reasoning_effort};}
     if(method==='turn/start'){restoredTurnStarts++;return {turn:{id:'restored-turn',status:'inProgress'}};}
     throw Error('unexpected restore request:'+method);},async waitTerminal(){throw Error('unused')}},
+  receiverGuard(){return ()=>{}},
   async receiveTurnActivity(threadId,turnId){return {type:'terminal',terminal:{method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed',items:[]}}}}},
   async respondRequest(){throw Error('unused')},async replyContext(){throw Error('unused')},proposalChannel(){throw Error('unused')}};}
 // Independent fixture evidence supplied to the verifier contract. This unit
@@ -1127,6 +1186,8 @@ function restoreVerifier(stage,facts){
     restorationAuthorized:true,singleWriter:true,resumeInitializationSafe:true,
     sourceOriginVerified:mode!=='origin-unverified',sourceOriginEvidenceRef:mode==='origin-ref-missing'?'':'fixture:original-start-and-scope-ack-and-native-tools'};
   if(stage==='restore-resumed'){const toolsOk=persistedNativeEvidence.tools.includes('accord_request_handoff')&&persistedNativeEvidence.tools.includes('accord_inspect_context');
+    if(mode==='guard-verifying')changeRestored('pause');
+    approved=true;
     if(mode==='verifier-session-error')throw new CodexSourceSessionError('CALLBACK_FAILURE','restored effects unverified');
     if(mode==='scope-changed'){effects.push('verifier-claim');recorder.claimScope('fixture-scope',facts.claimedScope)}
     return {decision:'allow',scopeRef:facts.scopeRef,authorityRef:facts.authorityRef,stateRef:facts.stateRef,
@@ -1158,6 +1219,7 @@ function options(connection,rec=recorder){return {connection,recorder:rec,scopeR
   planResolver(){throw Error('unused plan')},current({pending,sourceThreadId}){
     if(!forecasting)throw Error('unused current');
     if(pending)effects.push('current');
+    if(pending&&mode==='forecast-silent')changeRestored('silent');
     return {scopeRef:'fixture-scope',writerThreadId:sourceThreadId,authorityRef:'authority-1',
       stateRef:'state-1',paused:mode==='forecast-paused',pendingInputSha256:pending?.sha256||null};
   },ownerRequest(){return {error:{code:-1,message:'unused'}}}};}
@@ -1180,7 +1242,15 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
       readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
       claimScope(...args){claimCalls++;effects.push('claim');const value=recorder.claimScope(...args);throw Error('claim ack lost')}};
-    else restoreRecorder={bindScope:recorder.bindScope,readScope:recorder.readScope,begin:recorder.begin,
+    else restoreRecorder={bindScope:recorder.bindScope,begin:recorder.begin,
+      readScope(...args){
+        const value=recorder.readScope(...args);
+        if(approved&&mode.startsWith('guard-scope-')){
+          approved=false;
+          changeRestored(mode.slice('guard-scope-'.length));
+        }
+        return value;
+      },
       beginFromScope:recorder.beginFromScope,settleOwnerTransfer:recorder.settleOwnerTransfer,
       readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
@@ -1191,8 +1261,14 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
     if(mode==='expired-restore')requestedRestore.deadlineMs=Date.now()-1;
     let restored;
     try{
-      restored=await restoreCodexSourceSession(options(restoreConnection('new-connection'),restoreRecorder),requestedRestore);
-      out.restored=restored.snapshot();out.turn=await restored.run({input:'ordinary restored turn',deadlineMs:until(5000)});
+      const connection=restoreConnection('new-connection');
+      if(mode==='missing-guard')delete connection.receiverGuard;
+      if(mode==='guard-followup')restoredTurns.push({id:'prior-followup',status:'completed',
+        items:[{type:'userMessage',content:[{type:'text',text:'A later approved task.'}]}]});
+      restored=await restoreCodexSourceSession(options(connection,restoreRecorder),requestedRestore);
+      out.restored=restored.snapshot();
+      if(mode.startsWith('guard-ready-')||mode.startsWith('guard-paged-'))changeRestored(mode.split('-').at(-1));
+      out.turn=await restored.run({input:'ordinary restored turn',deadlineMs:until(5000)});
     }catch(e){const failed=restored||e.session;if(!failed)throw e;
       out.error={code:e.code||e.name,rpcRequest:e.rpcRequest,state:e.state};out.failedSession=failed.snapshot();
       try{await failed.run({input:'must stay failed',deadlineMs:until(1000)})}catch(locked){out.locked=locked.code}}
@@ -1414,6 +1490,10 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'source-duplicated', 'unavailable-history',
                  'receiver-read-release-authorized', 'receiver-ack-release-authorized',
                  'paged-receiver-read-release-authorized', 'paged-receiver-ack-release-authorized',
+                 'origin-read-release-authorized', 'origin-ack-release-authorized',
+                 'paged-origin-read-release-authorized', 'paged-origin-ack-release-authorized',
+                 'rewrite-read-release-authorized', 'rewrite-ack-release-authorized',
+                 'paged-rewrite-read-release-authorized', 'paged-rewrite-ack-release-authorized',
                  'pause-read-failed-source-reconciled', 'pause-read-continuation-reconciled',
                  'pause-read-release-authorized', 'pause-read-source-subscription-released',
                  'pause-ack-continuation-reconciled', 'pause-ack-source-subscription-released')
@@ -1733,6 +1813,13 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         self.assertEqual([x["thread"] for x in r["afterCalls"]], ["source-1", "target-1"])
         self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in r["sent"]), 1)
 
+    def test_fresh_receiver_uses_stable_headers_across_a_second_boundary(self):
+        r = self.run_case('after-receiver-accepted-paged-peer')
+        self.assertEqual(r['first']['status'], 'transferred')
+        methods = [row['method'] for row in r['sent'] if row.get('params', {}).get('threadId') == 'target-1']
+        self.assertEqual(methods[:methods.index('turn/start')],
+                         ['thread/read'] * 3 + ['thread/turns/list'] * 2 + ['thread/read'])
+
     def test_receiver_change_before_continuation_suspends_stale_work(self):
         for path in ('after-', ''):
             for stage in ('accepted', 'continue', 'release'):
@@ -1752,9 +1839,48 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                         self.assertEqual(state['writer'], 'source' if stage == 'accepted' else 'target')
                         self.assertFalse(any(x.get('method') == 'thread/unsubscribe' for x in r['sent']))
 
+    def test_saved_source_rewrite_during_preparation_prevents_target_creation(self):
+        for path in ('after-', ''):
+            for change in ('replace', 'paged-replace'):
+                with self.subTest(path=path, change=change):
+                    r = self.run_case(path + 'origin-prepared-' + change)
+                    self.assertTrue(r['changedHistory'])
+                    self.assertEqual(sum(f.get('method') == 'thread/start' for f in r['sent']), 1)
+                    self.assertFalse(any(f.get('method') in ('thread/unsubscribe', 'turn/interrupt')
+                                         for f in r['sent']))
+                    assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
+                        'activeRecord.state.pendingEffect': None,
+                        'activeRecord.state.failure.code': 'OWNER_BASIS_CHANGED',
+                        'activeRecord.state.sourceRecovery': 'retained',
+                        'activeRecord.state.writer': 'source',
+                        'finalScope.writerThreadId': 'source-1'})
+
+    def test_saved_source_change_blocks_intake_transfer_continuation_and_release(self):
+        for path in ('after-', ''):
+            for phase, count in (('starting-intake', 0), ('target-accepted', 1),
+                                 ('writer-transferred', 1), ('continuation-authorized', 1),
+                                 ('release-authorized', 2)):
+                for change in ('append', 'replace', 'paged-append', 'paged-replace'):
+                    with self.subTest(path=path, phase=phase, change=change):
+                        r = self.run_case(path + 'origin-' + phase + '-' + change)
+                        self.assertTrue(r['changedHistory'])
+                        self.assertEqual(sum(f.get('method') == 'turn/start' and
+                                             f['params']['threadId'] == 'target-1' for f in r['sent']), count)
+                        self.assertFalse(any(f.get('method') in ('thread/unsubscribe', 'turn/interrupt')
+                                             for f in r['sent']))
+                        writer = 'source' if phase in ('starting-intake', 'target-accepted') else 'target'
+                        assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
+                            'activeRecord.state.phase': 'reconciliation-required',
+                            'activeRecord.state.pendingEffect': None,
+                            'activeRecord.state.failure.code': 'OWNER_BASIS_CHANGED',
+                            'activeRecord.state.sourceRecovery': 'retained',
+                            'activeRecord.state.writer': writer,
+                            'activeRecord.lease.writerThreadId': writer + '-1',
+                            'finalScope.writerThreadId': writer + '-1'})
+
     def test_silent_receiver_change_during_commit_blocks_the_next_effect(self):
         for path in ('after-', ''):
-            for phase in ('starting-intake', 'target-accepted', 'writer-transferred',
+            for phase in ('first-intake', 'starting-intake', 'target-accepted', 'writer-transferred',
                           'continuation-authorized', 'release-authorized'):
                 for change in ('silent', 'paged-silent'):
                     with self.subTest(path=path, phase=phase, change=change):
@@ -1766,15 +1892,15 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                                   and f['params']['threadId'] == 'target-1']
                         self.assertEqual((len(target), sum(f.get('method') == 'thread/unsubscribe'
                                                          for f in r['sent'])),
-                                         (2 if phase == 'release-authorized' else 1, 0))
+                                         (2 if phase == 'release-authorized' else 0 if phase == 'first-intake' else 1, 0))
                         self.assertNotIn('turn/interrupt', [f.get('method') for f in r['sent']])
-                        writer = 'source' if phase in ('starting-intake', 'target-accepted') else 'target'
+                        writer = 'source' if phase in ('first-intake', 'starting-intake', 'target-accepted') else 'target'
                         assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
                             'activeRecord.state.phase': 'reconciliation-required',
                             'activeRecord.state.pendingEffect': None,
                             'activeRecord.state.failure.code': 'TARGET_BASIS_CHANGED',
                             'activeRecord.state.failure.writerTransferred': writer == 'target',
-                            'activeRecord.state.failure.targetTurnTerminal': True,
+                            'activeRecord.state.failure.targetTurnTerminal': phase != 'first-intake',
                             'activeRecord.state.sourceRecovery': 'retained',
                             'activeRecord.state.writer': writer,
                             'activeRecord.lease.writerThreadId': writer + '-1',
@@ -2313,6 +2439,44 @@ for (const name of ['codex-connection', 'codex-session']) {
                 encoding="utf-8", cwd=temp, timeout=5)
             self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_restored_writer_rechecks_approval_and_history_until_the_first_dispatch(self):
+        for origin in ("", "source-"):
+            for case in ("guard-early", "guard-verifying", "guard-scope-pause", "guard-scope-queue",
+                         "guard-scope-silent", "guard-ready-pause", "guard-ready-queue", "guard-ready-clear", "guard-ready-silent",
+                         "guard-paged-silent", "guard-missing", "forecast-silent"):
+                with self.subTest(origin=origin, case=case):
+                    result = self.restore_case(origin + case)
+                    self.assertEqual(result["restoredTurnStarts"], 0)
+                    assert_fields(self, result, {
+                        "claimCalls": 1, "resumeCalls": 1, "failedSession.status": "failed",
+                        "locked": "SESSION_FAILED",
+                    })
+                    self.assertEqual(result["failedSession"]["scope"], result["currentScope"])
+                    if "ready" in case or "paged" in case or case == "forecast-silent":
+                        self.assertRegex(result["failedSession"]["pendingInputSha256"], "^[0-9a-f]{64}$")
+                    else:
+                        self.assertNotIn("restored", result)
+
+    def test_restored_writer_allows_peer_activity_and_budget_only_reports_without_forecasting(self):
+        for origin in ("", "source-"):
+            for case in ("scope-peer", "ready-peer", "paged-peer", "ready-usage", "followup"):
+                with self.subTest(origin=origin, case=case):
+                    result = self.restore_case(origin + "guard-" + case)
+                    assert_fields(self, result, {
+                        "claimCalls": 1, "resumeCalls": 1, "restoredTurnStarts": 1,
+                        "turn.status": "completed", "effects": ["claim"],
+                    })
+
+    def test_restore_missing_receiver_guard_does_not_consume_the_writer_token(self):
+        for origin in ("", "source-"):
+            with self.subTest(origin=origin):
+                result = self.restore_case(origin + "missing-guard")
+                assert_fields(self, result, {
+                    "error.code": "RESTORE_GUARD_REQUIRED", "locked": "SESSION_FAILED",
+                    "claimCalls": 0, "resumeCalls": 0, "restoredTurnStarts": 0,
+                })
+                self.assertEqual(result["basis"], result["currentScope"])
+
     def test_restore_forecast_checks_the_first_offer_before_native_dispatch(self):
         for origin in ("", "source-"):
             for case in ("room", "no-event", "no-history", "model", "mismatch", "turn",
@@ -2326,6 +2490,10 @@ for (const name of ['codex-connection', 'codex-session']) {
                         self.assertEqual(result["effects"][-2:], ["pending", "current"])
                     elif case == "drift":
                         self.assertRegex(result["failedSession"]["pendingInputSha256"], "^[0-9a-f]{64}$")
+                    elif case == "queued":
+                        self.assertNotIn("restored", result)
+                        self.assertEqual(result["locked"], "SESSION_FAILED")
+                        self.assertEqual(result["failedSession"]["phase"], "restore-resumed-check")
                     else:
                         self.assertEqual(result["turn"]["status"], "held")
                         self.assertIs(result["turn"]["inputSentToSource"], False)
@@ -2345,8 +2513,8 @@ for (const name of ['codex-connection', 'codex-session']) {
         self.assertEqual(result["resumeParamsSeen"], {"threadId": "target-1", "excludeTurns": True, "cwd": "C:/restored",
             "sandbox": "read-only", "approvalPolicy": "never", "model": "restored-model",
             "modelProvider": "fixture", "config": {"model_reasoning_effort": "high"}})
-        self.assertEqual(result["restoreReadParams"], [{"threadId": "target-1"},
-                                                        {"threadId": "target-1"}])
+        self.assertEqual(result["restoreReadParams"], [{"threadId": "target-1"}] * 2
+                         + [{"threadId": "target-1"}, {"threadId": "target-1", "includeTurns": True}] * 3)
 
     def test_active_transfer_is_rejected_before_claim_or_resume(self):
         result = self.restore_case("active")
@@ -2363,7 +2531,8 @@ for (const name of ['codex-connection', 'codex-session']) {
         self.assertIsNone(result["adopted"])
         assert_fields(self, result, {
             'resumeCalls': 1, 'claimCalls': 1, 'restoredTurnStarts': 1, 'effects': ['claim', 'resume'],
-            'restoreReadParams': [{'threadId': 'source-1'}, {'threadId': 'source-1'}],
+            'restoreReadParams': [{'threadId': 'source-1'}] * 2
+                + [{'threadId': 'source-1'}, {'threadId': 'source-1', 'includeTurns': True}] * 3,
         })
         self.assertEqual(sum(x["method"] == "thread/start" for x in result["oldCalls"]), 1)
         assert_fields(self, result, {'oldWriterExtraTurns': 0, 'oldWriter': 'SOURCE_SCOPE_CHANGED'})

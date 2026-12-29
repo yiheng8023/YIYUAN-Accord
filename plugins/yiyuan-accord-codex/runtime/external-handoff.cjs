@@ -83,16 +83,21 @@ function createExternalHandoff(options) {
     catch { reject('TARGET_BASIS_CHANGED'); }
   }
   async function confirmReceiver() {
-    if (!receiver || !receivedTurns.length) return;
+    if (!receiver) return;
     const id = state.target.threadId;
-    const {thread} = await readRecoveryThread(id, request);
+    // The enclosing review or dispatch reads the source in full on both
+    // sides. Between pages it may reuse an unchanged long-input proof.
+    const {thread} = await readRecoveryThread(id, (method, params) =>
+      request(method, params, false, {readingHistory: true}), {fresh: !receivedTurns.length});
     if (thread.ephemeral !== false || thread.status?.type !== 'idle') reject('TARGET_NOT_IDLE');
     if (!Array.isArray(thread.turns) || thread.turns.length !== receivedTurns.length ||
         !thread.turns.every((turn, index) => {
           const expected = receivedTurns[index];
-          if (turn?.id !== expected.turnId || turn.status !== 'completed' || !Array.isArray(turn.items)) return false;
+          if (turn?.id !== expected.turnId || turn.status !== 'completed' ||
+              (turn.itemsView !== undefined && turn.itemsView !== 'full') || !Array.isArray(turn.items)) return false;
           const inputs = turn.items.filter(item => item?.type === 'userMessage');
-          return inputs.length === 1 && inputDigest(inputs[0].content) === expected.inputSha256;
+          return inputs.length === 1 && inputs[0].id === expected.itemId &&
+            inputDigest(inputs[0].content) === expected.inputSha256;
         })) reject('TARGET_BASIS_CHANGED');
     checkReceiver();
   }
@@ -111,9 +116,9 @@ function createExternalHandoff(options) {
       revision = receipt.revision; lease = receipt.lease; state = next;
     } catch (error) { recordCertain = false; throw error; }
   }
-  async function guard(stage, {monitor = false} = {}) {
+  async function guard(stage, {monitor = false, readingHistory = false} = {}) {
     live();
-    const observed = copy(await bounded(() => current(stage, {monitor, signal: startCancellation.signal}), deadline));
+    const observed = copy(await bounded(() => current(stage, {monitor, readingHistory, signal: startCancellation.signal}), deadline));
     live();
     if (!observed || observed.sourceThreadId !== source.threadId || observed.sourceTurnId !== source.turnId) reject('SOURCE_IDENTITY_CHANGED');
     if (observed.inputComplete !== true || observed.recoveryRequired !== false) reject('SOURCE_INPUT_UNAVAILABLE');
@@ -143,36 +148,42 @@ function createExternalHandoff(options) {
     if (!allowed) reject('VERIFICATION_DENIED');
     return verdict.evidenceRef;
   }
-  async function request(method, params, mutating = false) {
-    await guard('before-' + method);
+  async function request(method, params, mutating = false, checks) {
+    await guard('before-' + method, checks);
     const intent = mutating ? {kind: 'native-request', sequence: ++sequence, method, params: copy(params), requestRef: null} : null;
-    if (intent) record({pendingEffect: intent,
-      ...(method === 'turn/start' ? {turnStarts: state.turnStarts + 1} : {})});
+    if (intent) record({pendingEffect: intent});
+    // A review, a skill lookup, or the intent commit itself can outlive
+    // the receiver's previous history. Include the very first intake.
+    if (method === 'turn/start' && receiver) {
+      try {
+        await confirmReceiver();
+        await guard('before-turn/start');
+      } catch (error) {
+        record({pendingEffect: null}); // Never reached the native sender.
+        throw error;
+      }
+    }
     let sentRef = null;
     const response = copy(await bounded(() => native.request(method, copy(params), deadline, intent ? ref => {
       live();
       if (ref?.connectionId !== native.connectionId || ref.hostVersion !== native.hostVersion || ref.method !== method || !text(ref.requestId)) reject('REQUEST_REFERENCE_INVALID');
       checkReceiver();
       options.checkReviewedOutputs?.();
-      sentRef = copy(ref); record({pendingEffect: {...intent, requestRef: sentRef}});
+      sentRef = copy(ref); record({pendingEffect: {...intent, requestRef: sentRef},
+        ...(method === 'turn/start' ? {turnStarts: state.turnStarts + 1} : {})});
       if (method === 'turn/start') receiver = null;
     } : undefined), deadline));
     if (intent) {
       if (!sentRef) reject('NATIVE_REQUEST_REFERENCE_MISSING');
       record({lastNativeReceipt: {method, response, request: {...intent, requestRef: sentRef}}});
     }
-    await guard('after-' + method);
+    await guard('after-' + method, checks);
     if (intent) record({pendingEffect: null});
     return response;
   }
   async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
     const readOnlyIntake = purpose === 'intake' || purpose === 'supplement';
     if (!readOnlyIntake) await prepareSkill();
-    // Looking up a skill can cross a host process and outlive the review.
-    // The receiver can acquire another turn even without a notification.
-    if (purpose === 'supplement' || (!readOnlyIntake && (plan.skillRequests || plan.skillRequest))) {
-      await confirmReceiver();
-    }
     const skillInput = purpose === 'first-continuation'
       ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:

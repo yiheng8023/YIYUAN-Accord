@@ -1327,7 +1327,7 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertIs(admission._source_outcome(facts, '/effect/lifecycle/' + key, original, case),
                               True if valid else admission._FOREIGN_SOURCE)
 
-    def test_eligibility_requires_every_scenario_duty(self):
+    def _complete_projection(self):
         contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
         policy = contract['acceptance']['admission']
         verdicts, observed = {}, []
@@ -1357,6 +1357,56 @@ class ReleaseGraphTests(unittest.TestCase):
         selected = {k: selection[k] for k in ('final', 'selectedModes', 'pendingModes')}
         selected['selected'] = sorted(selection['selected'])
         report['entrySelection'] = selected
+        return contract, report, view, sdk_gap
+
+    def test_projected_applicability_requires_distinct_review_digests(self):
+        contract, report, view, _ = self._complete_projection()
+        # Only the projected fields are used here. An admitted case can
+        # lack an applicability review, but a retained review needs its own pin.
+        direct, parent = 'v33-codex-sdk-scoped-exposure-01', 'v33-codex-sdk-lifecycle-01'
+        original = {'subject': {'revision': 'a' * 40, 'tree': 'b' * 40}}
+        rows = {'currentApplicability': {direct: {'original': original, 'evidenceSha256': '1' * 64}},
+                'currentParentApplicability': {parent: {'original': original, 'evidenceSha256': '2' * 64}}}
+        report.update(rows)
+        projected, _ = development._release_relations(contract, report, view)
+        for section, group in rows.items():
+            (key, item), = group.items()
+            props = projected['case:' + key]['properties'][section]
+            self.assertEqual(props['evidenceSha256'], item['evidenceSha256'])
+            for bad in (None, False, [], 'A' * 64, 'a' * 63, 'g' * 64, 'a' * 65):
+                with self.subTest(section=section, bad=bad), patch.dict(item, evidenceSha256=bad):
+                    with self.assertRaisesRegex(ValueError, 'applicability'):
+                        development._release_relations(contract, report, view)
+            with self.subTest(missing=section), patch.dict(item, {'original': original}, clear=True):
+                with self.assertRaisesRegex(ValueError, 'applicability'):
+                    development._release_relations(contract, report, view)
+            with patch.dict(report, caseRejections={key: ['current-applicability-changed']}):
+                with self.assertRaisesRegex(ValueError, 'rejection'):
+                    development._release_relations(contract, report, view)
+        goal = contract['acceptance']['admission']['supplementalGoalEvidence']
+        supplement = {'baseCase': goal['baseCase'], 'evidenceSha256': '3' * 64,
+                      'supportedObligations': [goal['obligation']],
+                      'current': {'subject': original['subject'], 'packageSha256': '4' * 64,
+                                  'context': {k: ['source'] for k in
+                                              ('configuration', 'authority', 'helpers', 'continuingState')}}}
+        with patch.dict(report, obligationEvidence={'separate': supplement}):
+            development._release_relations(contract, report, view)
+            for section, collision in (('ordinary', '1' * 64), ('parent', '2' * 64)):
+                with self.subTest(duplicate=section), patch.dict(supplement, evidenceSha256=collision):
+                    with self.assertRaisesRegex(ValueError, 'distinct'):
+                        development._release_relations(contract, report, view)
+        # Isolate a second owner, a repeated digest and an unknown case.
+        for owner, pin in ((direct, '3'), (parent, '1'), ('undeclared', '3')):
+            changed = {owner: {'original': original, 'evidenceSha256': pin * 64}}
+            with self.subTest(owner=owner), patch.dict(rows['currentParentApplicability'], changed):
+                with self.assertRaisesRegex(ValueError, 'applicability'):
+                    development._release_relations(contract, report, view)
+
+    def test_eligibility_requires_every_scenario_duty(self):
+        contract, report, view, sdk_gap = self._complete_projection()
+        sdk = 'v33-codex-sdk-lifecycle'
+        selected, verdicts, progress = report['entrySelection'], report['acceptanceRequirements'], report['progress']
+        count = progress['coverageVerified']
         nodes, _ = development._release_relations(contract, report, view)
         takeover = 'a05-necessary-independent-takeover'
         self.assertEqual(nodes['obligation:' + takeover]['properties']['state'], 'supported')
@@ -1495,6 +1545,8 @@ class ReleaseGraphTests(unittest.TestCase):
                        'supportedObligations': sorted(keys),
                        'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex'],
                            'context': {k: ['actual'] for k in ('configuration', 'authority', 'helpers', 'continuingState')}}}
+            if base == 'v33-dynamic-routing-current-development-02':
+                witness['writer'] = {'entry': 'cx-desktop'}
             # The SDK supplement cannot itself certify a desktop outcome.
             mapping = {} if base == handoff['baseCase'] else {k: [base] for k in keys}
             view = {'observedObligations': list(mapping), 'obligationToCase': mapping,
@@ -1517,13 +1569,17 @@ class ReleaseGraphTests(unittest.TestCase):
                 with self.subTest(base=base, change=change), patch.dict(witness['current'], change):
                     with self.assertRaises(ValueError):
                         check({'sample': witness})
-            for site in (None, {'entry': 'chatgpt-mobile', 'mode': 'remote'},
-                         {'entry': 'chatgpt-desktop', 'mode': 'remote'}, {'entry': 'cx-xcode'}):
-                sample = dict(witness, executor=site)
-                if site is None:
-                    sample.pop('executor')
-                with self.subTest(base=base, site=site), self.assertRaises(ValueError):
-                    check({'sample': sample})
+            for role in ('executor', 'writer'):
+                if role not in witness:
+                    continue
+                for site in (None, {'entry': 'chatgpt-mobile', 'mode': 'remote'},
+                             {'entry': 'chatgpt-desktop', 'mode': 'remote'}, {'entry': 'cx-xcode'},
+                             {'entry': 'cx-cli', 'mode': 'remote'}, {'entry': 'chatgpt-mobile'}):
+                    sample = {**witness, role: site}
+                    if site is None:
+                        del sample[role]
+                    with self.subTest(base=base, role=role, site=site), self.assertRaises(ValueError):
+                        check({'sample': sample})
             if base == goal['baseCase']:
                 with self.assertRaises(ValueError):
                     check({'sample': dict(witness, executor={'entry': 'cx-desktop'})})

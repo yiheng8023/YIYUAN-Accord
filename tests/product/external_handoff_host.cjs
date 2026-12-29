@@ -3,19 +3,23 @@
 const readline = require('node:readline');
 const fs = require('node:fs');
 const logPath = process.argv[2], paged = process.argv[3] === 'policy-readonly-paged';
-const mode = paged ? 'policy-readonly' : process.argv[3];
+// The concurrent-scope fixture has a separate host per independent task.
+// A recovery reader in the other fixtures reopens its original target.
+const separate = process.argv[3] === 'independent-writers';
+const targetId = separate ? 'wire-target-' + process.pid : 'wire-target';
+const mode = separate ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
     {stdio: mode === 'exited-parent' ? ['ignore', process.stdout, process.stderr] : 'ignore', windowsHide: true, detached: true});
   fs.writeFileSync(logPath + '.child', String(child.pid));
 }
-let turn = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(line => JSON.parse(line).method === 'turn/start').length : 0;
-const historyPath = logPath + '.turns.json';
+let turn = !separate && fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(line => JSON.parse(line).method === 'turn/start').length : 0;
+const historyPath = logPath + (separate ? '.' + targetId : '') + '.turns.json';
 const history = () => fs.existsSync(historyPath) ? JSON.parse(fs.readFileSync(historyPath, 'utf8')) : [];
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const rl = readline.createInterface({input: process.stdin});
 let lateWrite = null;
-rl.on('line', line => {
+rl.on('line', async line => {
   const request = JSON.parse(line);
   fs.appendFileSync(logPath, JSON.stringify({id: request.id ?? null, method: request.method,
     threadId: request.params?.threadId ?? null, params: request.params}) + '\n');
@@ -25,18 +29,26 @@ rl.on('line', line => {
   }
   if (request.method === 'initialized') return;
   if (request.method === 'thread/start') return send({id: request.id, result: {
-    thread: {id: 'wire-target', ephemeral: false, status: {type: 'idle'}},
+    thread: {id: targetId, ephemeral: false, status: {type: 'idle'}},
     cwd: process.cwd(), model: 'fixture', approvalPolicy: 'never', sandbox: {type: 'readOnly'}}});
   if (request.method === 'configRequirements/read') return send({id: request.id, result: {
     requirements: mode === 'requirements-deny' ? {allowedSandboxModes: ['read-only']} : null}});
   if (request.method === 'thread/resume' && mode === 'resume-ack-loss') return;
   if (request.method === 'thread/resume' && mode === 'receive-during-resume')
-    send({method: 'thread/queue/changed', params: {threadId:'wire-target'}});
+    send({method: 'thread/queue/changed', params: {threadId:targetId}});
   if (request.method === 'thread/resume') return send({id: request.id, result: {
-    thread: {id: 'wire-target', ephemeral: false, status: {type: 'idle'}}, cwd: process.cwd(),
+    thread: {id: targetId, ephemeral: false, status: {type: 'idle'}}, cwd: process.cwd(),
     model: 'fixture', approvalPolicy: 'never', sandbox: mode === 'policy-missing' ? undefined : mode === 'policy-readonly' ? {type: 'readOnly'} :
       {type: 'workspaceWrite', writableRoots: mode === 'policy-extra-root' ? [require('node:path').dirname(process.cwd())] : [],
       networkAccess: mode === 'policy-network', excludeSlashTmp: true, excludeTmpdirEnvVar: true}}});
+  if (paged && request.method === 'thread/turns/list' && fs.existsSync(logPath + '.wait-for-source')) {
+    fs.renameSync(logPath + '.wait-for-source', logPath + '.reading-page');
+    const end = Date.now() + 6000;
+    while (!fs.existsSync(logPath + '.source-updated')) {
+      if (Date.now() >= end) throw Error('no source update during page read');
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+  }
   if (paged && request.method === 'thread/turns/list') {
     const rows = history(), index = Number(request.params.cursor || 0);
     const data = rows.slice(index, index + 1).map(row => ({...row, itemsView:'full', items:[
@@ -51,8 +63,8 @@ rl.on('line', line => {
     fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'), 'separate edit');
   }
   if (request.method === 'thread/read') return send({id: request.id, result: {
-    thread: {id: 'wire-target', ephemeral: false, status: {type: mode === 'target-still-active' ? 'active' : 'idle'},
-      ...(paged ? {historyMode:'paginated',turns:[]} : request.params.includeTurns ? {turns: history()} : {})}}});
+    thread: {id: targetId, ephemeral: false, status: {type: mode === 'target-still-active' ? 'active' : 'idle'},
+      ...(paged ? {historyMode:'paginated',turns:request.params.includeTurns ? history() : []} : request.params.includeTurns ? {turns: history()} : {})}}});
   if (request.method === 'turn/start') {
     if (mode === 'lost-turn-receipt') return; // Unknown dispatch, never a replay fixture.
     const turnId = 'wire-turn-' + (++turn);
@@ -64,11 +76,11 @@ rl.on('line', line => {
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
-    send({method: 'item/completed', params: {threadId: 'wire-target', turnId,
+    send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
         item.type === 'text' ? {...item, text_elements: []} : item)}}});
     const bytes = Buffer.from(JSON.stringify({method: 'item/completed', params: {
-      threadId: 'wire-target', turnId, item: {id: 'item-' + turn, type: 'agentMessage', text: '固定协议测试：未调用模型。'}}}) + '\n');
+      threadId: targetId, turnId, item: {id: 'item-' + turn, type: 'agentMessage', text: '固定协议测试：未调用模型。'}}}) + '\n');
     // Split inside the first Chinese codepoint, across separate stream writes.
     const split = bytes.indexOf(Buffer.from('固定')) + 1;
     process.stdout.write(bytes.subarray(0, split));
@@ -78,10 +90,10 @@ rl.on('line', line => {
       const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input}];
       fs.writeFileSync(historyPath, JSON.stringify([...history(), {...completed, items}]));
       if (turn === 1 && mode === 'receive-queue')
-        send({method: 'thread/queue/changed', params: {threadId:'wire-target'}});
+        send({method: 'thread/queue/changed', params: {threadId:targetId}});
       if (turn === 2 && ['receive-goal', 'receive-peer'].includes(mode))
-        send({method: 'thread/goal/updated', params: {threadId:mode === 'receive-peer' ? 'another' : 'wire-target'}});
-      send({method: 'turn/completed', emittedAtMs: Date.now(), params: {threadId: 'wire-target', turn: completed}});
+        send({method: 'thread/goal/updated', params: {threadId:mode === 'receive-peer' ? 'another' : targetId}});
+      send({method: 'turn/completed', emittedAtMs: Date.now(), params: {threadId: targetId, turn: completed}});
     }, 5);
     return;
   }

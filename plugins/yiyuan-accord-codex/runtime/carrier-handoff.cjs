@@ -185,20 +185,35 @@ function matchesCompletedHistory(state, plan, turns, continuationId) {
 // Recovery needs the ordered inputs, not a thread preview. Use one full
 // turn per frame and the caller's original deadline / connection guard.
 // Compare a second pass when the host has no usable snapshot guarantee.
-async function readRecoveryThread(threadId, request) {
+async function readRecoveryThread(threadId, request, {fresh = false} = {}) {
   const mismatch = () => fail('RECOVERY_NATIVE_MISMATCH', 'incomplete or changing native thread history');
-  async function header() {
-    const reply = immutable(await request('thread/read', {threadId}));
+  async function header(full = false) {
+    const reply = immutable(await request('thread/read', {threadId, ...(full ? {includeTurns: true} : {})}));
     if (reply?.thread?.id !== threadId) mismatch();
     return reply;
   }
-  const first = await header(), mode = first.thread.historyMode;
+  // A fresh paginated receiver can have no store before its first
+  // full read. That read can report the persistence time as createdAt.
+  // Confirm emptiness, then bracket the pages with two like-for-like
+  // headers. A failed request is never evidence of an empty history.
+  function empty(thread) {
+    if (!Array.isArray(thread.turns) || thread.turns.length || thread.forkedFromId != null ||
+        (thread.preview ?? '') !== '' || thread.ephemeral !== false ||
+        !['idle', 'notLoaded'].includes(thread.status?.type)) {
+      fail('TARGET_BASIS_CHANGED', 'new receiver is no longer empty');
+    }
+  }
+  const initial = await header(fresh), mode = initial.thread.historyMode;
+  if (fresh) empty(initial.thread);
   if (mode === undefined || mode === 'legacy') {
-    const reply = immutable(await request('thread/read', {threadId, includeTurns: true}));
-    if (reply?.thread?.id !== threadId || reply.thread.historyMode !== mode) mismatch();
+    const reply = await header(true);
+    if (reply.thread.historyMode !== mode) mismatch();
+    if (fresh) empty(reply.thread);
     return reply;
   }
-  if (mode !== 'paginated' || first.thread.ephemeral !== false ||
+  const first = fresh ? await header() : initial;
+  if (fresh) empty(first.thread);
+  if (mode !== 'paginated' || first.thread.historyMode !== mode || first.thread.ephemeral !== false ||
       !['idle', 'notLoaded'].includes(first.thread.status?.type)) mismatch();
   const turns = [];
   let revision;
@@ -249,14 +264,25 @@ function recoveryHistory(call, transport, deadline) {
     : request('thread/read', {threadId, includeTurns: true});
 }
 
-function matchesOwnerTerminal(owner, source) {
-  if (!owner) return true;
-  const turns = source.turns, expected = owner.decision.turnId;
-  return source.id === owner.decision.sourceThreadId &&
+// thread/turns/list can add null client metadata to an otherwise
+// identical thread/read turn. Keep the content and item identities.
+function sourceTipDigest(turn) {
+  const tip = {...turn};
+  if (tip.metadata === null) delete tip.metadata;
+  return digest(tip);
+}
+
+function matchesSourceTerminal(owner, source, state) {
+  const pinned = state.sourceTipDigest ?? state.reconciliation?.sourceTipDigest;
+  if (!owner && pinned === undefined) return true;
+  const turns = source.turns;
+  const expected = owner?.decision.turnId ?? state.plan.source.turnId;
+  const last = Array.isArray(turns) && turns.at(-1);
+  return source.id === state.plan.source.threadId &&
     ['idle', 'notLoaded'].includes(source.status?.type) &&
-    Array.isArray(turns) && turns.at(-1)?.id === expected &&
-    turns.at(-1).status === 'completed' &&
-    turns.filter(t => t?.id === expected).length === 1;
+    last?.id === expected && (!owner || last.status === 'completed') &&
+    turns.filter(t => t?.id === expected).length === 1 &&
+    (pinned === undefined || sourceTipDigest(last) === pinned);
 }
 
 function nativeRequestReference(error, method, binding) {
@@ -1232,6 +1258,49 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       const sourceReadBefore = await request('thread/read', {threadId: plan.source.threadId},
         'prepare:source-read');
     observeSourceThread(sourceReadBefore, stage);
+    let sourceTerminal = observedSourceTerminal;
+    // A pause saved by a second client may never enter this connection's
+    // journal. Pin the completed source turn while it is still current.
+    // A different tip invalidates the decision even if a later note covers
+    // the pause. No history replay or search for a newer permission.
+    const sourceId = plan.source.threadId;
+    const expectedTurn = ownerDecision?.turnId ?? plan.source.turnId;
+    let sourceTip, sourceRevision;
+    async function checkSourceTip(header = sourceReadBefore.thread) {
+      if (!callbackBinding.receiverGuard || !expectedTurn) return;
+      const changed = () => fail('OWNER_BASIS_CHANGED', 'source turn changed before dispatch', {
+        stage, transferId, reconciliationRequired: nativeMutation});
+      let tip, version = null;
+      if (header.historyMode !== sourceReadBefore.thread.historyMode) changed();
+      if (header.historyMode === 'paginated') {
+        const page = await request('thread/turns/list', {threadId: sourceId,
+          sortDirection: 'desc', itemsView: 'full', limit: 1}, stage + ':source-tip');
+        if (!plainObject(page) || !Array.isArray(page.data) || page.data.length !== 1 ||
+            (page.nextCursor !== null &&
+              (typeof page.nextCursor !== 'string' || !page.nextCursor.trim())) ||
+            page.data[0]?.itemsView !== 'full') changed();
+        tip = page.data[0];
+        version = page.itemsRevision ?? null;
+        if (version !== null && (typeof version !== 'string' || !version.trim())) changed();
+      } else {
+        const read = await request('thread/read', {threadId: sourceId, includeTurns: true},
+          stage + ':source-tip');
+        const header = observeSourceThread(read, stage);
+        if (header.historyMode !== sourceReadBefore.thread.historyMode ||
+            ![undefined, 'legacy'].includes(header.historyMode) ||
+            !['idle', 'notLoaded'].includes(header.status?.type) ||
+            !Array.isArray(header.turns) || header.turns.filter(t => t?.id === expectedTurn).length !== 1) changed();
+        tip = header.turns.at(-1);
+      }
+      if (tip?.id !== expectedTurn || tip.status !== (sourceTerminal?.params?.turn?.status ?? 'completed') ||
+          ![undefined, 'full'].includes(tip.itemsView) || !Array.isArray(tip.items)) changed();
+      const observed = sourceTipDigest(tip);
+      if (sourceTip && (sourceTip !== observed || sourceRevision !== version)) changed();
+      sourceRevision = version;
+      sourceTip = observed;
+      checkOwnerBasis(stage);
+    }
+    if (ownerDecision || sourceTerminal) await checkSourceTip();
     const prepared = await verifyStage('prepare', {
       connectionId: transport.connectionId,
       hostVersion: transport.hostVersion,
@@ -1241,7 +1310,6 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     await record({...recordState, phase: 'prepared', pendingEffect: null,
       sourceRead: summarizeThread(sourceReadBefore), verification: {prepare: prepared.sourceRef}});
 
-    let sourceTerminal = observedSourceTerminal;
     if (plan.source.turnId && !sourceTerminal) {
       stage = 'quiesce-source';
       await record({...recordState, phase: 'quiescing-source',
@@ -1257,6 +1325,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     const sourceReadAfter = await request('thread/read', {threadId: plan.source.threadId},
       'quiesced:source-read');
     observeSourceThread(sourceReadAfter, stage);
+    await checkSourceTip(sourceReadAfter.thread);
     const quiesced = await verifyStage('quiesced', {
       connectionId: transport.connectionId,
       hostVersion: transport.hostVersion,
@@ -1268,6 +1337,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     idleThread(sourceReadAfter, stage, transferId);
     await record({...recordState, phase: 'source-quiesced', pendingEffect: null,
       sourceRead: summarizeThread(sourceReadAfter),
+      ...(sourceTip ? {sourceTipDigest: sourceTip} : {}),
       verification: {...recordState.verification, quiesced: quiesced.sourceRef}});
 
     stage = 'target-created';
@@ -1283,6 +1353,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       sandbox: 'read-only',
       approvalPolicy: 'never',
     };
+    await checkSourceTip();
     const targetStart = await request('thread/start', startParams, 'target-created:thread-start', true);
     targetThreadId = threadFrom(targetStart, null, stage, transferId).id;
     if (targetThreadId === plan.source.threadId) {
@@ -1321,12 +1392,14 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     let continuationInput = plan.continuation.input;
     // A second window can save a correction during review or while a
     // recorder write is pending. Recheck the completed prefix after the
-    // last write before dispatch. Reading and sending are separate calls.
+    // last write before dispatch, including the empty first intake.
+    // Reading and sending are separate calls.
     // Keep live guards through dispatch for changes the host announces.
     async function refreshReceiver(includeContinuation = false) {
       if (!receiverGuard) return;
       const read = await readRecoveryThread(targetThreadId,
-        (method, params) => request(method, params, stage + ':receiver-history'));
+        (method, params) => request(method, params, stage + ':receiver-history'),
+        {fresh: !intakeTurns.length});
       const {turns, ...header} = threadFrom(read, targetThreadId, stage, transferId);
       const last = Array.isArray(turns) && turns.at(-1);
       if (header.ephemeral !== false || !['idle', 'notLoaded'].includes(header.status?.type) ||
@@ -1337,6 +1410,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         fail('TARGET_BASIS_CHANGED', 'receiver history differs from the reviewed turns', {
           stage, transferId, reconciliationRequired: true});
       }
+      await checkSourceTip();
       checkOwnerBasis(stage);
       targetRead = immutable({...read, thread: header});
     }
@@ -1354,7 +1428,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       await record({...recordState, phase: 'starting-intake', intakeTurns,
         intakeTerminals, pendingEffect: {method: 'turn/start',
           params: intakeParams, input: nextIntakeInput, inputDigest}});
-      if (intakeTurns.length) await refreshReceiver();
+      await refreshReceiver();
       targetTurnId = null;
       targetTurnTerminal = false;
       intake = await request('turn/start', intakeParams, 'intake:turn-start', true);
@@ -1984,7 +2058,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     const sourceRead = await readHistory(sourceId);
     const source = threadFrom(sourceRead, sourceId, 'failed-transfer-reconcile', transferId);
     const terminal = new Set(['completed', 'interrupted', 'failed']);
-    if (source.ephemeral !== false || !matchesOwnerTerminal(owner, source) ||
+    if (source.ephemeral !== false || !matchesSourceTerminal(owner, source, state) ||
         !['idle', 'notLoaded'].includes(source.status?.type) ||
         !Array.isArray(source.turns) || source.turns.some(t => !terminal.has(t.status)) ||
         (plan.source.turnId && !source.turns.some(t => t.id === plan.source.turnId))) {
@@ -2207,10 +2281,11 @@ async function reconcileContinuation(rawInput, dependencies) {
       basis?.check();
       return result('already-reconciled', current);
     }
-    const sourceRead = owner ? await readHistory(plan.source.threadId) : null;
-    if (owner && !matchesOwnerTerminal(owner, threadFrom(sourceRead, plan.source.threadId,
-        'continuation-reconcile:source', transferId))) {
-      reject('RECOVERY_NATIVE_MISMATCH', 'original owner turn is missing or superseded');
+    const sourceRead = owner || state.sourceTipDigest ? await readHistory(plan.source.threadId) : null;
+    const source = sourceRead && threadFrom(sourceRead, plan.source.threadId,
+      'continuation-reconcile:source', transferId);
+    if (source && !matchesSourceTerminal(owner, source, state)) {
+      reject('RECOVERY_NATIVE_MISMATCH', 'original source turn is missing or superseded');
     }
     const targetRead = await readHistory(targetId);
     const thread = threadFrom(targetRead, targetId, 'continuation-reconcile', transferId);
@@ -2233,6 +2308,7 @@ async function reconcileContinuation(rawInput, dependencies) {
       expectedLease: lease, observedLease: lease,
       reconciliation: {kind: 'first-continuation', receiptDigest, requestRef: reference,
         originalPendingEffect: pending, originalFailure: state.failure,
+        ...(source ? {sourceTipDigest: sourceTipDigest(source.turns.at(-1))} : {}),
         turn: {threadId: targetId, turnId, status: 'completed'},
         targetReadDigest: digest(targetRead), verificationSourceRef: verdict.sourceRef, connection: binding}});
     checkBinding(); before(deadline, 'reconciliation commit', transferId);
@@ -2573,13 +2649,13 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       reject('FINALIZATION_EVIDENCE_CONFLICT',
         'stored release intent differs from this finalization basis');
     }
-    const sourceRead = owner ? await readHistory(sourceId)
+    const sourceRead = owner || state.sourceTipDigest ? await readHistory(sourceId)
       : await call('request', ['thread/read', {threadId: sourceId}, deadline]);
     const targetRead = await readHistory(targetId);
     const sourceThread = threadFrom(sourceRead, sourceId,
       'reconciled-finalization:source-read', input.transferId);
-    if (!matchesOwnerTerminal(owner, sourceThread)) {
-      reject('FINALIZATION_NATIVE_MISMATCH', 'original owner turn is missing or superseded');
+    if (!matchesSourceTerminal(owner, sourceThread, state)) {
+      reject('FINALIZATION_NATIVE_MISMATCH', 'original source turn is missing or superseded');
     }
     if (typeof sourceThread.ephemeral === 'boolean' && typeof state.sourceEphemeral === 'boolean' &&
         sourceThread.ephemeral !== state.sourceEphemeral) {
@@ -2689,6 +2765,15 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         // The authorization commit includes an asynchronous readback. Only
         // this first attempt may send, and only on the reviewed history.
         checkReceiver(await readHistory(targetId));
+        if (owner || state.sourceTipDigest) {
+          const source = threadFrom(await readHistory(sourceId), sourceId,
+            'reconciled-finalization:source-check', input.transferId);
+          if (!matchesSourceTerminal(owner, source, state) ||
+              source.ephemeral !== sourceThread.ephemeral ||
+              canonical(source.turns) !== canonical(sourceThread.turns)) {
+            reject('FINALIZATION_NATIVE_MISMATCH', 'source changed during release authorization');
+          }
+        }
         let dispatched = false;
         try {
           response = immutable(await bounded(() => {

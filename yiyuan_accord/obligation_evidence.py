@@ -61,6 +61,10 @@ def supplement_executor_matches(case, entry):
     return entry == case['entry']
 
 
+def _can_execute(role):
+    return a.entry_evidence_role(role['entry'], role['profile'].get('mode')) != 'communication'
+
+
 def _selected_role_entry(contract, role, *, executes=False):
     scope = next(row for row in contract['acceptance']['admission']['scopes']
                  if row['id'] == 'v33-openai-entry-applicability')
@@ -76,7 +80,7 @@ def _selected_role_entry(contract, role, *, executes=False):
     if 'mode' in role['profile'] and not a._execution_id(mode):
         return False
     modes = disposition.get('modes')
-    if executes and a.entry_evidence_role(entry, mode) == 'communication':
+    if executes and not _can_execute(role):
         return False
     return modes is None or isinstance(mode, str) and modes.get(mode, {}).get('status') == 'selected'
 
@@ -88,6 +92,16 @@ def _executor_site(role):
     if entry in a._ENTRY_MODES:
         site['mode'] = role['profile']['mode']
     return site
+
+
+def _managed_writer_site(roles, actor):
+    # Both contracts and the signed chain have verified these roles. A
+    # coordinator on a link needs its own adoption or native load elsewhere.
+    for name in ('coordinator', 'consumer', 'executor'):
+        role = roles[name]
+        if role['actor'] == actor and _can_execute(role):
+            return _executor_site(role)
+    raise ValueError('managed selection lacks an execution site for its writer')
 
 
 def selected_executor_site(contract, host, site):
@@ -360,6 +374,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     digest = a._evidence_review(witness, policy, subject, now, earliest, require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
             'executor': _executor_site(roles['executor']),
+            **({'writer': _managed_writer_site(roles, bound['oneWriter'])} if managed else {}),
             'baseEpisodeId': record['episodeId'], 'baseRecordSha256': base['recordSha256'],
             'supportedObligations': sorted(supported), 'episodeId': execution['episodeId'],
             'operationId': execution['operationId']}

@@ -281,6 +281,10 @@ def _source_roles_match(value, case, identity, choices, participants):
     if worker.get("entry", subject) != subject:
         return False
     subjects = [subject] if subject else _case_subject_entries(case)
+    # A live transfer binds the writer before dispatch, even when the
+    # successor uses the same entry. A receipt cannot opt into that split.
+    transfer = "liveDevelopmentBinding" in declared and "transfer-writer" in case["scenarios"]
+    live_role = "source" if transfer or subjects != [entry] else "executor"
     fields = _EXECUTION_SETTINGS | (execution.keys() - {"worker"})
     actor_fields = _EXECUTION_SETTINGS | worker.keys() | {"actor"}
     executor, observer = participants["executor"], participants["carrier"]
@@ -330,7 +334,7 @@ def _source_roles_match(value, case, identity, choices, participants):
                 or not _narrow_executors(choices, node, "subjectEntry")
                 or not _episode_matches(node, identity["episodeId"])):
             return False
-        for binding, role, name in (("liveDevelopmentBinding", "actor", "executor" if subjects == [entry] else "source"),
+        for binding, role, name in (("liveDevelopmentBinding", "actor", live_role),
                                     ("currentDecisionBinding", "observerCarrier", "observer")):
             actual = node.get(binding, {})
             if not matches(actual, entry) or role in actual and not role_matches(name, actual[role]):

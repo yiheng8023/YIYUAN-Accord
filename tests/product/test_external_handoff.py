@@ -1464,8 +1464,29 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         return self.execution_until(call, operation, lambda row:
             row['phase'] == 'awaiting-intake-review' and row['intakeSupplementCount'] == 1 and not row['busy'])
 
+    def test_saved_pause_during_external_target_review_stops_first_intake(self):
+        for mode in ('policy-readonly', 'policy-readonly-paged'):
+            with self.subTest(mode=mode):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                contract = case.execution_contract()
+                _, _, _, call = case.start_execution_wire(peer_mode=mode)
+                op = case.execution_prepare(call, **contract)
+                case.execution_accept(call, op, 'prepare')
+                case.wait_for_execution_review(call, op, stage='target-created')
+                late = dict(type='userMessage', id='other', content=[dict(type='text', text='Stop.')])
+                (case.root / 'native-wire.jsonl.turns.json').write_text(json.dumps([
+                    dict(id='another', status='completed', items=[late])]))
+                case.execution_accept(call, op, 'target-created')
+                status = case.execution_at_phase(call, op, 'awaiting-intake-review', 'held')
+                self.assertFalse(any(row['method'] == 'turn/start' for row in case.execution_wire()))
+                self.assertEqual((status['phase'], status['writer']), ('held', 'source'))
+                self.assertEqual(case.execution_state(status)['failure']['code'], 'TARGET_BASIS_CHANGED')
+
     def test_receiver_changes_during_external_handoff_hold_the_current_writer(self):
-        for stage, change in (('commit', 'queue'), ('release', 'goal'), ('commit', 'extra-input'),
+        for stage, change in (('commit', 'summary'), ('release', 'item-changed'),
+                              ('commit', 'queue'), ('release', 'goal'), ('commit', 'extra-input'),
                               ('release', 'extra-turn'), ('commit', 'during-resume'), ('release', 'peer')):
             with self.subTest(stage=stage, change=change):
                 case = type(self)()
@@ -1485,11 +1506,15 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                     case.execution_accept(call, op, 'commit')
                     status = case.execution_at_phase(call, op, 'awaiting-release-review', 'held')
                 if status['phase'] != 'held':
-                    if change in ('extra-input', 'extra-turn'):
+                    if change in ('extra-input', 'extra-turn', 'summary', 'item-changed'):
                         path = case.root / 'native-wire.jsonl.turns.json'
                         rows = json.loads(path.read_text())
                         late = dict(type='userMessage', id='later', content=[dict(type='text', text='Pause now.')])
-                        if change == 'extra-turn':
+                        if change == 'summary':
+                            rows[-1]['itemsView'] = 'summary'
+                        elif change == 'item-changed':
+                            rows[-1]['items'][0]['id'] = 'replacement'
+                        elif change == 'extra-turn':
                             rows.append(dict(id='later', status='completed', items=[late]))
                         else:
                             rows[-1]['items'].append(late)
@@ -1644,10 +1669,10 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         before_wire = self.execution_wire()
         preflight = [row for row in before_wire if row['method'] == 'thread/turns/list']
         if target:
-            # One intake before the supplement, two before closing the read-only owner.
-            self.assertEqual(len(preflight), 2 + 4)
+            # Check the empty target, the intake and both turns before closing.
+            self.assertEqual(len(preflight), 2 + 2 + 4)
             self.assertEqual([row['params'].get('cursor') for row in preflight],
-                             [None, None, None, '1', None, '1'])
+                             [None, None, None, None, None, '1', None, '1'])
         else:
             self.assertFalse(preflight)
         before = [r for r in before_wire if r['method'] == 'turn/start']
@@ -1691,7 +1716,11 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertTrue(all(row['params']['itemsView'] == 'full' for row in pages))
             for group in (preflight, pages[len(preflight):]):
                 self.assertEqual(len({row['id'] for row in group}), len(group))
-            self.assertFalse(any(row['params'].get('includeTurns') for row in wire if row['method'] == 'thread/read'))
+            complete = [row for row in wire if row['method'] == 'thread/read' and row['params'].get('includeTurns')]
+            # Only the first, explicitly empty intake precedes pagination.
+            self.assertEqual(len(complete), int(target))
+            if target:
+                self.assertLess(wire.index(complete[0]), wire.index(preflight[0]))
         self.assertEqual([r for r in self.execution_wire() if r['method'] == 'turn/start'], before)
         graph = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
         ledger = graph['sources']['recorder']['observation']
@@ -1820,6 +1849,32 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(self.state_snapshot(), original)
         self.assertFalse((self.state/'native-executions').exists())
 
+    def test_new_source_message_during_receiver_page_holds_dispatch(self):
+        plan = self.execution_contract()
+        append_assistant_padding(self.rollout_path(), 67, 512 * 1024)
+        plan.update(deadlineMs=int(time.time() * 1000) + 45000)
+        original = self.state_snapshot()
+        _, _, _, call = self.start_execution_wire(peer_mode='policy-readonly-paged')
+        operation_id = self.execution_intake(call, plan)
+        self.assert_mcp_success(call('commit', operationId=operation_id))
+        self.wait_for_execution_review(call, operation_id, stage='commit')
+        (self.root / 'native-wire.jsonl.wait-for-source').touch()
+        self.execution_accept(call, operation_id, 'commit')
+        reading = self.root / 'native-wire.jsonl.reading-page'
+        end = time.monotonic() + 6
+        while time.monotonic() < end and not reading.exists():
+            time.sleep(0.01)
+        self.assertTrue(reading.exists())
+        self.append_native_message(text='Pause the handoff.', id='new-while-reading')
+        (self.root / 'native-wire.jsonl.source-updated').touch()
+        status = self.execution_at_phase(call, operation_id, 'held', 'cancelled-held',
+                                         'awaiting-release-review')
+        self.assertEqual(status['writer'], 'source')
+        self.assertIn(status['phase'], ('held', 'cancelled-held'))
+        self.assertEqual(sum(row['method'] == 'turn/start' for row in self.execution_wire()), 1)
+        for name, raw in original.items():
+            self.assertEqual((self.state / name).read_bytes(), raw)
+
     def test_execution_long_source_observation_holds_new_native_input(self):
         plan = self.execution_contract()
         append_assistant_padding(self.rollout_path(), 67, 512 * 1024)
@@ -1867,7 +1922,7 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                         intake='Inspect.', continuation='Cont.', postRelease='Post.', deadlineMs=base + 20000,
                         authoritySourceRef='native-user-input:fixture', quiescenceSourceRef='drain.json', sandbox='workspace-write',
                         writeScope={'authoritySourceRef': 'drain.json', 'outputs': [{'path': 'review.json', 'expectedSha256': None, 'expectedEffect': 'Write'}]})
-        _, _, _, call = self.start_execution_wire(peer_mode='workspace-write')
+        _, _, _, call = self.start_execution_wire(peer_mode='independent-writers')
         op_a = call('prepare', **{**contract, 'scopeRef': 'race-scope-a', 'deadlineMs': base + 40000})['structuredContent']['operationId']
         op_b = call('prepare', **{**contract, 'scopeRef': 'race-scope-b', 'deadlineMs': base + 30000})['structuredContent']['operationId']
         for op_id, ref in ((op_a, 'race-a'), (op_b, 'race-b')):
@@ -1885,6 +1940,8 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         op_c = self.execution_intake(call, {**contract, 'scopeRef': 'indep-c', 'deadlineMs': base + 35000,
             'writeScope': {'authoritySourceRef': 'drain.json', 'outputs': [{'path': 'other.json', 'expectedSha256': None, 'expectedEffect': 'Other'}]}})
         self.assertEqual(call('inspect', operationId=op_c)['structuredContent']['phase'], 'awaiting-intake-review')
+        intakes = [row['threadId'] for row in self.execution_wire() if row['method'] == 'turn/start']
+        self.assertEqual((len(intakes), len(set(intakes))), (2, 2))
 
     def test_execution_ownership_remains_bounded_under_large_history(self):
         contract = self.execution_write_contract()

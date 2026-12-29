@@ -608,13 +608,28 @@ queries use the existing read-only route, and another proposal receives
 `TRANSFER_IN_PROGRESS`. A failed request retains its own identity for recovery.
 The original deadline and quiescence checks still precede target creation.
 
-For an owned session that can read back the receiver, compare the saved inputs
-again after recording acceptance and before transferring the writer. Recheck
-after recording a follow-up intake, continuation or release decision and before
-sending its request. This includes the first unsubscribe following recovery.
-A paginated read compares two scans and a final thread header. An unannounced
-edit after the last read of its page may still race dispatch. Reconcile uncertain
-outcomes before taking further action.
+An owned session checks the empty receiver again before the first intake.
+An initial full read lets a new paginated thread initialize its history.
+Check that the thread is idle, persistent, empty and has no fork or preview.
+Compare two scans between matching summary reads. On a first full read,
+the creation time can describe the moment history became available.
+A failed read or a truncated page cannot establish an empty history.
+
+Before preparation, pin the last completed source turn for a proposal or
+connection-owner decision. For an interrupted turn wait for its exact
+terminal first. A paginated source supplies the newest full turn in descending
+order, with a limit of one. Check its identity, status, items and any page
+revision. A legacy source supplies its turns through `thread/read` with
+`includeTurns: true`. Keep the tip digest for recovery. An edit under the
+same turn ID can invalidate a decision.
+
+Check both sides again across acceptance, transfer of the writer, follow-up
+intakes, continuation and release. Recheck before the first unsubscribe
+following reconciliation. Preserve the actual writer and any unknown
+effects. A custom connection without the receiver guard must independently
+verify both sides. A silent edit after the last read can still race dispatch.
+Earlier turns outside the last source page, unsent drafts and delivery on
+other clients need separate evidence.
 
 Completed ordinary turns can continue through the same session. Concurrent runs,
 failed sessions and writes after a successful transfer are rejected. Read
@@ -702,9 +717,15 @@ a new source.
 and does not establish that the current user choice is satisfied. Explicit
 `effort` maps to the version-supported `config.model_reasoning_effort` override.
 The fixed 0.155.1 resume API has no direct `effort` field. No arbitrary config,
-history, path or dynamic-tool replacement is accepted. `excludeTurns: true` and
-summary reads avoid mandatory full-history hydration; the verifier retrieves the
-necessary history through suitable bounded native sources.
+history, path or dynamic-tool replacement is accepted. `excludeTurns: true`
+keeps the resume receipt small. The session reads history separately.
+A custom connection must expose `receiverGuard` before a scope claim and
+forward `receiverGuard(threadId, null, 'thread/resume', {resume, idle})`
+with the original response objects from this connection. Return a synchronous
+check that throws if the reviewed thread changes. Supply complete legacy
+turns or full pages with stable order and a matching final header.
+Missing capability stops the claim. A failed read after a claim requires
+reconciliation against the new token.
 
 After resume, `verify('restore-resumed', facts, deadline)` must verify actual
 settings, retained history, effects and restored continuity tools, including a
@@ -719,6 +740,15 @@ The resumed verdict requires matching references, `decision: "allow"`,
 and `effectsVerified` all true, plus the nonempty native tool evidence reference.
 
 #### Check the first offer after either form of restoration
+
+Even without a forecast, pin the native turns before the resumed verifier
+runs. For a settled target, match the admitted intake and continuation prefix
+and review later turns separately. Check again after the scope readback and
+before the first dispatch. With forecasting, also check after estimating.
+One matching goal-clear notification during initialization can belong to
+the resume exchange. Reconcile it against current instructions. A later
+clear or a queued correction invalidates the old approval. A full history
+that cannot be checked in time leaves the first input unsent.
 
 For `sourceForecast`, return `lastCompleted` from the resumed verifier only
 after matching the last completed turn against independent native history.

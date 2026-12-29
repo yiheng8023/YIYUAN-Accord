@@ -1004,6 +1004,41 @@ def _check_supplements(policy, admission):
             raise ValueError("invalid supplementary current observation")
 
 
+def _checked_reviews(admission, accepted, entries):
+    direct, parents = admission.get("currentApplicability", {}), admission.get("currentParentApplicability", {})
+    if not isinstance(direct, dict) or not isinstance(parents, dict) or direct.keys() & parents.keys():
+        raise ValueError("ambiguous applicability owner")
+    facts = direct | parents
+    # The reviewed material identifies one original case. The report retains
+    # its digest but omits the full set of sources needed to recompute it.
+    seen = set()
+    for case, item in facts.items():
+        if case not in accepted or not isinstance(item, dict):
+            raise ValueError("applicability lacks an admitted case")
+        digest = item.get("evidenceSha256")
+        if not _graph_digest(digest) or digest in seen:
+            raise ValueError("applicability lacks a distinct evidence digest")
+        seen.add(digest)
+    # A supplement describes a different execution. It may refer to
+    # the same source, but its reviewed body cannot be the applicability
+    # review itself. Check both formats together even on direct projection.
+    supplements = admission.get("obligationEvidence", {})
+    if not isinstance(supplements, dict):
+        raise ValueError("invalid supplementary observations")
+    for item in supplements.values():
+        if not isinstance(item, dict):
+            raise ValueError("invalid supplemental evidence")
+        if "baseCase" not in item:
+            entry = item.get("entry")
+            if not isinstance(entry, str) or entry not in entries:
+                raise ValueError("independent observation cites an undeclared entry")
+        digest = item.get("evidenceSha256")
+        if not _graph_digest(digest) or digest in seen:
+            raise ValueError("supplement lacks a distinct evidence digest")
+        seen.add(digest)
+    return facts, parents
+
+
 def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
@@ -1070,10 +1105,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             or admission.get("obligationToCase", mapping) != mapping
             or mapping.keys() != set(readback["observedObligations"])):
         raise ValueError("observed obligations differ")
-    direct, parents = admission.get("currentApplicability", {}), admission.get("currentParentApplicability", {})
-    if direct.keys() & parents.keys():
-        raise ValueError("ambiguous applicability owner")
-    facts = direct | parents
+    facts, parents = _checked_reviews(admission, accepted, entries)
     reuse = admission.get("packageReuse", {})
     if not isinstance(reuse, dict) or not reuse.keys() <= accepted.keys():
         raise ValueError("package reuse lacks an admitted case")
@@ -1098,8 +1130,6 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             raise ValueError("observation differs from the retained case original")
     finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
-        if case not in accepted or not isinstance(item, dict):
-            raise ValueError("applicability lacks an admitted case")
         # Older graph-only records predate the cycle and context fields.
         # Replaying a current report requires the same declaration and entry
         # as initial admission, even when no derived finding is supplied.
@@ -1137,20 +1167,16 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             raise ValueError("derived obligation lacks a matching source")
     standalone = []
     reported = {}
-    episodes, operations, witnesses, obligations = set(), set(), set(), set()
+    episodes, operations, obligations = set(), set(), set()
     prior = contract.get("cycle", {}).get("targetVersion")
     legacy = published_3324 or (prior in ("3.3.22", "3.3.23") and contract["delivery"]["version"] == prior)
     for row in extra.values():
-        if not isinstance(row, dict):
-            raise ValueError("invalid supplemental evidence")
-        if "baseCase" not in row and row.get("entry") not in entries:
-            raise ValueError("independent observation cites an undeclared entry")
         episode, digest = row.get("episodeId"), row.get("evidenceSha256")
         operation, keys = row.get("operationId"), row.get("supportedObligations")
         # Older base-linked reports did not retain operation IDs. Newer
         # ones and the independent correction carry both parts of the key.
         historic = legacy and "baseCase" in row
-        if (not _execution_id(episode) or not _graph_digest(digest) or digest in witnesses
+        if (not _execution_id(episode)
                 or not _strings(keys) or obligations.intersection(keys)
                 or not historic and (not _execution_id(operation) or (episode, operation) in operations)
                 or historic and ("operationId" in row or episode in episodes)):
@@ -1161,7 +1187,6 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             if (not selected_executor_site(contract, host, site)
                     or "baseCase" not in row and row["entry"] != site["entry"]):
                 raise ValueError("supplement lacks a selected execution site")
-        witnesses.add(digest)
         obligations.update(keys)
         operations.add((episode, operation))
         episodes.add(episode)
@@ -1174,6 +1199,9 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
         keys, current = row.get("supportedObligations"), row.get("current")
         if prior == "3.3.25" and not supplement_executor_matches(cases[base], site["entry"]):
             raise ValueError("supplement must execute at its declared entry")
+        if (prior == "3.3.25" and cases[base]["scope"] == "v33-dynamic-model-routing"
+                and not selected_executor_site(contract, host, row.get("writer"))):
+            raise ValueError("managed selection lacks a selected writer site")
         if published_3324:
             _supplement_basis(contract, cases[base], keys, _PREVIOUS_CONTINUITY_POLICY)
         else:
@@ -1324,14 +1352,16 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         return {"source": "report", "pointer": "/evidenceAdmission/" + pointer}
 
     accepted = set(admission["acceptedCases"]) if admission else set()
+    if admission:
+        surfaces = contract.get("capabilityMap", {}).get("entrySurfaces", {})
+        entries = {row["id"]: row["host"] for row in surfaces.get("rows", [])}
+        _checked_reviews(admission, accepted, entries)
     cases_by_id = {row["id"]: row for row in policy["cases"]}
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
     current = contract.get("cycle", {}).get("targetVersion") == "3.3.25"
     if admission and current:
-        surfaces = contract["capabilityMap"]["entrySurfaces"]
-        selection = _entry_selection(policy, {row["id"]: row["host"] for row in surfaces["rows"]},
-                                     surfaces.get("modeCatalog"))
+        selection = _entry_selection(policy, entries, surfaces.get("modeCatalog"))
         if (selection is None or _hash(admission.get("entrySelection")) != _hash(_entry_selection_report(selection))
                 or not selection["final"] and accepted.intersection(selection["caseIds"])):
             raise ValueError("entry selection disagrees with the declaration or accepted cases")

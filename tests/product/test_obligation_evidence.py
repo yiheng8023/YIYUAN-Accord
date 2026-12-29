@@ -438,6 +438,9 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assertEqual(self.supplement(report).get('supportedObligations'),
                          self.IDS, report.get('obligationEvidenceRejections'))
+        self.assertEqual(self.supplement(report)['executor'], {'entry': 'cx-cli'})
+        self.assertEqual(self.supplement(report)['writer'], {'entry': 'cx-desktop'})
+        self.check_links(contract, report, self.IDS[0], [case['id']], True)
 
     @with_fixture_history
     def test_remote_can_coordinate_but_cannot_supply_native_execution(self):
@@ -542,6 +545,31 @@ class ObligationEvidenceTests(unittest.TestCase):
                 report = self.assess_base(contract, case, observer)
                 leaf = self.supplement(report)
                 self.assertEqual(leaf.get('supportedObligations', []), self.IDS if accepted else [])
+                if accepted and changes['entry'] == 'chatgpt-mobile':
+                    # The same actor adopts the result on the desktop.
+                    self.assertEqual(leaf['writer'], {'entry': 'cx-desktop'})
+                    self.check_links(contract, report, self.IDS[0], [case['id']], True)
+
+    @with_fixture_history
+    def test_managed_writer_needs_a_business_role_beyond_remote_coordination(self):
+        contract, case, base, state = self.role_fixture()
+        for entry, actor in (('chatgpt-mobile', 'phone-only'), ('chatgpt-desktop', 'root-reader'),
+                             ('cx-cli', 'link-only')):
+            with self.subTest(entry=entry, actor=actor):
+                def revise(w):
+                    # Neither another actor's native load and adoption nor a
+                    # matching cleanup actor can supply this writer's site.
+                    role = w['execution']['roles']['coordinator']
+                    role.update(actor=actor, entry=entry, profile={'mode': 'remote'})
+                    bound = w['chain'][0]['facts']
+                    bound['oneWriter'] = actor
+                    bound['expectedRoles']['coordinator'] = copy.deepcopy(role)
+                    for node in w['chain']:
+                        if node['role'] == 'coordinator':
+                            node['facts'].update(role)
+                report = self.assess_base(contract, case, self.revised_observer(base, state, revise, refresh=True))
+                self.assert_supplement_rejected(report)
+                self.assertTrue(set(self.IDS) <= set(self.missing(report, 'A02')))
 
     @with_fixture_history
     def test_transitive_conflicts_reject_all_members_regardless_of_key_names(self):
@@ -1016,6 +1044,18 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertTrue(original['valid'], original.get('error'))
         node = next(row for row in original['nodes'] if row['id'] == 'obligation:' + key)
         self.assertEqual(node['properties']['state'], 'supported')
+        witness = self.supplement(admission)
+        d._release_relations(contract, admission, view)
+        for change, error in (({'entry': 'unknown'}, 'undeclared entry'),
+                              ({'entry': []}, 'undeclared entry'),
+                              ({'evidenceSha256': None}, 'distinct evidence')):
+            with self.subTest(change=change), patch.dict(witness, change):
+                altered = graph()
+                self.assertFalse(altered['valid'])
+                self.assertEqual(altered['nodes'], [])
+                self.assertIn(error, altered['error'])
+                with self.assertRaisesRegex(ValueError, error):
+                    d._release_relations(contract, admission, view)
         missing = dict(current['context'])
         del missing['authority']
         for change in ({'maxAgeSeconds': True}, {'maxAgeSeconds': 0}, {'context': missing}):

@@ -33,24 +33,28 @@ async function scenario(mode, recorder) {
   const read = () => recorder.read(transferId, refs.scopeRef);
   const initial = {...recorder, begin:(...args) => recorder.beginFromScope(...args, scope)};
   const pause = /^pause-(read|ack)-(.+)$/.exec(mode);
-  const edit = /^(?:paged-)?receiver-(read|ack)-release-authorized$/.exec(mode);
+  const edit = /^(?:paged-)?(receiver|origin|rewrite)-(read|ack)-release-authorized$/.exec(mode);
   const turns = [], sent = [];
   if (pause || edit) {
     const durable = recorder;
-    function changeReceiver(at, phase) {
-      if (edit?.[1]===at && phase==='release-authorized')
-        turns.at(-1).items[0].content[0].text='Pause work.';
+    function changeHistory(at, phase) {
+    if (edit?.[2]!==at || phase!=='release-authorized') return;
+      if (edit[1]==='rewrite') {
+        sourceTurns[0].items=[{type:'userMessage',content:[{type:'text',text:'Pause work.'}]}];
+      } else if (edit[1]==='origin') {
+        if (sourceTurns.length===1) sourceTurns.push({id:'later',status:'completed'});
+    } else turns.at(-1).items[0].content[0].text='Pause work.';
     }
     recorder = {...durable,
       read(...args) {
         const receipt = durable.read(...args);
-        changeReceiver('read',receipt.state.phase);
+        changeHistory('read',receipt.state.phase);
         if (pause && receipt.state.phase === pause[2]) valid = pause[1] === 'ack';
         return receipt;
       },
       compareAndSet(...args) {
         const receipt = durable.compareAndSet(...args);
-        changeReceiver('ack',args[2].phase);
+        changeHistory('ack',args[2].phase);
         if (pause && args[2].phase === pause[2] && pause[1] === 'ack') valid = false;
         return receipt;
       }};
@@ -64,7 +68,7 @@ async function scenario(mode, recorder) {
     assert.deepEqual(sent,messages);
   }
   let receipt, releases = 0, resumes = 0, guardCalls = 0;
-  const sourceTurns = [{id:ownerDecision.turnId,status:'completed'}];
+  const sourceTurns = [{id:ownerDecision.turnId,status:'completed',items:[]}];
   const paged = mode.startsWith('paged-');
   let sourcePages = 0, targetPages = 0;
   const native = (id, includeTurns) => ({id, ephemeral:false, status:{type:'idle'},
@@ -144,6 +148,7 @@ async function scenario(mode, recorder) {
     assert.deepEqual(sent,[plan.handoffText]);
     const restoreSource = sha => restoreCodexSourceSession({scopeRef:refs.scopeRef,recorder,
       connection:{transport:{...transport,connectionId:'new-source-owner'},
+        receiverGuard(){return ()=>{}},
         receiveTurnActivity(){throw Error('unused')},respondRequest(){throw Error('unused')},
         replyContext(){throw Error('unused')},proposalChannel(){throw Error('unused')}},
       planResolver(){throw Error('unused')},ownerRequest(){throw Error('unused')},current(){throw Error('unused')},
@@ -281,6 +286,7 @@ async function scenario(mode, recorder) {
   assert.equal(settled.scope.writerThreadId,'target');
   assert.notEqual(settled.scope.token,lease.token);
   const connection = {transport:{...transport,connectionId:mode==='same-recovery-controller'?'second':'restored'},
+    receiverGuard(){return ()=>{}},
     async receiveTurnActivity(threadId,turnId) {
       return {type:'terminal', terminal:await transport.waitTerminal(threadId,turnId)};
     }, respondRequest(){throw Error('unused')},replyContext(){throw Error('unused')},proposalChannel(){throw Error('unused')}};

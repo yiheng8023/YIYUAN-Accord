@@ -1962,7 +1962,7 @@ function createNativeTaskExecution(options) {
           return {...now.facts, quiescence: {noInFlightEffects: true, noOtherWriters: true,
             evidenceRef: 'root-reviewed-protected-source:' + row.path + ':' + row.current.sha256}};
         };
-        const current = (stage, {monitor = false, signal, expectedUsage} = {}) => {
+        const current = (stage, {monitor = false, readingHistory = false, signal, expectedUsage} = {}) => {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           const owned = slot.guardCancellation.signal;
           const gateSignal = signal ? AbortSignal.any([signal, owned]) : owned;
@@ -1970,8 +1970,10 @@ function createNativeTaskExecution(options) {
           const inFlightCheck = monitor || stage === 'after-turn/start';
           const activeWriteOutputs = inFlightCheck && baseline && TARGET_WRITE_PHASES.has(slot.engine?.inspect().phase)
             ? baseline.map(output => output.path) : undefined;
+          // Rechecking history can reuse an unchanged input proof. It
+          // never allows a selected output to be open for writing.
           const now = currentState(slot.caller, args.cwd, slot.expected, stage,
-            {memo, monitor, signal: gateSignal, activeWriteOutputs});
+            {memo, monitor: monitor || readingHistory, signal: gateSignal, activeWriteOutputs});
           const check = observed => useSource(observed, stage, gateSignal, expectedUsage);
           return now?.then ? now.then(check) : check(now);
         };

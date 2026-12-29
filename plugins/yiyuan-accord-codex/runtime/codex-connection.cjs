@@ -319,15 +319,27 @@ function createOwnedAppServerConnection(options) {
     };
   }
   // Opening and completed guards cover the intervals between turns.
-  function receiverGuard(threadId, terminal, opening = 'thread/start', turnIdInFlight) {
+  function receiverGuard(threadId, terminal, opening = 'thread/start', boundary) {
     assertLive();
-    if (opening === 'turn/start') return activeTurnGuard(threadId, turnIdInFlight);
+    if (opening === 'turn/start') return activeTurnGuard(threadId, boundary);
     if (!text(threadId)) throw new Error('receiver identity unavailable');
     if (!terminal) {
       const opened = threadModels.get(threadId);
       if (!opened || opened.method !== opening) throw new Error('receiver binding unavailable');
+      let goalReset;
+      if (opening === 'thread/resume' && boundary) {
+        const idle = journal.find(row => row.message.result === boundary.idle);
+        if (opened.record.message.result !== boundary.resume || !idle ||
+            idle.sequence <= opened.record.sequence || boundary.idle?.thread?.id !== threadId ||
+            boundary.idle.thread.status?.type !== 'idle') throw new Error('restore receipts changed');
+        // Resume can echo one goal reset before the idle readback.
+        // A later clear or any queued correction still invalidates approval.
+        goalReset = journal.find(row => row.sequence > opened.record.sequence && row.sequence < idle.sequence &&
+          row.message.method === 'thread/goal/cleared' && row.message.params?.threadId === threadId &&
+          !Object.hasOwn(row.message, 'id'));
+      }
       // A queue change may precede the reply to start or resume.
-      return sourceGuardSince({sequence: opened.since}, threadId, false, null, null, opened.record);
+      return sourceGuardSince({sequence: opened.since}, threadId, false, null, null, opened.record, goalReset);
     }
     const turnId = terminal.params?.turn?.id;
     const observed = targetTurnState(threadId, turnId);
@@ -382,7 +394,7 @@ function createOwnedAppServerConnection(options) {
       message.params?.threadId === threadId && Object.hasOwn(message, 'id') &&
       (!activeTurn || message.params.turnId != null && message.params.turnId !== activeTurn);
   }
-  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn, expectedOpen) {
+  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn, expectedOpen, goalReset) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
@@ -398,7 +410,7 @@ function createOwnedAppServerConnection(options) {
         const {sequence: n, message} = record;
         if (record !== expectedOpen && invalidatesSourceRpc(record, threadId, activeTurn) ||
             message.params?.threadId === threadId &&
-            (message.method === 'turn/started' || sourceBasisChanged(message) ||
+            (message.method === 'turn/started' || record !== goalReset && sourceBasisChanged(message) ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
                /^(item|rawResponseItem)\//.test(message.method)) ||
              message.method === 'turn/completed' && (!terminal || canonical(message.params) !== canonical(terminal.params)))) {

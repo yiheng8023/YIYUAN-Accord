@@ -1351,6 +1351,10 @@ function createSession(options, restoreMode = false) {
           'restore-prepare verifier did not authorize initialization', null,
           {phase: 'restore-prepare-denied', state: {record, observedScope, before, prepared}});
       }
+      if (typeof bound.receiverGuard !== 'function') {
+        return lockFailure('RESTORE_GUARD_REQUIRED', 'restoration needs a live receiver guard',
+          null, {phase: 'restore-precondition-failed'});
+      }
       state = {...state, phase: 'restore-claim-pending', restoration: {
         ...state.restoration, targetThreadId, recordRevision: record?.revision ?? null,
         prepareSourceRef: prepared.sourceRef, threadReadBefore: before,
@@ -1418,6 +1422,37 @@ function createSession(options, restoreMode = false) {
           'resumed target is not the exact idle persistent thread', null,
           {phase: 'restore-postcheck-failed', state: {threadReadAfter: after}});
       }
+      // The first ordinary offer needs the reviewed thread even without a
+      // capacity policy. Pin the history before the verifier can yield. Keep
+      // only its digest, never a second copy of the task in owner receipts.
+      const check = checkedGuard(bound.receiverGuard(targetThreadId, null, 'thread/resume',
+        {resume: resumeReceipt, idle: idleReceipt}));
+      let reviewedHistory;
+      const read = async deadline => {
+        const {thread} = await readRecoveryThread(targetThreadId, (method, params) => {
+          check();
+          return Reflect.apply(bound.request, undefined, [method, params, deadline]);
+        });
+        check();
+        const {turns} = thread;
+        if (thread.ephemeral !== false || thread.status?.type !== 'idle' ||
+            !Array.isArray(turns) || turns.some(turn => typeof turn?.id !== 'string' || !turn.id.trim() ||
+              !['completed', 'interrupted', 'failed'].includes(turn.status) ||
+              ![undefined, 'full'].includes(turn.itemsView) || !Array.isArray(turn.items)) ||
+            new Set(turns.map(turn => turn.id)).size !== turns.length ||
+            !input.source && !matchesCompletedHistory(ledger, plan,
+              turns.slice(0, ledger.intakeTurns?.length + 1),
+              (ledger.reconciliation?.turn ?? ledger.continuationTurn)?.turnId)) {
+          throw Object.assign(new Error('restored writer history is incomplete'), {code: 'RESTORE_HISTORY_INVALID'});
+        }
+        const digest = createHash('sha256').update(canonical(turns)).digest('hex');
+        if (reviewedHistory && reviewedHistory !== digest) {
+          throw Object.assign(new Error('restored writer history changed'), {code: 'RESTORE_HISTORY_CHANGED'});
+        }
+        reviewedHistory = digest;
+      };
+      await read(budget.monotonicDeadline);
+      check();
       const restoredFacts = immutable({...prepareFacts, claimedScope,
         resumeParams, resumeReceipt: resumed, threadReadAfter: after});
       const restored = immutable(await boundedOperation(bound.verify,
@@ -1445,6 +1480,9 @@ function createSession(options, restoreMode = false) {
           'claimed source scope changed before restoration could become ready', null,
           {phase: 'restore-scope-changed', state: {finalScope}});
       }
+      await read(budget.monotonicDeadline);
+      check();
+      adoptedGuard = {read, check};
       state = {status: 'ready', phase: 'ready', scopeRef,
         sourceThreadId: targetThreadId, lastTurnId: null, turnCount: 0, transferCount: 0,
         // Counts and transfer receipts belong to this executor; an empty list
