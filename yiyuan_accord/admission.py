@@ -613,6 +613,7 @@ def _formal_host_errors(contract, policy, *, historical):
         acp = {key: True for key in (
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
+            "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
         for case in policy["cases"]:

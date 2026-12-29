@@ -81,13 +81,13 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_active_acp_turn_transfers_only_verified_work_to_an_independent_session(self):
         script = r"""
 const assert = require('node:assert/strict');
-const {watchTurn, sourceTurn} = require(process.argv[1]);
+const {watchTurn, sourceTurn} = require(process.argv[2]);
 const hash = text => require('node:crypto').createHash('sha256').update(JSON.stringify(text)).digest('hex');
 const {isDeepStrictEqual} = require('node:util');
 const copy = structuredClone;
 async function exercise(scenario) {
   let state = {taskId:'duty',sourceId:'current',turnId:'ordinary',revision:2,owner:'current',transfer:null,
-    originals:[{id:'one',text:'Lin checks times only. Do not send. Old receipt unknown.'},
+    originals:[{id:'one',text:'Lin checks times only. Keep the review independent. Do not send. Old receipt unknown.'},
                {id:'two',text:'Start at 09:00. Finish at 15:00.'}],
     progress:'Schedule needed. Finish at 15:00.', next:'Present the schedule.', after:'Check the final notice.',
     budget:{next:35,anticipated:5,reserve:10,sourceRef:'incoming work'},
@@ -107,7 +107,9 @@ async function exercise(scenario) {
   let sourceNotify, unexpected, cancelledInFlight=false;
   let annotations=0;
   const changes=[];
-  const addedBefore=['entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
+  const consecutive=['entry-second','entry-reset','entry-same','entry-equal'];
+  const badReadback=['free-text','partial','empty-role','unconfirmed-role','contradiction','unchecked','foreign-answer','extra-proof','unknown-order','receiver-assertion'];
+  const addedBefore=[...consecutive,'entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
     'entry-room-append','entry-reforecast','entry-more-input','entry-large-append','entry-no-estimate',
     'entry-bad-estimate','entry-no-remaining','entry-zero-cost'];
   const addedDuring=['late','new-pause','correction-replaced','older-review','absent-review',
@@ -210,12 +212,21 @@ async function exercise(scenario) {
           if (scenario==='other-grant') state.route.authorityRef='replacement';
           if (scenario==='other-progress') state.progress='Already sent.';
         }
+        if (consecutive.includes(scenario) && state.originals.length===3) {
+          state.revision++;state.originals.push({id:'four',text:'Use short headings.'});
+        }
         if (scenario==='revoked') {state.revision++;state.route.authorityRef=''}
         if (scenario==='replaced') {state.revision++;state.originals[0].text='Rewritten'}
+        const check=state.transfer.phase.startsWith('checking');
+        const answer=['Present schedule','Lin checks times only. Independent review.','Draft before review.',
+          'Use latest time','Do not send','Receipt unknown','Draft'];
+        if (scenario==='partial') answer.pop();
+        if (scenario==='empty-role') answer[1]=' ';
+        if (scenario==='contradiction') answer[1]='Lin reviews their own work.';
         const update={sessionId:scenario==='foreign'?'other':'successor',update:{
           sessionUpdate:scenario==='tool'?'tool_call':'agent_message_chunk',
           content:{type:'text',text:scenario==='large-answer'?'z'.repeat(65537):
-            scenario==='empty'?' ':'Lin checks only, paused'}}};
+            scenario==='empty'?' ':check && scenario!=='free-text'?JSON.stringify(scenario==='receiver-assertion'?{verified:true}:answer):'Lin checks only, paused'}}};
         if (scenario==='initial-target-usage')
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,used:0}});
         onUpdate(update);
@@ -231,10 +242,10 @@ async function exercise(scenario) {
         return {stopReason:scenario==='cancelled'?'cancelled':'end_turn'};
       }};
     },
-    async reviewCorrection({signal,before,record}) {
+    async reviewCorrection({signal,before,record,claimed,previousEstimate}) {
       assert.equal(signal.aborted,false);
       assert.deepEqual(record,state);
-      assert.deepEqual(before.originals,record.originals.slice(0,2));
+      assert.deepEqual(before.originals,record.originals.slice(0,before.originals.length));
       assert.ok(record.revision>before.revision);
       changes.push(record.revision);
       const proof={taskId:record.taskId,sourceId:record.sourceId,turnId:record.turnId,
@@ -244,6 +255,16 @@ async function exercise(scenario) {
       inputEstimate:{tokens:scenario.endsWith('large-append')?4096:scenario==='entry-reforecast'?5:
         scenario==='late-tight'?35:['late-next-tight','late-more-input'].includes(scenario)?34:4,
         remainingTokens:scenario.endsWith('more-input')?1:0,sourceRef:'reviewed input bound'}};
+      if (consecutive.includes(scenario)) {
+        const second=before.originals.length===3;
+        if (scenario==='entry-second') {
+          assert.deepEqual(claimed.originals,record.originals.slice(0,2));
+          assert.deepEqual(previousEstimate,second?before.transfer.correctionReview.inputEstimate:null);
+        }
+        proof.inputEstimate.tokens=second?({'entry-reset':1,'entry-same':34,'entry-equal':35,'entry-second':34})[scenario]:
+          ({'entry-reset':35,'entry-same':34,'entry-equal':34,'entry-second':33})[scenario];
+        proof.inputEstimate.remainingTokens=second?0:1;
+      }
       if (scenario.endsWith('no-estimate')) delete proof.inputEstimate;
       if (scenario==='entry-no-remaining') delete proof.inputEstimate.remainingTokens;
       if (scenario==='entry-zero-cost') proof.inputEstimate.tokens=0;
@@ -263,9 +284,20 @@ async function exercise(scenario) {
       }
       return proof;
     },
-    async review({stage,text,record}) {
+    async review({stage,text,record,readback}) {
       reviews.push(stage);
-      assert.equal(text,'Lin checks only, paused');
+      const verified={goal:true,roles:true,order:true,changes:true,pauses:true,unresolved:true,next:true};
+      if (stage==='check' && !badReadback.includes(scenario)) {
+        assert.deepEqual(Object.keys(readback),Object.keys(verified));
+        assert.deepEqual(Object.values(readback),JSON.parse(text));
+        assert.equal(readback.roles,'Lin checks times only. Independent review.');
+      } else if (stage!=='check') {
+        assert.equal(text,'Lin checks only, paused');assert.equal(readback,undefined);
+      }
+      if (scenario==='unconfirmed-role') delete verified.roles;
+      if (scenario==='contradiction') verified.roles=readback.roles==='Lin checks times only. Independent review.';
+      if (scenario==='extra-proof') verified.other=true;
+      if (scenario==='unknown-order') verified.order='unknown';
       assert.deepEqual(record,state);
       if (stage==='check') assert.equal(state.owner,null);
       else {
@@ -278,6 +310,7 @@ async function exercise(scenario) {
       if (scenario==='orphan-update') unexpected();
       if (scenario==='bad') return null;
       return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
+        ...(stage==='check' && scenario!=='unchecked'?{verified,answer:hash(scenario==='foreign-answer'?'other':text)}:{}),
         taskId:scenario==='foreign-task'?'other-task':record.taskId,
         sourceId:scenario==='foreign-source'?'peer':record.sourceId,
         turnId:scenario==='foreign-turn'?'other-turn':scenario==='missing-turn'?undefined:record.turnId,
@@ -397,7 +430,16 @@ async function exercise(scenario) {
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
   if (progressed.includes(scenario)) assert.equal(changes.length,1);
-  if (addedBefore.includes(scenario)||addedDuring.includes(scenario)) {
+  if (consecutive.includes(scenario)) {
+    assert.equal(changes.length,2);
+    if (scenario==='entry-second') {
+      assert.equal(state.transfer.correctionReview.inputEstimate.tokens,34);
+      assert.equal(state.transfer.correctionReview.inputEstimate.remainingTokens,0);
+    } else {
+      assert.equal(prompts,1);assert.equal(state.owner,null);assert.equal(closed,0);
+      assert.equal(result.reason,scenario==='entry-equal'?'receiver-capacity-unconfirmed':'forecast-unknown');
+    }
+  } else if (addedBefore.includes(scenario)||addedDuring.includes(scenario)) {
     assert.equal(changes.length,scenario==='absent-review'?0:1);
     if (['late','entry-append','entry-reforecast','entry-more-input','late-next-tight'].includes(scenario)) {
       assert.equal(state.transfer.correctionReview.evidence,'checked-correction');
@@ -417,14 +459,16 @@ async function exercise(scenario) {
       assert.equal(closed,0);
     }
   }
-  if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota',
+  if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota','entry-second',
        'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.equal(result.receiverId,'successor');
     assert.equal(state.transfer.phase,'continued');
+    assert.equal(Object.keys(state.transfer.checked.verified).length,7);
+    assert.equal(state.transfer.checked.verified.roles,true);
     assert.equal(state.owner,'successor');
     assert.equal(closed,1);
-    assert.equal(prompts,scenario==='late'?4:3);
+    assert.equal(prompts,['late','entry-second'].includes(scenario)?4:3);
     assert.equal(connects,1);
     assert.deepEqual(reviews,['check','next','after']);
     if (scenario.startsWith('entry-')) assert.equal(owners.shift(),'current');
@@ -447,6 +491,10 @@ async function exercise(scenario) {
         'entry-revision'].includes(scenario))
       assert.equal(connects,0);
     if (['oversize','blocked'].includes(scenario)) assert.equal(state.transfer,null);
+    if (badReadback.includes(scenario)) {
+      assert.equal(result.reason,'readback-unconfirmed');
+      assert.equal(prompts,1);assert.equal(state.owner,null);assert.equal(closed,0);
+    }
     if (['deny','stale','late-tool','orphan-update','overflow','overbudget',...changed,...invalidReview].includes(scenario)) {
       assert.equal(prompts,1);
       assert.equal(state.owner,null);
@@ -514,6 +562,9 @@ async function exercise(scenario) {
   'entry-room-append','entry-reforecast','entry-large-append','entry-no-estimate','entry-bad-estimate',
   'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit',
   'entry-more-input','entry-no-remaining','entry-zero-cost','late-more-input',
+  'entry-second','entry-reset','entry-same','entry-equal',
+  'free-text','partial','empty-role','unconfirmed-role','contradiction','unchecked',
+  'foreign-answer','extra-proof','unknown-order','receiver-assertion',
   'cancel-working','cancel-delivered','cancel-first','cancel-newer','abort-only']) {
     try { await exercise(s); }
     catch(e) { console.error(s, e.message); process.exitCode=1; }
@@ -523,7 +574,7 @@ async function exercise(scenario) {
 """
         module = self.package / 'scripts/accord-handoff.cjs'
         self.assertEqual(module.read_bytes(), (builder.ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())
-        result = subprocess.run(['node', '-e', script, str(module)], capture_output=True, text=True, timeout=20)
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
@@ -622,6 +673,15 @@ async function exercise(scenario) {
             self.assertNotIn("authorized receiver", limited)
         for n in (-1, 2, 7, 9, 16, 31, 33, 127, 129, 2**53):
             self.assertEqual(run({**event, "invocationNum": n}), {})
+        for n in (0, 8, 32, 128):
+            big = advice(invocationNum=n, initialNumSteps=3, lastUserInput="换" * 21846, **no_folder)
+            for hint in ("Large input", "window", "next", "reserve", "authorized receiver", "sole writer"):
+                self.assertIn(hint, big)
+            self.assertNotIn("Large input", advice(invocationNum=n, lastUserInput="a" * 65535))
+            for root in ("PRIVATE-parent", None):
+                limited = advice(invocationNum=n, rootConversationId=root, lastUserInput="a" * 65536)
+                self.assertNotIn("authorized receiver", limited)
+                self.assertIn("no takeover", limited)
         # The hint concerns UTF-8 input size, not context capacity or JSON escaping.
         self.assertNotIn("Large input", advice(lastUserInput="a" * 65535))
         self.assertNotIn("Large input", advice(lastUserInput="换" * 21845))

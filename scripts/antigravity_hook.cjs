@@ -26,23 +26,24 @@ function guidance(event) {
     !(Array.isArray(event.workspacePaths) && event.workspacePaths.some(nonblank));
   const opening = event.invocationNum === 0;
   if (!opening && !checkProgress(event.invocationNum)) return {};
-  const large = opening && typeof event.lastUserInput === 'string' &&
+  const large = typeof event.lastUserInput === 'string' &&
     Buffer.byteLength(event.lastUserInput) >= 64 * 1024;
-  const lines = ['Accord continuity check.'];
+  const lines = ['Accord. Skip routine narration.'];
   if (opening) {
     if (event.initialNumSteps > 1 || delegated) {
-      lines.push('Recover roles, order, corrections and pauses from authorized originals. Check with the source before asking the user.');
+      lines.push('Recover roles, order, corrections and pauses from authorized originals. Check the source before asking the user.');
     }
     if (nonblank(event.lastUserInput)) {
-      lines.push('Compare the latest input with any pending handoff. Apply changes and hold stale drafts before dispatch or writes.');
+      lines.push('Compare the latest input with pending work. Apply changes and hold stale drafts.');
     }
-    if (large) lines.push('Large input. Check completeness and preserve prior decisions.');
-    lines.push('Check pending writes and the actual target before retrying. A new approval cannot settle an unknown earlier result. Respect refusals. Continue independent work.');
+    lines.push('Check pending writes at the target before retry. New approval cannot settle earlier effects. Respect refusals.');
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
-    lines.push('Recheck latest input and pauses. A repeated prompt alone grants no new authority. Hold stale drafts. Check unknown effects before retry. Continue independent work.');
+    lines.push('Recheck latest input and pauses. A repeated prompt grants no new authority. Hold stale drafts. Resolve unknown effects before retry.');
   }
+  if (large) lines.push('Large input. Verify completeness. Keep decisions.');
+  lines.push('Continue independent work.');
   if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
 
   if (!rootKnown) {
@@ -50,10 +51,13 @@ function guidance(event) {
   } else if (delegated) {
     lines.push('Stay within the delegated scope. Return evidence or gaps to the source. Delegation grants no takeover.');
   } else {
+    if (large || !opening) {
+      lines.push('Check native window data for next input, work and recovery reserve. Bytes cannot prove room.');
+    }
     const location = noWorkspace
       ? ' in this conversation without creating files' : '';
     lines.push('Before loss, preserve goal, authority, roles, pauses, pending effects and next step' + location +
-      '. Transfer only if needed. Verify an authorized receiver, read-back and sole writer before release, then verify continued work.');
+      '. If needed, initiate handoff to an authorized receiver. Verify read-back, work and sole writer before release. Check progress after.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

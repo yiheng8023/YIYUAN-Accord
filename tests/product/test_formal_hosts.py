@@ -257,6 +257,7 @@ class FormalHostTests(unittest.TestCase):
         self.assertEqual(set(expected), {
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
+            "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         })
         self.assertTrue(all(value is True for value in expected.values()))

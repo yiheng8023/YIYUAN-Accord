@@ -49,13 +49,17 @@ const {result, continuity} = await prompt({
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
-| `io.reviewCorrection({signal, before, record})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
-| `io.review({signal, stage, text, record})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`evidence` 与下列六项标识。复核时发生更正须重新核对。 |
+| `io.reviewCorrection({signal, claimed, before, record, previousEstimate})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
+| `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`evidence` 与下列六项标识。只读核对另需下述逐项结果和答复摘要。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传 `stopped: true`、`evidence` 与下列六项标识。 |
 
 每份复核与退出回执都要对应当前记录的 `taskId`、`turnId`、`sourceId`、`transferId`、`receiverId` 和 `revision`。已退出却没取得匹配回执时，保留退出待核状态。先查真实进程和写者。
 
-允许转交更正时，`io.reviewCorrection` 同时返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。新增原话时前项须为正。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
+**接班人是否理解了仍然有效的要求？** 在 `stage: 'check'` 只给原件和进度，要求对方用七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
+
+本端复核回执还需返回 `verified`，逐项使用上述七个字段，均明确为 `true` 才能交权。回执的 `answer` 是将收到的完整 `text` 用 JavaScript 的 `JSON.stringify(text)` 编码后取 UTF-8 的 SHA-256 小写十六进制值。不要重排或改写原答。缺项、矛盾、未证实或答复不符时保留原端，暂不派工。后两轮核实际成果，`readback` 为 `undefined`。
+
+允许转交更正时，`io.reviewCorrection` 同时返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。`claimed` 保留发送前的登记，`before` 是上次版本，`previousEstimate` 为前次估算，首次是 `null`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。追加原话时累计量须比上次大，不能只填本次增量。撤回与改序也会增加需读的输入。实际待做的工作则按生效要求重算。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
 
 `cancellationObserved` 表示接到取消信号。取消后立即停止业务请求。在原期限内，若记录仍与刚才尝试提交的版本完全相符，可在同一授权记录中原子标明 `recheck` 并读回。保留实际写者、丢失的回执和更新的暂停。标记失败或超时，先核实际效果。调用已经结束后到达的通知由客户端继续处理，停止依赖旧判断的工作。
 
