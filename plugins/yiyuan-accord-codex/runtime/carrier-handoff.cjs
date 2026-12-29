@@ -580,11 +580,15 @@ function bindRecoveryOwner(owner, state, plan, reject) {
     };
   }
   check();
-  return {check, afterCommit, verify(verdict) {
-    check();
-    if (!matchesPendingInput(verdict, owner.decision.pendingInputSha256))
-      reject('VERIFICATION_DENIED', 'recovery did not account for the pending input');
-  }};
+  return {check, afterCommit, pendingInputSha256: owner.decision.pendingInputSha256};
+}
+
+function verifyRecoveryInput(basis, verdict, reject) {
+  // A proposal or an ordinary transfer has no owner guard, but its
+  // verifier still cannot introduce a previously unbound correction.
+  basis?.check();
+  if (!matchesPendingInput(verdict, basis?.pendingInputSha256))
+    reject('VERIFICATION_DENIED', 'recovery did not account for the pending input');
 }
 
 function createExecution(rawPlan, rawDependencies, completedSource) {
@@ -1886,7 +1890,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     }
     const verdict = await call('verify', ['failed-transfer-reconcile', immutable({input, ledger: current,
       currentConnection: binding, originalConnection: state.connection, sourceRead, targetRead}), deadline]);
-    basis?.verify(verdict);
+    verifyRecoveryInput(basis, verdict, reject);
     if (verdict.decision !== 'allow' || ['scopeRef', 'authorityRef', 'stateRef'].some(k => verdict[k] !== input[k]) ||
         ['pauseStateVerified', 'priorAttemptQuiesced', 'pendingEffectsReconciled', 'sourceRecoveryReady',
           'singleWriter', 'effectsVerified', 'reconciliationAuthorized'].some(k => verdict[k] !== true)) {
@@ -2095,7 +2099,7 @@ async function reconcileContinuation(rawInput, dependencies) {
     const verdict = await call('verify', ['continuation-reconcile', immutable({input, ledger: current,
       currentConnection: binding, originalConnection: state.connection, targetRead, observedTurn,
       ...(owner ? {sourceRead} : {})}), deadline]);
-    basis?.verify(verdict);
+    verifyRecoveryInput(basis, verdict, reject);
     if (verdict.decision !== 'allow' || ['scopeRef', 'authorityRef', 'stateRef'].some(k => verdict[k] !== input[k]) ||
         ['sourceRecoveryReady', 'singleWriter', 'effectsVerified', 'priorAttemptQuiesced',
           'receiptVerified', 'reconciliationAuthorized'].some(k => verdict[k] !== true)) {
@@ -2478,7 +2482,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       continuationTurn: state.reconciliation?.turn ?? state.continuationTurn ?? null});
     const verdict = await call('verify',
       ['reconciled-release', facts, deadline]);
-    basis?.verify(verdict);
+    verifyRecoveryInput(basis, verdict, reject);
     const common = verdict?.decision === 'allow' &&
       verdict.scopeRef === input.scopeRef &&
       verdict.authorityRef === input.authorityRef &&
@@ -2622,7 +2626,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
           deadline]);
         nativeStatus = observedVerdict?.nativeStatus || null;
       }
-      basis?.verify(observedVerdict);
+      verifyRecoveryInput(basis, observedVerdict, reject);
       if (observedVerdict?.decision !== 'allow' ||
           observedVerdict.scopeRef !== input.scopeRef ||
           observedVerdict.authorityRef !== input.authorityRef ||

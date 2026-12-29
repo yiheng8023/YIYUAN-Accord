@@ -23,6 +23,7 @@ async function scenario(mode, recorder) {
     .update(JSON.stringify({input:'Thursday, draft only.',turn:{}})).digest('hex');
   const ownerDecision = {origin:'connection-owner', decision:'handoff', turnId:'source-turn',
     sourceThreadId:'source', sourceRef:'retained-owner-receipt', pendingInputSha256};
+  if (mode==='no-pending') delete ownerDecision.pendingInputSha256;
   let valid = true, invalidateSoon = false;
   const completedSource = {ownerDecision, assertCurrent() {
     if (!valid) throw Error('stale basis');
@@ -94,7 +95,7 @@ async function scenario(mode, recorder) {
       subscriptionReleaseVerified:true, sameConnectionSubscriptionReleased:true,
       subscriptionReleaseEvidenceRef:'observed-source-release',
       nativeStatus:mode==='not-loaded'?'notLoaded':mode==='confirmed'?'unsubscribed':'notSubscribed',
-      ...(mode===stage ? {} : {pendingInputSha256})};
+      ...(mode==='no-pending' ? {pendingInputSha256:null} : mode===stage ? {} : {pendingInputSha256})};
   };
   if (mode==='failed-before-transfer' || mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
     await assert.rejects(core.handoff(plan, {transport,recorder:initial,
@@ -221,6 +222,7 @@ async function scenario(mode, recorder) {
   const review = {ownerDecision,...refs,connectionId:recovery.transport.connectionId,writerThreadId:'target',
     sourceRef:'fixture:adopt-target',releaseEvidenceRef:'observed-source-release',
     writerFenceEvidenceRef:'verified-previous-writer-effects-and-fence',pendingInputSha256};
+  if (mode==='no-pending') review.pendingInputSha256 = null;
   const settle = current => recorder.settleOwnerTransfer(transferId,revision,lease,current,
     () => { guardCalls++; completedSource.assertCurrent(); });
   for (const change of [{pendingInputSha256:'wrong'}, {releaseEvidenceRef:'other'},

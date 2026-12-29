@@ -205,6 +205,7 @@ const verifier = async(stage,facts,deadline)=>{
     sourceRef:'fixture:effect-audit',pauseStateVerified:mode!=='pause-unknown',priorAttemptQuiesced:mode!=='owner-active',
     pendingEffectsReconciled:mode!=='pending-unreconciled',sourceRecoveryReady:mode!=='recovery-unavailable',
     singleWriter:true,effectsVerified:mode!=='effects-unverified',reconciliationAuthorized:true,
+    ...(mode==='new-correction'?{pendingInputSha256:'b'.repeat(64)}:{}),
     priorAttemptEvidenceRef:mode==='missing-evidence'?'':'fixture:returned-handoff-and-no-inflight',effectsEvidenceRef:'fixture:transport-receipts',
     sourceRecoveryEvidenceRef:'fixture:persistent-source',targetEvidenceRef:'fixture:complete-native-history'};
 };
@@ -330,7 +331,7 @@ class FailedTransferRecoveryTests(unittest.TestCase):
                  'pending', 'target-writer', 'stale-lease', 'stale-revision', 'wrong-authority',
                  'expired', 'denied', 'pause-unknown', 'missing-evidence', 'binding-drift',
                  'native-race', 'late-verifier', 'owner-active', 'pending-unreconciled',
-                 'recovery-unavailable', 'effects-unverified')
+                 'recovery-unavailable', 'effects-unverified', 'new-correction')
         for mode in cases:
             with self.subTest(mode=mode):
                 result = self.run_case(mode=mode)
@@ -511,7 +512,7 @@ class CarrierHandoffTests(unittest.TestCase):
     def test_recovery_holds_conflicting_identity_current_state_and_missing_verification(self):
         modes=['foreign-request','foreign-response','foreign-scope','wrong-writer','wrong-phase',
                'altered-plan','intake-reused','extra-turn','wrong-input','failed-turn','active-target','summary','notLoaded','invalid-view',
-               'effectsVerified','priorAttemptQuiesced','receiptVerified','reconciliationAuthorized','binding-drift']
+               'effectsVerified','priorAttemptQuiesced','receiptVerified','reconciliationAuthorized','binding-drift','pending-input']
         for mode in modes:
             with self.subTest(mode=mode):
                 r=self.recovery_case(mode)
@@ -572,6 +573,20 @@ class CarrierHandoffTests(unittest.TestCase):
                 self.assertEqual(sum(c['method']=='thread/unsubscribe' for c in result['calls']),1)
                 self.assertEqual(result['state']['verification']['release'],
                                  'independent-native-release-receipt')
+
+    def test_unbound_new_correction_is_never_ignored_during_release(self):
+        for mode, stage, key, count, phase in (
+            ('cross', 'reconciled-release', 'first', 0, 'continuation-reconciled'),
+            ('same', 'reconciled-release', 'first', 0, 'continuation-reconciled'),
+            ('same', 'reconciled-release-observed', 'first', 1, 'release-observed'),
+            ('same-unknown', 'reconciled-release-recover', 'second', 1, 'release-authorized'),
+        ):
+            with self.subTest(mode=mode, stage=stage):
+                record = self.finalization_case(mode, pendingAt=stage)
+                self.assertEqual(sum(c['method']=='thread/unsubscribe' for c in record['calls']), count)
+                attempt = record['finalized'][key]
+                self.assertEqual(attempt.get('error', {}).get('code'), 'VERIFICATION_DENIED')
+                self.assertEqual(record['state']['phase'], phase)
 
     def test_release_authorization_rejects_missing_prior_or_reconciliation_controller_evidence(self):
         denied=self.finalization_case('cross-denied')

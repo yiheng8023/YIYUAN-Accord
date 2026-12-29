@@ -1179,7 +1179,7 @@ class CodexSourceSessionTests(unittest.TestCase):
         modes = ('failed-before-transfer', 'erase-owner', 'replace-owner', 'no-guard', 'foreign-owner', 'continuation-reconcile',
                  'reconciled-release', 'late-change', 'reconciled-release-recover', 'double-loss',
                  'release-only', 'new-controller', 'restore-prepare', 'restore-resumed',
-                 'reconciled-release-observed', 'confirmed', 'not-loaded', 'observed-again',
+                 'reconciled-release-observed', 'confirmed', 'no-pending', 'not-loaded', 'observed-again',
                  'relabel-source', 'same-recovery-controller', 'retarget', 'undo-writer', 'changed-at-commit',
                  'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
                  'source-duplicated', 'unavailable-history',

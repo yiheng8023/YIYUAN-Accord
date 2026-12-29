@@ -260,6 +260,10 @@ async function exercise(scenario) {
         assert.equal(material.answeredRequest,'two');
         assert.deepEqual(material.originals.map(v=>v.id),state.originals.map(v=>v.id));
         assert.equal(material.progress,state.progress);
+        if (scenario==='manual-progress') {
+          assert.match(material.progress,/Pine Lake/);
+          assert.ok(material.originals.every(v=>!v.text.includes('Pine Lake')));
+        }
         if (state.transfer.phase.startsWith('checking')) {
           assert.match(msg,/one short phrase/);
           assert.match(msg,/You have no writing authority yet/);
@@ -452,6 +456,7 @@ async function exercise(scenario) {
   const update={sessionId:'current',update:{sessionUpdate:'usage_update',size:100,used:50}};
   const chunk={sessionId:'current',update:{sessionUpdate:'agent_message_chunk',
     content:{type:'text',text:'Initial draft'}}};
+  if (scenario==='manual-progress') chunk.update.content.text='Pine Lake\nretained-secret';
   const run=async ()=>{
     if (scenario.startsWith('entry-')) {
       const stop=external;
@@ -515,7 +520,7 @@ async function exercise(scenario) {
       if (scenario==='manual-double') {state.revision++;state.limit.used+=2}
       if (scenario==='manual-rollback') {state.revision++;state.limit.used--}
       if (scenario==='manual-shared') {state.revision++;state.originals[0].text='changed'}
-      if (scenario==='manual-progress') {state.revision++;state.progress='Completed the draft.'}
+      if (scenario==='manual-progress') {state.revision++;state.progress='Confirmed title from first answer: '+chunk.update.content.text.split('\n')[0]}
       if (scenario==='manual-private-progress') {state.revision++;state.progress='Hold this new message locally.'}
       if (scenario==='manual-progress-drift') {state.revision++;state.progress='Completed the draft.'}
     }

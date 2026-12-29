@@ -1279,6 +1279,12 @@ class ReleaseGraphTests(unittest.TestCase):
                   'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
         view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
         development._release_relations(contract, report, view)
+        # Agreement between the two lists does not erase an explicit denial.
+        veto = {'v33-codex-sdk-lifecycle-01': ['current-conditions-changed']}
+        for conflicts in (veto, {'unlisted': ['unknown']}, ['case'], None):
+            with self.subTest(rejections=conflicts), patch.dict(report, caseRejections=conflicts):
+                with self.assertRaisesRegex(ValueError, 'rejection'):
+                    development._release_relations(contract, report, view)
         # Keep eligibility false. A balanced counter cannot make the SDK
         # lifecycle scope covered while its only required case is absent.
         without = [k for k in report['acceptedCases'] if k != 'v33-codex-sdk-lifecycle-01']
@@ -1290,7 +1296,8 @@ class ReleaseGraphTests(unittest.TestCase):
                     **verdicts['A06']['missingScopes'], 'package-lifecycle': ['v33-codex-sdk-lifecycle']}), \
                     patch.dict(progress, coverageVerified=count-1, requirementsComplete=len(verdicts)-2):
                 with patch.dict(verdicts['A08'], complete=False, blockedBy=admission._integration_blockers(verdicts)):
-                    development._release_relations(contract, report, view)
+                    with patch.dict(report, caseRejections=veto):
+                        development._release_relations(contract, report, view)
         for gap in ({'codex': {'scenario': ['missing']}}, [], None):
             with patch.dict(report, scenarioDutyGaps=gap), self.assertRaises(ValueError):
                 development._release_relations(contract, report, view)

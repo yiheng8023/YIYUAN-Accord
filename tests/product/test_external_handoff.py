@@ -861,13 +861,32 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **usage})
         return body['usage']
 
-    def append_paired_report(self, usage, *, reported=None, offset=0):
+    def append_paired_report(self, usage, *, reported=None, offset=0, window=12000):
         totals = dict(reported or self.thread_counts)
         for key in ('input_tokens', 'total_tokens'):
             totals[key] -= offset
         self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), 'type':'event_msg',
             'payload':{'type':'token_count', 'info':{'last_token_usage':usage,
-                'total_token_usage':totals, 'model_context_window':12000}}})
+                'total_token_usage':totals, 'model_context_window':window}}})
+
+    def test_window_change_cannot_hide_an_old_cumulative_report(self):
+        self.conditional_plan()
+        for n, window in enumerate((12000, 13000, 12000)):
+            usage = self.append_pending_usage(4100)
+            if n == 0:
+                first = {k:v+2*usage[k] for k,v in self.thread_counts.items()}
+            report = {k:v+usage[k] for k,v in first.items()} if n == 1 else first
+            self.append_paired_report(usage, reported=report, window=window)
+        self.assertEqual(self.thread_counts, first)
+        latest = self.inspect()['value']['context']
+        self.assertEqual(latest.get('counterBasis'), 'unconfirmed')
+        self.assertNotIn('pairedUsageBinding', latest)
+        # A fresh full pair at the current size can establish continuity.
+        usage = self.append_pending_usage(4100)
+        self.append_paired_report(usage)
+        current = self.inspect()['value']['context']
+        self.assertEqual(current.get('counterBasis'), 'same-counters')
+        self.assertIn('pairedUsageBinding', current)
 
     def test_same_turn_input_invalidates_the_sample_but_keeps_counter_history(self):
         for mode in ('stale', 'partial', 'advanced', 'same-context'):

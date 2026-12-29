@@ -2335,7 +2335,7 @@ function openCarrierRecorder(options) {
         if (!review || !original || original.origin !== 'connection-owner' ||
             !isDeepStrictEqual(review.ownerDecision, original) ||
             original.sourceThreadId !== state.source.threadId ||
-            original.pendingInputSha256 !== review.pendingInputSha256 ||
+            (original.pendingInputSha256 ?? null) !== (review.pendingInputSha256 ?? null) ||
             review.authorityRef !== state.authorityRef || review.stateRef !== state.stateRef ||
             review.writerThreadId !== lease.writerThreadId ||
             !ownerReleaseMatches(state, review)) {

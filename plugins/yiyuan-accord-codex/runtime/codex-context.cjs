@@ -1882,7 +1882,10 @@ function sameIncrement(previous, current, usage) {
 function counterBasis(prior, measured, reported, window) {
   if (!completeCounts(reported)) return null;
   const equal = canonical(measured.threadCounts) === canonical(reported);
-  if (prior?.window !== window || !prior.reported) return equal ? 'same-counters' : 'unconfirmed';
+  if (!prior?.reported) return equal ? 'same-counters' : 'unconfirmed';
+  // A different window is not a new execution. Retain the report as a
+  // baseline until two adjacent readings agree on the current window.
+  if (prior.window !== window) return 'unconfirmed';
   // A stale report from a counter that started ahead can exactly equal
   // today's thread total. Check both progressions before absolute equality.
   if (!prior.responseId || prior.responseId === measured.responseId || measured.usage.total_tokens === 0 ||
@@ -7818,7 +7821,7 @@ function toolWindowTransition(rows, binding, previous, now) {
             !sameIncrement(p.thread_token_usage, pending.thread_token_usage, pending.usage))) return null;
       const measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
       if (candidate) {
-        if (p.model !== candidate.model || window !== candidate.window) return null;
+        if (p.model !== candidate.model) return null;
         const prior = {...measured, window, reported: total};
         const basis = counterBasis(prior, candidate.measured, candidate.total, candidate.window);
         return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
@@ -8124,7 +8127,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         tailOffset = expandedOffset;
         const expanded = completeLines(tail, tailOffset, tailOffset > 0);
         if (failure === null) failure = recentToolFailureState(expanded, binding);
-        if (windowTransition?.needPrior) windowTransition = toolWindowTransition(expanded, binding, options.previousWindow, now);
+        // A wider read can disprove even an absolute match in the tail.
+        if (windowTransition) windowTransition = toolWindowTransition(expanded, binding, options.previousWindow, now);
         if (tailOffset === 0) head = tail;
       }
       if (windowTransition?.needPrior) windowTransition = null;

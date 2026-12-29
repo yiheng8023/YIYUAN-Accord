@@ -1300,6 +1300,10 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
     if admission and contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        rejections = admission.get("caseRejections", {})
+        if (not isinstance(rejections, dict) or not rejections.keys() <= cases_by_id.keys()
+                or accepted.intersection(rejections) or not all(_strings(reasons) for reasons in rejections.values())):
+            raise ValueError("case rejections conflict with the declaration or accepted cases")
         gaps = _scenario_duty_gaps(contract, policy, policy["cases"])
         if (admission.get("scenarioDutyGaps") != gaps
                 or gaps and (verdicts["A08"]["complete"] or admission["functionalCompletion"])):

@@ -360,6 +360,11 @@ Share only whole originals approved for the receiver. If a request includes
 reviewer-only notes, keep the original with the reviewer. Where permitted,
 delegate a separate brief with the same limits and check what arrived.
 Do not pass a shortened request off as the original.
+When the source discovers something needed later, check it against the
+actual reply or result. Put the approved fact, its source and any unresolved
+effect in `progress`. Keep restricted details local. Record what the source
+already did so the receiver can continue without asking you to repeat it.
+Review even a progress-only change before sharing it.
 
 For a local status after a silent failure, the same module also exports
 `watchToolFailures({sessionId, requestId, signal})`. This works without

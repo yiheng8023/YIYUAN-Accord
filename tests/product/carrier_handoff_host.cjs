@@ -719,6 +719,7 @@ async function run(config) {
         sourceRef:'independent-recovered-release-receipt',subscriptionReleaseVerified:true,
         subscriptionReleaseEvidenceRef:'recovered-native-unsubscribe-receipt',
         sameConnectionSubscriptionReleased:true,nativeStatus:'unsubscribed'});
+      if (config.pendingAt===stage||mode==='pending-input') value.pendingInputSha256='b'.repeat(64);
       if(['effectsVerified','priorAttemptQuiesced','receiptVerified','reconciliationAuthorized'].includes(mode))value[mode]=false;
       if(finalMode==='cross-denied'&&stage==='reconciled-release')value.priorControllerClosed=false;
       if(finalMode==='same-unknown-cross-denied'&&stage==='reconciled-release')value.priorControllerClosed=false;

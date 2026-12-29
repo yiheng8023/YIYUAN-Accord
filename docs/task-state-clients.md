@@ -115,7 +115,7 @@ const next = await prompt.next(
 | 客户端提供的能力 | 必须核实什么 |
 | --- | --- |
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
-| 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。`progress` 只作参考。`next` 和 `after` 各指定一项实际的纯文字工作。 |
+| 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
@@ -203,7 +203,7 @@ const next = await prompt.next(
 报告到达时重新核对用量、停写依据、输入、期限和剩余空间。复核后也要查最新报告。
 同样的本轮用量不能证明报告归属。当两套累计计数都可核对时，
 要看同一回合内相邻两次的各项增量是否都与本轮用量相符。
-两侧总数恰好相等也要核对先后进展。复审时不能丢掉先前已取得的完整配对。
+两侧总数恰好相等也要核对先后进展。复审时不能丢掉先前已取得的完整配对。同一执行中窗口大小发生变化时先留作对照，待相同窗口的新报告与累计增量相符再用。
 累计总数不能用作当前上下文占用。参见[窗口补报与旧报告反例](../research/evaluations/continuity-3325.md#delayed-window-3325)。
 
 只想知道接下来能安排多少工作时，可用 `inspect_task_state` 的只读评估。

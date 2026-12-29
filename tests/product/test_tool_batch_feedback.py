@@ -265,6 +265,19 @@ const genuine=pair(2100,firstHigh);
 const duplicate=structuredClone(genuine);
 duplicate[0].payload.response_id=firstHigh[0].payload.response_id;
 negatives.reusedResponse=begin()([...firstHigh,...duplicate]);
+const wider=[];
+for (const low of [false,true]) for (const reuse of [true,false]) {
+ const call=begin(), prior=pair(low?2100:1300);
+ const current=pair(low?1400:2100,prior);
+ current[1].payload.item.type='Reasoning';
+ if(reuse) current[0].payload.response_id=prior[0].payload.response_id;
+ const separator=structuredClone(prior[2]);
+ separator.payload.output='x'.repeat(20000);
+ const initial=call(prior);
+ const notice=call([separator,...current]), lookback=sizes;
+ const next=call(pair(2200,current));
+ wider.push([!!initial,!!notice,!!next,lookback]);
+}
 negatives.replayedTyped=begin()([...firstHigh,pair(2100)[0]]);
 const altered=structuredClone(genuine);
 altered[0].payload.model='other';
@@ -356,7 +369,7 @@ const bindings=[
  withModel([turn('test-model','another')],firstHigh),
  withModel([turn('other')],[...firstHigh,genuine[0]])
 ];
-console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,bindings,
+console.log(JSON.stringify({p,wider,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,bindings,
   extended,extendedSizes,overLimit,overLimitSizes,collisions,reread,valid,newContext,exact,gaps,repeats}));
 """
             result = subprocess.run(
@@ -366,6 +379,12 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             self.assertEqual(data['p'], 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.')
             self.assertEqual(data['firstSizes'], [16384, 65536])
             self.assertEqual(data['repeats'], [[False, False, True], [True, False, False]] * 4)
+        for index, expected in enumerate([[False, False, True], [False, True, False],
+                                          [True, False, False], [True, False, True]]):
+            with self.subTest(expanded=index):
+                # A valid transition checks the session header too.
+                reads = [16384, 49152] + ([65536] if index % 2 else [])
+                self.assertEqual(data['wider'][index], expected + [reads])
             for case, expected in (("reread", None), ("valid", data["p"]),
                                    ("newContext", [[False, False, True], [True, False, False]])):
                 with self.subTest(repeated_context=case):
