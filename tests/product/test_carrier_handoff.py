@@ -461,6 +461,39 @@ class CarrierHandoffTests(unittest.TestCase):
         self.assertEqual(r['first']['result']['status'], 'continuation-reconciled')
         self.assertEqual((r['commits'], r['checks']), (1, 1))
 
+    def test_recovery_rechecks_all_native_intakes_and_final_text_before_release(self):
+        for damage in ('missing-intake', 'first-altered', 'duplicate-intake', 'correction-summary',
+                       'correction-altered', 'hidden-content', 'continuation-hidden', 'continuation-altered'):
+            with self.subTest(damage=damage, stage='reconcile'):
+                result = self.run_case('lost-continuation-ack', extraReview='revised', reconcile=damage,
+                    rpcFailureRef={'connectionId':'test-connection','hostVersion':'fixture-host',
+                                   'requestId':'reviewed-continuation','method':'turn/start'})['reconciled']
+                self.assertEqual(result['first'].get('error', {}).get('code'), 'RECOVERY_NATIVE_MISMATCH')
+                self.assertEqual((result['commits'], result['checks']), (0, 0))
+                self.assert_no_calls(result, 'turn/start', 'thread/unsubscribe')
+            with self.subTest(damage=damage, stage='release'):
+                result = self.finalization_case('same', extraReview='revised', releaseDamage=damage)
+                self.assertEqual(result['first']['result']['status'], 'continuation-reconciled')
+                self.assertEqual(result['finalized']['first'].get('error', {}).get('code'),
+                                 'FINALIZATION_NATIVE_MISMATCH')
+                self.assertEqual(result['commits'], 1)
+                self.assert_no_calls(result, 'turn/start', 'thread/unsubscribe')
+            with self.subTest(damage=damage, stage='release-only'):
+                result = self.run_case('release-unknown-status', releaseRecovery='observed-status',
+                                       releaseDamage=damage)['releaseRecovery']
+                self.assertEqual(result['first'].get('error', {}).get('code'), 'FINALIZATION_NATIVE_MISMATCH')
+                self.assert_no_calls(result, 'thread/unsubscribe', 'turn/start')
+        self.assertEqual(self.recovery_case('empty-intake-elements')['first']['result']['status'],
+                         'continuation-reconciled')
+        broken = self.recovery_case('intake-digest')
+        self.assertIn('error', broken['first'])
+        self.assertEqual(broken['commits'], 0)
+        lost = self.run_case('lost-continuation-ack', extraReview='revised', reconcile='lost-revision',
+                             rpcFailureRef={'connectionId':'test-connection','hostVersion':'fixture-host',
+                                            'requestId':'reviewed-continuation','method':'turn/start'})['reconciled']
+        self.assertIn('error', lost['first'])
+        self.assertEqual(lost['commits'], 0)
+
     def test_recovery_reconciles_one_completed_effect_and_retains_failure_evidence(self):
         r=self.recovery_case('success')
         self.assertEqual(r['first']['result']['status'],'continuation-reconciled')
@@ -724,7 +757,8 @@ async function observe(requestId, corruption) {
   const recoveryTransport = {...transport,async request(method,params) {
     reads.push(method); assert.equal(method,'thread/read');
     return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'},
-      ...(params.threadId==='target'?{turns:[{id:'turn-1',status:'completed'},{id:'turn-2',status:'completed'}]}:{})}};
+      ...(params.threadId==='target'?{turns:[plan.handoffText,plan.continuation.input].map((text,i)=>({
+        id:'turn-'+(i+1),status:'completed',items:[{type:'userMessage',content:[{type:'text',text}]}]}))}:{})}};
   }};
   let result, error;
   try {result=await finalizeReconciledHandoff({transferId:'transfer',scopeRef:'scope',authorityRef:'authority',

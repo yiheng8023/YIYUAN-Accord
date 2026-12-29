@@ -796,6 +796,7 @@ async function run(rawConfig) {
     if (['restore', 'source-restore'].includes(config.mode)) {
       recorder = Object.freeze({
         bindScope: openedRecorder.bindScope, readScope: openedRecorder.readScope,
+        readScopeTransfer: openedRecorder.readScopeTransfer,
         begin: openedRecorder.begin, compareAndSet: openedRecorder.compareAndSet,
         read: openedRecorder.read, settle: openedRecorder.settle,
         claimScope(scopeRef, expectedScope) {

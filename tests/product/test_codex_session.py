@@ -87,6 +87,8 @@ const targetTools = JSON.parse(args[3]);
 const adoptionPrecondition = ['adopt-old-lease', 'adopt-stale-ref',
   'adopt-busy', 'adopt-missing-tools'].includes(mode);
 const output = new PassThrough(), sent = [], starts = [], serverResponses = [];
+const completedInputs = new Map();
+let retainedOwner;
 let targetTurn = 0, sourceTurn = 0, targetCreated = 0, sourceUnsubscribed = 0, sourceStarted = false;
 const emit = value => output.write(Buffer.from(JSON.stringify(value) + '\n'));
 const response = (frame, result) => queueMicrotask(() => emit({jsonrpc:'2.0', id:frame.id, result}));
@@ -221,6 +223,13 @@ function handle(frame) {
     return;
   }
   if (frame.method === 'turn/start') {
+      if (mode==='after-budget-next-recover') {
+        const {threadId,input}=frame.params;
+        const turns=completedInputs.get(threadId) || [];
+        const id=(threadId==='source-1'?'source':'target')+'-turn-'+(turns.length+1);
+        turns.push({id,status:'completed',items:[{type:'userMessage',content:input}]});
+        completedInputs.set(threadId,turns);
+      }
     if (frame.params.threadId === 'source-1') {
       const id = `source-turn-${++sourceTurn}`;
       if (mode === 'malformed-turn') return response(frame, {turn:{status:'inProgress'}});
@@ -284,10 +293,12 @@ function handle(frame) {
     }
     return;
   }
-  if (frame.method === 'thread/read') return response(frame, {thread:{id:frame.params.threadId,
+    if (frame.method === 'thread/read') return response(frame, {thread:{id:frame.params.threadId,
+      ...(frame.params.includeTurns && completedInputs.size ? {turns:completedInputs.get(frame.params.threadId)} : {}),
     status:{type:mode==='adopt-busy' && sourceUnsubscribed>0 && frame.params.threadId==='target-1'?'active':'idle'}, ephemeral:false}});
   if (frame.method === 'thread/unsubscribe') {
     sourceUnsubscribed++;
+      if (mode==='after-budget-next-recover') return response(frame,{status:'notSubscribed'});
     if (mode === 'after-release-response') invalidateProposalSource();
     return response(frame, {status:'unsubscribed'});
   }
@@ -486,7 +497,7 @@ const ownerOptions=budgetMode ? {sourceForecast:{
       if (pending.input[0].text!=='another input' || !pending.sha256) throw Error('pending input unavailable');
       if (budgetMode!=='next-missing-size') estimates.pendingInputTokens=
         ['next-grown','next-lost-review','next-adopt','next-lost-adopt','next-stale-final',
-          'next-prepare-entry','next-adopt-entry'].includes(budgetMode)?100:99;
+        'next-prepare-entry','next-adopt-entry','next-recover'].includes(budgetMode)?100:99;
       if (budgetMode==='next-change') lateNotice('queued');
       if (budgetMode==='next-paused') return {paused:true,sourceRef:'owner:paused'};
     }
@@ -518,6 +529,7 @@ const ownerOptions=budgetMode ? {sourceForecast:{
     if (budgetMode==='late-output') emit({method:'item/completed',params:{threadId:'source-1',
       turnId:'source-turn-1',item:{id:'result',type:'commandExecution'}}});
     const {plan}=await afterOptions.afterSourceTurn(context);
+    if (budgetMode==='next-recover') plan.handoffText='Pending draft only: '+context.pending.input[0].text;
     return plan;
   }
 }}:afterOptions;
@@ -579,6 +591,9 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   },
   current(context) {
     currentCalls.push({...context, signal:undefined});
+    if (budgetMode==='next-recover' && context.ownerDecision)
+      retainedOwner={ownerDecision:structuredClone(context.ownerDecision),
+        assertCurrent:connection.completedTurnGuard(context.terminal,true)};
     const stale=budgetMode==='next-stale'||(budgetMode==='next-stale-final'&&context.ownerDecision);
     const facts={scopeRef:'fixture-scope', authorityRef:'authority-1',
       ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'}:{}),
@@ -670,6 +685,32 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       }
       catch (e) { result.error={code:e.code,phase:e.phase,cause:e.cause?.message}; }
       result.forecasts=forecasts;
+    if (budgetMode==='next-recover') {
+      const {finalizeReconciledHandoff}=require(require('node:path').join(
+        require('node:path').dirname(sessionFile),'carrier-handoff.cjs'));
+      const transferId='direct-after', scopeRef='fixture-scope';
+      const before=recorder.read(transferId,scopeRef);
+      const {authorityRef,stateRef}=before.state;
+      const {ownerDecision,assertCurrent}=retainedOwner;
+      const {pendingInputSha256}=ownerDecision;
+      const outcome=await finalizeReconciledHandoff({scopeRef,authorityRef,stateRef,transferId,
+        deadlineMs:Date.now()+5000,expectedRevision:before.revision,expectedLease:before.lease,
+        receiptDigest:null,releaseKind:'native-unsubscribe'},
+        {transport:connection.transport,recorder,completedSource:retainedOwner,
+          verify(stage,facts) {
+            return {decision:'allow',scopeRef,authorityRef,stateRef,sourceRef:'verified:'+stage,
+              pendingInputSha256,sourceRecoveryReady:true,singleWriter:true,effectsVerified:true,
+              receiptVerified:true,reconciliationAuthorized:true,releaseAuthorized:true,
+              priorAttemptQuiesced:true,pauseStateVerified:true,subscriptionReleaseVerified:true,
+              subscriptionReleaseEvidenceRef:'native-response',sameConnectionSubscriptionReleased:true};
+          }});
+      const settled=recorder.settleOwnerTransfer(transferId,outcome.recorderRevision,outcome.lease,
+        {ownerDecision,pendingInputSha256,authorityRef,stateRef,writerThreadId:'target-1',
+          connectionId:connection.transport.connectionId,sourceRef:'adopt-review',
+          releaseEvidenceRef:'native-response',writerFenceEvidenceRef:'verified-writer'},assertCurrent);
+      result.recovery={ownerDecision,target:completedInputs.get('target-1'),original:before.state.failure,
+        sourceTurn,sourceUnsubscribed,writer:settled.scope.writerThreadId,status:outcome.status};
+    }
     } else if (mode === 'after-continue') {
       result.first = await session.run({input:'ordinary',deadlineMs:Date.now()+5000});
     } else if (mode === 'adopt-chain') {
@@ -828,9 +869,11 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
     out.original=transfer;
     let restoreRecorder=recorder;
     if(mode==='claim-loss')restoreRecorder={bindScope:recorder.bindScope,readScope:recorder.readScope,begin:recorder.begin,
+      readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
       claimScope(...args){claimCalls++;effects.push('claim');const value=recorder.claimScope(...args);throw Error('claim ack lost')}};
     else restoreRecorder={bindScope:recorder.bindScope,readScope:recorder.readScope,begin:recorder.begin,
+      readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
       claimScope(...args){claimCalls++;effects.push('claim');return recorder.claimScope(...args)}};
     let requestedRestore=restoreArgs(basis);
@@ -861,6 +904,33 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
 
 
 class CodexSourceSessionTests(unittest.TestCase):
+    def test_source_session_supplies_independent_owner_for_pending_input_recovery(self):
+        r = self.run_case('after-budget-next-recover')
+        recovery = r['recovery']
+        self.assertEqual(recovery['original']['stage'], 'release:source-unsubscribe')
+        self.assertEqual(recovery['status'], 'finalized')
+        self.assertEqual(recovery['ownerDecision']['pendingInputSha256'], r['forecasts'][1]['pending'])
+        self.assertEqual(recovery['ownerDecision']['turnId'], 'source-turn-1')
+        self.assertEqual(recovery['sourceTurn'], 1)
+        self.assertEqual(recovery['sourceUnsubscribed'], 1)
+        self.assertEqual(recovery['writer'], 'target-1')
+        self.assertEqual([t['items'][0]['content'][0]['text'] for t in recovery['target']],
+                         ['Pending draft only: another input', 'Continue.'])
+
+    def test_owner_recovery_binds_correction_through_release_settlement_and_resume(self):
+        modes = ('failed-before-transfer', 'erase-owner', 'replace-owner', 'no-guard', 'foreign-owner', 'continuation-reconcile',
+                 'reconciled-release', 'late-change', 'reconciled-release-recover', 'double-loss',
+                 'release-only', 'new-controller', 'restore-prepare', 'restore-resumed',
+                 'reconciled-release-observed', 'confirmed', 'not-loaded', 'observed-again',
+                 'relabel-source', 'same-recovery-controller', 'retarget', 'undo-writer', 'changed-at-commit',
+                 'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
+                 'source-duplicated', 'unavailable-history')
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([shutil.which('node'), str(Path(__file__).with_name('owner_recovery.cjs')),
+                                     directory, *modes], capture_output=True, text=True, encoding='utf-8', timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), list(modes))
+
     def test_late_source_notice_prevents_dispatch_with_stale_instructions(self):
         for via in ("after", "moving"):
             for notice in ("correction", "starting", "raw", "compact", "legacy", "route", "settings",

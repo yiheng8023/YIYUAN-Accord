@@ -9,6 +9,24 @@ const rl = readline.createInterface({input: process.stdin});
 const pending = new Map();
 let sequence = 0, started = false;
 const clone = value => JSON.parse(JSON.stringify(value));
+// Reconstruct the mock host's view from dispatched parameters independently
+// of any subsequent change to the recorder.
+function targetHistory(calls, mode) {
+  const turns = calls.filter(c => c.method === 'turn/start').map(({params}, i) => ({
+    id:'turn-'+(i+1), status:'completed', itemsView:'full',
+    items:[{type:'userMessage',content:clone(params.input)}],
+  }));
+  if (mode === 'missing-intake') turns[0].items = [];
+  if (mode === 'first-altered') turns[0].items[0].content[0].text += ' changed';
+  if (mode === 'duplicate-intake') turns[0].items.push(clone(turns[0].items[0]));
+  if (mode === 'correction-summary') turns.at(-2).itemsView = 'summary';
+  if (mode === 'correction-altered') turns.at(-2).items[0].content[0].text = 'Superseded wording';
+  if (mode === 'hidden-content') turns.at(-2).items[0].content[0].text_elements = [{text:'extra'}];
+  if (mode === 'continuation-altered') turns.at(-1).items[0].content[0].text += ' changed';
+  if (mode === 'continuation-hidden') turns.at(-1).items[0].content[0].text_elements = [{text:'extra'}];
+  if (mode === 'empty-intake-elements') turns[0].items[0].content[0].text_elements = [];
+  return turns;
+}
 function remote(kind, args) {
   const id = ++sequence;
   process.stdout.write(JSON.stringify({kind, id, args}) + '\n');
@@ -312,7 +330,8 @@ async function runFinalizationSqlite(config) {
     if(method==='thread/read'){
       const target=params.threadId==='target-1';
       return {thread:{id:params.threadId,ephemeral:false,status:{type:resumed?'idle':'notLoaded'},
-        ...(target&&params.includeTurns?{turns:[{id:'intake-turn',status:'completed'},{id:'continuation-turn',status:'completed'}]}:{})}};
+        ...(target&&params.includeTurns?{turns:[['intake-turn','fixed'],['continuation-turn','fixed continuation']]
+          .map(([id,text])=>({id,status:'completed',items:[{type:'userMessage',content:[{type:'text',text}]}]}))}:{})}};
     }
     if(method==='thread/resume'){resumed=true;return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'}}};}
     throw Error('unexpected sqlite native method:'+method);},async waitTerminal(){throw Error('unused')}},
@@ -647,9 +666,8 @@ async function run(config) {
         if(finalMode==='same-invalid')return {status:'unknown'};
         return {status:'unsubscribed'};
       }
-      const turns=[...state.intakeTurns.map(t=>({id:t.turnId,status:'completed',items:[]})),
-        {id:continuedTurnId,status:'completed',items:[{type:'userMessage',content:[{type:'text',text:continuedText}]}]}];
-      turns.forEach(t=>t.itemsView='full');
+      const turns=targetHistory(calls,state.reconciliation ? config.releaseDamage : mode);
+      if(mode==='original-after-review')turns.at(-1).items[0].content[0].text=continuedText;
       if(['summary','notLoaded','invalid-view'].includes(mode))turns[turns.length-1].itemsView=mode;
       if(mode==='extra-turn')turns.push({id:'other-turn',status:'completed',items:[]});
       if(mode==='wrong-input')turns[turns.length-1].items[0].content[0].text='Another action';
@@ -725,6 +743,8 @@ async function run(config) {
     if(mode==='wrong-writer')lease.writerThreadId='source-1';
     if(mode==='wrong-phase')state.phase='prepared';
     if(mode==='altered-plan')state.plan.continuation.input='Changed old plan';
+    if(mode==='intake-digest')state.intakeTurns[0].inputDigest='f'.repeat(64);
+    if(mode==='lost-revision')delete state.continuationRevision;
     if(mode==='intake-reused')input.receipt.response.result.turn.id=state.intakeTurns[0].turnId;
     const invoke=async()=>{try{return {result:await reconcileContinuation(input,{transport:recoveryTransport,
       recorder:recoveryRecorder,verify:recoveryVerify})};}catch(e){return {error:{code:e.code,message:e.message,reconciliationRequired:e.reconciliationRequired}};}};
@@ -813,8 +833,7 @@ async function run(config) {
         releaseCalls.push({method,params:clone(params)});
         if(method!=='thread/read')throw new Error('unexpected release-recovery method:'+method);
         const target=params.threadId===state.target?.threadId;
-        const turns=[...state.intakeTurns.map(item=>({id:item.turnId,status:'completed',items:[]})),
-          {id:state.continuationTurn?.turnId,status:'completed',items:[]}];
+      const turns=targetHistory(calls,config.releaseDamage);
         if(mode==='history-changed'&&target)turns.splice(0,1);
         if(mode==='failed-history'&&target)turns[turns.length-1].status='failed';
         return {thread:{id:params.threadId,ephemeral:false,

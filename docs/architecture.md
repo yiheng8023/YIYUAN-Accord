@@ -1927,6 +1927,18 @@ authority/effect verification, and uses the existing recorder CAS with readback.
 The original failure is retained, the target writer is unchanged, and a matching
 repeat returns a stored snapshot. Neither path authorizes new work or source release.
 The host read may refresh its own history projection; this is not a new native turn.
+
+For an owner-initiated transfer, [recovery](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#carry-the-last-correction-through-a-disconnect)
+compares full native user inputs, including each supplement and the reviewed
+continuation. The caller supplies an independent current guard and accounts
+for the pending input through release, settlement and restoration. The SQLite
+scope index prevents relabeling a settled owner target as the original source.
+If the transfer failed before ownership changed, the original writer keeps
+the correction and any hold. An observed unsubscribe and evidence that the
+previous writer can no longer act answer separate questions. Check each
+pending operation with its actual executor. Neither host gains control of
+another conversation or a third-party queue through this protocol.
+
 `runHandoffProposal` provides the corresponding event coordination for an owned
 ordered receiver: subscribe from the exact request, send once, correlate native
 receipts, re-read current bindings and invoke the same dispatcher. Source activity

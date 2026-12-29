@@ -316,6 +316,7 @@ function createSession(options, restoreMode = false) {
     replyContext: connection.replyContext,
     proposalChannel: connection.proposalChannel,
     readScope: recorder.readScope,
+    readScopeTransfer: recorder.readScopeTransfer,
     bindScope: recorder.bindScope,
     begin: recorder.begin,
     compareAndSet: recorder.compareAndSet,
@@ -361,7 +362,8 @@ function createSession(options, restoreMode = false) {
         recorder.readScope !== bound.readScope || recorder.bindScope !== bound.bindScope ||
         recorder.begin !== bound.begin || recorder.compareAndSet !== bound.compareAndSet ||
         recorder.read !== bound.readRecord || recorder.settle !== bound.settle ||
-        restoreMode && recorder.claimScope !== bound.claimScope ||
+        restoreMode && (recorder.claimScope !== bound.claimScope ||
+          recorder.readScopeTransfer !== bound.readScopeTransfer) ||
         options.planResolver !== bound.planResolver || options.afterSourceTurn !== bound.afterSourceTurn ||
         connection.completedTurnGuard !== bound.completedTurnGuard ||
         options.sourceForecast !== forecast ||
@@ -999,6 +1001,7 @@ function createSession(options, restoreMode = false) {
           settleInvoked = true;
           return Reflect.apply(bound.settleOwnerTransfer, undefined, [transferId, record.revision, record.lease,
             {ownerDecision: ledger.ownerDecision, connectionId: bound.connectionId,
+              ...(ledger.ownerDecision.pendingInputSha256 ? {pendingInputSha256: verdict.pendingInputSha256} : {}),
               authorityRef: verdict.authorityRef, stateRef: verdict.stateRef, writerThreadId: targetThreadId,
               sourceRef: verdict.sourceRef}, adoptionSourceGuard]);
         }
@@ -1067,22 +1070,37 @@ function createSession(options, restoreMode = false) {
         requestedResume: input.resume}};
     try {
       ensureBindings();
-      const record = input.source ? null : immutable(await boundedOperation(bound.readRecord,
-        [input.transferId, scopeRef], budget.monotonicDeadline, 'recorder.read'));
+      const latest = typeof bound.readScopeTransfer === 'function' ? await boundedOperation(bound.readScopeTransfer,
+        [scopeRef], budget.monotonicDeadline, 'recorder.readScopeTransfer') : undefined;
+      if (latest !== null && (typeof latest !== 'string' || !latest.trim())) {
+        return lockFailure('RESTORE_PRECONDITION_FAILED', 'current scope history cannot be established',
+          null, {phase: 'restore-precondition-failed'});
+      }
+      const transfer = input.source ? latest : input.transferId;
+      const history = transfer ? immutable(await boundedOperation(bound.readRecord,
+        [transfer, scopeRef], budget.monotonicDeadline, 'recorder.read')) : null;
+      const record = input.source ? null : history;
       const observedScope = immutable(await boundedOperation(bound.readScope,
         [scopeRef], budget.monotonicDeadline, 'recorder.readScope'));
       ensureBindings();
       const ledger = record?.state, plan = ledger?.plan;
+      const prior = history?.state;
+      const pendingDigest = prior?.ownerDecision?.pendingInputSha256;
       const targetThreadId = input.source?.threadId ?? ledger?.target?.threadId;
       if (input.source) {
         if (canonical(observedScope) !== canonical(input.expectedScope) ||
             input.source.threadId !== input.expectedScope.writerThreadId ||
-            input.source.connectionId === bound.connectionId) {
+            input.source.connectionId === bound.connectionId ||
+            (prior?.ownerDecision && (history.settled !== true || prior.phase !== 'failed-source-reconciled' ||
+              prior.writer !== 'source' || prior.source?.threadId !== targetThreadId ||
+              prior.connection?.connectionId !== input.source.connectionId ||
+              prior.authorityRef !== input.source.authorityRef || prior.stateRef !== input.source.stateRef))) {
           return lockFailure('RESTORE_PRECONDITION_FAILED',
             'source identity, acknowledged scope or fresh controller binding differs', null,
             {phase: 'restore-precondition-failed', state: {observedScope}});
         }
       } else if (!plainObject(record) || !Number.isSafeInteger(record.revision) ||
+          latest !== input.transferId || record.settled === false ||
           !plainObject(ledger) || !plainObject(plan) ||
           canonical(observedScope) !== canonical(input.expectedScope) ||
           record.lease?.scopeRef !== input.expectedScope.scopeRef ||
@@ -1105,6 +1123,10 @@ function createSession(options, restoreMode = false) {
           typeof ledger.verification?.release !== 'string' ||
           !ledger.verification.release.trim() ||
           ledger.connection?.connectionId === bound.connectionId ||
+          (ledger.ownerDecision && ledger.subscriptionRelease.kind &&
+           (ledger.subscriptionRelease.currentConnectionId === bound.connectionId ||
+            ledger.ownerSettlement?.releaseEvidenceRef !== ledger.subscriptionRelease.evidenceRef ||
+            !ledger.ownerSettlement?.writerFenceEvidenceRef)) ||
           !hasContinuityTools(plan.target?.dynamicTools)) {
         return lockFailure('RESTORE_PRECONDITION_FAILED',
           'durable transfer, explicit scope receipt or fresh controller binding is not restorable', null,
@@ -1128,6 +1150,7 @@ function createSession(options, restoreMode = false) {
       const prepareFacts = immutable({connectionId: bound.connectionId,
         hostVersion: bound.hostVersion, transferId: input.transferId, scopeRef,
         authorityRef, stateRef, ...(input.source ? {source: input.source} : {}),
+        ...(prior?.ownerDecision ? {ownerDecision: prior.ownerDecision} : {}),
         target: {threadId: targetThreadId}, record, expectedScope: input.expectedScope,
         observedScope, threadRead: before, requestedResume: input.resume,
         nativeResumeParams: {threadId: targetThreadId, excludeTurns: true, ...input.params}});
@@ -1136,6 +1159,7 @@ function createSession(options, restoreMode = false) {
         budget.monotonicDeadline, 'verify:restore-prepare'));
       ensureBindings();
       if (prepared?.decision !== 'allow' || prepared.scopeRef !== scopeRef ||
+          (pendingDigest && prepared.pendingInputSha256 !== pendingDigest) ||
           prepared.authorityRef !== authorityRef || prepared.stateRef !== stateRef ||
           typeof prepared.sourceRef !== 'string' || !prepared.sourceRef.trim() ||
           prepared.pauseStateVerified !== true || prepared.priorControllerQuiesced !== true ||
@@ -1219,6 +1243,7 @@ function createSession(options, restoreMode = false) {
         budget.monotonicDeadline, 'verify:restore-resumed'));
       ensureBindings();
       if (restored?.decision !== 'allow' || restored.scopeRef !== scopeRef ||
+          (pendingDigest && restored.pendingInputSha256 !== pendingDigest) ||
           restored.authorityRef !== authorityRef || restored.stateRef !== stateRef ||
           typeof restored.sourceRef !== 'string' || !restored.sourceRef.trim() ||
           typeof restored.nativeToolEvidenceRef !== 'string' ||

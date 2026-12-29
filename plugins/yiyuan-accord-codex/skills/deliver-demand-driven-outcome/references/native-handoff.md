@@ -513,6 +513,26 @@ is confirmed. Never resend on a lost receipt. Session snapshots and a digest
 alone cannot recover the input. A client must supply this policy and evidence
 on its owned connection. Installation alone supplies neither.
 
+### Carry the last correction through a disconnect
+
+Keep the original decision separately. For a connection-owner transfer, pass
+`completedSource: {ownerDecision, assertCurrent}` in the dependencies of
+`reconcileFailedTransfer`, `reconcileContinuation` and
+`finalizeReconciledHandoff`. The guard must synchronously check the original
+generation, outstanding inputs and pauses. Throw on change. A new connection
+needs independent access to that basis. Copying the ledger cannot supply it.
+At each applicable review, check the offered original and return the matching
+`pendingInputSha256` if present. This includes release, observed or recovered
+release, settlement and both restore reviews.
+
+For an owner transfer also check the original source's native history.
+Its last turn must be the unique completed turn named in the decision.
+Compare every target intake and the first continuation with full native user
+text. Check the last reviewed revision after a correction. A turn ID, summary,
+duplicate message, altered content or missing revision cannot support release.
+Retain verified work and hold dependent action without resending. Recover
+missing facts from the original records before asking the user.
+
 The session admits one operation at a time. It acquires that right before
 reading options, including getters. Nested runs and adoptions fail with
 `RUN_IN_PROGRESS` even while validation or an owner callback is pending.
@@ -602,6 +622,13 @@ previously acknowledged by adoption/restoration, with `scopeRef`, `writerThreadI
 state. Reading the newest token after an uncertain attempt is not a replacement
 for reconciling its effects.
 
+Both restore paths require `recorder.readScopeTransfer(scopeRef)`. Return the
+latest ordered transfer ID, or `null` only for verified empty history. An
+old wrapper must forward this method too. The packaged implementation reads
+the existing scope index. Unknown order, missing capability or a stale ID
+stops restoration before any claim or resume. Preserve legacy records for
+independent inspection.
+
 The adapter derives the native target from the retained transfer. It rejects
 active transfers, pending effects, mismatched receipts and reused controller
 identity. A summary `thread/read` may show an idle or unloaded persistent target;
@@ -653,8 +680,10 @@ for an already acknowledged ordinary source; it creates neither a task nor a
 transfer record. `threadId` must equal the acknowledged inactive scope's writer,
 and the retained source connection must differ from the new owner connection.
 The four source fields locate evidence; they do not authenticate it.
-Verifier facts contain this `source`, with `record: null` and `transferId: null`;
-there is no settled-transfer record to infer for this branch.
+Verifier facts contain this `source`, with `record: null` and `transferId: null`.
+Use the transfer path for a settled owner target. A reconciled failed owner
+transfer returns to the original source with `facts.ownerDecision` and
+the same correction. Verify origin and outstanding corrections independently.
 After failed-transfer reconciliation, retain that separate failed history and use
 the returned source/scope receipt; the restoration checks below still apply.
 
@@ -1044,7 +1073,7 @@ receipts and effect evidence externally; these references and verdict fields
 cannot create that evidence. Native source/target reads are repeated after
 verification and must remain unchanged.
 
-The recorder's `settleFailedTransfer(transferId, revision, lease, reconciliation)`
+The recorder's `settleFailedTransfer(transferId, revision, lease, reconciliation, assertCurrent)`
 atomically retains the original failure and pending field, adds the reconciled
 evidence references/read digests, records `failed-source-reconciled`, closes the
 active transfer and rotates its token while retaining the source writer. The
@@ -1192,8 +1221,17 @@ to prove that it has itself closed.
 An atomic revision/lease transition precedes dependent release effects; final
 readback preserves the original reconciliation and actual release basis.
 Unknown native or commit results remain held for inspection, never replayed.
-Pass the result's exact `settle` arguments to the existing recorder; only its
-actual acknowledged scope receipt can then be used with
+For ordinary transfers use the result's exact `settle` arguments. For a
+recovered owner transfer use `settleOwnerTransfer(transferId, revision, lease,
+review, assertCurrent)` with the same three arguments, a current independent
+review and the original guard. Bind `ownerDecision`, `pendingInputSha256`
+when present, `connectionId` of the finalizer, `authorityRef`, `stateRef`,
+`writerThreadId` and `sourceRef`. Match `releaseEvidenceRef` to the subscription
+release. Supply `writerFenceEvidenceRef` for the separate check of old writers
+and outstanding effects. Unsubscribing alone cannot establish this. Keep
+the recorded `ownerSettlement` references. Use a fresh controller distinct
+from the original and the finalizer. Only the acknowledged inactive scope
+receipt can then be used with
 `restoreCodexSourceSession` where that operation's own prerequisites hold.
 Neither release nor a repeated stored result proves current readiness,
 business completion, arbitrary crash recovery or permission for a new turn.

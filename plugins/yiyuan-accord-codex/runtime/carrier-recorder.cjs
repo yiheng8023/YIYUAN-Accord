@@ -1102,6 +1102,21 @@ function openCarrierRecorder(options) {
     return scopeView(row);
   }
 
+  // A settled lease no longer carries the last transfer ID. Use the existing
+  // ordered scope index, never a caller's guess or a scan across other tasks.
+  function readScopeTransfer(scopeRef) {
+    ensureOpen();
+    text(scopeRef, 'scopeRef');
+    return runReadTransaction(() => {
+      const scope = getScope.get(scopeRef);
+      if (!scope) reject('SCOPE_NOT_FOUND', 'scope is not bound');
+      if (scope.last_record_seq > 0) return text(scope.last_transfer_id, 'last ordered transfer');
+      if (database.prepare('SELECT 1 FROM transfers WHERE scope_ref = ? LIMIT 1').get(scopeRef))
+        reject('UNORDERED_HISTORY', 'scope history exists without a verified latest transfer');
+      return null;
+    });
+  }
+
   function readV1State(fallbackCwd = null) {
     const scopes = database.prepare(
       'SELECT scope_ref, writer_thread_id, active_transfer_id, fence_token FROM scopes ORDER BY scope_ref',
@@ -2177,6 +2192,17 @@ function openCarrierRecorder(options) {
           scope.writer_thread_id !== lease.writerThreadId || scope.fence_token !== lease.token) {
         reject('CAS_CONFLICT', 'scope lease or transfer revision changed');
       }
+      // Reconstructing a row without the original owner must never turn a
+      // guarded handoff into one that can be settled by an ordinary reader.
+      const prior = parseState(transfer.state_json);
+      if (!isDeepStrictEqual(prior.ownerDecision, normalized.ownerDecision) ||
+          (prior.ownerDecision && (['kind', 'source', 'connection', 'plan', 'authorityRef', 'stateRef']
+            .some(key => !isDeepStrictEqual(prior[key], normalized[key])) ||
+            prior.writer === 'target' && (normalized.writer !== 'target' ||
+              prior.writerThreadId !== normalized.writerThreadId) ||
+            prior.target && !isDeepStrictEqual(prior.target, normalized.target)))) {
+        reject('CAS_CONFLICT', 'the original owner or transfer basis changed');
+      }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
       const nextRevision = revision + 1;
       const nextToken = token();
@@ -2241,6 +2267,50 @@ function openCarrierRecorder(options) {
     return parseState(transfer.state_json);
   }
 
+  function assertSettlementGuard(guard) {
+    if (typeof guard !== 'function') reject('OWNER_REVIEW_REQUIRED', 'a current owner guard is required');
+    const result = guard();
+    if (result !== undefined) {
+      if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
+      reject('OWNER_REVIEW_REQUIRED', 'owner source guard must complete synchronously');
+    }
+  }
+
+  function ownerReleaseMatches(state, review) {
+    const release = state.subscriptionRelease, source = state.connection?.connectionId;
+    if (!Object.hasOwn(release, 'kind')) {
+      return !state.reconciliation && !state.releaseIntent && review.connectionId === source &&
+        state.releaseObservation?.nativeStatus === 'unsubscribed' &&
+        state.releaseObservation.response?.status === 'unsubscribed';
+    }
+    // A recovered observation is distinct from the verbatim native reply.
+    // The release evidence cannot stand in for an old-writer fence.
+    const intent = state.releaseIntent, reconciliation = state.reconciliation;
+    if (!intent || intent.threadId !== state.source.threadId || intent.sourceConnectionId !== source ||
+        (intent.receiptDigest ?? null) !== (release.receiptDigest ?? null) ||
+        release.sourceConnectionId !== source || release.currentConnectionId !== review.connectionId ||
+        typeof review.connectionId !== 'string' || !review.connectionId.trim() ||
+        typeof release.evidenceRef !== 'string' || !release.evidenceRef.trim() ||
+        release.evidenceRef !== review.releaseEvidenceRef ||
+        typeof review.writerFenceEvidenceRef !== 'string' || !review.writerFenceEvidenceRef.trim()) return false;
+    if (reconciliation) {
+      if (reconciliation.kind !== 'first-continuation' ||
+          !/^[a-f0-9]{64}$/.test(reconciliation.receiptDigest) ||
+          reconciliation.receiptDigest !== release.receiptDigest ||
+          reconciliation.turn?.threadId !== state.target.threadId ||
+          reconciliation.turn?.turnId !== state.continuationTurn.turnId) return false;
+    } else if (state.normalReleaseAttempt?.kind !== 'verified-continuation-release' ||
+        !isDeepStrictEqual(state.normalReleaseAttempt.continuationTurn, state.continuationTurn) ||
+        state.failure?.stage !== 'release:source-unsubscribe' || release.receiptDigest != null) return false;
+    if (release.kind === 'prior-controller-closed')
+      return review.connectionId !== source && release.nativeStatus === null &&
+        (isDeepStrictEqual(release.originalReleaseIntent, intent) ||
+         intent.kind === release.kind && intent.currentConnectionId === review.connectionId);
+    return release.kind === 'native-unsubscribe' && intent.kind === release.kind &&
+      intent.currentConnectionId === source && review.connectionId === source &&
+      ['unsubscribed', 'notSubscribed', 'notLoaded'].includes(release.nativeStatus);
+  }
+
   function settleTransfer(transferId, revision, expectedLease, owner) {
     ensureOpen();
     text(transferId, 'transferId');
@@ -2260,21 +2330,24 @@ function openCarrierRecorder(options) {
         plainObject(state.verification) && typeof state.verification.release === 'string' &&
         Boolean(state.verification.release.trim());
       if (!complete) reject('TRANSFER_NOT_SETTLEABLE', 'transfer has not reached a verified released shape');
-      if (state.ownerDecision || owner) {
+      if (Object.hasOwn(state, 'ownerDecision') || owner) {
         const original = state.ownerDecision, review = owner?.review;
         if (!review || !original || original.origin !== 'connection-owner' ||
             !isDeepStrictEqual(review.ownerDecision, original) ||
-            review.connectionId !== state.connection?.connectionId ||
+            original.sourceThreadId !== state.source.threadId ||
+            original.pendingInputSha256 !== review.pendingInputSha256 ||
             review.authorityRef !== state.authorityRef || review.stateRef !== state.stateRef ||
             review.writerThreadId !== lease.writerThreadId ||
-            state.releaseObservation?.nativeStatus !== 'unsubscribed') {
+            !ownerReleaseMatches(state, review)) {
           reject('OWNER_REVIEW_REQUIRED', 'owner transfer requires its independently verified adoption');
         }
         text(review.sourceRef, 'review.sourceRef');
-        const guardResult = owner.assertCurrent();
-        if (guardResult !== undefined) {
-          if (typeof guardResult?.then === 'function') Promise.resolve(guardResult).catch(() => {});
-          reject('OWNER_REVIEW_REQUIRED', 'owner source guard must complete synchronously');
+        assertSettlementGuard(owner.assertCurrent);
+        if (state.subscriptionRelease.kind) {
+          const {sourceRef, releaseEvidenceRef, writerFenceEvidenceRef} = review;
+          const verified = stateText({...state, ownerSettlement: {sourceRef, releaseEvidenceRef, writerFenceEvidenceRef}});
+          database.prepare('UPDATE transfers SET state_json = ? WHERE transfer_id = ?')
+            .run(verified.encoded, transferId);
         }
       }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
@@ -2297,7 +2370,7 @@ function openCarrierRecorder(options) {
     });
   }
 
-  function settleFailedTransfer(transferId, revision, expectedLease, reconciliation) {
+  function settleFailedTransfer(transferId, revision, expectedLease, reconciliation, assertCurrent) {
     // Effect/authority verification belongs to the caller. This transaction
     // only closes an exactly observed failed source lease, retaining its history.
     ensureOpen();
@@ -2328,6 +2401,11 @@ function openCarrierRecorder(options) {
         text(receipt.evidenceRefs[key], `reconciliation.evidenceRefs.${key}`);
       }
       text(receipt.verificationSourceRef, 'reconciliation.verificationSourceRef');
+      if (Object.hasOwn(state, 'ownerDecision') || Object.hasOwn(receipt, 'ownerDecision')) {
+        if (!state.ownerDecision || !isDeepStrictEqual(state.ownerDecision, receipt.ownerDecision))
+          reject('OWNER_REVIEW_REQUIRED', 'failed transfer must preserve its original owner');
+        assertSettlementGuard(assertCurrent);
+      }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
       const next = stateText({...state, phase: 'failed-source-reconciled',
         expectedLease: lease, observedLease: lease, failedReconciliation: receipt});
@@ -2482,8 +2560,8 @@ function openCarrierRecorder(options) {
     });
   }
 
-  if (readOnly) return Object.freeze({readScope, listScopes, summarizeOwnership, inspectSourceBindings, read, close});
-  return Object.freeze({bindScope, readScope, listScopes, summarizeOwnership, inspectSourceBindings, claimScope, begin, beginFromScope, beginWithScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
+  if (readOnly) return Object.freeze({readScope, readScopeTransfer, listScopes, summarizeOwnership, inspectSourceBindings, read, close});
+  return Object.freeze({bindScope, readScope, readScopeTransfer, listScopes, summarizeOwnership, inspectSourceBindings, claimScope, begin, beginFromScope, beginWithScope, compareAndSet, read, settle, settleOwnerTransfer, settleFailedTransfer, settleExternal,
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 

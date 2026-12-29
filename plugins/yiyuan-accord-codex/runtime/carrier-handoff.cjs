@@ -128,6 +128,61 @@ function digest(value) {
   return crypto.createHash('sha256').update(canonical(value)).digest('hex');
 }
 
+// Native reads can omit text_elements or return an empty array. Only the
+// exact single text message is recoverable by this plain-text protocol.
+function nativeInput(turn) {
+  if (!Array.isArray(turn?.items) || ![undefined, 'full'].includes(turn.itemsView)) return null;
+  const messages = turn.items.filter(item => item?.type === 'userMessage');
+  if (messages.length !== 1) return null;
+  const content = messages[0].content, input = content?.[0]?.text;
+  if (typeof input !== 'string' || !input.trim() || input.length > MAX_TEXT) return null;
+  return canonical(content) === canonical([{type: 'text', text: input}]) ||
+    canonical(content) === canonical([{type: 'text', text: input, text_elements: []}]) ? input : null;
+}
+
+function matchesIntakes(saved, turns, targetId, plan) {
+  return saved.every((item, i) => item?.threadId === targetId && item.turnId === turns[i]?.id &&
+    typeof item.input === 'string' && item.inputDigest === digest(item.input) &&
+    (i !== 0 || item.input === plan.handoffText) && nativeInput(turns[i]) === item.input);
+}
+
+function matchesReviewedInput(state, plan, input) {
+  const saved = state.intakeTurns;
+  if (!Array.isArray(saved) || !saved.length || typeof input !== 'string' ||
+      !input.trim() || input.length > MAX_TEXT) return false;
+  const last = saved.at(-1);
+  if (last?.threadId !== state.target.threadId || last.turnId !== state.intakeTurn?.turnId ||
+      typeof last.input !== 'string' || last.inputDigest !== digest(last.input)) return false;
+  if (saved.length === 1) {
+    return !Object.hasOwn(state, 'continuationRevision') && input === plan.continuation.input;
+  }
+  const revision = state.continuationRevision, reviewed = state.verification?.accepted;
+  return plainObject(revision) && revision.intakeTurnId === last.turnId &&
+    revision.intakeDigest === last.inputDigest && revision.inputDigest === digest(input) &&
+    Array.isArray(reviewed) && reviewed.length === saved.length &&
+    typeof revision.sourceRef === 'string' && Boolean(revision.sourceRef.trim()) &&
+    revision.sourceRef === reviewed.at(-1);
+}
+
+function matchesCompletedHistory(state, plan, turns, continuationId) {
+  const saved = state.intakeTurns;
+  if (!Array.isArray(saved) || !Array.isArray(turns) || turns.length !== saved.length + 1 ||
+      turns.some(t => t?.status !== 'completed' || typeof t.id !== 'string' || !t.id.trim()) ||
+      new Set(turns.map(t => t.id)).size !== turns.length || turns.at(-1).id !== continuationId) return false;
+  return matchesIntakes(saved, turns, state.target.threadId, plan) &&
+    matchesReviewedInput(state, plan, nativeInput(turns.at(-1)));
+}
+
+function matchesOwnerTerminal(owner, source) {
+  if (!owner) return true;
+  const turns = source.turns, expected = owner.decision.turnId;
+  return source.id === owner.decision.sourceThreadId &&
+    ['idle', 'notLoaded'].includes(source.status?.type) &&
+    Array.isArray(turns) && turns.at(-1)?.id === expected &&
+    turns.at(-1).status === 'completed' &&
+    turns.filter(t => t?.id === expected).length === 1;
+}
+
 function nativeRequestReference(error, method, binding) {
   try {
     const value = error?.rpcRequest;
@@ -460,6 +515,51 @@ function verificationRequirements(stage) {
   return requirements;
 }
 
+function retainCompletedSource(source) {
+  if (source === undefined) return null;
+  exactKeys(source, ['ownerDecision', 'assertCurrent'], [], 'completedSource');
+  const decision = immutable(source.ownerDecision), guard = source.assertCurrent;
+  exactKeys(decision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'],
+    ['pendingInputSha256'], 'ownerDecision');
+  if (Object.hasOwn(decision, 'pendingInputSha256') &&
+      (typeof decision.pendingInputSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(decision.pendingInputSha256)))
+    throw new TypeError('owner decision needs an exact pending input digest');
+  if (decision.origin !== 'connection-owner' || decision.decision !== 'handoff' ||
+      typeof guard !== 'function') throw new TypeError('invalid completed source');
+  text(decision.sourceThreadId, 'ownerDecision.sourceThreadId');
+  text(decision.turnId, 'ownerDecision.turnId');
+  text(decision.sourceRef, 'ownerDecision.sourceRef');
+  return {decision, guard};
+}
+
+function assertOwnerCurrent(guard) {
+  const result = guard();
+  if (result !== undefined) {
+    if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
+    throw new TypeError('assertCurrent must synchronously throw or return undefined');
+  }
+}
+
+// The caller retains the decision independently of the recovery ledger.
+// A renewed controller must guard the original generation, not its own.
+function bindRecoveryOwner(owner, state, plan, reject) {
+  if (!owner && !Object.hasOwn(state, 'ownerDecision')) return null;
+  if (!owner || canonical(owner.decision) !== canonical(state.ownerDecision) ||
+      owner.decision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId')) {
+    reject('OWNER_BASIS_CHANGED', 'the original completed-source decision is not bound');
+  }
+  function check() {
+    try { assertOwnerCurrent(owner.guard); }
+    catch { reject('OWNER_BASIS_CHANGED', 'the original source basis is no longer current'); }
+  }
+  check();
+  return {check, verify(verdict) {
+    check();
+    if (owner.decision.pendingInputSha256 && verdict?.pendingInputSha256 !== owner.decision.pendingInputSha256)
+      reject('VERIFICATION_DENIED', 'recovery did not account for the pending input');
+  }};
+}
+
 function createExecution(rawPlan, rawDependencies, completedSource) {
   const entryClock = {wallMs: Date.now(), monotonicMs: performance.now()};
   let plan;
@@ -467,21 +567,12 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
   try {
     plan = validatePlan(rawPlan, entryClock.wallMs);
     dependencies = validateInterfaces(rawDependencies);
-    if (completedSource !== undefined) {
-      exactKeys(completedSource, ['ownerDecision', 'assertCurrent'], [], 'completedSource');
-      ownerDecision = immutable(completedSource.ownerDecision);
-      exactKeys(ownerDecision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'],
-        ['pendingInputSha256'], 'ownerDecision');
-      if (Object.hasOwn(ownerDecision, 'pendingInputSha256') &&
-          (typeof ownerDecision.pendingInputSha256 !== 'string' ||
-           !/^[a-f0-9]{64}$/.test(ownerDecision.pendingInputSha256)))
-        throw new TypeError('owner decision needs an exact pending input digest');
-      if (ownerDecision.origin !== 'connection-owner' || ownerDecision.decision !== 'handoff' ||
-          ownerDecision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId') ||
-          typeof completedSource.assertCurrent !== 'function') throw new TypeError('invalid completed source');
-      text(ownerDecision.turnId, 'ownerDecision.turnId');
-      text(ownerDecision.sourceRef, 'ownerDecision.sourceRef');
-      ownerGuard = completedSource.assertCurrent;
+    const owner = retainCompletedSource(completedSource);
+    if (owner) {
+      ownerDecision = owner.decision;
+      if (ownerDecision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId'))
+        throw new TypeError('invalid completed source');
+      ownerGuard = owner.guard;
     }
   } catch (error) {
     if (error instanceof CarrierHandoffError) throw error;
@@ -543,11 +634,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     if (!ownerGuard) return;
     if (ownerFault) throw ownerFault;
     try {
-      const result = ownerGuard();
-      if (result !== undefined) {
-        if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
-        throw new TypeError('assertCurrent must synchronously throw or return undefined');
-      }
+      assertOwnerCurrent(ownerGuard);
     } catch (cause) {
       ownerFault = new CarrierHandoffError('OWNER_BASIS_CHANGED', 'completed source basis is unavailable', {
         stage, transferId, reconciliationRequired: nativeMutation, details: {cause: errorData(cause)},
@@ -1624,7 +1711,7 @@ async function runHandoffProposal(rawPlan, rawDependencies, nativeRequest, chann
 // requests and unlocated targets remain held; this entry issues reads only.
 async function reconcileFailedTransfer(rawInput, dependencies) {
   const clock = {wall: Date.now(), monotonic: performance.now()};
-  let input, transport, recorder, verify;
+  let input, transport, recorder, verify, owner;
   try {
     input = immutable(rawInput);
     exactKeys(input, ['transferId', 'scopeRef', 'authorityRef', 'stateRef',
@@ -1640,7 +1727,8 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     if (input.expectedLease.scopeRef !== input.scopeRef || input.expectedLease.transferId !== input.transferId) {
       throw new TypeError('expected lease differs from recovery scope/transfer');
     }
-    exactKeys(dependencies, ['transport', 'recorder', 'verify'], [], 'dependencies');
+    exactKeys(dependencies, ['transport', 'recorder', 'verify'], ['completedSource'], 'dependencies');
+    owner = retainCompletedSource(dependencies.completedSource);
     ({transport, recorder, verify} = dependencies);
     if (!plainObject(transport) || typeof transport.request !== 'function' ||
         !plainObject(recorder) || typeof recorder.read !== 'function' ||
@@ -1678,6 +1766,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     }
     if (!plainObject(state)) reject('INVALID_RECOVERY_STATE', 'failed state is unavailable');
     const plan = validatePlan(state.plan, clock.wall, true);
+    const basis = bindRecoveryOwner(owner, state, plan, reject);
     if (['transferId', 'scopeRef', 'authorityRef', 'stateRef'].some(k => state[k] !== input[k] || plan[k] !== input[k]) ||
         state.planDigest !== digest(plan) || canonical(state.source) !== canonical(plan.source) ||
         !plainObject(state.connection)) reject('RECOVERY_BINDING_MISMATCH', 'original failed plan or references differ');
@@ -1696,7 +1785,8 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     const sourceRead = await call('request', ['thread/read', {threadId: sourceId, includeTurns: true}, deadline]);
     const source = threadFrom(sourceRead, sourceId, 'failed-transfer-reconcile', transferId);
     const terminal = new Set(['completed', 'interrupted', 'failed']);
-    if (source.ephemeral !== false || !['idle', 'notLoaded'].includes(source.status?.type) ||
+    if (source.ephemeral !== false || !matchesOwnerTerminal(owner, source) ||
+        !['idle', 'notLoaded'].includes(source.status?.type) ||
         !Array.isArray(source.turns) || source.turns.some(t => !terminal.has(t.status)) ||
         (plan.source.turnId && !source.turns.some(t => t.id === plan.source.turnId))) {
       reject('RECOVERY_NATIVE_MISMATCH', 'source is not a persistent idle source with terminal history');
@@ -1718,21 +1808,14 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
             state.failure.targetTurnId !== null || state.intakeTurn !== null)) {
         reject('RECOVERY_NATIVE_MISMATCH', 'target history is active, incomplete or changed');
       }
-      for (let i = 0; i < intakes.length; i++) {
-        const saved = intakes[i], observed = target.turns[i];
-        const messages = Array.isArray(observed.items) ? observed.items.filter(item => item.type === 'userMessage') : [];
-        if (saved.threadId !== targetId || observed.id !== saved.turnId || !terminal.has(observed.status) ||
-            typeof saved.input !== 'string' || saved.inputDigest !== digest(saved.input) ||
-            (i === 0 && saved.input !== plan.handoffText) || messages.length !== 1 ||
-            ![undefined, 'full'].includes(observed.itemsView) ||
-            (canonical(messages[0].content) !== canonical([{type: 'text', text: saved.input}]) &&
-             canonical(messages[0].content) !== canonical([{type: 'text', text: saved.input, text_elements: []}]))) {
-          reject('RECOVERY_NATIVE_MISMATCH', 'native intake identity, input or terminal differs');
-        }
+      if (!matchesIntakes(intakes, target.turns, targetId, plan) ||
+          target.turns.some(turn => !terminal.has(turn.status))) {
+        reject('RECOVERY_NATIVE_MISMATCH', 'native intake identity, input or terminal differs');
       }
     }
     const verdict = await call('verify', ['failed-transfer-reconcile', immutable({input, ledger: current,
       currentConnection: binding, originalConnection: state.connection, sourceRead, targetRead}), deadline]);
+    basis?.verify(verdict);
     if (verdict.decision !== 'allow' || ['scopeRef', 'authorityRef', 'stateRef'].some(k => verdict[k] !== input[k]) ||
         ['pauseStateVerified', 'priorAttemptQuiesced', 'pendingEffectsReconciled', 'sourceRecoveryReady',
           'singleWriter', 'effectsVerified', 'reconciliationAuthorized'].some(k => verdict[k] !== true)) {
@@ -1748,6 +1831,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       reject('RECOVERY_NATIVE_MISMATCH', 'native state changed during failed-transfer verification');
     }
     const reconciliation = immutable({kind: 'failed-transfer', originalPhase: state.phase,
+      ...(owner ? {ownerDecision: owner.decision} : {}),
       originalFailure: state.failure, originalPendingEffect: state.pendingEffect, connection: binding,
       sourceReadDigest: digest(sourceRead), targetReadDigest: targetRead === null ? null : digest(targetRead),
       verificationSourceRef: verdict.sourceRef, evidenceRefs: {priorAttempt: verdict.priorAttemptEvidenceRef,
@@ -1757,8 +1841,10 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     checkBinding(); before(deadline, 'failed settlement', transferId);
     const committed = immutable(await bounded(() => {
       checkBinding(); before(deadline, 'failed settlement invoke', transferId);
+      basis?.check();
       commitInvoked = true;
-      return Reflect.apply(callbacks.settle, undefined, [transferId, revision, lease, reconciliation]);
+      return Reflect.apply(callbacks.settle, undefined, [transferId, revision, lease, reconciliation,
+        ...(basis ? [basis.check] : [])]);
     }, deadline, 'recorder.settleFailedTransfer'));
     checkBinding(); before(deadline, 'failed settlement acknowledgement', transferId);
     if (committed.revision !== revision + 1 || committed.scope?.scopeRef !== input.scopeRef ||
@@ -1792,7 +1878,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
 
 async function reconcileContinuation(rawInput, dependencies) {
   const clock = {wall: Date.now(), monotonic: performance.now()};
-  let input, transport, recorder, verify;
+  let input, transport, recorder, verify, owner;
   try {
     input = immutable(rawInput);
     exactKeys(input, ['transferId', 'scopeRef', 'authorityRef', 'stateRef', 'deadlineMs', 'receipt'], [], 'recovery');
@@ -1805,7 +1891,8 @@ async function reconcileContinuation(rawInput, dependencies) {
     for (const frame of [input.receipt.request, input.receipt.response]) {
       if (Object.hasOwn(frame, 'jsonrpc') && frame.jsonrpc !== '2.0') throw new TypeError('invalid JSON-RPC version');
     }
-    exactKeys(dependencies, ['transport', 'recorder', 'verify'], [], 'dependencies');
+    exactKeys(dependencies, ['transport', 'recorder', 'verify'], ['completedSource'], 'dependencies');
+    owner = retainCompletedSource(dependencies.completedSource);
     ({transport, recorder, verify} = dependencies);
     if (!plainObject(transport) || !plainObject(recorder) || typeof transport.request !== 'function' ||
         typeof recorder.read !== 'function' || typeof recorder.compareAndSet !== 'function' ||
@@ -1860,6 +1947,7 @@ async function reconcileContinuation(rawInput, dependencies) {
     const current = await call('read', [transferId, input.scopeRef, deadline]);
     const plan = snapshot(current);
     const {state, lease, revision} = current;
+    const basis = bindRecoveryOwner(owner, state, plan, reject);
     const targetId = state.target.threadId;
     const result = (status, observed) => immutable({status, transferId, scopeRef: input.scopeRef,
       recorderRevision: observed.revision, lease: observed.lease, writer: 'target',
@@ -1872,21 +1960,9 @@ async function reconcileContinuation(rawInput, dependencies) {
     const reference = nativeRequestReference({rpcRequest: input.receipt.requestRef}, 'turn/start', state.connection || {});
     // Reconciliation compares the actual dispatched text with the recorded
     // acceptance. Older, unrevised transfers still bind the initial plan.
-    let continuationInput = plan.continuation.input;
-    if (Object.hasOwn(state, 'continuationRevision')) {
-      const revision = state.continuationRevision;
-      const last = Array.isArray(state.intakeTurns) && state.intakeTurns.at(-1);
-      const reviewed = state.verification?.accepted;
-      continuationInput = pending?.params?.input?.[0]?.text;
-      if (!last || state.intakeTurns.length < 2 || last.threadId !== targetId ||
-          !plainObject(revision) || revision.intakeTurnId !== last.turnId ||
-          typeof last.input !== 'string' || last.inputDigest !== digest(last.input) ||
-          revision.intakeDigest !== last.inputDigest || !Array.isArray(reviewed) ||
-          reviewed.length !== state.intakeTurns.length || revision.sourceRef !== reviewed.at(-1) ||
-          typeof continuationInput !== 'string' || !continuationInput.trim() || continuationInput.length > MAX_TEXT ||
-          revision.inputDigest !== digest(continuationInput)) {
-        reject('INVALID_RECOVERY_STATE', 'reviewed continuation does not match the final intake');
-      }
+    const continuationInput = pending?.params?.input?.[0]?.text;
+    if (!matchesReviewedInput(state, plan, continuationInput)) {
+      reject('INVALID_RECOVERY_STATE', 'reviewed continuation does not match the final intake');
     }
     const expectedParams = {threadId: targetId, input: [{type: 'text', text: continuationInput}],
       ...(Object.hasOwn(plan.target, 'effort') ? {effort: plan.target.effort} : {}), sandboxPolicy: plan.continuation.sandboxPolicy};
@@ -1927,21 +2003,23 @@ async function reconcileContinuation(rawInput, dependencies) {
       text(saved.verificationSourceRef, 'stored verification source');
       return result('already-reconciled', current);
     }
+    const sourceRead = owner ? await call('request', ['thread/read',
+      {threadId: plan.source.threadId, includeTurns: true}, deadline]) : null;
+    if (owner && !matchesOwnerTerminal(owner, threadFrom(sourceRead, plan.source.threadId,
+        'continuation-reconcile:source', transferId))) {
+      reject('RECOVERY_NATIVE_MISMATCH', 'original owner turn is missing or superseded');
+    }
     const targetRead = await call('request', ['thread/read', {threadId: targetId, includeTurns: true}, deadline]);
     const thread = threadFrom(targetRead, targetId, 'continuation-reconcile', transferId);
-    if (!['idle', 'notLoaded'].includes(thread.status?.type) || !Array.isArray(thread.turns) ||
-        thread.turns.length !== ids.length || thread.turns.some((t, i) => t.id !== ids[i] || t.status !== 'completed')) {
-      reject('RECOVERY_NATIVE_MISMATCH', 'native target is active, changed or lacks the exact completed turns');
+    if (!['idle', 'notLoaded'].includes(thread.status?.type) ||
+        !matchesCompletedHistory(state, plan, thread.turns, turnId)) {
+      reject('RECOVERY_NATIVE_MISMATCH', 'native target lacks the exact completed intakes and continuation');
     }
     const observedTurn = thread.turns[thread.turns.length - 1];
-    const inputs = Array.isArray(observedTurn.items) ? observedTurn.items.filter(i => i.type === 'userMessage') : [];
-    if (![undefined, 'full'].includes(observedTurn.itemsView) ||
-        inputs.length !== 1 || inputs[0].content?.length !== 1 || inputs[0].content[0]?.type !== 'text' ||
-        inputs[0].content[0].text !== continuationInput) {
-      reject('RECOVERY_NATIVE_MISMATCH', 'native continuation input does not match the bound action');
-    }
     const verdict = await call('verify', ['continuation-reconcile', immutable({input, ledger: current,
-      currentConnection: binding, originalConnection: state.connection, targetRead, observedTurn}), deadline]);
+      currentConnection: binding, originalConnection: state.connection, targetRead, observedTurn,
+      ...(owner ? {sourceRead} : {})}), deadline]);
+    basis?.verify(verdict);
     if (verdict.decision !== 'allow' || ['scopeRef', 'authorityRef', 'stateRef'].some(k => verdict[k] !== input[k]) ||
         ['sourceRecoveryReady', 'singleWriter', 'effectsVerified', 'priorAttemptQuiesced',
           'receiptVerified', 'reconciliationAuthorized'].some(k => verdict[k] !== true)) {
@@ -1955,8 +2033,13 @@ async function reconcileContinuation(rawInput, dependencies) {
         turn: {threadId: targetId, turnId, status: 'completed'},
         targetReadDigest: digest(targetRead), verificationSourceRef: verdict.sourceRef, connection: binding}});
     checkBinding(); before(deadline, 'reconciliation commit', transferId);
-    commitAttempted = true;
-    const committed = await call('cas', [transferId, revision, next, lease, deadline]);
+    const committed = immutable(await bounded(() => {
+      basis?.check();
+      checkBinding(); before(deadline, 'reconciliation commit', transferId);
+      commitAttempted = true;
+      return Reflect.apply(callbacks.cas, undefined, [transferId, revision, next, lease, deadline]);
+    }, deadline, 'cas'));
+    checkBinding(); before(deadline, 'reconciliation acknowledgement', transferId);
     if (!Number.isSafeInteger(committed.revision) || committed.revision <= revision || !plainObject(committed.lease) ||
         committed.lease.scopeRef !== input.scopeRef || committed.lease.transferId !== transferId ||
         committed.lease.writerThreadId !== targetId) reject('INVALID_RECORDER_LEASE', 'reconciliation changed scope/writer or returned an invalid revision');
@@ -1989,7 +2072,7 @@ async function reconcileContinuation(rawInput, dependencies) {
 // longer dispatch.
 async function finalizeReconciledHandoff(rawInput, rawDependencies) {
   const clock = {wall: Date.now(), monotonic: performance.now()};
-  let input, transport, recorder, verify;
+  let input, transport, recorder, verify, owner;
   try {
     input = immutable(rawInput);
     exactKeys(input, ['transferId', 'scopeRef', 'authorityRef', 'stateRef',
@@ -2026,7 +2109,8 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     if (!['native-unsubscribe', 'prior-controller-closed'].includes(input.releaseKind)) {
       throw new TypeError('finalization.releaseKind is unsupported');
     }
-    exactKeys(rawDependencies, ['transport', 'recorder', 'verify'], [], 'dependencies');
+    exactKeys(rawDependencies, ['transport', 'recorder', 'verify'], ['completedSource'], 'dependencies');
+    owner = retainCompletedSource(rawDependencies.completedSource);
     ({transport, recorder, verify} = rawDependencies);
     if (!plainObject(transport) || typeof transport.request !== 'function' ||
         !plainObject(recorder) || typeof recorder.read !== 'function' ||
@@ -2090,7 +2174,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     text(value.lease.token, 'finalization lease token');
     return plan;
   }
-  async function commit(current, next, label) {
+  async function commit(current, next, label, guard) {
     checkBinding(); before(deadline, label, input.transferId);
     const nextSnapshot = immutable({...next, expectedLease: current.lease,
       observedLease: current.lease});
@@ -2098,6 +2182,8 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     let committed;
     try {
       committed = immutable(await bounded(() => {
+        guard?.();
+        checkBinding(); before(deadline, label, input.transferId);
         invoked = true;
         commitInFlight = true;
         return Reflect.apply(callbacks.cas, undefined, [input.transferId,
@@ -2134,6 +2220,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       reject('FINALIZATION_BASIS_CHANGED', 'expected revision or lease changed');
     }
     const {state} = current;
+    const basis = bindRecoveryOwner(owner, state, plan, reject);
     const sourceId = state.source?.threadId, targetId = state.target?.threadId;
     text(sourceId, 'finalization source thread');
     text(targetId, 'finalization target thread');
@@ -2277,11 +2364,14 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         'stored release intent differs from this finalization basis');
     }
     const sourceRead = await call('request', ['thread/read',
-      {threadId: sourceId}, deadline]);
+      {threadId: sourceId, ...(owner ? {includeTurns: true} : {})}, deadline]);
     const targetRead = await call('request', ['thread/read',
       {threadId: targetId, includeTurns: true}, deadline]);
     const sourceThread = threadFrom(sourceRead, sourceId,
       'reconciled-finalization:source-read', input.transferId);
+    if (!matchesOwnerTerminal(owner, sourceThread)) {
+      reject('FINALIZATION_NATIVE_MISMATCH', 'original owner turn is missing or superseded');
+    }
     if (typeof sourceThread.ephemeral === 'boolean' && typeof state.sourceEphemeral === 'boolean' &&
         sourceThread.ephemeral !== state.sourceEphemeral) {
       reject('SOURCE_PERSISTENCE_CHANGED', 'current source persistence conflicts with the retained observation');
@@ -2294,11 +2384,8 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         !['idle', 'notLoaded'].includes(targetStatus)) {
       reject('FINALIZATION_THREAD_ACTIVE', 'source or target is not quiescent');
     }
-    const ids = [...state.intakeTurns.map(item => item.turnId),
-      (state.reconciliation?.turn ?? state.continuationTurn)?.turnId];
-    if (!Array.isArray(targetThread.turns) || targetThread.turns.length !== ids.length ||
-        targetThread.turns.some((turn, index) =>
-          turn.id !== ids[index] || turn.status !== 'completed')) {
+    if (!matchesCompletedHistory(state, plan, targetThread.turns,
+        (state.reconciliation?.turn ?? state.continuationTurn)?.turnId)) {
       reject('FINALIZATION_NATIVE_MISMATCH',
         'target history changed after continuation reconciliation');
     }
@@ -2309,6 +2396,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       continuationTurn: state.reconciliation?.turn ?? state.continuationTurn ?? null});
     const verdict = await call('verify',
       ['reconciled-release', facts, deadline]);
+    basis?.verify(verdict);
     const common = verdict?.decision === 'allow' &&
       verdict.scopeRef === input.scopeRef &&
       verdict.authorityRef === input.authorityRef &&
@@ -2375,7 +2463,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         pendingEffect: plannedEffect,
         releaseIntent: intent,
         verification: {...state.verification,
-          reconciledRelease: verdict.sourceRef}}, 'release authorization');
+          reconciledRelease: verdict.sourceRef}}, 'release authorization', basis?.check);
     }
     let nativeStatus = null;
     let releaseEvidenceRef = intent.evidenceRef;
@@ -2384,10 +2472,18 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       let response = current.state.releaseObservation?.response || null;
       nativeStatus = current.state.releaseObservation?.nativeStatus || null;
       if (initial) {
+        let dispatched = false;
         try {
-          response = await call('request', ['thread/unsubscribe',
-            {threadId: sourceId}, deadline]);
+          response = immutable(await bounded(() => {
+            basis?.check();
+            checkBinding(); before(deadline, 'unsubscribe', input.transferId);
+            dispatched = true;
+            return Reflect.apply(callbacks.request, undefined, ['thread/unsubscribe',
+              {threadId: sourceId}, deadline]);
+          }, deadline, 'request'));
+          checkBinding(); before(deadline, 'unsubscribe acknowledgement', input.transferId);
       } catch (cause) {
+          if (!dispatched) throw cause;
         const details = {cause: errorData(cause)};
         const reference = nativeRequestReference(cause,
           'thread/unsubscribe', binding);
@@ -2444,6 +2540,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
           deadline]);
         nativeStatus = observedVerdict?.nativeStatus || null;
       }
+      basis?.verify(observedVerdict);
       if (observedVerdict?.decision !== 'allow' ||
           observedVerdict.scopeRef !== input.scopeRef ||
           observedVerdict.authorityRef !== input.authorityRef ||
@@ -2498,7 +2595,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       sourceRead: summarizeThread(sourceRead),
       verification: {...current.state.verification,
         release: releaseSourceRef}});
-    current = await commit(current, released, 'source subscription release');
+    current = await commit(current, released, 'source subscription release', basis?.check);
     return result('finalized', current);
   } catch (cause) {
     if (commitInFlight) {

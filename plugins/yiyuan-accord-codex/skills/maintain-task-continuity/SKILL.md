@@ -160,5 +160,6 @@ Follow that receiver through its first useful action or necessary hold. Keep
 recovery until takeover is verified. A receipt alone is insufficient.
 Independent work may continue. Parent release may terminate descendants.
 Check the same receiver's next result and support after release.
-Reconcile effects before rollback to avoid duplicates. Both sides must honor
-user budgets and pauses. Handoff grants no archiving authority.
+Check dependent dates and queued sends even if the draft looks right.
+Returning to the source keeps corrections and holds. Reconcile effects before
+rollback. Honor budgets and pauses on both sides. Archive only on explicit request.
