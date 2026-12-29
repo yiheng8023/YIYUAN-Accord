@@ -563,6 +563,14 @@ function pngData(value) {
     sha256: sha256(bytes)};
 }
 
+function textDescriptor(value, partIndex) {
+  // Pages count code points. Avoid materializing a character array for
+  // every large original on a read that only needs its locator.
+  let textChars = 0;
+  for (const _ of value) textChars++;
+  return {partIndex, type: 'text', textChars, sha256: sha256(value)};
+}
+
 function contentEvidence(payload, binding, expectedHash) {
   const content = payload?.content;
   const singleText = Array.isArray(content) && content.length === 1 &&
@@ -573,8 +581,7 @@ function contentEvidence(payload, binding, expectedHash) {
   let mediaBytes = 0;
   for (let partIndex = 0; partIndex < content.length; partIndex++) {
     const item = content[partIndex];
-    if (item.type === 'input_text') parts.push({partIndex, type: 'text', textChars: [...item.text].length,
-      sha256: sha256(item.text)});
+    if (item.type === 'input_text') parts.push(textDescriptor(item.text, partIndex));
     else {
       const image = pngData(item.image_url);
       if (!image || (mediaBytes += image.bytes) > MAX_NATIVE_MEDIA_BYTES) return {supported: false, parts};
@@ -1971,6 +1978,7 @@ function originMatcher(line, prior, binding, promptHash, retainedEnd = 0, restar
   const toolTurn = attribution?.turn_trigger === 'app_tool_send_message' &&
     attribution.turn_id === binding.turnId && attribution.root_turn_id === root &&
     attribution.parent_turn_id === root && attribution.initiating_agent_path === null &&
+    executionIdsMatch(attribution, binding.sessionId, binding.turnId, root) &&
     executionIdsMatch(start, binding.sessionId, binding.turnId, root) && integer(prior.ordinal) &&
     prior.ordinal + 1 === line.ordinal && startAt && activeContextAt && startAt <= activeContextAt;
   const messageIds = new Set();
@@ -1993,15 +2001,13 @@ function originMatcher(line, prior, binding, promptHash, retainedEnd = 0, restar
         ['id', 'namespace', 'name', 'output'].every(key => item[key] === sent.payload[key]) ? null : false;
     }
     if (candidate?.type === 'response_item' && nativeTaskOutput(value)) {
-      const receiver = candidate.metadata?.sender_user_messages, at = rolloutUtcTime(candidate.timestamp);
+      const at = rolloutUtcTime(candidate.timestamp);
       if (!(toolTurn || inPrefix) || !boundedText(root, 200) || root === binding.turnId ||
           !executionIdsMatch(line.payload, binding.sessionId, binding.turnId, root) ||
           !producerKeys(value, ['type', 'id', 'name', 'namespace', 'output', 'internal_chat_message_metadata_passthrough']) ||
           root !== line.payload.root_turn_id || !activeContextAt || !at || at < activeContextAt ||
-          !integer(candidate.ordinal) || candidate.ordinal <= line.ordinal || candidate.metadata?.client_authored !== false ||
-          receiver?.receiver_turn_id !== binding.turnId || receiver.receiver_message_id !== value.id ||
-          value.name !== 'send_message_to_thread' || !taskMessageMatches(value, binding.turnId) ||
-          !executionIdsMatch(value.internal_chat_message_metadata_passthrough, binding.sessionId, binding.turnId, root) ||
+          !integer(candidate.ordinal) || candidate.ordinal <= line.ordinal || !candidate.metadata ||
+          value.name !== 'send_message_to_thread' || !taskMessage(candidate, binding.sessionId, binding.turnId, root) ||
           messageIds.has(value.id)) return false;
       messageIds.add(value.id);
       awaitingCompletion = {payload: value, ordinal: candidate.ordinal, at};
@@ -2164,19 +2170,46 @@ function nativeTaskOutput(payload) {
     !Object.hasOwn(payload, 'call_id') && ['create_thread', 'send_message_to_thread'].includes(payload.name);
 }
 
-function taskMessageMatches(payload, turnId) {
+function taskMessage(line, session, turnId, root) {
+  const {payload, metadata} = line;
   if (!nativeTaskOutput(payload) || Object.hasOwn(payload, 'role') ||
       !boundedText(payload.id, 200) ||
       payload.internal_chat_message_metadata_passthrough?.turn_id !== turnId ||
-      typeof payload.output !== 'string' || Buffer.byteLength(payload.output, 'utf8') > MAX_NATIVE_MEDIA_BYTES) return false;
+      !executionIdsMatch(payload, session, turnId, root) ||
+      !executionIdsMatch(payload.internal_chat_message_metadata_passthrough, session, turnId, root) ||
+      typeof payload.output !== 'string' || Buffer.byteLength(payload.output, 'utf8') > MAX_NATIVE_MEDIA_BYTES) return null;
+  // Older continuations omit the outer envelope. When present it must
+  // identify the same delivery on both the read and checkpoint paths.
+  const sender = metadata?.sender_user_messages;
+  if (Object.hasOwn(line, 'metadata') && (metadata?.client_authored !== false ||
+      sender?.receiver_turn_id !== turnId || sender.receiver_message_id !== payload.id)) return null;
   const wrapper = new RegExp(`^<codex_delegation>\\s*<source_thread_id>(${UUID})</source_thread_id>` +
     '\\s*<input>([\\s\\S]*)</input>\\s*</codex_delegation>$', 'u').exec(payload.output.trim());
-  return Boolean(wrapper && wrapper[2].trim());
+  return wrapper && wrapper[1] !== session && wrapper[2].trim()
+    ? {declaredSourceThreadId: wrapper[1], text: wrapper[2]} : null;
+}
+
+// Surface only the task text delivered here. The sender's history, app
+// tool responses and other conversations are outside this input snapshot.
+function inboundTaskData(line, session, turn, context, start, beforeInput) {
+  if (line.payload.name !== 'send_message_to_thread' || context?.turn_id !== turn) return null;
+  const root = start?.root_turn_id ?? context.root_turn_id;
+  if (!boundedText(root, 200) || !executionIdsMatch(context, session, turn, root)) return null;
+  // At the receipt origin the scan starts at turn_context. originMatcher
+  // already checked this delivery and its adjacent completion together.
+  if (beforeInput) return line.metadata && root !== turn ? taskMessage(line, session, turn, root) : null;
+  const attr = start?.turn_attribution;
+  if (attr?.turn_trigger !== 'app_tool_send_message' || start.turn_id !== turn ||
+      !executionIdsMatch(start, session, turn, root) || attr.turn_id !== turn ||
+      !executionIdsMatch(attr, session, turn, root) ||
+      attr.root_turn_id !== root || attr.initiating_agent_path !== null ||
+      !boundedText(attr.parent_turn_id, 200) || attr.parent_turn_id === turn) return null;
+  return taskMessage(line, session, turn, root);
 }
 
 // This proof starts at the saved execution, retaining the same human origin.
 // It composes only native app-message and unchanged narrow capacity edges.
-function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
+function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered, scan) {
   const reject = () => empty('native-tool-continuation-unproven');
   if (origin < 0) return reject();
   const execution = accepted || binding;
@@ -2187,11 +2220,20 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
   });
   if (start < 0) return reject();
   let turn = execution.turnId, model = execution.model, root = turn;
+  // The cursor starts at turn_context. Its task_started can be outside
+  // this range. Only the checked incoming pair can bind a different root.
+  if (start === origin && turn === binding.turnId && scan?.cursor?.anchorOffset === rows[start].offset &&
+      scan.controls.some(item => item.type === 'app-delegation' && item.turnId === turn)) {
+    root = parseRow(rows[start]).payload.root_turn_id;
+    if (!boundedText(root, 200)) return reject();
+  }
   for (let index = origin; index < start; index++) {
     const line = parseRow(rows[index]), value = line?.payload;
     if (line?.type === 'event_msg' && value?.type === 'task_started' && value.turn_id === turn) {
       const attribution = value.turn_attribution;
       if (!boundedText(value.root_turn_id, 200) || attribution?.turn_id !== turn ||
+          !executionIdsMatch(value, binding.sessionId, turn, value.root_turn_id) ||
+          !executionIdsMatch(attribution, binding.sessionId, turn, value.root_turn_id) ||
           attribution.root_turn_id !== value.root_turn_id || attribution.initiating_agent_path !== null) return reject();
       root = value.root_turn_id;
     }
@@ -2221,6 +2263,7 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
       if (index < start) continue;
       if (index === start && value.model !== execution.model ||
           value.turn_id !== (pending?.turnId || turn) || completed !== null ||
+          !executionIdsMatch(value, binding.sessionId, pending?.turnId || turn, pending?.root || root) ||
           pending && Date.parse(line.timestamp) < boundaryAt) return reject();
       if (pending) {
         turn = pending.turnId; root = pending.root; needsMessage = pending.tool; messageSeen = false;
@@ -2230,7 +2273,7 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
     }
     if (index < start) continue;
     if (line.type === 'response_item' && nativeTaskOutput(value)) {
-      if (!taskMessageMatches(value, turn) || messageIds.has(value.id) ||
+      if (!taskMessage(line, binding.sessionId, turn, root) || messageIds.has(value.id) ||
           pending || completed !== null) return reject();
       messageIds.add(value.id);
       if (needsMessage) {
@@ -2243,6 +2286,7 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
     if (value?.type === 'task_complete') {
       const at = Date.parse(line.timestamp);
       if (pending || completed || needsMessage && !messageSeen || value.turn_id !== turn ||
+          !executionIdsMatch(value, binding.sessionId, turn, root) ||
           value.root_turn_id !== root || !integer(at) || at < boundaryAt) return reject();
       completed = {at, error: value.error};
     }
@@ -2250,6 +2294,8 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
       const attribution = value.turn_attribution, next = value.turn_id, at = Date.parse(line.timestamp);
       if (!completed || pending || !boundedText(next, 200) || visited.has(next) ||
           attribution?.turn_id !== next || !boundedText(value.root_turn_id, 200) ||
+          !executionIdsMatch(value, binding.sessionId, next, value.root_turn_id) ||
+          !executionIdsMatch(attribution, binding.sessionId, next, value.root_turn_id) ||
           attribution.root_turn_id !== value.root_turn_id || attribution.initiating_agent_path !== null ||
           !integer(at) || at < completed.at || ++edges > 64) return reject();
       const tool = attribution.turn_trigger === 'app_tool_send_message';
@@ -2277,14 +2323,14 @@ function appToolContinuation(rows, origin, binding, host, promptHash, sourceRef,
     sourceRef: `${sourceRef}#byte=${firstToolOffset}`, hostSourceRef: host.sourceRef};
 }
 
-function continuationAssociation(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = []) {
+function continuationAssociation(rows, origin, binding, host, promptHash, sourceRef, captured = [promptHash], accepted, recovered = [], scan = null) {
   const retry = capacityRetry(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered);
   if (retry.state === 'observed' || !rows.some(row => {
     const line = parseRow(row);
     return line?.type === 'event_msg' && line.payload?.type === 'task_started' &&
       line.payload.turn_attribution?.turn_trigger === 'app_tool_send_message';
   })) return retry;
-  return appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered);
+  return appToolContinuation(rows, origin, binding, host, promptHash, sourceRef, captured, accepted, recovered, scan);
 }
 
 // Prove only the native execution edge. The source context remains pending
@@ -2892,7 +2938,7 @@ function nativeHumanContinuation(rows, binding, host, hash, sourceRef, scan, acc
   const priorHost = {...host, turnId: prior.turn_id, model: prior.model};
   const captured = scan.records.filter(item => item.recordOffset < rows[at].offset &&
     !['user-goal-control', 'goal-state-observation'].includes(item.sourceCategory)).map(item => item.promptSha256);
-  let proof = continuationAssociation(before, origin, binding, priorHost, hash, sourceRef, captured, accepted, recovered);
+  let proof = continuationAssociation(before, origin, binding, priorHost, hash, sourceRef, captured, accepted, recovered, scan);
   // The previous execution may have stayed on its already accepted turn.
   if (proof.state !== 'observed') proof = capacityRetry(before, origin, binding, priorHost, hash,
     sourceRef, captured, accepted, recovered, true);
@@ -4483,7 +4529,23 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
         }[section] ?? 'host-directory-not-permission-or-invocation'});
       continue;
     }
-    if (line.type === 'response_item' && nativeTaskOutput(payload)) signals.push([row.offset, digest]);
+    if (line.type === 'response_item' && nativeTaskOutput(payload)) {
+      signals.push([row.offset, digest]);
+      const message = !betweenTurns && !noActiveTurn && inboundTaskData(line, binding.sessionId, turn,
+        previousContext, taskStart?.payload, !inputIndex && turn === binding.turnId);
+      if (message) {
+        const {declaredSourceThreadId, text} = message;
+        const part = textDescriptor(text, 0);
+        const record = {type: 'app-delegation', controlDisposition: 'task-data-not-user-input-or-permission',
+          turnId: turn, declaredSourceThreadId, itemId: payload.id, sourceRef: location,
+          recordOffset: row.offset, recordSha256: digest, parts: [part]};
+        controls.push(record);
+        if (scan.readPart?.recordOffset === row.offset && scan.readPart.recordSha256 === digest) {
+          if (scan.readPart.partIndex !== 0) return empty('native-source-part-unsupported');
+          selectedPart = sourcePart(payload, record, part, text);
+        }
+      }
+    }
     if (adoptedHostFrameTurn && user) {
       signals.push([row.offset, digest]);
       continue;
@@ -8169,7 +8231,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   }
   const origin = retry ? retryOrigin(associationRows, binding, options.retryInputSha256, inputProof?.cursor) : -1;
   let association = retry ? continuationAssociation(associationRows, origin, binding, liveHost.host, options.retryInputSha256,
-    rolloutRef, options.capturedInputHashes, accepted, recoveredInterruptOffsets) : null;
+    rolloutRef, options.capturedInputHashes, accepted, recoveredInterruptOffsets, inputProof) : null;
   if (retry && inputProof && association.state !== 'observed') {
     const goal = goalContinuation(associationRows, binding, liveHost.host, options.retryInputSha256,
       rolloutRef, inputProof, accepted, recoveredInterruptOffsets);

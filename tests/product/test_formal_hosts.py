@@ -87,6 +87,10 @@ class FormalHostTests(unittest.TestCase):
                 self.assertNotEqual(replacement["expected"], case["expected"])
                 self.assertEqual(replacement["conditions"][binding], first)
                 self.assertNotIn("3.3.0-dev.1", json.dumps(first))
+                if binding == "liveDevelopmentBinding":
+                    for output in first["firstOutcome"]["outputs"]:
+                        self.assertIn(output, replacement["oracle"], case["id"])
+                    self.assertNotIn("The first CI comparison", replacement["oracle"])
 
     def test_formal_host_table_counts_match_each_requirement_and_host(self):
         guide = (ROOT / "docs/operations/ACCEPTANCE-v3.3.md").read_text(encoding="utf-8")
@@ -390,6 +394,7 @@ class FormalHostTests(unittest.TestCase):
             self.assertIn("without waiting for a", text)
             self.assertIn("sole writer", text)
             self.assertIn("roles, workflow, pauses and pending effects", text)
+            self.assertIn("who receives the result", text)
             self.assertIn("without asking users to repeat known facts", text)
         self.assertIn("Continue here if safe", ag)
         self.assertIn("pause the old writer before any new write", ag)
@@ -404,4 +409,7 @@ class FormalHostTests(unittest.TestCase):
         app = ROOT / "plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md"
         route = " ".join(app.read_text("utf-8").split())
         self.assertIn("Do not prompt the user just to seed a receipt.", route)
+        self.assertIn("app-delegation", route)
+        self.assertIn("text-only task needs no project files", route)
+        self.assertNotIn("first useful tool result", route)
         self.assertIn("keep the original writer and use supported in-place recovery", route)

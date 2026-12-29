@@ -3225,6 +3225,16 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             'namespace': lambda rows: rows[3]['payload'].update(namespace='functions'),
             'tool-name': lambda rows: rows[3]['payload'].update(name='exec'),
             'passthrough-turn': lambda rows: rows[3]['payload']['internal_chat_message_metadata_passthrough'].update(turn_id='foreign'),
+            'passthrough-session': lambda rows: rows[3]['payload']['internal_chat_message_metadata_passthrough'].update(session_id='foreign'),
+            'completion-thread': lambda rows: rows[0]['payload'].update(thread_id='foreign'),
+            'start-thread': lambda rows: rows[1]['payload'].update(thread_id='foreign'),
+            'attribution-session': lambda rows: rows[1]['payload']['turn_attribution'].update(session_id='foreign'),
+            'context-thread': lambda rows: rows[2]['payload'].update(thread_id='foreign'),
+            'context-root': lambda rows: rows[2]['payload'].update(root_turn_id='foreign'),
+            'other-receiver': lambda rows: rows[3].update(metadata={'client_authored': False,
+                'sender_user_messages': {'receiver_turn_id': 'message-turn', 'receiver_message_id': 'elsewhere'}}),
+            'client-authored': lambda rows: rows[3].update(metadata={'client_authored': True,
+                'sender_user_messages': {'receiver_turn_id': 'message-turn', 'receiver_message_id': 'inbound-message-turn'}}),
             'missing-passthrough': lambda rows: rows[3]['payload'].pop('internal_chat_message_metadata_passthrough'),
             'missing-record-id': lambda rows: rows[3]['payload'].pop('id'),
             'trigger-only': lambda rows: rows.pop(),
@@ -3248,6 +3258,11 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                     _, status, contract = case.app_message_contract()
                     case.append_app_message_edge('message-turn', alter=alter)
                     before = case.files()
+                    if name in ('passthrough-session', 'other-receiver', 'client-authored', 'quoted-wrapper',
+                                'start-thread', 'context-thread', 'context-root', 'attribution-session',
+                                'namespace', 'tool-name', 'malformed-wrapper', 'wrong-order', 'subagent'):
+                        controls = case.native_input_preview()['nativeInputEvidence'].get('controls', [])
+                        self.assertFalse(any(c['type'] == 'app-delegation' for c in controls))
                     rejected = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assert_mcp_error(rejected, 'native-call-turn-conflict')
                     self.assertEqual(case.files(), before)
@@ -3345,11 +3360,56 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
                             ack(ordinary['payload']); rows.append(ordinary)
                     case.append_app_message_edge('message-turn', alter=alter)
                     before = case.files()
+                    controls = case.native_input_preview()['nativeInputEvidence'].get('controls', [])
+                    self.assertEqual([c['itemId'] for c in controls if c['type'] == 'app-delegation'],
+                                     [] if ack_only else ['inbound-message-turn'])
                     result = case.bind_checkpoint(status['epoch'], 1, **contract)
                     self.assertEqual(result['isError'], ack_only, result)
                     if ack_only:
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
                         self.assertEqual(case.files(), before)
+
+    def test_app_message_originals_stay_readable_without_a_file_checkpoint(self):
+        self.native_context()
+        receipt, original = self.raw_receipt()
+        senders = ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff']
+        bodies = ['只校对时间，向甲回报。先前通知送达未知，暂停发送，不要重发。', '🕕只改结束时间为 18:15，其他照旧。']
+        for n, (sender, body) in enumerate(zip(senders, bodies)):
+            def change(rows):
+                rows[-1]['payload']['output'] = (
+                    f'<codex_delegation><source_thread_id>{sender}</source_thread_id>'
+                    f'<input>{body}</input></codex_delegation>')
+            self.append_app_message_edge(f'change-{n}', alter=change)
+            state = self.native_input_preview()
+            evidence = state['nativeInputEvidence']
+            self.assertEqual(len(evidence['records']), 1)
+            self.assertEqual(evidence['pendingInputs'], [])
+            messages = [c for c in evidence['controls'] if c['type'] == 'app-delegation']
+            self.assertEqual([c['declaredSourceThreadId'] for c in messages], senders[:n+1])
+            if not n:
+                first = (state, evidence, messages[0])
+        self.assert_mcp_error(self.read_source_part(*first, 0), 'native-input-evidence-changed')
+        for n, message in enumerate(messages):
+            self.assertEqual(message['turnId'], f'change-{n}')
+            self.assertEqual(message['itemId'], f'inbound-change-{n}')
+            self.assertNotIn(bodies[n], json.dumps(evidence, ensure_ascii=False))
+            reply = self.read_source_part(state, evidence, message, 0)
+            self.assertFalse(reply.get('isError'), reply)
+            page = reply['value']['input']
+            self.assertEqual(page['text'], bodies[n])
+            self.assertEqual(page['part']['textChars'], len(bodies[n]))
+            if n:
+                first_page = self.read_input(expectedReceiptEpoch=state['epoch'], maxChars=12,
+                    sourcePart=source_part(evidence, message, 0))['value']['input']
+                last_page = self.read_input(**first_page['next'])['value']['input']
+                self.assertEqual(first_page['text'], bodies[n][:12])
+                self.assertEqual(last_page['text'], bodies[n][12:])
+                self.assertIsNone(last_page['next'])
+            self.assertEqual(page['record'], message)
+            self.assertFalse(page['sourceReleaseAllowed'])
+            self.assert_mcp_error(self.read_source_part(state, evidence, message, 1),
+                                  'native-source-part-unsupported')
+        self.assertEqual(receipt.read_bytes(), original)
 
     def test_app_message_records_fence_late_control_without_becoming_user_inputs(self):
         _, status, _ = self.app_message_contract()

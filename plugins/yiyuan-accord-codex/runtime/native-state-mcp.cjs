@@ -36,7 +36,7 @@ const TOOL = Object.freeze({
   inputSchema: {type: 'object', properties: {cwd: {type: 'string', minLength: 1, maxLength: 4096,
     description: 'Absolute existing workspace directory. Reconcile the cwd in the native Hook receipt or recovery locators: it keys task state and is the base for checkpoint file references, which may differ from the directory containing business files. Caller-selected scope, not host-attested current cwd; do not silently substitute another scope.'},
     includeContext: {type: 'boolean', description: 'Also read current Hook-bound context counters. Defaults to false. At the input read limit, capacityObservation may contain a response-boundary sample for recovery planning while the outer observation remains unknown.'},
-    includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
+    includeNativeInputs: {type: 'boolean', description: 'Read bounded evidence of captured and pending inputs. App delegation controls locate task text without adding user input or permission. The receipt stays unchanged.'},
     applicationGraph: {type: 'boolean', description: 'Show the reconciled task, files, open items and applicable next step. Previews can repeat. Check fileDetails for omissions and use ordinary inspection for full text.'},
     applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, use an exact saved workspace-relative path. This view shows task-level file links and omits open items.'},
     contextMaxAgeMs: CONTEXT_MAX_AGE,

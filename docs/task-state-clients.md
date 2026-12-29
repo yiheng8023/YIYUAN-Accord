@@ -275,6 +275,12 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 
 ## 已有输入依据下的原生 App 消息续轮
 
+**只改了时间，原来的分工去哪找？** 先在接收对话中查原委派与后来的更正。能直接核对文字任务时，用稿件、计算结果或确实需要暂停的理由验证接续。无需建立项目或拿一次工具调用充当成果。
+
+已有真人输入回执时，用当前实际目录调用 `inspect_task_state`，带上 `includeNativeInputs: true`。在返回的 `nativeInputEvidence.controls` 中按原顺序找 `type: "app-delegation"`。核对接收回合 `turnId`、消息 `itemId` 及声明的来源线程 `declaredSourceThreadId`。调用 `read_task_input` 时沿用目录和 `expectedReceiptEpoch`，在 `sourcePart` 传入这次的 `evidenceCursor`、该条的 `recordOffset` 和 `recordSha256`，以及 `partIndex: 0`。按返回的下一页读完本条正文。摘要不含正文，读取不带出发送方历史。
+
+这个列表只覆盖当前证据范围里能核实来源的收件记录。遇到最初建会话的委派、早于读取起点的消息或尚无真人回执时，在获准查看的接收线程用宿主活动查询，按回合、条目翻页。找到 `codex_app` 的入站原件，核消息编号和截断标记。无法核对的内容只阻止依赖它的动作。不得要求用户发一句话来制造回执。声明的来源、实际授权、仍在生效的暂停以及写权都要另核。
+
 正常完成后的 `app_tool_send_message` 轮次与容量重试不同。已有可核输入依据时，适配器联合核对原生启动归属、接收 turn/context/cwd/model，以及同轮 `codex_app/send_message_to_thread` 入站记录。发送方 root 可以不同于接收 turn；各轮完成事件必须保持其实际归属。仅有触发名称、XML 文本或普通 stdout 均不足以建立关联。带 `call_id` 的本地调用结果不能充当入站委派证明。
 
 该关联保留原输入 anchor、回执和人类文本 hash，不把工具正文转换为 `UserPromptSubmit` 或新的授权。原暂停、恢复隔离、权限、来源字节及提交前复核仍适用；调用者须核对消息的真实职责、已发生效果和必要授权。连续工具轮次及与合法容量重试的混合链均需完整有序证明，容量边的原错误与归属约束不变。

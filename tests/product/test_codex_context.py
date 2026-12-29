@@ -576,6 +576,11 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
     def test_delegation_reconciliation_before_first_bind_preserves_the_opening(self):
         self.check_origin_case('review-before-bind')
 
+    def test_delegated_origin_keeps_its_root_when_a_second_assignment_arrives(self):
+        for variant in ('next-delegation', 'wrong-delegation-close'):
+            with self.subTest(variant=variant), self.app_message_fixture() as case:
+                case.check_origin_case(variant)
+
     def test_tool_started_origin_requires_attributed_pair_and_real_user(self):
         for variant in ('paired', 'delegation', 'cold', 'retained-stream', 'next-human', *self.invalid, *self.foreign_edges):
             with self.subTest(variant=variant), self.app_message_fixture() as case:
@@ -610,7 +615,8 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
                 'receiver_turn_id': turn, 'receiver_message_id': data['id'],
                 'text': 'Sender history is only transport context.'}}
         done = dict(data, type='FunctionCallOutput')
-        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream', 'rebuild', 'review-before-bind'):
+        if variant in ('delegation', 'wrong-kind-payload', 'unknown-key', 'retained-stream',
+                        'rebuild', 'review-before-bind', 'next-delegation', 'wrong-delegation-close'):
             done['kind'] = 'delegation'
         if variant == 'wrong-kind':
             done['kind'] = 'message'
@@ -662,9 +668,38 @@ class ToolStartedInputTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertTrue(evidence['latestNativeInputsComplete'], evidence)
         self.assertEqual([(r['itemId'], r['promptSha256']) for r in evidence['records']],
                          [('actual-human', hashlib.sha256(prompt.encode()).hexdigest())])
+        messages = [c for c in evidence['controls'] if c['type'] == 'app-delegation']
+        self.assertEqual([c['itemId'] for c in messages], [data['id']])
+        if variant in ('paired', 'delegation'):
+            page = self.read_source_part(preview, evidence, messages[0], 0)['value']['input']
+            self.assertEqual(page['text'], 'Transport text for a separately authorized task.')
+            self.assertNotIn('Sender history', json.dumps(page))
+            self.assert_unchanged(before)
         self.assertEqual(evidence['pendingInputs'], [])
         contract = output_contract('Use real receipt', 'Wait')
         self.assert_bound(preview['epoch'], 0, **contract)
+        if variant in ('next-delegation', 'wrong-delegation-close'):
+            receipt, original = self.raw_receipt()
+            self._app_message_root = root if variant == 'next-delegation' else turn
+            self.append_app_message_edge('next-delegation')
+            if variant == 'wrong-delegation-close':
+                before = self.state_snapshot()
+                denied = self.bind_checkpoint(preview['epoch'], 1, **contract)
+                self.assert_mcp_error(denied, 'native-call-turn-conflict')
+                self.assert_unchanged(before)
+                return
+            self.params['arguments'].update(includeContext=True, includeNativeInputs=True)
+            result = self.inspect()['value']
+            evidence = result['checkpoint']['snapshot']['nativeInputEvidence']
+            self.assertEqual(len(evidence['records']), 1)
+            self.assertEqual([c['itemId'] for c in evidence['controls'] if c['type'] == 'app-delegation'],
+                             [data['id'], 'inbound-next-delegation'])
+            self.assert_observed(result['context'])
+            self.assertEqual(result['context']['conditions']['turnId'], 'next-delegation')
+            self.assert_bound(preview['epoch'], 1, **contract)
+            self.assertEqual(self.read_checkpoint()['revision'], 2)
+            self.assertEqual(receipt.read_bytes(), original)
+            return
         if variant == 'next-human' or variant in self.foreign_edges:
             saved = self.read_checkpoint()
             prior_receipt = self.read_receipt()

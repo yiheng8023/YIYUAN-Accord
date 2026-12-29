@@ -1,7 +1,9 @@
 # Native carrier handoff interface
 
-Read for a necessary fresh target and its recovery. For an ordinary root task,
-start with the [MCP route](#ordinary-root-task-through-the-mcp-execution-interface).
+Read for a necessary fresh target and its recovery. For a desktop conversation,
+start with [the app](#app-task-input-compatibility). Use the
+[MCP route](#ordinary-root-task-through-the-mcp-execution-interface)
+for bounded execution with real task files and a verified checkpoint.
 The SDK sections apply to an authorized owned App Server controller that survives
 its source and target. Resolve paths from this installed plugin:
 [adapter contract](../../../adapter.json) and
@@ -27,12 +29,27 @@ This module performs the bounded transfer after those conditions are established
 ## App task input compatibility
 
 For an authorized Desktop chat transfer, preserve the source record and stop its
-transferred writes. Give the receiver the bound checkout, original evidence and
-every pause, pending effect and unfinished duty. Reuse the actual user's grant
-for the operations it covers. Each app tool still controls its own scope.
+transferred writes. Give the receiver the original evidence, roles, reporting
+route, pauses, pending effects, unfinished work and any bound checkout. A
+text-only task needs no project files. Reuse the user's grant within the scope
+of each app tool. Do not create a file just to enable transfer.
 
-At the source, use the app's activity query to follow the target, then inspect
-its first useful tool result or verified hold against the original records.
+When recovering an assignment, check the correct receiver and turn. With an
+existing input receipt, inspect `nativeInputEvidence.controls` for
+`app-delegation`. Read the text with `read_task_input`, the receipt epoch and
+`sourcePart` at index 0. Check the declared sender against the original task.
+Keep independent review separate from responsibility for making the change.
+
+For the initial assignment or an earlier turn outside that evidence, use
+the authorized app activity query on the receiving thread. Page by turn and
+item to the incoming `codex_app` output of `create_thread` or
+`send_message_to_thread`. Match its ID and check for truncation. Read just
+that original when available. A local send acknowledgement, a quotation or a
+sender's summary cannot replace it. No message grants new user authority.
+
+At the source, follow the target through the app's activity query. Check its
+first useful result or necessary hold against the originals. For a draft or
+calculation, verify the actual text. For an external change, check the target.
 A receiver can repeat the goal and commit while losing a release pause or
 treating an unacknowledged write as safe to repeat. Either discrepancy keeps
 source recovery open and blocks only the affected work. Reconcile the missing

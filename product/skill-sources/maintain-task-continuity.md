@@ -12,10 +12,13 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 With or without a workspace, use authorized originals. A shared folder
 or recent chat cannot establish a handoff. Before loss or yielding,
 preserve decisions and sources, roles, workflow, pauses and pending effects.
+Keep a usable reference to the assignment and who receives the result.
+A later correction changes only the duties it covers.
 Allow for likely input and recheck on arrival. Prefer safe local recovery.
 If only a fresh receiver can help, initiate authorized handoff from this
 active task without waiting for a prompt. Trace dispatch to that receiver.
-Check receipt against linked originals for gaps and later corrections or withdrawals.
+Before release, compare what the receiver used with the latest originals.
+Check for missing instructions and later corrections or withdrawals in the queue.
 Recover gaps without asking users to repeat known facts. Hold only dependent
 actions. Keep unaffected commitments and pauses.
 Keep recovery until a verified sole writer takes over. Check the receiver's
