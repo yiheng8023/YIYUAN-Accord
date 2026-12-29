@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r406 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r407 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**交出的是哪项工作？** [Antigravity 的两种编排](../../research/evaluations/continuity-3325.md#team-scope-3325)分别涉及同一对话和项目阶段。复用获准的任务书、计划和进度。两端都要追到用户原任务交权后的实际续作。核对继任者、在途效果和更正去向，项目内轮换另记。
+**交出的是哪项工作？** [Antigravity 的桌面组队](../../research/evaluations/continuity-3325.md#team-scope-3325)已核实任务书修订、批准和开工。首次写入的路径拼错了会话编号，暂停消息也曾停在队列。沿实际派发、收件和最新任务查询核对更正及遗留效果。两端都要追到用户原任务交权后的实际续作。项目内轮换另记。
 
 **委托谁写，谁能看到，最后谁定？** [核稿人漏传分工](../../research/evaluations/continuity-3325.md#missing-brief-3325)后，换题核过[同一作者的三次交付判断](../../research/evaluations/continuity-3325.md#author-return-3325)。作者收到两种不同的旧结果，限看时暂扣，撤限后按原分工改对。独立客户端已补[三份正文的本地预览](../../research/evaluations/continuity-3325.md#receiver-messages-3325)。按实际收件权限复核整条原话、进度和后续工作。日常桌面的主动交接仍须另验。
 

@@ -104,6 +104,11 @@ For a multi-stage project, check whether the App or interactive CLI offers
 `/teamwork` on this plan. Reuse the user's decisions when scoping the work.
 Verify the approved brief, workspace, limits and tests before execution.
 An expanded command alone cannot authorize the project.
+Use the exact workspace and identifiers returned by the host.
+Never construct a path from conversation IDs. If a write is denied, leave
+that path alone. Where permitted, return the brief in the conversation.
+Keep answers and private notes out of a blind reviewer's first assignment.
+Check what the reviewer actually received before counting it as blind.
 
 Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
 Only the user's explicit `/<name>` can start one. A form or tool grant cannot replace it.
@@ -225,6 +230,10 @@ condition. Never invent a file or open unrelated history to enable transfer.
 
 Within Teamwork, compare the approved request, plan and progress with
 later corrections. Preserve pauses and pending effects across milestones.
+Queued corrections can still miss an active worker. Verify receipt by the
+affected worker before relying on a change. Use the original task handle
+to check background work. Recheck live tasks and pending writes after
+cancellation. An earlier start record can still show a running task.
 Check who owns the user's task after the change. A new Project Orchestrator
 may take over only a delegated part. Reuse the team's records without
 asking the user to rebuild them. Confirm the actual scope, sole writer and
