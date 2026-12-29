@@ -1039,7 +1039,7 @@ def _git(root, *args):
     return _bounded_git_bytes(root, ("--no-replace-objects", "--literal-pathspecs", *args), _LIMIT)
 
 
-def _batch_blobs(root, requests):
+def _batch_blobs(root, requests, *, blob_limit=_PACKAGE_BLOB_BYTES):
     encoded = [request.encode("utf-8") for request in requests]
     capture = _bounded_git_bytes(
         root, ("--no-replace-objects", "cat-file", "--batch"), _PACKAGE_BATCH_CAPTURE,
@@ -1055,7 +1055,7 @@ def _batch_blobs(root, requests):
         if len(fields) != 3 or fields[1] != b"blob":
             raise ValueError("invalid package batch object")
         size = int(fields[2])
-        if size < 0 or size > _PACKAGE_BLOB_BYTES or total + size > _PACKAGE_TREE_BYTES:
+        if size < 0 or size > blob_limit or total + size > _PACKAGE_TREE_BYTES:
             raise ValueError("package batch byte bound exceeded")
         content = capture[offset:offset + size]
         offset += size + 1
@@ -1066,6 +1066,25 @@ def _batch_blobs(root, requests):
     if offset != len(capture):
         raise ValueError("unexpected package batch suffix")
     return blobs, total
+
+
+def _read_oracle_files(root, paths, revision, candidate, review_files, read_blobs):
+    """Read full originals in case order, retaining only verified locators for this assessment."""
+    pending = {}
+    for path in paths:
+        for source in ((revision, candidate) if path in review_files else (revision,)):
+            locator = f"{source}:{path}"
+            if locator not in read_blobs:
+                pending[locator] = None
+    requests = list(pending)
+    width = _PACKAGE_TREE_BYTES // _LIMIT
+    for start in range(0, len(requests), width):
+        batch = requests[start:start + width]
+        if len(batch) == 1:
+            _git(root, "cat-file", "blob", batch[0])
+        else:
+            _batch_blobs(root, batch, blob_limit=_LIMIT)
+        read_blobs.update(batch)
 
 
 def _revision_package_snapshot(root, revision, package, budget):
@@ -2131,12 +2150,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         if key not in materials:
                             raise _CaseRejection("execution-dependency-changed")
                         reuse_issues.append("execution-dependency-changed")
-                    for path in case["oracleFiles"]:
-                        for source_revision in ([revision, subject["revision"]] if path in review_files else [revision]):
-                            locator = f"{source_revision}:{path}"
-                            if locator not in read_blobs:
-                                _git(root, "cat-file", "blob", locator)
-                                read_blobs.add(locator)
+                    _read_oracle_files(root, case["oracleFiles"], revision, subject["revision"],
+                                       review_files, read_blobs)
                     committed = candidate_time if same_commit else int(
                         _git(root, "show", "-s", "--format=%ct", revision).strip())
                     if at.timestamp() < committed:

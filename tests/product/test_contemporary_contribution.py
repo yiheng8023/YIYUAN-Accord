@@ -999,7 +999,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         def boundary(root, args, limit, stdin=None):
             if '--batch-check' in args:
                 seen_sizes[0] = True
-            if seen_sizes[0] and '--batch' in args:
+            # Only the object IDs from --batch-check belong to this budget.
+            if seen_sizes[0] and '--batch' in args and b':' not in stdin:
                 batch = stdin.decode().splitlines()
                 batches.append(batch)
             return actual(root, args, limit, stdin)
@@ -1026,7 +1027,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             def unavailable(root, args, limit, stdin=None):
                 if '--batch-check' in args:
                     seen_sizes[0] = True
-                if seen_sizes[0] and '--batch' in args and fail[0]:
+                if seen_sizes[0] and '--batch' in args and b':' not in stdin and fail[0]:
                     fail[0] = False
                     raise OSError('Synthetic failure at the external Git read boundary')
                 return actual(root, args, limit, stdin)

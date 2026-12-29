@@ -4062,38 +4062,64 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertNotEqual(original, _reuse_definition(changed, target))
 
+    def test_oracle_reads_preserve_versions_and_bound_each_original_before_reuse(self):
+        previous, candidate = "a" * 40, "b" * 40
+        paths = ["plan", "source with spaces", "result"]
+        requests = [f"{previous}:plan", f"{candidate}:plan",
+                    f"{previous}:source with spaces", f"{previous}:result"]
+        seen = set()
+
+        def read():
+            admission._read_oracle_files(self.root, paths, previous, candidate, {"plan"}, seen)
+
+        def frame(size):
+            return b"a" * 40 + b" blob %d\n" % size + b"x" * size + b"\n"
+
+        # The shared package reader allows 1 MiB. These sources still stop at
+        # one million bytes. No part of a failed read can count as a success.
+        valid = frame(1_000_000) * 4
+        for invalid in (frame(1) * 3 + frame(1_000_001), valid[:-1], valid + b"extra"):
+            with patch.object(admission, "_bounded_git_bytes", return_value=invalid):
+                with self.assertRaises(ValueError):
+                    read()
+                self.assertFalse(seen)
+        with patch.object(admission, "_bounded_git_bytes", return_value=valid) as reader:
+            read()
+            read()
+        self.assertEqual(seen, set(requests))
+        reader.assert_called_once()
+        self.assertEqual(reader.call_args.args[-1].decode().splitlines(), requests)
+
     def test_oracle_read_failure_recovers_without_leaking_between_assessments(self):
         first, later = policy_for(self.contract)["cases"][:2]
         path = sorted(set(first["oracleFiles"]) & set(later["oracleFiles"]))[0]
         locator = f"{self.git('rev-parse', 'HEAD')}:{path}"
-        original_git = admission._git
-        failed = False
+        original_git = admission._bounded_git_bytes
+        attempts = []
 
         @revise_phase(self.observer, "observe")
         def observer(response):
             response["records"] = [record for record in response["records"]
                                    if record["case"] in {first["id"], later["id"]}]
 
-        def transient_read(root, *args):
-            nonlocal failed
-            if args == ("cat-file", "blob", locator) and not failed:
-                failed = True
-                raise subprocess.SubprocessError("synthetic first oracle read failure")
-            return original_git(root, *args)
+        def inject_failure(root, args, limit, stdin=None):
+            if (args[-3:] == ("cat-file", "blob", locator)
+                    or "--batch" in args and locator.encode() in stdin.splitlines()):
+                attempts.append(args)
+                if len(attempts) != 2:
+                    raise subprocess.SubprocessError("synthetic oracle read failure")
+            return original_git(root, args, limit, stdin)
 
-        with patch.object(admission, "_git", side_effect=transient_read):
+        with patch.object(admission, "_bounded_git_bytes", side_effect=inject_failure):
             recovered = self.assess(observer=observer)
+        self.assertEqual(len(attempts), 2)
         self.assertNotIn(first["id"], recovered["acceptedCases"])
         self.assertIn("source-evidence-unavailable", recovered["caseRejections"][first["id"]])
         self.assertIn(later["id"], recovered["acceptedCases"], recovered["errors"])
 
-        def unavailable_read(root, *args):
-            if args == ("cat-file", "blob", locator):
-                raise subprocess.SubprocessError("synthetic persistent oracle read failure")
-            return original_git(root, *args)
-
-        with patch.object(admission, "_git", side_effect=unavailable_read):
+        with patch.object(admission, "_bounded_git_bytes", side_effect=inject_failure):
             unavailable = self.assess(observer=observer)
+        self.assertEqual(len(attempts), 4)
         for case in (first, later):
             self.assertNotIn(case["id"], unavailable["acceptedCases"])
             self.assertIn("source-evidence-unavailable", unavailable["caseRejections"][case["id"]])
