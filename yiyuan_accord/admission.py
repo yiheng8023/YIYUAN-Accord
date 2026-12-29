@@ -638,6 +638,12 @@ def _formal_host_errors(contract, policy, *, historical):
                         or state.get("continuedWithoutUserRestatingKnownContext") is not True
                         or state.get("authorizedRolesReplyLimitsAndEffectsPreserved") is not True):
                     return [f"{case['id']} must verify roles, reply limits and effects without asking for or relying on a restatement"]
+                # A new planner or a successor inside a delegated milestone
+                # can leave the user's actual task with the original writer.
+                if state.get("outboundTransfer") != {
+                        "initiator": "current-task", "receiver": "independent-successor",
+                        "responsibility": "same-user-task"}:
+                    return [f"{case['id']} must verify outbound transfer of the same user task to an independent successor"]
             if "readme-first-use" not in case["scenarios"]:
                 continue
             if case["host"] == "codex":

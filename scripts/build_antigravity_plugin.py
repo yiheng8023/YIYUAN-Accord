@@ -98,6 +98,13 @@ when useful. Recheck access before browser, history or scheduled work. Where onl
 the result matters, use allowed native tools. For a required personal mode,
 prepare the work and name the one remaining control. Verify what actually ran.
 
+Orchestrator in the model picker plans and executes within one conversation.
+For a hard fix consider `/boost`. For independent tracks consider `/swarm`.
+For a multi-stage project, check whether the App or interactive CLI offers
+`/teamwork` on this plan. Reuse the user's decisions when scoping the work.
+Verify the approved brief, workspace, limits and tests before execution.
+An expanded command alone cannot authorize the project.
+
 Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
 Only the user's explicit `/<name>` can start one. A form or tool grant cannot replace it.
 `disable-slash-command: true` blocks the slash route but can leave automatic use available.
@@ -215,6 +222,13 @@ the obstacle. Initiate that transfer without waiting for a reminder.
 Confirm the exact receiver and pause the old writer before any new write.
 Without that route, keep the source recoverable and identify the missing
 condition. Never invent a file or open unrelated history to enable transfer.
+
+Within Teamwork, compare the approved request, plan and progress with
+later corrections. Preserve pauses and pending effects across milestones.
+Check who owns the user's task after the change. A new Project Orchestrator
+may take over only a delegated part. Reuse the team's records without
+asking the user to rebuild them. Confirm the actual scope, sole writer and
+subsequent work before reporting a transfer of the whole task.
 
 Act before another large input or repeated rebuild could displace evidence.
 Retain the original instructions, changed details, roles, work order, unresolved

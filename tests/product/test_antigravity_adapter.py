@@ -1389,6 +1389,9 @@ async function scenario(mode) {
                 files = builder.build_package_files(delivery=delivery)[-1]
                 reference = files["skills/coordinate-capabilities/references/native-capabilities.md"]
                 self.require(" ".join(reference.decode().split()),
+                             "Orchestrator in the model picker plans and executes within one conversation.",
+                             "Verify the approved brief, workspace, limits and tests before execution.",
+                             "An expanded command alone cannot authorize the project.",
                              "Name who decides and who may edit.",
                              "Check the actual delegation prompt",
                              "Keep restricted notes out",
@@ -1398,6 +1401,8 @@ async function scenario(mode) {
                              "Keep an allowed internal reply distinct from a ban on external sends.",
                              "Do not prohibit the return route you need.")
                 self.require(" ".join(files[builder.CONTINUITY_SKILL].decode().split()),
+                             "Within Teamwork, compare the approved request, plan and progress",
+                             "A new Project Orchestrator may take over only a delegated part.",
                              "Keep unknown delivery distinct from confirmed failure.",
                              "Check who can see replies, errors and summaries.",
                              "Use a permitted private route only after verifying its audience.",

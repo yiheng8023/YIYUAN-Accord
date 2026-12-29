@@ -430,6 +430,22 @@ class FormalHostTests(unittest.TestCase):
                         self.assertIn("restatement", str(admission_contract_errors(contract)))
                 state[key] = True
 
+    def test_outbound_transfer_preserves_the_subject_of_responsibility(self):
+        expected = {"initiator": "current-task", "receiver": "independent-successor",
+                    "responsibility": "same-user-task"}
+        for scope in ("v33-autonomous-continuity", "v33-ag-continuity"):
+            contract, _, cases = self.copy_scope(scope)
+            case, = (c for c in cases if "transfer-writer" in c["scenarios"])
+            state = case["expected"]["poststate"]["continuity"]
+            self.assertEqual(state.pop("outboundTransfer"), expected)
+            self.assertEqual(admission_contract_errors(contract, historical=True), [])
+            self.assertIn("outbound transfer", str(admission_contract_errors(contract)))
+            for change in ({"initiator": "operator"}, {"receiver": "same-conversation"},
+                           {"responsibility": "project-milestone"}, {"responsibility": None}):
+                with self.subTest(scope=scope, change=change):
+                    state["outboundTransfer"] = {**expected, **change}
+                    self.assertIn("outbound transfer", str(admission_contract_errors(contract)))
+
     def test_protocol_recovery_cannot_migrate_to_the_desktop(self):
         protocol = next(o for o in self.a05["outcomeObligations"]
                         if o["id"] == "a05-ag-protocol-authorizedRecoveryVerified")

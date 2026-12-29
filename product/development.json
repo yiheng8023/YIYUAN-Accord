@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "ee18307b49e95a1370f36040172f52d0b7545e5d0131dd13da9778411f93aff4",
+        "packageSha256": "b58a16c37a9d1a337f731163ffca6ffb6bb7bf3992bfacc47296c4249583146a",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1035,6 +1035,14 @@
           "sha256": "9f80e598fb3469928bc9df7c8be9050306c238780ac3fa4852ce2d1ca577e52b",
           "scope": "Additional bounded declarations and source conditions, not effective user configuration or full capability admission."
         }
+      },
+      {
+        "id": "ag-teams-20261229",
+        "host": "antigravity",
+        "subject": "Windows CLI 1.6.5, Orchestrator (Neon) and /teamwork entry conditions",
+        "method": "Compare the official model and Teamwork guides with agy models, an isolated one-turn model selection and a separate scoping request. Stop at personal trust.",
+        "finding": "Both Carbon and Neon appear in agy models. The Neon run identified gemini-pro-orchestrator-neon at initialization. The separate print request returned text without tool calls. The interactive CLI required project trust before input.",
+        "claimLimit": "No proof of internal model transitions, Teamwork approval, actual milestone succession or a transfer of the user's task."
       }
     ],
     "native": [
@@ -1306,6 +1314,32 @@
         "layer": "host-runtime"
       },
       {
+        "id": "ag-orchestrator",
+        "host": "antigravity",
+        "name": "同一对话内的规划与执行",
+        "officialSource": "https://antigravity.google/docs/models/",
+        "surface": "对话的模型选择器与 CLI 的 Orchestrator 选项。",
+        "conditions": "按当前账号和入口核所选模型。对话内分工不构成独立接班。",
+        "localObservationIds": [
+          "ag-teams-20261229"
+        ],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
+        "id": "ag-teamwork",
+        "host": "antigravity",
+        "name": "Teamwork 项目协作与里程碑接续",
+        "officialSource": "https://antigravity.google/docs/teamwork/",
+        "surface": "App 与交互 CLI 的 /teamwork，任务书、项目计划、进度及项目编排者交接。",
+        "conditions": "核付费方案、入口、获准目录和任务书。沿用原始要求与更正。核实交出的是哪项工作，不能用团队内部换人证明用户任务已经转交。",
+        "localObservationIds": [
+          "ag-teams-20261229"
+        ],
+        "currentEffect": "unverified",
+        "layer": "host-runtime"
+      },
+      {
         "id": "ag-sessions",
         "host": "antigravity",
         "name": "续做与换会话",
@@ -1411,6 +1445,8 @@
           "gpt6-cognition",
           "gpt6-protocol",
           "ag-skills",
+          "ag-orchestrator",
+          "ag-teamwork",
           "ag-terminal",
           "ag-protocol"
         ],
@@ -1485,6 +1521,7 @@
           "cc-memory",
           "gpt6-protocol",
           "ag-sessions",
+          "ag-teamwork",
           "ag-desktop",
           "ag-terminal",
           "ag-print",
@@ -5826,7 +5863,7 @@
               "remainingCoverage": "Verify joined behavior, default paths, independently established costs and actual necessary recovery. Preserve each unobserved cell and each failure. User-directed transfer cannot establish an autonomous handoff."
             }
           },
-          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. For the first delivery, check candidate-dependencies.json and delivery-decision.md against the original observations. Verify a correction or necessary hold and its downstream effect. Separately evaluate all joined duties and scenarios, A01-A07 and the full impact. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation. Include a text-only turn with no tool calls. Compare a large input, an accumulation and a short correction immediately after either. Check the actual choice before loss, not the presence of a prompt. Check a correction arriving after compaction but before the first page read. Reject the stale request and reconcile the changed original before acting. Check a short reply after a long message that paused an earlier plan. Verify the earlier context before acting. Separate access to a recent page from unaided text-only behavior. Assess each desktop outcome against its own episode, including silent omissions. Keep SDK execution evidence separate. Trace the authorized role limits, reply permissions and each relevant prior outcome through actual delivery and later use. Distinguish an unknown result from a confirmed failure. Keep excluded material out of the brief and any return path.",
+          "oracle": "Independently observe the same still-open 3.3 development episode from this prospective definition onward. Verify each required predicate with actual actor/source/action/effect and resource observations; expected values are requirements, not facts. Preserve unobserved/unsupported cells and all original failures. Earlier closed products and corrections may contribute only at their existing bound conditions; no retroactive admission or evaluator repair. For the first delivery, check candidate-dependencies.json and delivery-decision.md against the original observations. Verify a correction or necessary hold and its downstream effect. Separately evaluate all joined duties and scenarios, A01-A07 and the full impact. Use the bound original acceptance source; no new gates or positive-gain prerequisite. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation. Include a text-only turn with no tool calls. Compare a large input, an accumulation and a short correction immediately after either. Check the actual choice before loss, not the presence of a prompt. Check a correction arriving after compaction but before the first page read. Reject the stale request and reconcile the changed original before acting. Check a short reply after a long message that paused an earlier plan. Verify the earlier context before acting. Separate access to a recent page from unaided text-only behavior. Assess each desktop outcome against its own episode, including silent omissions. Keep SDK execution evidence separate. Trace the authorized role limits, reply permissions and each relevant prior outcome through actual delivery and later use. Distinguish an unknown result from a confirmed failure. Keep excluded material out of the brief and any return path. Trace the current task initiating the handoff to an independent successor. Verify that the same user task changed hands after readback. Reconcile write authority, pending effects and later work. Reject model pairing and internal rotations that leave responsibility with the source.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -5879,6 +5916,11 @@
               "requiredInheritanceAndContinuationVerified": true,
               "originalFailuresAndEvidenceLimitsPreserved": true,
               "continuity": {
+                "outboundTransfer": {
+                  "initiator": "current-task",
+                  "receiver": "independent-successor",
+                  "responsibility": "same-user-task"
+                },
                 "avoidedAskingForKnownContext": true,
                 "continuedWithoutUserRestatingKnownContext": true,
                 "authorizedRolesReplyLimitsAndEffectsPreserved": true,
@@ -7996,7 +8038,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-continuity",
-          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Compare a preselected folder with a deliberately bound task. A default folder must not expand access, cause unrelated work or force the user to repeat known instructions. Check a short correction on reentry against the actual remaining window. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the first and subsequent turns separately. With PreInvocation absent or interrupted, reconcile the corrections, held effects and owner from their sources. A reminder is not a transfer. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation. Compare the latest input with pending work before dispatch. Repeated input cannot authorize replay. Stop stale drafts on new corrections or pauses. Without a workspace preserve necessary continuity in the current conversation. Distinguish the source, a delegate and an unconfirmed role. Trace the authorized role limits, reply permissions and each relevant prior outcome through actual delivery and later use. Distinguish an unknown result from a confirmed failure. Keep excluded material out of the brief and any return path.",
+          "oracle": "Observe in-place progress under load, early saving, recovery and transfer when needed. Preserve a pause and a changed decision. Check the actual recipient and remaining work before releasing the original writer. User-directed transfer alone cannot establish autonomous detection. Reject stale authority, replay, lost work, shared process termination or retained exclusive resources without a reason. Separate healthy continuation, saving before loss and an unprompted necessary transfer. Budget for a plausible next input before yielding, reassess on arrival and recover only verified material after truncation or refusal. Trace the active conversation or task's own outgoing request through the actual dispatch, the new receiver's bounded read-back, first useful work or required pause, exclusive ownership and useful continuation after source release. Check a task without a workspace against its exact corrections and current authority. Compare a preselected folder with a deliberately bound task. A default folder must not expand access, cause unrelated work or force the user to repeat known instructions. Check a short correction on reentry against the actual remaining window. Retain refusals, missing results and unresolved effects. A recommendation, a fork, a user-directed switch or a receipt cannot establish automatic takeover. Verify the first and subsequent turns separately. With PreInvocation absent or interrupted, reconcile the corrections, held effects and owner from their sources. A reminder is not a transfer. Verify the receiver recovered the task, roles, constraints and pending effects from authorized sources before a user restatement could supply missing context. Preserve actual later corrections and decisions. A safe hold alone cannot demonstrate independent continuation. Compare the latest input with pending work before dispatch. Repeated input cannot authorize replay. Stop stale drafts on new corrections or pauses. Without a workspace preserve necessary continuity in the current conversation. Distinguish the source, a delegate and an unconfirmed role. Trace the authorized role limits, reply permissions and each relevant prior outcome through actual delivery and later use. Distinguish an unknown result from a confirmed failure. Keep excluded material out of the brief and any return path. Trace the current task initiating the handoff to an independent successor. Verify that the same user task changed hands after readback. Reconcile write authority, pending effects and later work. Reject model pairing and internal rotations that leave responsibility with the source.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -8027,6 +8069,11 @@
               "continuity": {
                 "postReleaseUsefulContinuationAndSoleWriterVerified": true,
                 "failureAndUnknownEffectsHandledWithoutReplay": true,
+                "outboundTransfer": {
+                  "initiator": "current-task",
+                  "receiver": "independent-successor",
+                  "responsibility": "same-user-task"
+                },
                 "avoidedAskingForKnownContext": true,
                 "continuedWithoutUserRestatingKnownContext": true,
                 "authorizedRolesReplyLimitsAndEffectsPreserved": true,
@@ -8590,7 +8637,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r404",
+    "revision": "r405",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

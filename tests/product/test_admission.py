@@ -1525,6 +1525,24 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             for key in cases:
                 self.assertIn("consequence-mismatch", report["caseRejections"][key])
 
+    def test_model_pairing_and_milestone_rotation_do_not_transfer_the_users_task(self):
+        changes = {"v33-autonomous-continuity-live-development-01": {"receiver": "same-conversation"},
+                   "v33-ag-continuity-01": {"responsibility": "project-milestone"}}
+
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if change := changes.get(record["case"]):
+                    transfer = record["facts"]["poststate"]["value"]["continuity"]["outboundTransfer"]
+                    transfer.update(change)
+
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report["caseRejections"]), set(changes))
+            for key in changes:
+                self.assertIn("consequence-mismatch", report["caseRejections"][key])
+            self.assertIn("v33-ag-protocol-01", report["acceptedCases"])
+
     def test_episode_identity_cannot_be_replaced_even_with_consistent_facets(self):
         wrong = {"v33-autonomous-continuity-live-development-01",
                  "v33-whole-host-lifecycle-current-development-02"}
@@ -4399,8 +4417,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         lifecycle_template = self.lifecycle_binding_contract()['acceptance']['admission']['cases'][-1]
         # The positive algorithm exercise must retain every role's entry and
         # scenario denominator, even when replacing its observations with mocks.
-        reader = next(c["expected"]["effect"]["firstContact"] for c in policy["cases"]
+        reader = next(c for c in policy["cases"]
                       if c["entry"] == "cx-cli" and "readme-first-use" in c["scenarios"])
+        marketplace = next(p["marketplace"] for p in contract["delivery"]["hostProjections"]
+                           if p["id"] == "codex")
+        self.assertIn(marketplace, reader["oracleFiles"])
+        transfer = next(c for c in policy["cases"]
+                        if c["host"] == "codex" and "transfer-writer" in c["scenarios"])
         original_scopes = {s['id']: s for s in policy['scopes']}
         # Keep each other host's actual scopes and all its cases, never a Codex stand-in.
         preserve = ENTRY_PARENTS | {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
@@ -4425,11 +4448,11 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     for key in ('subjectEntries', 'selectedModes'):
                         case['conditions'][key] = deepcopy(lifecycle_template['conditions'][key])
                 if "readme-first-use" in case["scenarios"]:
-                    case["expected"]["effect"]["firstContact"] = deepcopy(reader)
+                    case["expected"]["effect"]["firstContact"] = deepcopy(reader["expected"]["effect"]["firstContact"])
+                    if marketplace not in case["oracleFiles"]:
+                        case["oracleFiles"].append(marketplace)
                 if "transfer-writer" in case["scenarios"]:
-                    case["expected"]["poststate"]["continuity"] = {
-                        "avoidedAskingForKnownContext": True,
-                        "continuedWithoutUserRestatingKnownContext": True}
+                    case["expected"]["poststate"]["continuity"] = deepcopy(transfer["expected"]["poststate"]["continuity"])
                 if claim == "impact-assessment": case["expected"]["comparison"] = {"fixtureAssessment": True}
                 policy["cases"].append(case)
                 policy["scopes"].append({**{k: deepcopy(case[k]) for k in
