@@ -8341,7 +8341,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       requiresPairedUsage = true;
       typedUsage = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
         (!latestToken || at >= latestToken.sampleAtMs) &&
-        nativeExecutionRecord(line, binding, binding.turnId, currentRoot)
+        nativeRootUsage(line, binding, binding.turnId, currentModel, currentRoot)
         ? {at, spanStart, offset: row.offset, usage: line.payload.usage} : null;
       if (!typedUsage) latestToken = null;
       pendingGeneration = 'native-response-usage-unmatched';

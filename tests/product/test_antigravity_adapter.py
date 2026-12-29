@@ -562,7 +562,17 @@ async function exercise(scenario) {
         self.assertIn("authorized receiver", advice(initialNumSteps=5, **no_folder, lastUserInput="a" * 65536))
         self.assertIn("source", advice(rootConversationId="PRIVATE-parent"))
         for n in (8, 32, 128):
-            self.assertIn("preserve", advice(invocationNum=n))
+            progress = advice(invocationNum=n)
+            self.assertIn("preserve", progress)
+            self.assertIn("latest input", progress)
+            self.assertIn("stale drafts", progress)
+            self.assertIn("unknown", progress)
+            self.assertIn("independent work", progress)
+        for root in ("PRIVATE-parent", None):
+            limited = advice(invocationNum=8, rootConversationId=root, **no_folder)
+            self.assertIn("no takeover", limited)
+            self.assertIn("pauses", limited)
+            self.assertNotIn("authorized receiver", limited)
         for n in (-1, 2, 7, 9, 16, 31, 33, 127, 129, 2**53):
             self.assertEqual(run({**event, "invocationNum": n}), {})
         # The hint concerns UTF-8 input size, not context capacity or JSON escaping.

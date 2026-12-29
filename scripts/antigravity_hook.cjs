@@ -36,6 +36,10 @@ function guidance(event) {
     }
     if (large) lines.push('Large input. Check completeness and preserve prior decisions.');
     lines.push('Check pending writes and the actual target before retrying. A new approval cannot settle an unknown earlier result. Respect refusals. Continue independent work.');
+  } else {
+    // A steering message may have arrived during the turn. The host can
+    // also repeat the same prompt, so never infer a fresh instruction here.
+    lines.push('Recheck latest input and pauses. Hold stale drafts. Resolve unknown effects before retry. Continue independent work.');
   }
   if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
 
@@ -47,7 +51,7 @@ function guidance(event) {
     const location = noWorkspace && (!opening || large || event.initialNumSteps > 1)
       ? ' in this conversation without creating files' : '';
     lines.push('Before loss, preserve goal, authority, roles, pauses, pending effects and next step' + location +
-      '. If needed, send to an authorized receiver. Retain the source until read-back and sole writer checks. Verify work after release.');
+      '. Transfer only if needed. Verify an authorized receiver, read-back and sole writer before release, then verify continued work.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

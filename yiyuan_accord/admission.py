@@ -228,10 +228,17 @@ def _source_outcome(facts, pointer, episode):
 def _case_supports_obligation(case, obligation, applicability, supplemental):
     key = obligation["id"]
     material = applicability.get(case["id"], {})
-    if (key not in material.get("unsupportedOutcomes", [])
-            and (_outcome_value(case["expected"], obligation["pointer"]) is True
-                 or key in material.get("derivedOutcomes", []))):
+    # A separate execution can add evidence for a missing outcome. It cannot
+    # override a negative or unresolved finding about this particular case.
+    if key in material.get("unsupportedOutcomes", ()):
+        return False
+    if (_outcome_value(case["expected"], obligation["pointer"]) is True
+            or key in material.get("derivedOutcomes", ())):
         return True
+    # The A05 supplement runs on cx-sdk in a distinct episode. Keep that
+    # observation in obligationEvidence without attributing it to the desktop.
+    if case["entry"] == "cx-desktop" and key in _SUPPLEMENTAL_CONTINUITY_POLICY["obligations"]:
+        return False
     return any(row.get("baseCase") == case["id"] and key in row["supportedObligations"]
                for row in supplemental.values())
 

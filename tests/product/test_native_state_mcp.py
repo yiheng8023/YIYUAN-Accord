@@ -6355,6 +6355,28 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         self.assertFalse(grown['sourceReleaseAllowed'])
         self.assert_unchanged(state_before)
 
+    def test_assessment_only_pairs_usage_from_the_current_model(self):
+        self.native_context(v2=True)
+        assessment = self.current_assessment()
+        self.params['arguments']['contextAssessment'] = assessment
+        before = self.state_snapshot()
+        for model, total, decision in (
+            ('other-model', 4000, 'reassess'),
+            (self.turn_metadata['model'], 9000, 'prepare-handoff'),
+        ):
+            with self.subTest(model=model):
+                event = self.response_usage_record(self.turn_metadata['turn_id'], total)
+                event['payload']['model'] = model
+                self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **event})
+                self.append_context_usage(total, event['payload']['usage'])
+                inspection = self.inspect()['value']
+                result = inspection['contextAssessment']
+                self.assertFalse(result['sourceReleaseAllowed'])
+                self.assertEqual(result['decision'], decision)
+                if decision == 'reassess':
+                    self.assert_unknown(inspection['context'], 'native-response-usage-unmatched')
+        self.assert_unchanged(before)
+
     def test_context_assessment_separates_expected_input_from_existing_tail(self):
         self.native_context()
         assessment = self.current_assessment()

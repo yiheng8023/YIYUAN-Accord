@@ -281,7 +281,8 @@ drafts. A delegated or unknown role grants no takeover. If work might be lost
 and there is no workspace, preserve what the next worker needs in the same
 conversation. Keep the current writer unless a verified receiver takes over.
 Long turns get progress checks at invocations 8, 32, 128 and each fourfold
-increase. These are reminders. Remaining context is unknown from these fields.
+increase. Recheck changes and pauses before retrying or handing off.
+The hook cannot tell whether a prompt is new or how much context remains.
 Malformed events and events over 1 MiB produce no guidance.
 It saves no prompt or transcript and does not change permissions or restart work.
 If unavailable or disabled, preserve that choice. Use the rule and Skills and

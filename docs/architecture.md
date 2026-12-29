@@ -457,7 +457,10 @@ signals. It checks the UTF-8 size of the latest text when supplied. At
 64 KiB it prompts an early completeness check. The JSON event limit is
 1 MiB including encoding overhead. Neither limit estimates model capacity.
 Within a long turn the hook checks progress at invocation numbers 8, 32,
-128 and each fourfold increase, spacing out persistent reminders.
+128 and each fourfold increase, spacing out persistent reminders. At these
+checks, compare the latest input and pauses with work in flight, resolve
+unknown effects before retrying and continue independent work. The checks
+cannot intercept an action between invocations.
 The [host fields](https://antigravity.google/docs/hooks/) describe the latest
 prompt. They do not prove it arrived since the last check. Compare it with the
 current instructions and any handoff draft before sending or acting. Preserve

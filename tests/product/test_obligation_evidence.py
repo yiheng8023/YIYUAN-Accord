@@ -1205,8 +1205,22 @@ class ObligationEvidenceTests(unittest.TestCase):
                 self.assertEqual(supported, [] if stage else sorted(a._SUPPLEMENTAL_CONTINUITY_POLICY['obligations']),
                                  report.get('obligationEvidenceRejections'))
                 if not stage:
-                    with patch.dict(self.supplement(report), supportedObligations=supported[:1]):
-                        self.check_links(contract, report, supported[0], [case['id']], False)
+                    # An intact SDK chain remains available to review, but a
+                    # different execution cannot establish a desktop outcome.
+                    self.assertTrue(set(supported) <= set(self.missing(report, 'A05')))
+                    base = case['id']
+                    for key in supported:
+                        with self.subTest(outcome=key):
+                            self.check_links(contract, report, key, [base], False)
+                            row = {'case': base, 'obligation': key, 'criterion': obligation(contract, key)['source']}
+                            facts = {'contemporary': {'derivedOutcomes': [row]}, 'derivedOutcomes': [key]}
+                            with patch.dict(report, currentApplicability={base: facts}):
+                                self.check_links(contract, report, key, [base], True)
+                                with patch.dict(self.supplement(report), supportedObligations=[key]):
+                                    self.check_links(contract, report, key, [base], False)
+                                facts.clear()
+                                facts['unsupportedOutcomes'] = [key]
+                                self.check_links(contract, report, key, [base], False)
 
     @with_fixture_history
     def test_a01_v3_source_grounded_requirements_support_only_existing_leaf(self):
@@ -1217,6 +1231,10 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertEqual(leaf.get('supportedObligations'), ['a01-ambiguous-goal-to-requirements'])
         self.assertNotIn('evidenceKind', leaf)
         self.assertNotIn('a01-ambiguous-goal-to-requirements', self.missing(report, 'A01'))
+        key, base = leaf['supportedObligations'][0], case['id']
+        self.check_links(contract, report, key, [base], True)
+        with patch.dict(report, currentApplicability={base: {'unsupportedOutcomes': [key]}}):
+            self.check_links(contract, report, key, [base], False)
         self.assertFalse(report['candidateEligible'])
 
     def check_goal(self, change):
