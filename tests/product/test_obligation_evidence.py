@@ -3,11 +3,12 @@ import copy
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import hashlib
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tests.product import test_admission as fixtures
+from tests.product import test_admission as fixtures, test_development
 from tests.product.test_admission import admission_row, policy_for, with_fixture_history
 from yiyuan_accord import admission as a, development as d
 
@@ -988,6 +989,76 @@ class ObligationEvidenceTests(unittest.TestCase):
         check([], False)
 
     @with_fixture_history
+    def test_graph_rechecks_independent_current_observation_after_repinning(self):
+        contract, observer = self.correction_fixture()
+        admission = self.assess(contract, observer)
+        current = self.supplement(admission)['current']
+        key = 'a04-actual-retroactive-correction'
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        report, view = test_development.ReleaseGraphTests()._observation(
+            current['subject'], contract['delivery']['version'], packages, [])
+        report.update(productId=contract['productId'], evidenceAdmission=admission)
+        view.update(caseBindings={}, obligationToCase={key: []}, observedObligations=[key],
+                    candidateEligible=False, progress=admission['progress'])
+        run = self.root.parent
+
+        def pin(name, record):
+            data = json.dumps(record).encode()
+            (run / name).write_bytes(data)
+            return hashlib.sha256(data).hexdigest()
+
+        def graph():
+            view['reportSha256'] = pin('report.json', report)
+            return d.query_release_graph(self.root, run=run, report_sha256=view['reportSha256'],
+                                         readback_sha256=pin('readback.json', view), focus=key)
+
+        original = graph()
+        self.assertTrue(original['valid'], original.get('error'))
+        node = next(row for row in original['nodes'] if row['id'] == 'obligation:' + key)
+        self.assertEqual(node['properties']['state'], 'supported')
+        missing = dict(current['context'])
+        del missing['authority']
+        for change in ({'maxAgeSeconds': True}, {'maxAgeSeconds': 0}, {'context': missing}):
+            with self.subTest(change=change), patch.dict(current, change):
+                altered = graph()
+                self.assertFalse(altered['valid'])
+                self.assertEqual(altered['nodes'], [])
+                with self.assertRaisesRegex(ValueError, 'current observation'):
+                    d._release_relations(contract, admission, view)
+
+    @with_fixture_history
+    def test_supplement_observation_shape_is_checked_without_expiring_history(self):
+        contract, observer = self.correction_fixture()
+        report = self.assess(contract, observer)
+        leaf = self.supplement(report)
+        current = leaf['current']
+        key, = leaf['supportedObligations']
+        check = partial(self.check_links, contract, report, key, [])
+        limit = policy_for(contract)['reviewMaxAgeSeconds']
+        for age in (1, limit):
+            with self.subTest(age=age), patch.dict(current, observedAt='2000-01-01T00:00:00Z', maxAgeSeconds=age):
+                check(True)
+        for field in ('observedAt', 'maxAgeSeconds', 'context'):
+            with self.subTest(missing=field), patch.dict(current):
+                del current[field]
+                check(False)
+        for field, invalid in (
+                ('maxAgeSeconds', (True, 0, -1, 1.0, '1', limit + 1)),
+                ('observedAt', (None, True, 'invalid', '2020-01-01T00:00:00')),
+                ('context', (None, {}, dict(current['context'], other=['actual']))),
+                ('extra', (True,))):
+            for value in invalid:
+                with self.subTest(field=field, value=value), patch.dict(current, {field: value}):
+                    check(False)
+        for refs in ([], 'actual', [' '], [True], [{}], ['actual', 'actual']):
+            with self.subTest(refs=refs), patch.dict(current['context'], authority=refs):
+                check(False)
+        # A source may serve all four fields, but their distinct keys must
+        # fit in the same bounded source table.
+        with patch.dict(current['context'], authority=[str(i) for i in range(128)]):
+            check(False)
+
+    @with_fixture_history
     def test_graph_checks_rejected_supplements_by_witness_id(self):
         contract, observer = self.correction_fixture()
         report = self.assess(contract, observer)
@@ -1082,6 +1153,9 @@ class ObligationEvidenceTests(unittest.TestCase):
             lambda w: w['quality'].pop(), lambda w: w['sourceEpochs'][0]['differences'].clear(),
             lambda w: w['sourceEpochs'][0]['normativeDifferences'].clear(),
             lambda w: w['current'].update(observedAt='2000-01-01T00:00:00Z'),
+            lambda w: w['current'].update(maxAgeSeconds=True),
+            lambda w: w['current']['context'].pop('authority'),
+            lambda w: w['current']['context'].update(authority=['native-load']),
             lambda w: w['reviewBundle']['reviews'].pop()]
         for i, change in enumerate(changes):
             with self.subTest(i=i), self.history():

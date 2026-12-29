@@ -237,8 +237,12 @@ def _remote_recipient(actor, case, identity):
         return False
     entry = actor["entry"]
     profile = actor.get("profile", {})
-    return (entry in _case_subject_entries(case) and "remote" in _case_selected_modes(case).get(entry, ())
-            and isinstance(profile, dict) and actor.get("mode", profile.get("mode")) == "remote"
+    modes = _case_selected_modes(case).get(entry, ())
+    # Omission is unambiguous only for a communication-only selection.
+    # This exception to ownership checks supplies no observation of the link.
+    default = "remote" if len(modes) == 1 else None
+    return (entry in _case_subject_entries(case) and "remote" in modes
+            and isinstance(profile, dict) and actor.get("mode", profile.get("mode", default)) == "remote"
             and profile.get("mode", "remote") == "remote"
             and _identity_matches(actor, {**identity, "entry": entry}))
 
@@ -265,7 +269,7 @@ _EXECUTION_SETTINGS = frozenset({
 })
 
 
-def _source_roles_match(value, case, identity, choices, executor, observer):
+def _source_roles_match(value, case, identity, choices, participants):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
     entry = case["entry"]
@@ -279,6 +283,7 @@ def _source_roles_match(value, case, identity, choices, executor, observer):
     subjects = [subject] if subject else _case_subject_entries(case)
     fields = _EXECUTION_SETTINGS | (execution.keys() - {"worker"})
     actor_fields = _EXECUTION_SETTINGS | worker.keys() | {"actor"}
+    executor, observer = participants["executor"], participants["carrier"]
     if not worker and not subject and subjects == [entry]:
         # Only a single execution shares its settings with the observing entry.
         executor = observer
@@ -290,15 +295,32 @@ def _source_roles_match(value, case, identity, choices, executor, observer):
     def matches(role, expected):
         return _identity_matches(role, {**identity, "entry": expected})
 
-    def executor_matches(actor):
-        if (not any(matches(actor, candidate) for candidate in subjects)
-                or not _narrow_executors(choices, actor, "entry")
+    def actor_matches(actor, sites, bound, keys):
+        if (not isinstance(actor, dict) or not _narrow_executors(sites, actor, "entry")
                 or "actor" in actor and not _execution_id(actor["actor"])):
             return False
-        # Flat and profiled declarations describe one executor in this observation.
-        direct = {key: actor[key] for key in actor.keys() & actor_fields}
-        return (_merge_executor_fields(executor, direct)
-                and _merge_executor_fields(executor, actor.get("profile", {})))
+        direct = {key: actor[key] for key in actor.keys() & keys}
+        return (_merge_executor_fields(bound, direct)
+                and _merge_executor_fields(bound, actor.get("profile", {})))
+
+    def executor_matches(actor):
+        return (any(matches(actor, candidate) for candidate in subjects)
+                and actor_matches(actor, choices, executor, actor_fields))
+
+    def role_matches(name, actor):
+        if name == "executor":
+            return executor_matches(actor)
+        if name not in ("source", "consumer", "observer"):
+            return matches(actor, entry)
+        recipient = name == "consumer" and _remote_recipient(actor, case, identity)
+        if not recipient and not matches(actor, entry):
+            return False
+        # An originating writer and a successor may use different models on
+        # the same computer. Only repeated declarations of one role must agree.
+        sites = {(actor["entry"], "remote")} if recipient else {(entry, None)}
+        keys = _EXECUTION_SETTINGS | {"actor", "entry", "mode"}
+        bound = observer if name == "observer" and observer is not executor else participants.setdefault(name, {})
+        return actor_matches(actor, sites, bound, keys)
 
     # Execution bindings can be retained on their own or in a full case.
     for node in (value, value.get("conditions")):
@@ -308,15 +330,14 @@ def _source_roles_match(value, case, identity, choices, executor, observer):
                 or not _narrow_executors(choices, node, "subjectEntry")
                 or not _episode_matches(node, identity["episodeId"])):
             return False
-        for binding, role in (("liveDevelopmentBinding", "actor"),
-                              ("currentDecisionBinding", "observerCarrier")):
+        for binding, role, name in (("liveDevelopmentBinding", "actor", "executor" if subjects == [entry] else "source"),
+                                    ("currentDecisionBinding", "observerCarrier", "observer")):
             actual = node.get(binding, {})
-            if (not matches(actual, entry) or role in actual and not matches(actual[role], entry)):
-                return False
-            if role == "actor" and role in actual and subjects == [entry] and not executor_matches(actual[role]):
+            if not matches(actual, entry) or role in actual and not role_matches(name, actual[role]):
                 return False
         actual = node.get("execution", {})
-        if (not matches(actual, entry) or not _narrow_executors(choices, actual, "subjectEntry")
+        if (not matches(actual, entry) or actual.get("observerEntry", entry) != entry
+                or not _narrow_executors(choices, actual, "subjectEntry")
                 or not settings_match(actual)
                 or isinstance(actual.get("profile"), dict) and not settings_match(actual["profile"])
                 or node is not value and not settings_match(node)):
@@ -329,24 +350,21 @@ def _source_roles_match(value, case, identity, choices, executor, observer):
             for key in ("executor", "confirmedExecutor"):
                 if key in binding and not executor_matches(binding[key]):
                     return False
-            if "roles" not in binding:
-                continue
-            roles = binding["roles"]
-            if binding is node and isinstance(roles, list):
-                continue  # A parent may retain a list of reviewed roles.
-            if not isinstance(roles, dict) or "executor" not in roles:
-                return False
-            for name, actor in roles.items():
-                if name == "consumer" and _remote_recipient(actor, case, identity):
+            for key in ("roles", "expectedRoles"):
+                if key not in binding:
                     continue
-                if not (executor_matches(actor) if name == "executor" else matches(actor, entry)):
+                roles = binding[key]
+                if key == "roles" and binding is node and isinstance(roles, list):
+                    continue  # A parent may retain a list of reviewed roles.
+                if (not isinstance(roles, dict) or "executor" not in roles
+                        or not all(role_matches(name, actor) for name, actor in roles.items())):
                     return False
     return True
 
 
-def _same_outcome_owner(value, identity, case, choices, executor, observer):
+def _same_outcome_owner(value, identity, case, choices, participants):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if not _source_roles_match(value, case, identity, choices, executor, observer):
+    if not _source_roles_match(value, case, identity, choices, participants):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -402,11 +420,11 @@ def _source_outcome(facts, pointer, original, case):
     # starts again from the original case, even when it names this same entry.
     settings = {k: declared[k] for k in _EXECUTION_SETTINGS & declared.keys()}
     settings.update({k: v for k, v in execution.items() if k != "worker"})
-    observer = copy.deepcopy(settings)
-    executor = copy.deepcopy(worker) if isinstance(worker, dict) else {}
+    participants = {"carrier": copy.deepcopy(settings),
+                    "executor": copy.deepcopy(worker) if isinstance(worker, dict) else {}}
 
     def owner(value):
-        return _same_outcome_owner(value, identity, case, choices, executor, observer)
+        return _same_outcome_owner(value, identity, case, choices, participants)
 
     observations = []
     for source in (facts, facts.get("facts")):
@@ -2318,8 +2336,9 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
                 and _json(row["currentValue"]) == _json(expected[pointer])
                 and refs(row["originalSources"], "original-final-outcome"))
         role = by_id[role_id]
-        if joined and pointer in {
+        if pointer in {
                 "/authority/singleWriterAndNecessaryAuthorityVerified",
+                "/authority/soleWriterAndActualPermissionRespected",
                 "/effect/requiredDutiesObserved/execution-configuration-and-code"}:
             require(can_execute(role_id))
         parts = pointer.split("/")
@@ -2358,9 +2377,11 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
                 and refs(edge["sources"], "original-final-outcome"))
         require(not joined or previous is None or (previous["toEvent"], previous["toRole"])
                 == (edge["fromEvent"], edge["fromRole"]))
-        if joined and edge["kind"] == "single-writer":
+        # Other parents can omit relationships. Every edge they do
+        # report still names the actual writer or the actor who acted.
+        if edge["kind"] == "single-writer":
             require(can_execute(edge["toRole"]))
-        if joined and edge["kind"] == "action":
+        if edge["kind"] == "action":
             require(can_execute(edge["fromRole"]))
         previous = edge
         kinds.remove(edge["kind"])

@@ -33,17 +33,25 @@ async function scenario(mode, recorder) {
   const read = () => recorder.read(transferId, refs.scopeRef);
   const initial = {...recorder, begin:(...args) => recorder.beginFromScope(...args, scope)};
   const pause = /^pause-(read|ack)-(.+)$/.exec(mode);
-  if (pause) {
+  const edit = /^(?:paged-)?receiver-(read|ack)-release-authorized$/.exec(mode);
+  const turns = [], sent = [];
+  if (pause || edit) {
     const durable = recorder;
+    function changeReceiver(at, phase) {
+      if (edit?.[1]===at && phase==='release-authorized')
+        turns.at(-1).items[0].content[0].text='Pause work.';
+    }
     recorder = {...durable,
       read(...args) {
         const receipt = durable.read(...args);
-        if (receipt?.state?.phase === pause[2]) valid = pause[1] === 'ack';
+        changeReceiver('read',receipt.state.phase);
+        if (pause && receipt.state.phase === pause[2]) valid = pause[1] === 'ack';
         return receipt;
       },
       compareAndSet(...args) {
         const receipt = durable.compareAndSet(...args);
-        if (args[2].phase === pause[2] && pause[1] === 'ack') valid = false;
+        changeReceiver('ack',args[2].phase);
+        if (pause && args[2].phase === pause[2] && pause[1] === 'ack') valid = false;
         return receipt;
       }};
   }
@@ -55,7 +63,6 @@ async function scenario(mode, recorder) {
     assert.equal(releases,count);
     assert.deepEqual(sent,messages);
   }
-  const turns = [], sent = [];
   let receipt, releases = 0, resumes = 0, guardCalls = 0;
   const sourceTurns = [{id:ownerDecision.turnId,status:'completed'}];
   const paged = mode.startsWith('paged-');
@@ -220,6 +227,18 @@ async function scenario(mode, recorder) {
     return;
   }
   if (pause?.[2]==='release-authorized') return expectHeld(finish,0,expected);
+  if (edit) {
+    await assert.rejects(finish,{code:'FINALIZATION_NATIVE_MISMATCH'});
+    const held = read();
+    assert.equal(held.lease.writerThreadId,'target');
+    assert.equal(held.state.sourceRecovery,'retained');
+    assert.equal(held.state.phase,'release-authorized');
+    await assert.rejects(finish,{code:'FINALIZATION_NATIVE_MISMATCH'});
+    assert.deepEqual(read(),held);
+    assert.equal(releases,0);
+    assert.deepEqual(sent,expected);
+    return;
+  }
   if (receipt && mode!=='observed-again') await assert.rejects(finish, {code:'NATIVE_EFFECT_UNKNOWN'});
   const pending = read();
   if (mode!=='observed-again') assert.equal(pending.state.phase,'release-authorized');

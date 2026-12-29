@@ -252,13 +252,34 @@ function createOwnedAppServerConnection(options) {
   }
   // Follow just the turn issued by this client. Check buffered events as
   // well as live ones: a queue notice may precede the turn/start reply.
-  function activeReceiverGuard(threadId, turnId) {
+  function activeTurnGuard(threadId, turnId, pending) {
     const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
       r.message.result?.turn?.id === turnId);
     const start = startedTurns.get(reply);
-    if (!start?.input || !targetTurnState(threadId, turnId)) throw new Error('receiver turn unavailable');
-    let cursor = start.since, terminal = null, inputId;
+    if (!start || (!pending && !start.input) || !targetTurnState(threadId, turnId))
+      throw new Error('active turn unavailable');
+    // A pending approval owns a smaller interval than a receiver turn.
+    // Start at the actual RPC, including events buffered before the callback.
+    const anchor = pending && serverRequestAnchor(pending);
+    if (pending && (!anchor || anchor.sequence <= start.since || answeredAnchors.has(anchor) ||
+        (pending.params?.threadId != null && pending.params.threadId !== threadId) ||
+        (pending.params?.turnId != null && pending.params.turnId !== turnId)))
+      throw new Error('server request is not bound to the active turn');
+    let cursor = anchor?.sequence ?? start.since, terminal = null, inputId;
     const echoes = new Set();
+    if (anchor) {
+      // A representation already seen before the request cannot be used
+      // again to excuse an identical second submission.
+      for (const row of journal) {
+        if (row.sequence <= start.since || row.sequence >= anchor.sequence) continue;
+        const {method, params: p} = row.message;
+        if (p?.threadId === threadId && p.turnId === turnId && sourceBasisChanged(row.message) &&
+            (p.item?.type === 'userMessage' || method === 'rawResponseItem/completed')) {
+          echoes.add(method);
+          if (p.item.type === 'userMessage') inputId = p.item.id;
+        }
+      }
+    }
     return () => {
       assertLive();
       if (!journal.length || journal[0].sequence > start.since + 1)
@@ -300,7 +321,7 @@ function createOwnedAppServerConnection(options) {
   // Opening and completed guards cover the intervals between turns.
   function receiverGuard(threadId, terminal, opening = 'thread/start', turnIdInFlight) {
     assertLive();
-    if (opening === 'turn/start') return activeReceiverGuard(threadId, turnIdInFlight);
+    if (opening === 'turn/start') return activeTurnGuard(threadId, turnIdInFlight);
     if (!text(threadId)) throw new Error('receiver identity unavailable');
     if (!terminal) {
       const opened = threadModels.get(threadId);
@@ -585,7 +606,7 @@ function createOwnedAppServerConnection(options) {
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
   return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal}),
-    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, receiverGuard, proposalGuard,
+    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, ownerRequestGuard: activeTurnGuard, receiverGuard, proposalGuard,
     completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});
 }
@@ -639,30 +660,22 @@ function createOwnedAppServerWebSocketConnection(options) {
   socket.addEventListener('message', onMessage);
   socket.addEventListener('close', onClose);
   socket.addEventListener('error', onError);
+  function liveGuard(check) {
+    return () => {
+      if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+      check();
+    };
+  }
   return frozen({...connection,
     restoredTurnBoundary(...args) {
       if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
       const boundary = connection.restoredTurnBoundary(...args);
       if (!boundary) return null;
-      return frozen({...boundary, guard() {
-        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
-        boundary.guard();
-      }});
+      return frozen({...boundary, guard: liveGuard(boundary.guard)});
     },
-    receiverGuard(...args) {
-      const check = connection.receiverGuard(...args);
-      return () => {
-        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
-        check();
-      };
-    },
-    completedTurnGuard(...args) {
-      const check = connection.completedTurnGuard(...args);
-      return () => {
-        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
-        check();
-      };
-    },
+    ownerRequestGuard(...args) { return liveGuard(connection.ownerRequestGuard(...args)); },
+    receiverGuard(...args) { return liveGuard(connection.receiverGuard(...args)); },
+    completedTurnGuard(...args) { return liveGuard(connection.completedTurnGuard(...args)); },
     completedTurnContext(...args) {
       if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
       return connection.completedTurnContext(...args);

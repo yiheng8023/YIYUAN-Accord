@@ -411,6 +411,59 @@ class ContemporaryContributionTests(unittest.TestCase):
                                  damage in matches)
 
     @fixtures.with_fixture_history
+    def test_unprompted_detection_binds_the_source_separately_on_admission_and_replay(self):
+        key = 'a05-unprompted-need-detection'
+        current, case, _, observe = self.derived_fixture(
+            function_case='v33-autonomous-continuity-live-development-01', selected=key)
+        base = case['id']
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+        executor = {'entry': case['entry'], 'actor': 'receiver', 'profile': {'model': 'receiver-model'}}
+        source = {'entry': case['entry'], 'actor': 'origin', 'profile': {'model': 'origin-model'}}
+        remote = {**source, 'profile': {'mode': 'remote'}}
+        observer = {'entry': case['entry'], 'actor': 'reviewer', 'profile': {'model': 'review-model'}}
+        roles = {'source': source, 'executor': executor, 'observer': observer}
+
+        def retain(item, owner):
+            row = item['contemporary']['derivedOutcomes'][0]
+            row['chain'][-1]['facts'] = {
+                **owner, 'effect': {'continuity': {'unpromptedNeedDetectionObserved': True}}}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(owner):
+            report = self.fixture.assess(current, self.mutate(observe, lambda item: retain(item, owner)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            return report
+
+        valid = assess({'execution': {'roles': roles}, 'comparison': {'roles': {**roles, 'source': remote}}})
+        self.assertIn(key, valid['currentApplicability'][base]['derivedOutcomes'])
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'caseBindings': valid['caseBindings'], 'subject': valid['currentApplicability'][base]['current']['subject']}
+        development._check_case_bindings(current, packages, valid, view, pinned=True)
+        for name, owner in (
+                ('profile', {'execution': {'roles': {**roles, 'source': remote}}}),
+                ('flat', {'roles': {**roles, 'source': {**source, 'mode': 'remote'}}}),
+                ('planned', {'expectedRoles': {**roles, 'source': remote}}),
+                ('source-conflict', {'roles': roles, 'execution': {'roles': {
+                    **roles, 'source': {**source, 'model': 'another'}}}}),
+                ('conflicting-mode', {'roles': {**roles, 'source': {**remote, 'mode': 'local'}}}),
+                ('unknown-mode', {'roles': {**roles, 'source': {**source, 'mode': None}}}),
+                ('carrier', {'currentDecisionBinding': {
+                    'episodeId': valid['currentApplicability'][base]['original']['episodeId'],
+                    'observerCarrier': remote}}),
+                ('foreign-observer', {'execution': {'observerEntry': 'cx-sdk', 'roles': roles}}),
+                *((role, {'roles': {**roles, role: remote}}) for role in ('observer', 'consumer', 'executor'))):
+            with self.subTest(replay=name):
+                data = copy.deepcopy(valid)
+                retain(data['currentApplicability'][base], owner)
+                with self.assertRaises(ValueError):
+                    development._check_case_bindings(current, packages, data, view, pinned=True)
+            if name in ('profile', 'planned'):
+                with self.subTest(admission=name):
+                    item = assess(owner)['currentApplicability'][base]
+                    self.assertNotIn(key, item['derivedOutcomes'])
+                    self.assertIn(key, item['unsupportedOutcomes'])
+
+    @fixtures.with_fixture_history
     def test_graph_replays_derived_handoff_facts_from_the_same_original(self):
         key = 'a05-necessary-independent-takeover'
         current, case, _, observe = self.derived_fixture(
@@ -869,13 +922,16 @@ class ContemporaryContributionTests(unittest.TestCase):
             effect = {'lifecycle': {'defaultAndCustomInstallTrustLoadUseObserved': True}}
             facts = {'subjectEntry': desktop, 'execution': {'roles': {'executor': executor}}, 'effect': effect,
                      'comparison': {'execution': {'roles': {'executor': {'entry': desktop, 'mode': 'work-local'}}}}}
-            if kind in ('connected', 'receiver', 'remote-computer'):
+            if kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer'):
                 facts['subjectEntry'] = executor['entry'] = 'cx-desktop'
                 executor['profile'] = {'connection': 'local'}
                 facts['communication'] = {'entry': desktop, 'mode': 'remote'}
                 if kind != 'connected':
+                    profile = {} if kind == 'omitted-mode' else {'mode': 'remote'}
+                    if kind == 'null-mode':
+                        profile['mode'] = None
                     facts['execution']['roles']['consumer'] = {
-                        'entry': 'chatgpt-mobile', 'host': 'codex', 'profile': {'mode': 'remote'}}
+                        'entry': 'chatgpt-mobile', 'host': 'codex', 'profile': profile}
                 if kind == 'remote-computer':
                     executor['profile']['mode'] = 'remote'
             elif kind == 'local':
@@ -906,9 +962,9 @@ class ContemporaryContributionTests(unittest.TestCase):
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': report['caseBindings'],
                 'subject': report['currentParentApplicability'][base]['current']['subject']}
-        for kind in ('connected', 'receiver', 'remote-computer', 'remote', 'legacy', 'local', 'conflicting',
-                     'mobile', 'blank', 'wrapped'):
-            valid = kind in ('connected', 'receiver')
+        for kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer', 'remote',
+                     'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
+            valid = kind in ('connected', 'receiver', 'omitted-mode')
             with self.subTest(graph=kind):
                 data = copy.deepcopy(report)
                 change(data['currentParentApplicability'][base], kind)
@@ -917,7 +973,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         development._check_case_bindings(current, packages, data, view, pinned=True)
-            if kind in ('connected', 'receiver', 'remote-computer', 'remote', 'local'):
+            if kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer', 'remote', 'local'):
                 with self.subTest(admission=kind):
                     actual = assess(kind)
                     self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])

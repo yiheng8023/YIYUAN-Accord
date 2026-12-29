@@ -1319,8 +1319,10 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     let sourceReadAccepted = null;
     let accepted = null;
     let continuationInput = plan.continuation.input;
-    // A notification can be local to another window. Read the new
-    // thread's own inputs again after review, not only at creation.
+    // A second window can save a correction during review or while a
+    // recorder write is pending. Recheck the completed prefix after the
+    // last write before dispatch. Reading and sending are separate calls.
+    // Keep live guards through dispatch for changes the host announces.
     async function refreshReceiver(includeContinuation = false) {
       if (!receiverGuard) return;
       const read = await readRecoveryThread(targetThreadId,
@@ -1352,6 +1354,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       await record({...recordState, phase: 'starting-intake', intakeTurns,
         intakeTerminals, pendingEffect: {method: 'turn/start',
           params: intakeParams, input: nextIntakeInput, inputDigest}});
+      if (intakeTurns.length) await refreshReceiver();
       targetTurnId = null;
       targetTurnTerminal = false;
       intake = await request('turn/start', intakeParams, 'intake:turn-start', true);
@@ -1442,6 +1445,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         accepted: [...intakeVerificationSourceRefs]}});
 
     stage = 'writer-transfer';
+    await refreshReceiver();
     await record({...recordState, phase: 'writer-transferred', writer: 'target',
       writerThreadId: targetThreadId, sourceRecovery: 'retained', pendingEffect: null});
     writerTransferred = true;
@@ -1462,6 +1466,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       verification: {...recordState.verification, continue: continueVerdict.sourceRef},
       pendingEffect: {method: 'turn/start', threadId: targetThreadId,
         purpose: 'first-bounded-continuation'}});
+    await refreshReceiver();
 
     stage = 'continuation';
     const continuationParams = immutable({
@@ -1541,6 +1546,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       method: 'thread/unsubscribe', threadId: plan.source.threadId,
     }, verification: {...recordState.verification, release: release.sourceRef,
       normalReleaseAuthorized: release.sourceRef}});
+    await refreshReceiver(true);
     const unsubscribe = await request('thread/unsubscribe', {threadId: plan.source.threadId},
       'release:source-unsubscribe', true);
     // Preserve the native response even if source activity invalidates the
@@ -2579,19 +2585,24 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         sourceThread.ephemeral !== state.sourceEphemeral) {
       reject('SOURCE_PERSISTENCE_CHANGED', 'current source persistence conflicts with the retained observation');
     }
-    const targetThread = threadFrom(targetRead, targetId,
-      'reconciled-finalization:target-read', input.transferId);
     const sourceStatus = plainObject(sourceThread.status) ? sourceThread.status.type : null;
-    const targetStatus = plainObject(targetThread.status) ? targetThread.status.type : null;
-    if (!['idle', 'notLoaded'].includes(sourceStatus) ||
-        !['idle', 'notLoaded'].includes(targetStatus)) {
-      reject('FINALIZATION_THREAD_ACTIVE', 'source or target is not quiescent');
+    if (!['idle', 'notLoaded'].includes(sourceStatus)) {
+      reject('FINALIZATION_THREAD_ACTIVE', 'source is not quiescent');
     }
-    if (!matchesCompletedHistory(state, plan, targetThread.turns,
-        (state.reconciliation?.turn ?? state.continuationTurn)?.turnId)) {
-      reject('FINALIZATION_NATIVE_MISMATCH',
-        'target history changed after continuation reconciliation');
+    function checkReceiver(read) {
+      const target = threadFrom(read, targetId,
+        'reconciled-finalization:target-read', input.transferId);
+      if (!plainObject(target.status) || !['idle', 'notLoaded'].includes(target.status.type)) {
+        reject('FINALIZATION_THREAD_ACTIVE', 'target is not quiescent');
+      }
+      if (target.ephemeral !== targetRead.thread.ephemeral ||
+          !matchesCompletedHistory(state, plan, target.turns,
+            (state.reconciliation?.turn ?? state.continuationTurn)?.turnId)) {
+        reject('FINALIZATION_NATIVE_MISMATCH',
+          'target history changed after continuation reconciliation');
+      }
     }
+    checkReceiver(targetRead);
     const facts = immutable({input, ledger: current, plan,
       currentConnection: binding, originalConnection,
       reconciliationConnection: state.reconciliation?.connection ?? null,
@@ -2675,6 +2686,9 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       let response = current.state.releaseObservation?.response || null;
       nativeStatus = current.state.releaseObservation?.nativeStatus || null;
       if (initial) {
+        // The authorization commit includes an asynchronous readback. Only
+        // this first attempt may send, and only on the reviewed history.
+        checkReceiver(await readHistory(targetId));
         let dispatched = false;
         try {
           response = immutable(await bounded(() => {

@@ -1493,7 +1493,8 @@ class ReleaseGraphTests(unittest.TestCase):
                        'baseEpisodeId': episode, 'baseRecordSha256': '5' * 64,
                        'executor': {'entry': 'cx-sdk' if base == handoff['baseCase'] else cases[base]['entry']},
                        'supportedObligations': sorted(keys),
-                       'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
+                       'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex'],
+                           'context': {k: ['actual'] for k in ('configuration', 'authority', 'helpers', 'continuingState')}}}
             # The SDK supplement cannot itself certify a desktop outcome.
             mapping = {} if base == handoff['baseCase'] else {k: [base] for k in keys}
             view = {'observedObligations': list(mapping), 'obligationToCase': mapping,
@@ -1512,6 +1513,10 @@ class ReleaseGraphTests(unittest.TestCase):
                 development._check_case_bindings(contract, packages, report, view, True)
 
             check({'sample': witness})
+            for change in ({'context': {}}, {'maxAgeSeconds': 1}, {'observedAt': '2020-01-01T00:00:00Z'}):
+                with self.subTest(base=base, change=change), patch.dict(witness['current'], change):
+                    with self.assertRaises(ValueError):
+                        check({'sample': witness})
             for site in (None, {'entry': 'chatgpt-mobile', 'mode': 'remote'},
                          {'entry': 'chatgpt-desktop', 'mode': 'remote'}, {'entry': 'cx-xcode'}):
                 sample = dict(witness, executor=site)

@@ -61,6 +61,7 @@ const connection={transport:{connectionId:'fixture',hostVersion:'fixture',
     if(mode.startsWith('before-'))lose();return {type:'request',request};}
     return {type:'terminal',terminal:{method:'turn/completed',
       params:{threadId:'source',turn:{id:'turn',status:'completed'}}}};},
+  ownerRequestGuard(){return ()=>{};},
   async respondRequest(){replies++;},replyContext(){},proposalChannel(){}};
 const session=createCodexSourceSession({connection,recorder,scopeRef:'scope',
   threadStart:{cwd:'C:/fixture',model:'fixture'},planResolver(){},verify(){},current(){},
@@ -91,6 +92,18 @@ const completedInputs = new Map();
 const veto = mode.match(/^(?:after-|resolver-)veto-(.+)$/)?.[1];
 const whileApproving = veto?.startsWith('recipient-') && veto.slice('recipient-'.length);
 let stopTimer, lateWrite = false, ownerAborted = false, changedBeforeInterrupt = false;
+const ordinary = mode.match(/^(?:adopt-)?ordinary-(.+)$/)?.[1];
+let pendingOrdinary, ordinaryCalled = 0, ordinaryAborted = false;
+function ordinaryRequest(frame, turnId) {
+  const {threadId,input}=frame.params;
+  pendingOrdinary={threadId,turnId,input};
+  if (ordinary==='earlier') lateNotice('settings',threadId);
+  if (ordinary==='repeat'||ordinary==='new-id') emit({
+    method:ordinary==='repeat'?'item/completed':'item/started',
+    params:{threadId,turnId,item:{type:'userMessage',id:'seen',content:input}}});
+  serverRequest(401,'item/fileChange/requestApproval',{threadId,turnId,itemId:'draft'});
+  if (ordinary==='buffered') lateNotice('queued',threadId);
+}
 function targetNotice(frame, id) {
   const threadId = frame.params.threadId;
   const finish = status => emit({method:'turn/completed', params:{threadId, turn:{id,status,items:[]}}});
@@ -154,6 +167,11 @@ function handle(frame) {
   sent.push(frame);
   if (!frame.method) {
     serverResponses.push(frame);
+    if (frame.id===401) {
+      const {threadId,turnId}=pendingOrdinary;
+      return queueMicrotask(()=>emit({method:'turn/completed',params:{
+        threadId,turn:{id:turnId,status:'completed',items:[]}}}));
+    }
     if (frame.id===205 && whileApproving) {
       queueMicrotask(()=>emit({method:'turn/completed', params:{threadId:'target-1',
         turn:{id:'target-turn-2',status:'completed',items:[]}}}));
@@ -278,6 +296,7 @@ function handle(frame) {
         emit({method:'thread/tokenUsage/updated', params:{threadId:'source-1',
           turnId:id, tokenUsage:{modelContextWindow:1000,
             last:{totalTokens:100}}}});
+        if (mode.startsWith('ordinary-')) return ordinaryRequest(frame,id);
         if (mode.startsWith('after-budget-next-') && sourceTurn===2)
           return emit({method:'turn/completed',params:{threadId:'source-1',
             turn:{id,status:'completed',items:[]}}});
@@ -321,6 +340,7 @@ function handle(frame) {
       }
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
+        if (ordinary && targetTurn===3) return ordinaryRequest(frame,id);
         if (veto && targetTurn === (veto==='intake' ? 1 : 2)) return targetNotice(frame, id);
         if (budgetMode.startsWith('adopt-')) {
           const threadId=frame.params.threadId;
@@ -453,6 +473,7 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   return settled;
 }, readScope(...args) {
   const scope = storedRecorder.readScope(...args);
+  if (ordinary==='recheck' && ordinaryCalled) lateNotice('queued',pendingOrdinary.threadId);
   if (settleCalls) changeHistory('readback');
   return scope;
 }, beginFromScope(id, digest, initial, scope) {
@@ -476,6 +497,8 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   }
   if (releasing && mode.endsWith('-release-commit')) invalidateProposalSource();
   const committed = storedRecorder.compareAndSet(...args);
+  // A second window saved the correction before this commit was acknowledged.
+  if (args[2].intakeTurns?.length) changeHistory(args[2].phase);
   if (releasing && mode === 'after-release-peer') {
     const peer = openCarrierRecorder({path:databasePath, create:false});
     try {
@@ -720,6 +743,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
     }
     return {decision:'allow', scopeRef:'fixture-scope', authorityRef:'authority-1',
+      ...(stage==='accepted' && mode.includes('receiver-starting-intake-') && facts.intakeTurns.length===1 ?
+        {decision:'request-context',additionalInput:'Read the additional brief.'}:{}),
       ...(facts.ownerDecision?.pendingInputSha256?{pendingInputSha256:budgetMode==='next-lost-review' ||
         (budgetMode==='next-lost-adopt' && stage==='adopt-target')
         ?null:facts.ownerDecision.pendingInputSha256}:{}),
@@ -754,6 +779,22 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   ownerRequest(request, context) {
     ownerCalls.push(request);
     ownerPhases.push(context.phase || 'ordinary');
+    if (request.id===401) return new Promise(resolve=>{
+      ordinaryCalled++;
+      const {threadId,turnId,input}=pendingOrdinary;
+      const done=()=>resolve({result:{decision:'accept'}});
+      const timer=setTimeout(done,40);
+      context.signal.addEventListener('abort',()=>{
+        clearTimeout(timer); ordinaryAborted=true; done();
+      },{once:true});
+      queueMicrotask(()=>{
+        if (ordinary==='peer') lateNotice('queued','unrelated');
+        if (['queued','settings'].includes(ordinary)) lateNotice(ordinary,threadId);
+      if (['edit','echo','repeat','new-id'].includes(ordinary)) emit({method:'item/completed',params:{threadId,
+        turnId,item:{type:'userMessage',id:ordinary==='repeat'?'seen':'input',content:
+            ordinary==='edit'?[{type:'text',text:'Hold all drafts.'}]:input}}});
+      });
+    });
     if ((veto==='owner'||whileApproving) && request.id===205) return new Promise(resolve=>{
       const timer=setTimeout(()=>resolve({result:{decision:'approved'}}),whileApproving?45:520);
       if (whileApproving) queueMicrotask(()=>{
@@ -907,7 +948,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         adoptionPrecondition ? 8000 : 3000;
       try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+adoptionDeadline}); }
       catch (error) { result.adoptionError = {code:error.code, state:error.state}; }
-    if (result.adopted && mode.includes('receiver-next-')) {
+    if (result.adopted && (mode.includes('receiver-next-') || ordinary)) {
       changeHistory('next');
       try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
       catch (e) { result.laterError=e.code; }
@@ -922,6 +963,9 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         try { await session.adoptTarget({deadlineMs:Date.now()+1000}); }
         catch (error) { result.retry = error.code; }
       }
+  } else if (ordinary) {
+    try { result.first=await session.run({input:'prepare a draft',deadlineMs:Date.now()+3000}); }
+    catch (e) { result.error=e.code; }
     } else {
       try { result.first = await session.run({input:'one source turn',
         turn:{effort:'turn-owner-effort', sandboxPolicy:{type:'workspaceWrite'}},
@@ -931,12 +975,14 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       try { await session.run({input:'must not replay', deadlineMs:Date.now()+1000}); }
       catch (error) { result.second = error.code; }
     }
+  if (ordinary) Object.assign(result,{ordinaryCalled,ordinaryAborted});
     result.snapshot = session.snapshot(); result.sent = sent; result.starts = starts;
     result.serverResponses = serverResponses; result.planCalls = planCalls.length;
     result.ownerCalls = ownerCalls.length; result.currentCalls = currentCalls.length;
     result.ownerPhases = ownerPhases;
     result.verifyCalls = verifyCalls; result.recordReads = recordReads;
     result.settleCalls = settleCalls;
+    result.changedHistory = changedHistory;
     result.peerSettleResult = peerSettleResult;
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
     if (mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
@@ -1194,6 +1240,24 @@ class CodexSourceSessionTests(unittest.TestCase):
                     'activeRecord.state.pendingEffect': None, 'finalScope.writerThreadId': 'target-1'})
                 self.assertEqual(sum(f.get('method') == 'thread/unsubscribe' for f in r['sent']), 1)
 
+    def test_ordinary_approval_tracks_changes_before_and_after_adoption(self):
+        for prefix in ('ordinary-', 'adopt-ordinary-'):
+            for change in ('stable', 'peer', 'echo', 'earlier', 'repeat', 'new-id',
+                           'queued', 'settings', 'edit', 'buffered', 'recheck'):
+                with self.subTest(prefix=prefix, change=change):
+                    result = self.run_case(prefix + change)
+                    stale = change not in ('stable', 'peer', 'echo', 'earlier')
+                    self.assertEqual(sum(f['id'] == 401 for f in result['serverResponses']), int(not stale))
+                    self.assertEqual(result['ordinaryCalled'], int(change != 'buffered'))
+                    self.assertEqual(result['ordinaryAborted'], change in ('queued', 'settings', 'edit', 'repeat', 'new-id'))
+                    if stale:
+                        assert_fields(self, result, {'snapshot.status': 'failed', 'snapshot.pendingRequest.id': 401})
+                    else:
+                        key = 'first' if prefix == 'ordinary-' else 'afterAdoption'
+                        self.assertEqual(result[key]['status'], 'completed')
+                    if prefix == 'adopt-ordinary-':
+                        self.assertEqual(result['finalScope']['writerThreadId'], 'target-1')
+
     def test_receiver_change_during_approval_blocks_only_the_affected_turn(self):
         for path in ('after', 'resolver'):
             for edge in ('echo', 'peer', 'queued', 'edit', 'new', 'interrupted', 'failed', 'completed'):
@@ -1348,6 +1412,8 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
                  'paged-recovery', 'paged-failed', 'paged-changed',
                  'source-duplicated', 'unavailable-history',
+                 'receiver-read-release-authorized', 'receiver-ack-release-authorized',
+                 'paged-receiver-read-release-authorized', 'paged-receiver-ack-release-authorized',
                  'pause-read-failed-source-reconciled', 'pause-read-continuation-reconciled',
                  'pause-read-release-authorized', 'pause-read-source-subscription-released',
                  'pause-ack-continuation-reconciled', 'pause-ack-source-subscription-released')
@@ -1685,6 +1751,34 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                         self.assertEqual(state['phase'], 'reconciliation-required')
                         self.assertEqual(state['writer'], 'source' if stage == 'accepted' else 'target')
                         self.assertFalse(any(x.get('method') == 'thread/unsubscribe' for x in r['sent']))
+
+    def test_silent_receiver_change_during_commit_blocks_the_next_effect(self):
+        for path in ('after-', ''):
+            for phase in ('starting-intake', 'target-accepted', 'writer-transferred',
+                          'continuation-authorized', 'release-authorized'):
+                for change in ('silent', 'paged-silent'):
+                    with self.subTest(path=path, phase=phase, change=change):
+                        r = self.run_case(path + 'receiver-' + phase + '-' + change)
+                        self.assertTrue(r['changedHistory'])
+                        self.assertEqual(sum(f.get('method') == 'turn/start' and
+                                             f['params']['threadId'] == 'source-1' for f in r['sent']), 1)
+                        target = [f['params'] for f in r['sent'] if f.get('method') == 'turn/start'
+                                  and f['params']['threadId'] == 'target-1']
+                        self.assertEqual((len(target), sum(f.get('method') == 'thread/unsubscribe'
+                                                         for f in r['sent'])),
+                                         (2 if phase == 'release-authorized' else 1, 0))
+                        self.assertNotIn('turn/interrupt', [f.get('method') for f in r['sent']])
+                        writer = 'source' if phase in ('starting-intake', 'target-accepted') else 'target'
+                        assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
+                            'activeRecord.state.phase': 'reconciliation-required',
+                            'activeRecord.state.pendingEffect': None,
+                            'activeRecord.state.failure.code': 'TARGET_BASIS_CHANGED',
+                            'activeRecord.state.failure.writerTransferred': writer == 'target',
+                            'activeRecord.state.failure.targetTurnTerminal': True,
+                            'activeRecord.state.sourceRecovery': 'retained',
+                            'activeRecord.state.writer': writer,
+                            'activeRecord.lease.writerThreadId': writer + '-1',
+                            'finalScope.writerThreadId': writer + '-1'})
 
     def test_owner_retains_or_holds_source_and_rejects_changed_or_unknown_basis(self):
         r = self.run_case("after-continue")

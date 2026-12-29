@@ -5,6 +5,7 @@ sufficiency. The trusted observer and exact independent review own those facts.
 This channel neither admits cases nor joins episodes into parent claims.
 """
 import copy
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -18,6 +19,7 @@ _ALLOWED = {
     'a02-delegated-managed-selection', 'a02-explicit-policy-native-adoption',
 }
 _MANAGED = 'yiyuan-accord-obligation-execution-evidence/v1'
+_MAX_SOURCES = 128
 
 
 def supplement_basis(contract, case, selected):
@@ -94,6 +96,32 @@ def selected_executor_site(contract, host, site):
     profile = {'mode': site['mode']} if 'mode' in site else {}
     role = {'entry': site['entry'], 'host': host, 'profile': profile}
     return _selected_role_entry(contract, role, executes=True) and _executor_site(role) == site
+
+
+def supplement_current_valid(policy, current, *, independent):
+    """Check the retained fields. Only admission has the source table and qualification clock."""
+    fields = {'subject', 'packageSha256', 'context'}
+    if independent:
+        fields.update(('observedAt', 'maxAgeSeconds'))
+    if not isinstance(current, dict) or set(current) != fields:
+        return False
+    context = current['context']
+    if (not isinstance(context, dict) or set(context) != {'configuration', 'authority', 'helpers', 'continuingState'}
+            or not all(isinstance(keys, list) and 1 <= len(keys) <= _MAX_SOURCES
+                       and all(a._text(key) for key in keys) and len(set(keys)) == len(keys)
+                       for keys in context.values())
+            or len(set().union(*context.values())) > _MAX_SOURCES):
+        return False
+    if not independent:
+        return True
+    age, limit = current['maxAgeSeconds'], policy.get('reviewMaxAgeSeconds')
+    stamp = current['observedAt']
+    if type(age) is not int or type(limit) is not int or not 0 < age <= limit or not isinstance(stamp, str):
+        return False
+    try:
+        return datetime.fromisoformat(stamp.replace('Z', '+00:00')).utcoffset() is not None
+    except ValueError:
+        return False
 
 
 def _matches_declaration(actual, declared):
@@ -178,12 +206,10 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     current_snapshot = a._assessment_package_snapshot(
         root, subject['revision'], package, budget, package_snapshots)
     current = witness['current']
-    require(isinstance(current, dict) and set(current) == {'subject', 'packageSha256', 'context'}
+    require(supplement_current_valid(policy, current, independent=False)
             and current['subject'] == subject
-            and current['packageSha256'] == current_snapshot['sha256'] == projection['packageSha256'])
-    require(isinstance(current['context'], dict) and set(current['context']) == {
-        'configuration', 'authority', 'helpers', 'continuingState'}
-        and all(refs(v, 'current-observation') for v in current['context'].values()))
+            and current['packageSha256'] == current_snapshot['sha256'] == projection['packageSha256']
+            and all(refs(v, 'current-observation') for v in current['context'].values()))
 
     common = {k: execution[k] for k in common_keys}
     identity_fields = {'actor', 'host', 'entry', 'profile', 'permissions'} | set(common_keys)
@@ -585,11 +611,8 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
         return package
     current = witness['current']
-    require(isinstance(current, dict) and set(current) == {'subject', 'packageSha256', 'context', 'observedAt', 'maxAgeSeconds'}
-            and current['subject'] == subject and type(current['maxAgeSeconds']) is int
-            and 0 < current['maxAgeSeconds'] <= policy['reviewMaxAgeSeconds']
-            and isinstance(current['context'], dict)
-            and set(current['context']) == {'configuration', 'authority', 'helpers', 'continuingState'}
+    require(supplement_current_valid(policy, current, independent=True)
+            and current['subject'] == subject
             and all(refs(v, 'current-observation') for v in current['context'].values()))
     observed = a._fresh(current['observedAt'], current['maxAgeSeconds'], now)
     require(observed is not None and observed.timestamp() >= candidate_time)
@@ -720,7 +743,7 @@ def _released(facts, identity_fields, valid_poststate):
 
 
 def _source_references(sources, require):
-    require(isinstance(sources, dict) and 1 <= len(sources) <= 128)
+    require(isinstance(sources, dict) and 1 <= len(sources) <= _MAX_SOURCES)
     for key, row in sources.items():
         require(a._text(key) and isinstance(row, dict) and set(row) == {'sourceRef', 'sha256', 'kind'}
                 and a._text(row['sourceRef']) and isinstance(row['sha256'], str)

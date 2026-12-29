@@ -694,7 +694,9 @@ def _check_receiver_reads(requests, ack, history, events, release):
     paged = history.get("historyMode") == "paginated"
     # After release, adoption reads before/after review and after settlement.
     # The first ordinary input checks before estimating and again before use.
-    windows = ((events[3][0], events[4][0], 1, 3), (events[5][0], release, 2, 1),
+    # Before continuation, re-read across acceptance, writer transfer and
+    # durable authorization. Check both sides of release authorization too.
+    windows = ((events[3][0], events[4][0], 1, 5), (events[5][0], release, 2, 2),
                (release, events[6][0], 2, 5))
     seen = set()
     for start, stop, count, checks in windows:

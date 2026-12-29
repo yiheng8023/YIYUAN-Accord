@@ -594,12 +594,27 @@ the owner's asynchronous work or permit replay. Threadless requests stay with
 their existing owner unless `ownUnscopedRequests: true` explicitly assigns them
 to this session. The borrowed connection remains the sole protocol reader.
 
+During an ordinary turn, including one after adoption, the supplied connection's
+`ownerRequestGuard` checks from the original request through dispatch. A change
+to the same thread's queue, settings or user input can invalidate an approval
+even while the turn remains active. Retain the unanswered request and verify
+its effect before resuming. A normal echo of the initiating input and unrelated
+thread activity can still proceed.
+
 After the queued proposal reply, the session still handles requests from that
 source turn until its terminal receipt. Owner callbacks receive phase
 `handoff-source`; queued status adds no permission for source writes. Context
 queries use the existing read-only route, and another proposal receives
 `TRANSFER_IN_PROGRESS`. A failed request retains its own identity for recovery.
 The original deadline and quiescence checks still precede target creation.
+
+For an owned session that can read back the receiver, compare the saved inputs
+again after recording acceptance and before transferring the writer. Recheck
+after recording a follow-up intake, continuation or release decision and before
+sending its request. This includes the first unsubscribe following recovery.
+A paginated read compares two scans and a final thread header. An unannounced
+edit after the last read of its page may still race dispatch. Reconcile uncertain
+outcomes before taking further action.
 
 Completed ordinary turns can continue through the same session. Concurrent runs,
 failed sessions and writes after a successful transfer are rejected. Read

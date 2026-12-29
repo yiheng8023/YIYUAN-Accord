@@ -325,6 +325,7 @@ function createSession(options, restoreMode = false) {
     hostVersion: connection.transport.hostVersion,
     receive: connection.receiveTurnActivity,
     watchActivity: connection.watchActivity,
+    ownerRequestGuard: connection.ownerRequestGuard,
     proposalGuard: connection.proposalGuard,
     targetTurnState: connection.targetTurnState,
     receiverGuard: connection.receiverGuard,
@@ -398,6 +399,7 @@ function createSession(options, restoreMode = false) {
         connection.receiveTurnActivity !== bound.receive || connection.respondRequest !== bound.respond ||
         connection.watchActivity !== bound.watchActivity || connection.targetTurnState !== bound.targetTurnState ||
         connection.receiverGuard !== bound.receiverGuard ||
+        connection.ownerRequestGuard !== bound.ownerRequestGuard ||
         connection.proposalGuard !== bound.proposalGuard ||
         connection.replyContext !== bound.replyContext || connection.proposalChannel !== bound.proposalChannel ||
         recorder.readScope !== bound.readScope || recorder.bindScope !== bound.bindScope ||
@@ -463,7 +465,17 @@ function createSession(options, restoreMode = false) {
   // has received the reply and is free to complete the turn.
   async function answerOwner(request, context, {signal, check, scope} = {}) {
     const {threadId, turnId, deadline} = context;
-    const current = () => requireActiveTurn(threadId, turnId);
+    // The first ordinary turn on an adopted thread follows the same
+    // policy as the original. During transfer the enclosing pump already
+    // watches the source proposal and the receiver's entire active turn.
+    if (scope && typeof bound.ownerRequestGuard !== 'function')
+      throw new TypeError('ordinary owner response requires the active request guard');
+    const pending = scope && checkedGuard(Reflect.apply(bound.ownerRequestGuard,
+      undefined, [threadId, turnId, request]));
+    const current = () => {
+      requireActiveTurn(threadId, turnId);
+      if (pending) pending();
+    };
     const watch = typeof bound.watchActivity === 'function'
       ? Reflect.apply(bound.watchActivity, undefined, [current]) : null;
     try {
