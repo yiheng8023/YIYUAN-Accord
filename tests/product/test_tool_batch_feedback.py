@@ -308,7 +308,27 @@ const increments=[shifted(1750,2001),shifted(1750,2001,(a,b)=>b.at(-1).payload.i
   shifted(1750,2001,(a,b)=>a[0].payload.model='other'),
   shifted(1750,2001,(a,b)=>a.at(-1).payload.info.model_context_window=3500),
   shifted(1750,2001,(a,b)=>a.push(record('event_msg',{type:'context_compacted'})))];
-console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,
+const turn=(model='test-model',turn=turn_id)=>record('turn_context',{turn_id:turn,model,cwd:base.cwd});
+const rerouted=to_model=>record('event_msg',{type:'model_rerouted',turn_id,to_model});
+function withModel(ctx, series, pre=[]) {
+ const probe=begin();
+ if (pre.length) probe(pre);
+ const verdict=probe([...ctx,...series]), initialBytes=sizes;
+ const again=probe([turn(),...firstHigh,...genuine]);
+ return [!!verdict,!!again,initialBytes];
+}
+const bindings=[
+ withModel([turn('other')],firstHigh),
+ withModel([turn('other')],[...firstHigh,...genuine]),
+ withModel([turn()],firstHigh),
+ withModel([turn('other'),rerouted('test-model')],firstHigh),
+ withModel([turn(),rerouted('other')],firstHigh),
+ withModel([turn('other')],pair(1400),firstHigh),
+ withModel([turn('other'),record('compacted',{})],firstHigh),
+ withModel([turn('test-model','another')],firstHigh),
+ withModel([turn('other')],[...firstHigh,genuine[0]])
+];
+console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,bindings,
  extended,extendedSizes,overLimit,overLimitSizes,collisions,exact,gaps}));
 """
             result = subprocess.run(
@@ -317,6 +337,13 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             data = json.loads(result.stdout)
             self.assertEqual(data['p'], 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.')
             self.assertEqual(data['firstSizes'], [16384, 65536])
+            # A contradictory host model cannot consume the next good
+            # notice, or rearm an existing one on a spurious low reading.
+            rejected = [False, True, [16384]]
+            accepted = [True, False, [16384, 65536]]
+            held = [False, False, [16384]]
+            self.assertEqual(data['bindings'], [rejected, rejected, accepted, accepted, rejected, held,
+                                                accepted, rejected, rejected])
             self.assertIsNone(data['repeat'])
             self.assertEqual(data['repeatSizes'], [16384])
             self.assertIsNone(data['reset'])

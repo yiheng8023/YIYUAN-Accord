@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r405 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r406 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -10,7 +10,7 @@
 
 **委托谁写，谁能看到，最后谁定？** [核稿人漏传分工](../../research/evaluations/continuity-3325.md#missing-brief-3325)后，换题核过[同一作者的三次交付判断](../../research/evaluations/continuity-3325.md#author-return-3325)。作者收到两种不同的旧结果，限看时暂扣，撤限后按原分工改对。独立客户端已补[三份正文的本地预览](../../research/evaluations/continuity-3325.md#receiver-messages-3325)。按实际收件权限复核整条原话、进度和后续工作。日常桌面的主动交接仍须另验。
 
-**刚问完余量，报告才到。** Codex 的[四次压缩回放](../../research/evaluations/continuity-3325.md#delayed-window-3325)发现，两个累计值可以起点不同。核对相邻增量，并补读被长结果隔开的记录后，[连续回放](../../research/evaluations/continuity-3325.md#tool-window-3325)中 12 次压缩前都有提醒机会。已授权的[条件申请](../../research/evaluations/continuity-3325.md#pending-span-3325)默认短等，纯对话可先估算下一段工作。核对实际时序、移交代价和日常发起，勿把旧读数当成现有余量。
+**刚问完余量，报告才到。** Codex 的[四次压缩回放](../../research/evaluations/continuity-3325.md#delayed-window-3325)发现，两个累计值可以起点不同。同时核回合模型和相邻增量，并补读被长结果隔开的记录后，[连续回放](../../research/evaluations/continuity-3325.md#tool-window-3325)中 12 次压缩前都有提醒机会。已授权的[条件申请](../../research/evaluations/continuity-3325.md#pending-span-3325)默认短等，纯对话可先估算下一段工作。核对实际时序、移交代价和日常发起，勿把旧读数当成现有余量。
 
 **用户只在接班人那边改了时间，原端怎么知道？** [两次桌面续作](../../research/evaluations/continuity-3325.md#direct-reply-3325)核到了同一作者继续改稿。Codex 只读核对后须交清责任，Antigravity 的待机通知可能带回整份答复，却没有更正原话。用获准的对应原件核实，分开查回报范围、真正受权者和改动结果。两次都有明确委托。继续核普通任务是否能自行察觉、交接和独立履责。
 

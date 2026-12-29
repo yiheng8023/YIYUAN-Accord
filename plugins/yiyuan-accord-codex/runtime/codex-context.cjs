@@ -7726,6 +7726,24 @@ function toolNotice(value) {
   return value === TOOL_RECOVERY_NOTICE || value === WINDOW_NOTICE;
 }
 
+// A usage sample cannot override the model selected by the host. Only
+// consult declarations already in this read, within the same generation.
+function toolModelMatches(rows, before, binding, model) {
+  for (let i = before - 1; i >= 0; i--) {
+    const line = parseRow(rows[i]), p = line?.payload;
+    if (line?.type === 'turn_context') {
+      return p?.turn_id === binding.turnId && inputOwnerMatches(line, binding.sessionId, binding.turnId) &&
+        (!Object.hasOwn(p, 'model') || p.model === model);
+    }
+    if (line?.type === 'event_msg' && p?.type === 'model_rerouted') {
+      return p.to_model === model && inputOwnerMatches(line, binding.sessionId, binding.turnId);
+    }
+    if (line?.type === 'compacted' || line?.type === 'session_meta' ||
+        line?.type === 'event_msg' && ['context_compacted', 'task_started'].includes(p?.type)) break;
+  }
+  return true;
+}
+
 // On the existing short tool read, assess the last complete pair. A new
 // tool request can already have its own sample, without a window yet.
 // A reminder is advisory. It grants no basis for a capacity or handoff claim.
@@ -7777,7 +7795,8 @@ function toolWindowTransition(rows, binding, previous, now) {
         const basis = counterBasis(prior, candidate.measured, candidate.total, candidate.window);
         return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
       }
-      if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window)) return null;
+      if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window) ||
+          !toolModelMatches(rows, i, binding, p.model)) return null;
       const transition = {ordinal: report.ordinal, high};
       // Even when both totals coincide, a visible preceding pair can
       // contradict this transition. Check before consuming or rearming it.
