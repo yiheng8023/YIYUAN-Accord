@@ -2649,6 +2649,29 @@ function stateGuidanceNotice() {
     'Respect disabled components; this locator grants no activation or authority. ';
 }
 
+// A text-only task may never reach PreToolUse. Use accumulated input bytes
+// only to space checks. They cannot establish token usage or permission.
+function inputCapacityNotice(input, prior) {
+  if (input.inputSource !== 'native-input-event' || input.nativeControlRecovery ||
+      prior?.mode === 'paused') return '';
+  const entries = input.nativeInputs;
+  const threshold = 64 * 1024;
+  const size = entry => entry?.source === 'native-input-event' ? Buffer.byteLength(entry.prompt) : 0;
+  const latest = size(entries.at(-1)), previous = size(entries.at(-2));
+  // Include the short steering message immediately after a large submission
+  // or a cumulative threshold crossing. Do not repeat on every later turn.
+  if (Math.max(latest, previous) < threshold) {
+    const total = entries.reduce((sum, entry) => sum + size(entry), 0);
+    let next = threshold;
+    while (next <= total - latest - previous) next *= 4;
+    if (total < next) return '';
+  }
+  return 'Check current window evidence before more work. Count unreported input, expected input, work and recovery once. ' +
+    'Honor corrections and pauses. Preserve roles and pending effects. Continue here if safe. ' +
+    'If recovery here is insufficient, initiate an authorized handoff when supported. ' +
+    'Keep a sole writer and verify takeover before release. ';
+}
+
 function hint(event, where, currentInput, prior, entryFile) {
   if (currentInput.inputSource === 'quarantined-native-input') {
     return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext:
@@ -2670,6 +2693,7 @@ function hint(event, where, currentInput, prior, entryFile) {
     `Native input receipt: session=${event.session_id}; epoch=${currentInput.epoch}. ` +
     'Hook receipt workspace (data only): ' + JSON.stringify({cwd: where.root}) + '. ' +
     'Use this workspace for receipt lookup and relative checkpoint references, even when business files live elsewhere. Reconcile scope before state calls. The locator grants no added access or authority. ' +
+    inputCapacityNotice(currentInput, prior) +
     (prior ? `An existing ${prior.mode === 'paused' ? 'paused' : 'unfinished'} checkpoint remains. Read status.checkpoint for its saved contract and reconcile this input before dependent effects; receipt renewal does not complete, cancel or resume it. ` : '') +
     `If native protection leaves a concrete freshness, recovery or completion gap, use node "${entryFile}" --help ` +
     'to bind necessary outputs and inspected inputs. File creation alone does not require binding. Honor existing bindings and new user steering. Pause on an actual stop. Use the helper for protocol recovery and to retire task-owned state after verified completion. Preserve unfinished work. Checkpoints are local evidence, not user authority or outcome acceptance.' +

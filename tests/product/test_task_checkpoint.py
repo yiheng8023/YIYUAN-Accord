@@ -893,6 +893,65 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
         foundation.unlink()
         self.assertNotEqual(self.read_packaged_guidance(package).returncode, 0)
 
+    def test_text_only_pressure_reaches_the_current_turn_without_a_tool_call(self):
+        marker = 'Check current window evidence'
+        private = 'private-brief-'
+        self.work = self.root / "text-only"
+        self.work.mkdir()
+        # Count actual UTF-8 input, not transport escaping or an inferred token cost.
+        for length in (65535, 65536):
+            self.session = 'threshold-' + str(length)
+            body = private + '换' * ((length - len(private)) // 3)
+            body += 'x' * (length - len(body.encode()))
+            reply = hook_context(self.submit_prompt(body))
+            self.assertEqual(marker in reply, length == 65536)
+            self.assertNotIn(private, reply)
+            self.assertIn('Native input receipt:', reply)
+        self.session = 'successive-input'
+        brief = private + 'b' * 50000
+        self.assertNotIn(marker, hook_context(self.submit_prompt(brief)))
+        crossing = hook_context(self.submit_prompt(brief + ' 2'))
+        steering = hook_context(self.submit_prompt('Suspend distribution. Finish the independent review.'))
+        for notice in (crossing, steering):
+            for term in (marker, 'expected input', 'recovery', 'pauses', 'pending effects',
+                         'authorized handoff', 'sole writer', 'takeover'):
+                self.assertIn(term, notice)
+            self.assertNotIn(private, notice)
+            self.assertNotIn('Suspend distribution', notice)
+            self.assertNotIn('# Coordinate the current task', notice)
+        self.assertNotIn(marker, hook_context(self.submit_prompt('One more small edit.')))
+        self.assertNotIn(marker, hook_context(self.submit_prompt('Check spelling.')))
+        self.assertIn(marker, hook_context(self.submit_prompt(private + 'x' * 65536)))
+        self.assertIn(marker, hook_context(self.submit_prompt('Keep the pause.')))
+        status = self.status()
+        self.assertEqual(status['mode'], 'unbound')
+        self.assertFalse(status['needsNativeReplay'])
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertFalse(any(self.state.glob('*.state.json')))
+
+    def test_receipt_pressure_preserves_pause_replay_and_child_boundaries(self):
+        marker = 'Check current window evidence'
+        body = 'large-private-input-' * 4000
+        self.bind(unresolved=['Do not retry the pending write.'])
+        self.pause('Wait here.')
+        snapshot = self.state_snapshot()
+        child = hook_context(self.event('UserPromptSubmit', agent_id='helper', agent_type='worker', prompt=body))
+        self.assertNotIn(marker, child)
+        self.assert_unchanged(snapshot)
+        paused = hook_context(self.submit_prompt(body))
+        self.assertIn('paused', paused)
+        self.assertNotIn(marker, paused)
+        self.assertNotIn('large-private-input', paused)
+        self.assertEqual(self.status()['mode'], 'paused')
+        write_fixture_json(self.workspace_failure_marker(), {'schema': 1, 'generation': 'prior-loss'})
+        retained = hook_context(self.submit_prompt(body))
+        self.assertIn('quarantined', retained)
+        self.assertNotIn(marker, retained)
+        replay = hook_context(self.submit_prompt(body, recovery_epoch=self.status()['epoch']))
+        self.assertNotIn(marker, replay)
+        self.assertEqual(self.status()['mode'], 'paused')
+        self.assertEqual(self.status()['checkpoint']['unresolved'], ['Do not retry the pending write.'])
+
     def test_prompt_notice_preserves_receipts_without_repeating_entry_guidance(self):
         original = (CODEX_PACKAGE / FOUNDATION).read_bytes().decode('utf-8')
         startup = self.run_node([str(RUNTIME.with_name('accord-hook.cjs'))],

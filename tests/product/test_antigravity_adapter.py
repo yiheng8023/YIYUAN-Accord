@@ -195,6 +195,15 @@ async function exercise(scenario) {
         notify=onUpdate;
         assert.match(msg,/Lin checks times only/);
         assert.match(msg,/Old receipt unknown/);
+        const material=JSON.parse(msg.split('\n').at(-1));
+        assert.deepEqual(Object.keys(material).sort(),['answeredRequest','originals','progress']);
+        assert.equal(material.answeredRequest,'two');
+        assert.deepEqual(material.originals.map(v=>v.id),state.originals.map(v=>v.id));
+        assert.equal(material.progress,state.progress);
+        if (state.transfer.phase.startsWith('checking')) {
+          assert.match(msg,/one short phrase/);
+          assert.doesNotMatch(msg,/Present (updated |the )?schedule\.|Check (revised|the final) notice\./);
+        }
         assert.doesNotMatch(msg,/Hold this new message locally/);
         if (scenario==='timeout') return new Promise(()=>{});
         if (scenario==='lost') throw Error('unconfirmed');
