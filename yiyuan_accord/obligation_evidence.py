@@ -107,7 +107,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     if not managed:
         execution_fields.add('inputMode')
     require(isinstance(execution, dict) and set(execution) == execution_fields)
-    require(all(a._text(execution[k]) for k in ('episodeId', 'operationId'))
+    require(all(a._execution_id(execution[k]) for k in ('episodeId', 'operationId'))
             and execution['episodeId'] != record['episodeId'])
     roles = execution['roles']
     required_roles = {'coordinator', 'executor', 'consumer', 'cleanup'} | ({'requester'} if goal else set())
@@ -286,7 +286,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     _differences(witness['normativeDifferences'], a._normative_differences(old_contract, contract), 'pointer', refs, require)
     digest = a._evidence_review(witness, policy, subject, now, max(candidate_time, previous_time.timestamp()), require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
-            'supportedObligations': sorted(supported), 'episodeId': execution['episodeId']}
+            'supportedObligations': sorted(supported), 'episodeId': execution['episodeId'],
+            'operationId': execution['operationId']}
 
 
 def _historical_contract(root, old, subject, contract, require):
@@ -526,7 +527,8 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     execution = witness['execution']
     require(isinstance(execution, dict) and set(execution) == {'loadedPackage', 'episodeId',
         'operationId', 'actor', 'host', 'entry', 'profile'}
-        and all(a._text(execution[k]) for k in ('episodeId', 'operationId', 'actor', 'host', 'entry'))
+        and all(a._execution_id(execution[k]) for k in ('episodeId', 'operationId'))
+        and all(a._text(execution[k]) for k in ('actor', 'host', 'entry'))
         and isinstance(execution['profile'], dict) and bool(execution['profile']))
     loaded = execution['loadedPackage']
     require(isinstance(loaded, dict) and set(loaded) == {'sha256', 'sources', 'limits'}

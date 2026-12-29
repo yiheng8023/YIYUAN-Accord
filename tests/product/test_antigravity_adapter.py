@@ -124,7 +124,7 @@ async function exercise(scenario) {
   const addedBefore=[...consecutive,'entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
     'entry-room-append','entry-reforecast','entry-more-input','entry-large-append','entry-no-estimate',
     'entry-bad-estimate','entry-no-remaining','entry-zero-cost'];
-  const addedDuring=['late','new-pause','correction-replaced','older-review','absent-review',
+ const addedDuring=['late','new-pause','local-with-peer','correction-replaced','older-review','absent-review',
     'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit','late-more-input'];
   const invalidReview=['foreign-task','foreign-source','foreign-turn','missing-turn'];
   const invalidExit=['other-task-exit','other-turn-exit','missing-task-exit'];
@@ -339,7 +339,8 @@ async function exercise(scenario) {
       if (scenario==='late-wrong-unit') proof.inputEstimate.unit='bytes';
       if (scenario==='entry-bad-estimate') proof.inputEstimate.tokens=Number.MAX_SAFE_INTEGER;
       if (scenario==='entry-unknown') delete proof.paused;
-      if (record.progress==='Hold this new message locally.') proof.decision='hold';
+   if (record.progress==='Hold this new message locally.') proof.decision='hold';
+   if (scenario==='local-with-peer') proof.decision='source-only';
       if (scenario==='manual-progress-drift') {
         state.revision++;
         state.progress='Hold this new message locally.';
@@ -509,6 +510,11 @@ async function exercise(scenario) {
   if (lastOptions) assert.equal(lastOptions.receiverMessages,undefined);
   if (scenario==='entry-trimmed') assert.equal(result.reason,'unconfirmed-source');
   if (scenario==='entry-revoke-preview') assert.equal(result.cancellationObserved,true);
+ if (scenario==='local-with-peer') {
+   assert.equal(result.state,'hold');assert.equal(prompts,1);
+   assert.equal(state.owner,null);assert.equal(state.transfer.phase,'checking');
+   assert.deepEqual(reviews,[]);assert.equal(closed,0);
+ }
   if (blockedField||scenario==='entry-denied-audience'||scenario==='entry-revoke-preview'||scenario==='late-private') {
     const phase=blockedField?'opening':scenario==='late-private'?'checking-update':'checking';
     assert.equal(refusedAt,phase);
@@ -648,7 +654,7 @@ async function exercise(scenario) {
   'entry-stop-working','entry-stop-late','entry-stop-lost','entry-stop-newer','entry-stop-dispute','entry-stop-ack',
   'entry-held','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
   'manual-private-progress','manual-progress-drift',
-  'new-pause','correction-replaced','older-review','absent-review',
+ 'new-pause','local-with-peer','correction-replaced','older-review','absent-review',
   'foreign-task','foreign-source','foreign-turn','missing-turn','other-task-exit','other-turn-exit','missing-task-exit',
   'entry-room-append','entry-reforecast','entry-large-append','entry-no-estimate','entry-bad-estimate',
   'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit',
@@ -1179,11 +1185,13 @@ async function test(mode) {
     receiverId:'peer',transferId:state.transfer.id,evidence:'observed'});
   if(mode==='unbound')delete entry.origin;
   let beforeNotify, loadNotify, loads=0, prompts=[], checks=0, opened=0;
+  const oldChecks=[];
   const controller=new AbortController();
   const io={
     async read(){return state},
     async compareAndSet(before,next,options) {
       assert.deepEqual(before,state);
+    if (options.sourceCurrent) oldChecks.push(options.sourceCurrent);
       if (mode==='wire-precommit' && next.transfer?.phase==='opening') {
         fresh.cwd+='-elsewhere';
         assert.equal(options.sourceCurrent(),false);
@@ -1230,9 +1238,12 @@ async function test(mode) {
    }
    const costed=early&&(!pendingRequest||mode==='costed-same');
    const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
-      return {taskId:'draft',sourceId:'author',turnId:'one',decision:'allow',paused:false,pendingRequest,
+   const local=mode.startsWith('local-') && record.turnId==='one';
+   return {taskId:'draft',sourceId:'author',turnId:record.turnId,decision:local?'source-only':'allow',
+    ...(mode==='local-reopen' && !local ? {transferAuthorizedBy:'c'} : {}),paused:false,pendingRequest,
         previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
-    receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'||drift&&!['wire-stay','wire-terminal'].includes(mode)?20:unpriced?0:
+    receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'||mode==='local-tight'||
+     record.turnId==='two'||drift&&!['wire-stay','wire-terminal'].includes(mode)?20:unpriced?0:
      mode==='costed-less'&&pendingRequest?7:8,
      remainingTokens:unpriced?10:costed?1:0,sourceRef:'bound'}};
     },
@@ -1259,19 +1270,21 @@ async function test(mode) {
   },
   async release({connectionId,sourceCurrent}){
     assert.ok(sourceCurrent());assert.equal(connectionId,'new');
+    oldChecks.push(sourceCurrent);
     fresh.connectionId='closed';
     return {...proof(),connectionId:mode==='wire-unproved'?'other':connectionId,stopped:true};
   }
   };
   if(mode==='no-review')delete io.reviewReconnect;
-  const old={connectionId:'old',async request(method,p,opts) {
-    assert.equal(method,'session/prompt');assert.deepEqual(p,msg(original));
+  const old={connectionId:'old',cwd:origin.cwd,version:origin.version,async request(method,p,opts) {
+    if(mode==='first-queue')old.connectionId='swapped';
+    assert.equal(method,'session/prompt');assert.deepEqual(p,msg(prompts.length?correction:original));
     assert.ok(opts.claimDispatch(state,p));prompts.push(p.prompt[0].text);
    beforeNotify=opts.onUpdate;
    if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
    if(mode.startsWith('costed-')) append();
     beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
-    beforeNotify(usage());return {stopReason:'end_turn'};
+    beforeNotify(usage(mode==='local-after'&&prompts.length===2?85:50));return {stopReason:'end_turn'};
   }};
   const fresh={connectionId:mode==='same'?'old':'new',version:mode==='version'?'1.6.6':'1.6.5',
     cwd:mode==='workspace'?process.cwd()+'-elsewhere':process.cwd(),loadSession:mode!=='resume',
@@ -1319,10 +1332,47 @@ async function test(mode) {
   };
  const append=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'b',text:correction}]};
  const handler=sourceTurn(entry,old,io);
-  const first=await handler(msg(original));assert.equal(first.continuity.state,'stay');
+  const first=await handler(msg(original));
+  if(mode==='first-queue'){
+    assert.equal(first.continuity.state,'hold');assert.deepEqual(prompts,[]);assert.equal(opened,0);
+    return;
+  }
+  assert.equal(first.continuity.state,'stay');
   if(mode==='expired')Object.defineProperty(performance,'now',{configurable:true,value:()=>1e12});
   if(mode==='pause')state={...state,revision:state.revision+1,paused:true};
   const next=()=>handler.next({turnId:'two',originalId:'b'},msg(correction));
+  if(mode.startsWith('local-')){
+    append();
+    const current=await next();
+    const sent=mode!=='local-tight';
+    assert.deepEqual(prompts,sent?[original,correction]:[original]);
+    assert.equal(opened,0);assert.equal(state.owner,'author');assert.equal(state.transfer,null);
+    if(sent)assert.equal(state.sourceRequest.inputReview.sourceOnly,true);
+    if(mode==='local-tight'||mode==='local-after'){
+      assert.equal(current.continuity.state,'hold');
+      assert.equal(current.continuity.reason,'transfer-not-authorized');
+    } else {
+      assert.equal(current.continuity.state,'stay');
+      const again=mode==='local-reopen'?'A new reviewer can check the draft.':'Add the date.';
+      state={...state,revision:state.revision+1,originals:[...state.originals,{id:'c',text:again}]};
+      await handler.next({turnId:'three',originalId:'c'},msg(again));
+      assert.equal(opened,mode==='local-reopen'?1:0);
+      assert.equal(state.owner,mode==='local-reopen'?null:'author');
+    }
+    return;
+  }
+  if(mode.startsWith('original-')){
+    append();
+    if(mode==='original-id')old.connectionId='replacement';
+    if(mode==='original-cwd')old.cwd+='-changed';
+    if(mode==='original-version')old.version='changed';
+    const result=await next();
+    const ok=mode==='original-ok';
+    assert.equal(result.continuity.state,ok?'stay':'hold');
+    assert.deepEqual(prompts,ok?[original,correction]:[original]);
+    assert.equal(state.turnId,ok?'two':'one');assert.equal(opened,0);
+    return;
+  }
  const registered=['pending-correction','sent','replaced','rewound','pending-progress',
   'count-new','count-zero','count-zero-progress','count-new-progress'].includes(mode)||mode.startsWith('costed-');
  if(registered&&!mode.startsWith('costed-'))append();
@@ -1363,6 +1413,8 @@ async function test(mode) {
     if(['wire-review','wire-getter','wire-stay','wire-precommit'].includes(mode)){
       assert.equal(state.owner,'author');assert.equal(state.turnId,'one');assert.equal(opened,0);
     }else if(mode==='wire-release'){
+      assert.ok(oldChecks.length >= 5);
+      assert.ok(oldChecks.every(check=>check()===false));
       assert.deepEqual(delivered,['checking','working','continuing']);assert.equal(state.owner,'peer');
     }else if(mode==='wire-pause'){
       assert.ok(state.paused);assert.equal(state.transfer.phase,'opening');assert.equal(opened,0);
@@ -1399,6 +1451,8 @@ async function test(mode) {
   'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed',
   'wire-review','wire-getter','wire-stay','wire-precommit','wire-frozen','wire-void','wire-throw','wire-pause',
   'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
+  'original-id','original-cwd','original-version','original-ok','first-queue',
+  'local-only','local-tight','local-after','local-reopen',
   'count-new','count-zero','count-new-progress','count-zero-progress','costed-same','costed-less','costed-remaining']){
     try{await test(m)}catch(e){console.error(m,e);process.exitCode=1}
   }
@@ -1614,6 +1668,8 @@ async function test(mode) {
                          "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
                          "options.claimDispatch(currentRecord, params)", "no intervening wait",
                          "dispatch-declined", "dispatch-conflict", "outcome-unknown",
+                         "source-only", "transferAuthorizedBy", "sourceCurrent()", "stopped: true",
+                         "decision: 'allow'", "evidence", "`check`, `next`, `after`",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 

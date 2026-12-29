@@ -410,8 +410,11 @@ original deadline. On a hold, reconcile unknown effects without resending.
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
-After a reload, call `options.sourceCurrent()` when supplied under that lock
-just before committing or stopping the source. Refuse a stale connection.
+When using `origin`, bind the client's `connectionId`, absolute `cwd` and
+`version` from the first registration through exit, including any reload.
+Call `options.sourceCurrent()` when supplied under that lock just before
+committing or stopping the source. It expires when that call returns.
+Refuse a stale connection.
 In `io.release`, verify the live `connectionId` before stopping that client
 and return the verified ID with the exit receipt. Never target a replacement.
 At `opening`, read `options.receiverMessages` directly in `io.compareAndSet`
@@ -459,15 +462,29 @@ Use `claimed` as the dispatch baseline. Keep any earlier estimate for
 the same revision. Count a new addition beyond that estimate.
 For `prompt.next`, validate and return the exact `pendingRequest` with its
 new `turnId`, `originalId` and `request` digest. A previous approval is insufficient.
-Return the same task, turn, source, transfer, receiver and revision IDs
-in each `io.review` and `io.release` receipt.
+
+If only the source may work, return `decision: 'source-only'` with the
+other fields above before transfer. Retain `sourceRequest.inputReview.sourceOnly`
+on later edits. If the work will not fit, keep the material local. Only
+when a new original expressly authorizes the recipient, disclosure and
+work may you return `decision: 'allow'` and set `transferAuthorizedBy` to
+that new original's ID. If a restriction arrives during transfer, stop
+and reconcile the writer and earlier disclosures before any further work.
+
+Each `io.review` and `io.release` receipt must match the record's `taskId`,
+`turnId`, `sourceId`, `transferId`, `receiverId` and `revision`. For every
+`io.review` (`check`, `next`, `after`), verify the actual reply, then return
+`decision: 'allow'`, the matching `stage`, an `evidence` reference and
+`answer` as the lowercase SHA-256 hex digest of the UTF-8 bytes of
+`JSON.stringify(text)` for that reply.
 
 At the read-only `check`, compare the seven `readback` fields with the
 originals. In `verified`, set `goal`, `roles`, `order`, `changes`, `pauses`,
 `unresolved` and `next` to true only for individually confirmed facts.
-Return `answer` as the lowercase SHA-256 hex digest of the UTF-8 bytes of
-`JSON.stringify(text)` for the exact reply. Any missing check holds the work.
-Review the two subsequent results and verify the old writer's exit.
+After `next`, verify the old writer's exit. Return `stopped: true` and
+`evidence` from `io.release`, including the verified `connectionId` when
+supplied. A missing receipt holds the work. Check actual delivery, exit
+and ownership without repeating a prompt, assignment or stop.
 
 Clients that already send the prompt must provide the complete registered
 pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`

@@ -72,7 +72,7 @@ const next = await prompt.next(
 
 <a id="source-replay-3325"></a>
 
-**同一控制器还在，ACP 进程退出了。** 若原会话只完成过一次纯文字问答并返回 `stay`，可调用一次 `await prompt.reconnect(client, {signal})`。建立原端时先传 `origin`，包括原连接编号、服务版本、工作目录和新会话回执，字段为 `connectionId`、`version`、`cwd` 和 `session`。新客户端须有不同的连接编号、同一版本和目录，且已核实 `loadSession: true`。重连与下一次输入共用原来的时限和可用读数。只有返回 `restored` 才能进入 `prompt.next` 的正常检查，重连本身不会发稿。
+**同一控制器还在，ACP 进程退出了。** 若原会话只完成过一次纯文字问答并返回 `stay`，可调用一次 `await prompt.reconnect(client, {signal})`。若要支持重连，建立原端时传入 `origin`，包括原连接编号 `connectionId`、服务版本 `version`、绝对工作目录 `cwd` 和新会话回执 `session`。控制器从第一次登记起核对前三项，在请求实际发出前再次确认。新客户端须有不同的连接编号、同一版本和目录，且已核实 `loadSession: true`。重连与下一次输入共用原来的时限和可用读数。只有返回 `restored` 才能进入 `prompt.next` 的正常检查，重连本身不会发稿。
 
 1. 在 `io.reviewReconnect` 里，加载前后各核一次原进程退出、唯一写者、修订、未决效果和暂停。用独立保留的出站记录排除回滚。已有一条待发更正时，须确认从未发出。重连后再按现行权限和预算复核。
 2. 客户端在实际发送 `session/load` 前用 `claimDispatch` 核对记录和参数。按序向 `onUpdate` 传入原话和答复回放，在回执抵达时调用 `onLoaded`，等到同会话的用量通知才返回该回执。原话、答复、模型、模式与用量须能对应。只用 `session/resume` 找回编号不足以完成这项检查。
@@ -115,11 +115,13 @@ const next = await prompt.next(
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
-| `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
+| `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
-| `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。重连时还会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
+| `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。绑定了 `origin` 的初连和重连都会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
 
 每份复核与退出回执都要对应当前记录的 `taskId`、`turnId`、`sourceId`、`transferId`、`receiverId` 和 `revision`。已退出却没取得匹配回执时，保留退出待核状态。先查真实进程和写者。
+
+只限原端的更正会在登记时写入 `sourceRequest.inputReview.sourceOnly`。普通改期会继承这一限制。原端余量不足时保留当前任务，禁止把细节发给接班人。只有用户后来的新原件明确允许分享全部待交内容、接班人和后续工作时，才可在复核该原件时用 `decision: 'allow'` 并把 `transferAuthorizedBy` 绑定到这条新原件的编号。先前的核对结果不能沿用。若交接已在进行中，限制到达后暂停交接，核对已经发出的内容和写权，再继续仍获准的工作。`sourceCurrent()` 仅在当前一次提交或退出操作中有效。
 
 **接班人是否理解了仍然有效的要求？** `answeredRequest` 标明原端已答的原件编号，只说明有答复。要证明某项已完成，先在原端核对结果，按权限把必要事实放入 `progress`，不得自动转发整段回答。变更进度须经本端复核。在 `stage: 'check'` 要求接班人用用户的语言简短回答，七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
 

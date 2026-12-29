@@ -146,6 +146,11 @@ def _text(value):
     return isinstance(value, str) and 0 < len(value.strip()) <= 4096
 
 
+def _execution_id(value):
+    """Keep the signed identity verbatim. Do not trim an invalid witness into a valid one."""
+    return _text(value) and value == value.strip() and value.isprintable()
+
+
 def _within_limit_ceiling(actual, maximum):
     if isinstance(maximum, dict):
         return (bool(maximum) and isinstance(actual, dict) and actual.keys() == maximum.keys()
@@ -1662,8 +1667,9 @@ def _condition_leaves(value, pointer=""):
 def _episode_matches(conditions, episode):
     # An internally consistent record can still belong to a different job.
     # Supplements have their own IDs. Check only explicit case bindings.
-    return all(isinstance(conditions[name], dict) and conditions[name].get("episodeId") == episode
-               for name in ("liveDevelopmentBinding", "currentDecisionBinding") if name in conditions)
+    return _execution_id(episode) and all(
+        isinstance(conditions[name], dict) and conditions[name].get("episodeId") == episode
+        for name in ("liveDevelopmentBinding", "currentDecisionBinding") if name in conditions)
 
 
 def current_applicability_matches(contract, case, current, subject, package_sha):
@@ -1713,7 +1719,7 @@ def _known_limits_match(negatives, refs):
         for row in negatives)
 
 
-def retained_origin_matches(case, item, *, parent=False):
+def retained_origin_matches(case, item, *, parent=False, selection=None):
     """Even an empty derivation retains an original verdict and role bindings."""
     original = item.get("original")
     if not _original_qualification_matches(case, original):
@@ -1730,31 +1736,51 @@ def retained_origin_matches(case, item, *, parent=False):
             or not _known_limits_match(verdict["knownFailuresAndLimits"], retained)
             or _fresh(verdict["qualifiedAt"], float("inf"), datetime.now(timezone.utc)) is None):
         return False
-    # Historical responsibilities can have no current value. The original
-    # role is still pinned, as is a role asserted to continue to apply.
-    paths = {"/execution/host", "/execution/entry", "/execution/worker/entry",
-             "/liveDevelopmentBinding/actor/entry", "/currentDecisionBinding/observerCarrier/entry",
-             "/observerEntry", "/subjectEntry"}
-    expected = {p: v for p, v in _condition_leaves(case["conditions"]).items() if p in paths}
-    rows = item.get("conditionBindings")
-    responsibilities = {"historical-execution", "continuing-applicability"}
-    if parent:
-        responsibilities.add("actual-current-reassessment")
-    if not isinstance(rows, list):
+    def require(condition):
+        if not condition:
+            raise ValueError("retained binding does not match the original")
+
+    # The one allowed change of conditions retires the old local Work
+    # entry. Rebuild just that ordered list from the retained pointers.
+    try:
+        conditions = case["conditions"]
+        deferred = None
+        if (parent and item.get("definitionComparison", {}).get("kind") == "contemporary-original-contribution"
+                and len(item["conditionBindings"]) != len(_condition_leaves(conditions))):
+            stem = "/selectedModes/chatgpt-desktop/"
+            rows = {row["pointer"]: row["originalValue"] for row in item["conditionBindings"]}
+            old_case = copy.deepcopy(case)
+            old_case["conditions"]["selectedModes"]["chatgpt-desktop"] = [rows[stem + str(i)] for i in (0, 1)]
+            deferred = _deferred_work_local_condition(old_case, case, selection)
+            require(deferred is not None)
+            conditions = old_case["conditions"]
+        _condition_bindings(item, conditions, parent, retained, require)
+        if parent:
+            _parent_bindings(item, None, case, retained, require, deferred_condition=deferred)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         return False
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("pointer"), str):
-            return False
-        path = row["pointer"]
-        if path not in paths:
-            continue
-        if (path not in expected or row.get("responsibility") not in responsibilities
-                or row.get("originalValue") != expected[path]
-                or row.get("responsibility") == "continuing-applicability"
-                and row.get("currentValue") != expected[path]):
-            return False
-        del expected[path]
-    return not expected
+    return True
+
+
+def _condition_bindings(material, conditions, parent, refs, require):
+    leaves = _condition_leaves(conditions)
+    bindings = material["conditionBindings"]
+    require(isinstance(bindings, list) and len(bindings) == len(leaves))
+    seen = set()
+    for row in bindings:
+        require(isinstance(row, dict) and set(row) == {
+            "pointer", "originalValue", "responsibility", "currentValue", "basis", "sources"}
+            | ({"role", "originalSources"} if parent else set()))
+        pointer = row["pointer"]
+        require(isinstance(pointer, str) and pointer in leaves and pointer not in seen
+                and _json(row["originalValue"]) == _json(leaves[pointer])
+                and row["responsibility"] in ({"historical-execution", "continuing-applicability"}
+                    | ({"actual-current-reassessment"} if parent else set()))
+                and (row["responsibility"] != "continuing-applicability"
+                     or _json(row["currentValue"]) == _json(leaves[pointer]))
+                and _text(row["basis"]) and refs(row["sources"], "current-observation"))
+        seen.add(pointer)
+    return bindings
 
 
 def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=False):
@@ -1973,23 +1999,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
         by_path[row["path"]] = row
     require(set(by_path) == {row["path"] for row in expected}
             and all(all(by_path[row["path"]][key] == value for key, value in row.items()) for row in expected))
-    leaves = _condition_leaves(original["conditions"])
-    bindings = material["conditionBindings"]
-    require(isinstance(bindings, list) and len(bindings) == len(leaves))
-    seen = set()
-    for row in bindings:
-        require(isinstance(row, dict) and set(row) == {
-            "pointer", "originalValue", "responsibility", "currentValue", "basis", "sources"}
-            | ({"role", "originalSources"} if parent else set()))
-        pointer = row["pointer"]
-        require(isinstance(pointer, str) and pointer in leaves and pointer not in seen
-                and _json(row["originalValue"]) == _json(leaves[pointer])
-                and row["responsibility"] in ({"historical-execution", "continuing-applicability"}
-                    | ({"actual-current-reassessment"} if parent else set()))
-                and (row["responsibility"] != "continuing-applicability"
-                     or _json(row["currentValue"]) == _json(leaves[pointer]))
-                and _text(row["basis"]) and refs(row["sources"], "current-observation"))
-        seen.add(pointer)
+    bindings = _condition_bindings(material, original["conditions"], parent, refs, require)
     if parent:
         _parent_bindings(material, record, case, refs, require, deferred_condition=deferred_condition)
     # The impact review signs the original final qualification. The review
@@ -2068,7 +2078,11 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
             require(role["responsibility"] != "historical-execution" and _text(role["currentActor"]))
 
     expected = _condition_leaves(case["expected"])
-    actual = _condition_leaves({key: value["value"] for key, value in record["facts"].items()})
+    # Only admission sees the raw facts. The graph rechecks each stored
+    # value against the declaration and every role against the same edge set.
+    actual = (_condition_leaves({key: value["value"] for key, value in record["facts"].items()})
+              if record is not None else None)
+    episode = (record if record is not None else material["original"])["episodeId"]
     bindings = material["predicateBindings"]
     require(isinstance(bindings, list) and len(bindings) == len(expected))
     seen = set()
@@ -2078,7 +2092,8 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         pointer, role_id = row["pointer"], row["role"]
         require(isinstance(pointer, str) and pointer in expected and pointer not in seen
                 and role_id in by_id and _text(row["basis"])
-                and _json(row["originalValue"]) == _json(actual[pointer]) == _json(expected[pointer])
+                and _json(row["originalValue"]) == _json(expected[pointer])
+                and (actual is None or _json(actual[pointer]) == _json(expected[pointer]))
                 and _json(row["currentValue"]) == _json(expected[pointer])
                 and refs(row["originalSources"], "original-final-outcome"))
         role = by_id[role_id]
@@ -2112,7 +2127,7 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
     for edge in edges:
         require(isinstance(edge, dict) and set(edge) == {
             "kind", "episodeId", "fromRole", "toRole", "fromEvent", "toEvent", "sources", "basis"})
-        require(edge["kind"] in kinds and edge["episodeId"] == record["episodeId"]
+        require(edge["kind"] in kinds and edge["episodeId"] == episode
                 and edge["fromRole"] in by_id and edge["toRole"] in by_id
                 and _text(edge["fromEvent"]) and _text(edge["toEvent"])
                 and edge["fromEvent"] != edge["toEvent"] and _text(edge["basis"])
@@ -2251,6 +2266,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
     }
     admitted, package_reuse, current_applicability, parent_applicability = set(), {}, {}, {}
     recall = {}
+    recall_origins = {}
     criterion_sources = {}
     supplemental, supplemental_rejections = {}, {}
     supplemental_rejection_codes = set()
@@ -2398,7 +2414,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         _git(root, "show", "-s", "--format=%ct", revision).strip())
                     if at.timestamp() < committed:
                         raise _CaseRejection("observation-predates-candidate")
-                    if not all(_text(record[k]) for k in ("episodeId", "sourceRef", "observerId")):
+                    if not _execution_id(record["episodeId"]) or not all(_text(record[k]) for k in ("sourceRef", "observerId")):
                         raise _CaseRejection("provenance-missing")
                     facts = record["facts"]
                     if not isinstance(facts, dict) or set(facts) != set(case["expected"]):
@@ -2414,8 +2430,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         if with_recall:
                             proof = actual["recallEvidence"]
                             _recall_summary(proof, key, record["episodeId"])
+                            recall_origins[key] = {"episodeId": record["episodeId"], "recordSha256": _hash(record)}
                             recall[key] = {"host": case["host"], "entry": case["entry"],
-                                           "recordSha256": _hash(record), "evidenceSha256": _hash(proof),
+                                           "recordSha256": recall_origins[key]["recordSha256"], "evidenceSha256": _hash(proof),
                                            "trace": proof}
                     # Only attributable consequences can leave independent claims intact.
                     unmet = []
@@ -2654,6 +2671,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
     if successor and len(hosts) > 1:
         report["caseBindings"] = case_bindings(
             cases, admitted, {host: row["packageSha256"] for host, row in hosts.items()})
+        # Pin the original case independently of any recall summary.
+        for key in admitted & recall_origins.keys():
+            report["caseBindings"][key].update(recall_origins[key])
     supplemental = {key: value for key, value in supplemental.items()
         if (value.get("baseCase") in admitted or (_independent_obligation(value)
             and (entry_selection is None or value["entry"] in entry_selection["selected"])))}

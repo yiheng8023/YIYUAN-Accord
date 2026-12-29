@@ -1252,6 +1252,48 @@ class ReleaseGraphTests(unittest.TestCase):
         single = next(c for c in policy['cases'] if c['id'] == policy['supplementalContinuityEvidence']['baseCase'])
         self.assertFalse(admission._source_roles_match({'subjectEntry': 'cx-sdk'}, single, 'ordinary'))
 
+    def test_eligibility_requires_every_scenario_duty(self):
+        contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
+        policy = contract['acceptance']['admission']
+        verdicts, observed = {}, []
+        for requirement in policy['acceptanceRequirements']:
+            observed.extend(row['id'] for row in requirement['outcomeObligations'])
+            verdicts[requirement['id']] = {
+                'complete': True, 'missingObligations': [], 'missingObligationReasons': {},
+                'missingScopes': {claim: [] for claim in requirement['requiredCoverage']}}
+        verdicts['A08']['blockedBy'] = []
+        count = sum(map(len, policy['requiredCoverage'].values()))
+        progress = {'casesAccepted': len(policy['cases']), 'coverageTotal': count,
+                    'coverageVerified': count, 'requirementsComplete': len(verdicts)}
+        report = {'acceptedCases': [c['id'] for c in policy['cases']], 'candidateEligible': True,
+                  'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
+        view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
+        development._release_relations(contract, report, view)
+        verdicts['A08']['complete'] = False
+        progress['requirementsComplete'] -= 1
+        with self.assertRaises(ValueError):
+            development._release_relations(contract, report, view)
+
+    def test_direct_desktop_recall_matches_the_separately_pinned_episode_and_record(self):
+        from tests.product.test_admission import recall_fixture
+        contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
+        cases = {c['id']: c for c in contract['acceptance']['admission']['cases']}
+        key = 'v33-ag-continuity-01'
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        bindings = admission.case_bindings(cases, [key], packages)
+        bindings[key].update(episodeId='desk', recordSha256='c' * 64)
+        trace = recall_fixture(key, 'desk')
+        receipt = {'host': cases[key]['host'], 'entry': cases[key]['entry'], 'recordSha256': 'c' * 64,
+                   'trace': trace, 'evidenceSha256': admission._hash(trace)}
+        report = {'acceptedCases': [key], 'caseBindings': bindings, 'candidateEligible': False,
+                  'recallEvidence': {key: receipt}}
+        view = {'caseBindings': deepcopy(bindings), 'observedObligations': [], 'obligationToCase': {}}
+        development._check_case_bindings(contract, packages, report, view, True)
+        for field, value in (('episodeId', 'other'), ('recordSha256', 'd' * 64)):
+            for owner in (report, view):
+                with patch.dict(owner['caseBindings'][key], {field: value}), self.assertRaises(ValueError):
+                    development._check_case_bindings(contract, packages, report, view, True)
+
     def test_current_witnesses_need_distinct_authenticated_evidence(self):
         from tests.product.test_admission import recall_fixture
 
@@ -1266,7 +1308,10 @@ class ReleaseGraphTests(unittest.TestCase):
                            (handoff['baseCase'], handoff['obligations'])):
             conditions = cases[base]['conditions']
             bindings = admission.case_bindings(cases, [base], packages)
-            witness = {'baseCase': base, 'episodeId': 'additional', 'supportedObligations': sorted(keys),
+            if base == handoff['baseCase']:
+                bindings[base].update(episodeId=conditions['liveDevelopmentBinding']['episodeId'], recordSha256='5' * 64)
+            witness = {'baseCase': base, 'episodeId': 'additional', 'operationId': 'first',
+                       'supportedObligations': sorted(keys),
                        'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
             # The SDK supplement cannot itself certify a desktop outcome.
             mapping = {} if base == handoff['baseCase'] else {k: [base] for k in keys}
@@ -1293,11 +1338,13 @@ class ReleaseGraphTests(unittest.TestCase):
                     item['evidenceSha256'] = admission._hash(item['trace'])
 
                 for mutate in (lambda r: r.pop('recallEvidence'), change_trace,
+                               lambda r: r['recallEvidence'][base].update(recordSha256='0' * 64),
                                lambda r: r['recallEvidence'][base].update(host='antigravity'),
                                lambda r: r['recallEvidence'][base].update(evidenceSha256='0' * 64)):
                     with self.assertRaises(ValueError):
                         check({'sample': witness}, mutate=mutate)
-            for change in ('absent', 'short', 'missing', 'blank', 'duplicate', 'duplicate-digest',
+            for change in ('absent', 'short', 'missing', 'blank', 'space', 'hidden', 'missing-operation',
+                           'duplicate', 'duplicate-digest', 'duplicate-operation',
                            'subject', 'package', 'currentDecisionBinding', 'liveDevelopmentBinding'):
                 rows = {'sample': deepcopy(witness)}
                 row = rows['sample']
@@ -1309,12 +1356,22 @@ class ReleaseGraphTests(unittest.TestCase):
                     del row['episodeId']
                 elif change == 'blank':
                     row['episodeId'] = ' '
+                elif change == 'space':
+                    row['episodeId'] += ' '
+                elif change == 'hidden':
+                    row['operationId'] += '\u200b'
+                elif change == 'missing-operation':
+                    del row['operationId']
                 elif change.startswith('duplicate'):
                     other = rows['extra'] = deepcopy(row)
                     if change == 'duplicate':
                         other.update(evidenceSha256='4' * 64, episodeId='another')
                     elif base == 'v33-dynamic-routing-current-development-02':
                         other['supportedObligations'] = ['a02-explicit-policy-native-adoption']
+                        if change == 'duplicate-operation':
+                            other['evidenceSha256'] = '4' * 64
+                        else:
+                            other['operationId'] = 'another'
                 elif change == 'subject':
                     row['current']['subject']['tree'] = '0' * 40
                 elif change == 'package':
@@ -1326,7 +1383,8 @@ class ReleaseGraphTests(unittest.TestCase):
                 with self.subTest(base=base, change=change), self.assertRaises(ValueError):
                     check(rows)
             if base == 'v33-dynamic-routing-current-development-02':
-                other = dict(witness, evidenceSha256='4' * 64, supportedObligations=['a02-explicit-policy-native-adoption'])
+                other = dict(witness, evidenceSha256='4' * 64, operationId='another',
+                             supportedObligations=['a02-explicit-policy-native-adoption'])
                 check({'first': witness, 'second': other})
 
     def test_published_3324_graph_uses_the_published_build_record_without_running_old_code(self):

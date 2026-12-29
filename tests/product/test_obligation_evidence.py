@@ -406,7 +406,8 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertEqual(self.supplement(report).get('supportedObligations'),
                          self.IDS, report.get('obligationEvidenceRejections'))
 
-    def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False):
+    def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False,
+                          suffix=''):
         checked = {}
         def observer(request):
             result = base(request)
@@ -425,7 +426,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 w['obligations'] = [row for row in w['obligations'] if row['id'] in obligations]
                 identity = 'shared' if operation_collision else name
                 w['execution']['episodeId'] = 'episode-' + identity
-                w['execution']['operationId'] = 'operation-' + identity
+                w['execution']['operationId'] = 'operation-' + identity + (suffix if name == 'c' else '')
                 for node in w['chain']:
                     node['episodeId'] = w['execution']['episodeId']
                     node['operationId'] = w['execution']['operationId']
@@ -491,6 +492,12 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assert_supplement_rejected(report)
         self.assertEqual(set(report.get('obligationEvidenceRejections', {})), {'a', 'c'})
         self.assert_base_admitted(case, report)
+        for suffix, accepted in [(' ', {'a'}), ('\u200b', {'a'}), ('-second', {'a', 'c'})]:
+            with self.subTest(suffix=suffix):
+                observer = self.conflict_observer(base, state, operation_collision=True, suffix=suffix)
+                report = self.assess(contract, observer)
+                self.assertEqual(set(report.get('obligationEvidence', {})), accepted)
+                self.assert_base_admitted(case, report)
 
     def window_observer(self, contract, base, state, variant):
         def revise(w):
@@ -765,6 +772,14 @@ class ObligationEvidenceTests(unittest.TestCase):
         key, = leaf['supportedObligations']
         check = partial(self.check_links, contract, report, key)
         check([], True)
+        for field in ('operationId', 'episodeId', 'evidenceSha256'):
+            with self.subTest(missing=field), patch.dict(leaf):
+                del leaf[field]
+                check([], False)
+        with patch.dict(report['obligationEvidence'], duplicate=copy.deepcopy(leaf)):
+            check([], False)
+        with patch.dict(leaf, episodeId=leaf['episodeId']+'\u200b'):
+            check([], False)
         cli = 'v33-systemic-correction-steering-01'
         with patch.dict(leaf, baseCase=cli), patch.dict(report, acceptedCases=[cli],
                 currentApplicability={cli: {'unsupportedOutcomes': [key]}}):

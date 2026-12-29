@@ -762,7 +762,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     maxChars: {type: 'integer', minimum: 1, maximum: 16000},
     skillRequest: skillRequestSchema(),
     skillRequests: {type: 'array', minItems: 1, maxItems: capabilities.MAX_REVIEWED_SKILLS,
-      description: 'For prepare only. Ordered reviewed Skills for the first continuation. Supply this or skillRequest. Bind both hashes for every source.',
+      description: 'For prepare and prepare-if-needed. Ordered reviewed Skills for the first continuation. Supply this or skillRequest. Bind both hashes for every source.',
       items: skillRequestSchema('expectedSha256', 'expectedPolicySha256')},
   }, required: ['action', 'cwd']},
 });

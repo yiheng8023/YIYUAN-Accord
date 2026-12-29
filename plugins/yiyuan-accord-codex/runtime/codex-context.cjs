@@ -8344,6 +8344,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const responseIds = new Set();
   let requiresUsageModel = false;
   let diagnosticPair = null;
+  // A rejected row removes the usable window, never the comparison
+  // against earlier totals in this generation. This is not a sample.
+  let counterReference = null;
   let requiresPairedUsage = Boolean(capacitySourceCursor || options.compactHook);
   let rebuildPending = false;
   let responseSpanBytes = 0;
@@ -8417,6 +8420,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       currentRoot = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn;
       responseIds.clear();
       requiresUsageModel = false;
+      counterReference = null;
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
@@ -8449,6 +8453,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // A report from before the input cannot be paired across that boundary.
     if ((inputItem || payloadType === 'user_message' || responseType === 'message' && line.payload.role === 'user') &&
         executionIdsMatch(line.payload, binding.sessionId, currentTurn, currentRoot)) {
+      counterReference = null;
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
@@ -8461,6 +8466,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
       responseIds.clear();
+      counterReference = null;
       diagnosticPair = null;
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
         ? rebuiltSampleOffset(contextRows, index, binding, line) : null;
@@ -8489,6 +8495,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     if (payloadType === 'model_rerouted') {
       if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) continue;
       responseIds.clear();
+      counterReference = null;
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
@@ -8594,7 +8601,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     responseSpanBytes = row.offset - (responseUsage?.spanStart ?? latestToken?.offset ?? row.offset);
     // A model conflict can quarantine the last pair. Keep its counters as
     // a check against repeats and lost detail when this model returns.
-    const predecessor = latestToken ?? diagnosticPair;
+    const predecessor = counterReference ?? latestToken ?? diagnosticPair;
     const counters = responseUsage?.repeated ? {counterBasis: 'unconfirmed'} :
       responseUsage && completeCounts(info.total_token_usage) ? {
       counterBasis: counterBasis(predecessor, responseUsage, info.total_token_usage, window),
@@ -8605,6 +8612,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       sampleAtMs, ...counters, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     diagnosticPair = responseUsage && requiresUsageModel ? latestToken : null;
+    if (counters.reported) counterReference = {...counters, window};
     pendingGeneration = null;
   }
 

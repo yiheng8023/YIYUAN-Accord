@@ -19,7 +19,7 @@ from .guardrails import check_generated_projection, projection_package
 from .obligation_evidence import supplement_basis, _supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
-                        _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _recall_summary, _requires_recall,
+                        _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1002,7 +1002,6 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             or len(entries) != len(rows) or len(cases) != len(policy["cases"]) or len(scopes) != len(policy["scopes"])
             or any(entries[c["entry"]] != c["host"] or any(
                 c[k] != scopes[c["scope"]][k] for k in ("host", "entry")) for c in cases.values())
-            or pinned and any(view.get("caseBindings") != accepted for view in (admission, readback))
             or admission["candidateEligible"] and {v["host"] for v in accepted.values()} != packages.keys()):
         raise ValueError("observed case differs from its declared host, entry or package")
     traces = admission.get("recallEvidence", {})
@@ -1022,7 +1021,10 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
         delivery = trace["decision"]["eventSha256"]
         if not _episode_matches(cases[key]["conditions"], episode) or delivery in decisions:
             raise ValueError("recall decision belongs to a different execution")
+        accepted[key].update(episodeId=episode, recordSha256=item["recordSha256"])
         decisions.add(delivery)
+    if (pinned or required) and any(view.get("caseBindings") != accepted for view in (admission, readback)):
+        raise ValueError("observed case differs from its declared host, entry, package or original")
     criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
     mapping = readback.get("obligationToCase")
     if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
@@ -1033,6 +1035,11 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     if direct.keys() & parents.keys():
         raise ValueError("ambiguous applicability owner")
     facts = direct | parents
+    for key in required & facts.keys():
+        original = facts[key].get("original")
+        if (not isinstance(original, dict)
+                or any(original.get(field) != accepted[key][field] for field in ("episodeId", "recordSha256"))):
+            raise ValueError("recall decision differs from the retained case original")
     finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
         if case not in accepted or not isinstance(item, dict):
@@ -1044,7 +1051,8 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             if not current_applicability_matches(contract, cases[case], item.get("current"),
                                                  readback.get("subject"), packages[cases[case]["host"]]):
                 raise ValueError("applicability differs from the current subject, entry or definition")
-            if not retained_origin_matches(cases[case], item, parent=case in parents):
+            selection = _entry_selection(policy, entries, surfaces.get("modeCatalog")) if case in parents else None
+            if not retained_origin_matches(cases[case], item, parent=case in parents, selection=selection):
                 raise ValueError("applicability differs from the original qualification or assigned roles")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
@@ -1074,8 +1082,28 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     extra = admission.get("obligationEvidence", {})
     standalone = []
     reported = {}
-    episodes, witnesses, obligations = set(), set(), set()
+    episodes, operations, witnesses, obligations = set(), set(), set(), set()
+    prior = contract.get("cycle", {}).get("targetVersion")
+    legacy = published_3324 or (prior in ("3.3.22", "3.3.23") and contract["delivery"]["version"] == prior)
     for row in extra.values():
+        if not isinstance(row, dict):
+            raise ValueError("invalid supplemental evidence")
+        if "baseCase" not in row and row.get("entry") not in entries:
+            raise ValueError("independent observation cites an undeclared entry")
+        episode, digest = row.get("episodeId"), row.get("evidenceSha256")
+        operation, keys = row.get("operationId"), row.get("supportedObligations")
+        # Older base-linked reports did not retain operation IDs. Newer
+        # ones and the independent correction carry both parts of the key.
+        historic = legacy and "baseCase" in row
+        if (not _execution_id(episode) or not _graph_digest(digest) or digest in witnesses
+                or not _strings(keys) or obligations.intersection(keys)
+                or not historic and (not _execution_id(operation) or (episode, operation) in operations)
+                or historic and ("operationId" in row or episode in episodes)):
+            raise ValueError("supplement lacks a distinct execution on this subject")
+        witnesses.add(digest)
+        obligations.update(keys)
+        operations.add((episode, operation))
+        episodes.add(episode)
         if "baseCase" not in row:
             standalone.append(row)
             continue
@@ -1087,23 +1115,16 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             _supplement_basis(contract, cases[base], keys, _PREVIOUS_CONTINUITY_POLICY)
         else:
             supplement_basis(contract, cases[base], keys)
-        episode, digest = row.get("episodeId"), row.get("evidenceSha256")
         declared = cases[base]["conditions"]
         original = facts.get(base, {}).get("original", {})
-        # A report retains the digest and supported obligations, but not
-        # operation IDs. Two distinct operations can share an episode.
         if (not isinstance(current, dict) or current.get("subject") != readback["subject"]
                 or current.get("packageSha256") != accepted[base]["packageSha256"]
-                or not _text(episode) or not _graph_digest(digest) or digest in witnesses
-                or digest == original.get("recordSha256") or obligations.intersection(keys)
-                or episode == original.get("episodeId") or published_3324 and episode in episodes
+                or digest == original.get("recordSha256") or digest == accepted[base].get("recordSha256")
+                or episode == original.get("episodeId") or episode == accepted[base].get("episodeId")
                 or any(episode == declared.get(k, {}).get("episodeId")
                        for k in ("currentDecisionBinding", "liveDevelopmentBinding"))):
             raise ValueError("supplement lacks a distinct execution on this subject")
-        witnesses.add(digest)
-        obligations.update(keys)
         if published_3324:
-            episodes.add(episode)
             for key in keys:
                 reported.setdefault(key, set()).add(base)
     if standalone:
@@ -1457,6 +1478,7 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
                 or len(required_pairs - missing_pairs) != progress["coverageVerified"]):
             raise ValueError("scope totals disagree with the report gaps")
         if admission["candidateEligible"] and (len(accepted) != len(policy["cases"]) or missing_pairs
+                or not all(verdict["complete"] for verdict in verdicts.values())
                 or admission["functionalCompletion"] is not True or admission["errors"]):
             raise ValueError("candidate eligibility conflicts with recorded acceptance gaps")
     return nodes, edges

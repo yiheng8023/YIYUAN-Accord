@@ -653,6 +653,25 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         check['estimates']['anticipatedInputTokens'] = extra
         return dict(contract, contextAssessment=check, inPlaceRecovery='insufficient')
 
+    def test_conditional_preparation_keeps_the_reviewed_skill_batch_on_the_first_work_turn(self):
+        plan = self.conditional_plan()
+        fixture, requests, _ = self.execution_skill_batch()
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        reply = call('prepare-if-needed', **plan, skillRequests=requests)
+        self.assert_mcp_success(reply)
+        op = reply['structuredContent']['operationId']
+        for stage in ('prepare', 'target-created'):
+            self.execution_accept(call, op, stage)
+        self.execution_at_phase(call, op, 'awaiting-intake-review')
+        self.assert_mcp_success(call('commit', operationId=op))
+        self.execution_accept(call, op, 'commit')
+        self.execution_at_phase(call, op, 'awaiting-release-review')
+        turns = [r['params']['input'] for r in self.execution_wire() if r['method']=='turn/start']
+        self.assertEqual([item['type'] for item in turns[0]], ['text', 'text'])
+        self.assertEqual([item for item in turns[1] if item['type']=='skill'], [
+            {'type':'skill', 'name':r['selection']['name'], 'path':r['selection']['path']} for r in requests])
+        self.assert_mcp_success(call('cancel', operationId=op, reason='Skill batch verified.'))
+
     def test_conditional_execution_leaves_fitting_unknown_or_recoverable_work_here(self):
         plan = self.conditional_plan()
         _, responses, send, call = self.start_execution_wire()
@@ -662,6 +681,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         tools = {t['name']: t['inputSchema']['properties'] for t in reply['result']['tools']}
         schema = tools['coordinate_task_execution']
         self.assertIn('prepare-if-needed', schema['action']['enum'])
+        self.assertIn('prepare-if-needed', schema['skillRequests']['description'])
         # A schema-wide default would inject a foreign field into other actions.
         self.assertIn('by default', schema['waitForWindow']['description'])
         self.assertNotIn('default', schema['waitForWindow'])
@@ -890,8 +910,10 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 case.assert_no_native_wire()
 
     def test_model_conflict_cannot_restore_a_window_or_hide_replayed_counters(self):
-        for mode in ('pending', 'replay', 'partial', 'next'):
-            with self.subTest(mode=mode):
+        from itertools import product
+
+        for mode, paired in product(('pending', 'replay', 'partial', 'next'), (False, True)):
+            with self.subTest(mode=mode, paired=paired):
                 case = type(self)()
                 case.setUp()
                 self.addCleanup(case.doCleanups)
@@ -905,6 +927,11 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 other = case.response_usage_record(case.turn_metadata['turn_id'], 125)
                 other['payload']['model'] = 'other-model'
                 case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), **other})
+                if paired:
+                    case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), 'type':'event_msg',
+                        'payload':{'type':'token_count', 'info':{'model':'other-model',
+                            'last_token_usage':other['payload']['usage'],
+                            'total_token_usage':other['payload']['thread_token_usage'], 'model_context_window':12000}}})
                 use = case.append_pending_usage(4100, model=model)
                 case.assertEqual(ahead, case.thread_counts)
                 if mode == 'partial':

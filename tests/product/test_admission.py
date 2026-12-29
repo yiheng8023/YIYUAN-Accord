@@ -1624,6 +1624,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     item = report['recallEvidence'][record['case']]
                     self.assertEqual(item['recordSha256'], admission._hash(record))
                     self.assertEqual(item['trace']['episodeId'], record['episodeId'])
+                    binding = report['caseBindings'][record['case']]
+                    self.assertEqual(binding['recordSha256'], admission._hash(record))
+                    self.assertEqual(binding['episodeId'], record['episodeId'])
 
             def change(data, _):
                 for record in data:

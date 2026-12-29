@@ -389,6 +389,17 @@ class ContemporaryContributionTests(unittest.TestCase):
         check(report)
         self.assertEqual(case['conditions']['liveDevelopmentBinding']['episodeId'],
                          report['currentApplicability'][base]['original']['episodeId'])
+        for change in ('receipt', 'origin', 'pair'):
+            with self.subTest(change=change):
+                broken = copy.deepcopy(report)
+                if change != 'origin':
+                    broken['recallEvidence'][base]['recordSha256'] = 'e' * 64
+                if change == 'pair':
+                    broken['caseBindings'][base]['recordSha256'] = 'e' * 64
+                if change == 'origin':
+                    broken['currentApplicability'][base]['original']['recordSha256'] = 'f' * 64
+                with self.assertRaises(ValueError):
+                    check(broken)
         old = copy.deepcopy(report)
         for pin in old['currentApplicability'][base]['derivedSourcePins'].values():
             self.assertNotIn('sourceRef', pin)
@@ -851,6 +862,24 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'obligationToCase': report.get('obligationToCase', {}),
                         'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
                 development._check_case_bindings(current, packages, report, view, pinned=True)
+                for change in ('roles', 'entry', 'predicate', 'relationship', 'mode', 'pointer'):
+                    with self.subTest(corruption=change):
+                        broken = copy.deepcopy(report)
+                        retained = broken['currentParentApplicability'][case['id']]
+                        if change == 'roles':
+                            retained['roles'].clear()
+                        elif change == 'entry':
+                            retained['roles'][0]['entry'] = 'cx-cli'
+                        elif change == 'mode':
+                            retained['roles'][0]['mode'] = 'undocumented'
+                        elif change == 'predicate':
+                            retained['predicateBindings'].pop()
+                        elif change == 'pointer':
+                            retained['conditionBindings'][0]['role'] = 'absent'
+                        else:
+                            retained['relationships'].append({'kind':'unknown'})
+                        with self.assertRaises(ValueError):
+                            development._check_case_bindings(current, packages, broken, view, pinned=True)
                 for change in ('decision', 'missing', 'stage', 'case', 'host', 'qualifiedAt',
                                'responsibility', 'failure', 'resolution'):
                     with self.subTest(corruption=change):
