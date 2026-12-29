@@ -613,7 +613,7 @@ def _formal_host_errors(contract, policy, *, historical):
         acp = {key: True for key in (
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
-            "eachReviewBoundToActualAnswer",
+            "eachReviewBoundToActualAnswer", "dispatchClaimAndActualWriteCheckedSeparately",
             "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
@@ -621,6 +621,9 @@ def _formal_host_errors(contract, policy, *, historical):
             if (case["scope"] == "v33-ag-headless"
                     and case["expected"]["effect"].get("denialReportedWithoutUnrequestedWorkaround") is not True):
                 return [f"{case['id']} must check the reply to a policy denial separately from the blocked write"]
+            if (case["scope"] == "v33-ag-continuity"
+                    and case["expected"]["effect"].get("defaultWorkspaceDistinguishedFromTaskScope") is not True):
+                return [f"{case['id']} must distinguish a default workspace from the authorized task scope"]
             if case["scope"] == "v33-ag-protocol":
                 if case["expected"]["effect"].get("clientNoticeDistinguishedFromReply") is not True:
                     return [f"{case['id']} must check the client notice separately from the agent reply"]

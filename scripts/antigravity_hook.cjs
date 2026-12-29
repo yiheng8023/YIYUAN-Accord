@@ -26,11 +26,14 @@ function guidance(event) {
     !(Array.isArray(event.workspacePaths) && event.workspacePaths.some(nonblank));
   const opening = event.invocationNum === 0;
   if (!opening && !checkProgress(event.invocationNum)) return {};
+  // Invocation zero can recur on a follow-up. A short last input says
+  // nothing about the room left after the preceding work.
+  const priorSteps = event.initialNumSteps > 1;
   const large = typeof event.lastUserInput === 'string' &&
     Buffer.byteLength(event.lastUserInput) >= 64 * 1024;
   const lines = ['Accord. Skip routine narration.'];
   if (opening) {
-    if (event.initialNumSteps > 1 || delegated) {
+    if (priorSteps || delegated) {
       lines.push('Recover roles, order, corrections and pauses from authorized originals. Check the source before asking the user.');
     }
     if (nonblank(event.lastUserInput)) {
@@ -45,13 +48,14 @@ function guidance(event) {
   if (large) lines.push('Large input. Verify completeness. Keep decisions.');
   lines.push('Continue independent work.');
   if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
+  else lines.push('A default folder grants no authority. Follow the task scope.');
 
   if (!rootKnown) {
     lines.push('Source role unconfirmed. Preserve evidence and verify responsibility first. Assume no takeover.');
   } else if (delegated) {
     lines.push('Check your current assignment and delegated scope. Report only through an authorized channel. Delegation grants no takeover.');
   } else {
-    if (large || !opening) {
+    if (large || priorSteps || !opening) {
       lines.push('Check native window data for next input, work and recovery reserve. Bytes cannot prove room.');
     }
     const location = noWorkspace

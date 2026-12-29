@@ -176,7 +176,7 @@ async function exercise(scenario) {
     async connect({signal,onUnexpectedUpdate}) {
       unexpected=onUnexpectedUpdate;
       assert.equal(state.owner,null);connects++;
-      return {async request(method,p,{onUpdate}) {
+      return {async request(method,p,{onUpdate,claimDispatch}) {
         calls.push(method);
         if (method==='initialize') {
           assert.deepEqual(p,{protocolVersion:1,clientCapabilities:{}});
@@ -190,6 +190,7 @@ async function exercise(scenario) {
         }
         assert.equal(method,'session/prompt');
         assert.equal(p.sessionId,'successor');
+        assert.equal(claimDispatch(copy(state),p),true);
         const msg=p.prompt[0].text;
         if (msg.includes('retained-secret')) throw Error('private');
         notify=onUpdate;
@@ -384,6 +385,7 @@ async function exercise(scenario) {
       const client={async request(method,body,options) {
         assert.equal(method,'session/prompt');assert.deepEqual(body,params);
         assert.equal(state.owner,sessionId);sent++;
+        assert.equal(options.claimDispatch(copy(state),body),true);
         options.onUpdate(chunk);options.onUpdate(update);
         if (scenario==='entry-lost') throw Error('unknown');
         if (scenario==='entry-cancelled') stop.abort();
@@ -671,6 +673,7 @@ async function scenario(mode) {
     route:{authorityRef:'internal drafts',cwd:process.cwd(),version:'1.6.4',mode:'default',
       model:'fixed',excluded:['li'],textOnly:true}};
   let sourceCalls=0,opened=0,checks=0,exits=0,notices=0,reviewed=0,firstNotify,oldProof;
+  let lateClaim, claimAfterUpdate, unclaimed=0;
   let timedOut = false, declined = false;
   const block = signal => new Promise(resolve=>{
     const timer=setTimeout(resolve,550);
@@ -692,22 +695,32 @@ async function scenario(mode) {
     }
     assert.equal(p.sessionId,record.owner);
     assert.equal(record.sourceRequest.request,hash(p.prompt[0].text));
+    if (mode==='skip-first' || (record.turnId==='second' && mode.startsWith('unclaimed-'))) {
+      unclaimed++;
+      lateClaim=()=>claimDispatch(copy(record),p);
+      if (mode==='unclaimed-quiet') return {stopReason:'end_turn'};
+      if (mode==='unclaimed-error') throw Error('transport lost');
+      const reply=respond(id,onUpdate,'Draft only.',50);
+      if (mode.startsWith('unclaimed-late')) {
+        claimAfterUpdate=lateClaim();
+        if (mode==='unclaimed-late-throw') throw Error('not dispatched');
+      }
+      if (mode==='unclaimed-throw') throw Error('late error');
+      return reply;
+    }
     if (mode==='source-stale-answer' && record.turnId==='second') {
       assert.equal(claimDispatch({...record,paused:true},p),false);
       return respond(id,onUpdate,'A stale answer.',50);
     }
-    if (mode==='lost' && record.turnId==='second') assert.equal(claimDispatch(copy(record),p),true);
-    if (mode==='guard'||(mode==='queued-expired' && record.turnId==='second')) {
-      if (mode==='queued-expired') {
-        const {performance}=require('node:perf_hooks'), now=performance.now.bind(performance);
-        Object.defineProperty(performance,'now',{configurable:true,value:()=>now()+20000});
-        try {
-          if (!claimDispatch(copy(record),p)) {declined=true;throw Error('not dispatched')}
-        } finally {delete performance.now}
-      }
-      assert.equal(claimDispatch(copy(record),p),true);
-      assert.equal(claimDispatch(copy(record),p),false);
+    if (mode==='queued-expired' && record.turnId==='second') {
+      const {performance}=require('node:perf_hooks'), now=performance.now.bind(performance);
+      Object.defineProperty(performance,'now',{configurable:true,value:()=>now()+20000});
+      try {
+        if (!claimDispatch(copy(record),p)) {declined=true;throw Error('not dispatched')}
+      } finally {delete performance.now}
     }
+    assert.equal(claimDispatch(copy(record),p),true);
+    if (mode==='guard') assert.equal(claimDispatch(copy(record),p),false);
     if (++sourceCalls===1) firstNotify=onUpdate;
     if (mode==='old-report') {
       const result=respond(id,onUpdate,'Draft only.',60);
@@ -773,7 +786,8 @@ async function scenario(mode) {
         paused:mode==='undecided',decision:'allow',inputEstimate:{
           tokens:mode==='early-reprice' && reviewed===2?1:
           mode==='third' && reviewed===2?20:
-          mode.startsWith('early-') || mode==='progress' || mode==='third' || mode==='stop-next' ||
+          mode.startsWith('early-') || mode.startsWith('unclaimed-') ||
+          mode==='progress' || mode==='third' || mode==='stop-next' ||
           ['slack','lost','lost-claim','pause-claim','old-event-claim',
            'stop-lost','stop-lost-claim','late-while-sending','slow-claim','slow-read',
            'changed-after-claim','guard','queued-expired','source-stale-answer'].includes(mode)?9:
@@ -831,7 +845,15 @@ async function scenario(mode) {
           const allowed=claimDispatch(copy(record),p);
           assert.equal(claimDispatch(copy(record),p),false);
           if (!allowed) {declined=true;throw Error('not dispatched')}
-        }
+        } else if (mode==='skip-'+record.transfer.phase) {
+          unclaimed++;
+          lateClaim=()=>claimDispatch(copy(record),p);
+          // Return the expected answer without the matching outgoing request.
+          const cached={checking:JSON.stringify([...fields.slice(0,6),'Revise draft.']),
+            working:'Draft for 16:00. Li reviews only. Do not send.',
+            continuing:'Checked 16:00. Prior receipt unknown.'};
+          return respond('new',onUpdate,cached[record.transfer.phase],20);
+        } else assert.equal(claimDispatch(copy(record),p),true);
         sent.push(p);
         const body=JSON.parse(p.prompt[0].text.split('\n').at(-1));
         const last = mode==='third'?'Keep the last time and check the draft.':input;
@@ -861,6 +883,14 @@ async function scenario(mode) {
   };
   const endpoint=sourceTurn(entry,client,io);
   const first=await endpoint(params(id,record.originals[0].text),{signal:controller.signal});
+  if (mode==='skip-first') {
+    assert.equal(first.continuity.reason,'dispatch-conflict');
+    assert.equal(first.result,undefined);assert.equal(lateClaim(),false);
+    assert.equal((await endpoint(params(id,record.originals[0].text))).continuity.reason,'already-started');
+    assert.equal((await endpoint.next(revision,params(id,input))).continuity.state,'hold');
+    assert.equal(unclaimed,1);assert.equal(sourceCalls,0);assert.equal(opened,0);
+    return;
+  }
   if (mode==='old-report') {
     delete require('node:perf_hooks').performance.now;
     assert.equal(first.continuity.reason,'source-window-expired');
@@ -905,12 +935,26 @@ async function scenario(mode) {
   assert.equal((await call()).continuity.state,'hold');
   const result=await attempt;
   if (mode==='expired') delete require('node:perf_hooks').performance.now;
-  if (mode==='source-stale-answer') {
+  if (mode==='source-stale-answer' || mode.startsWith('unclaimed-')) {
     assert.equal(result.continuity.state,'hold');
-    assert.equal(result.continuity.reason,'dispatch-conflict');
+    assert.equal(result.continuity.reason,mode==='unclaimed-error'?'outcome-unknown':'dispatch-conflict');
+    if (mode.startsWith('unclaimed-late')) assert.equal(claimAfterUpdate,false);
+    if (lateClaim) assert.equal(lateClaim(),false);
     assert.equal(result.result,undefined);assert.equal(notices,0);
     assert.equal(opened,0);assert.equal(sourceCalls,1);
     assert.equal((await call()).continuity.state,'hold');
+    assert.equal(unclaimed,mode==='source-stale-answer'?0:1);
+    return;
+  }
+  if (mode.startsWith('skip-')) {
+    const phase=mode.slice(5), writes=['checking','working','continuing'].indexOf(phase);
+    assert.equal(result.continuity.reason,'dispatch-conflict');
+    assert.equal(record.transfer.phase,phase);assert.equal(lateClaim(),false);
+    assert.equal(record.owner,writes===0?null:'new');
+    assert.equal(exits,writes===2?1:0);
+    assert.deepEqual(receipts,['check','next'].slice(0,writes));
+    assert.equal((await call()).continuity.state,'hold');
+    assert.equal(sent.length,writes);assert.equal(unclaimed,1);
     return;
   }
   if (mode.startsWith('queue-')) {
@@ -1026,6 +1070,8 @@ async function scenario(mode) {
     'early-final-change','early-final-local','early-final-replace','early-final-noop',
     'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
     'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
+    'skip-first','skip-checking','skip-working','skip-continuing',
+    'unclaimed-answer','unclaimed-quiet','unclaimed-late','unclaimed-late-throw','unclaimed-error','unclaimed-throw',
     'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
     'promote','false-approval','omit-next','stale-next','omit-after','stale-after',
     'slow-claim','slow-read','early-proof','wrong-proof','changed-after-claim','guard']){
@@ -1088,6 +1134,27 @@ async function scenario(mode) {
         # Recent text can repeat. Do not infer a fresh correction or a workspace.
         self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
         no_folder = dict(cwd="", workspacePaths=[])
+        # In a linked CLI follow-up, invocationNum returned to zero while
+        # initialNumSteps rose from one to four. A small correction can follow
+        # earlier work that consumed most of the window.
+        self.assertNotIn("native window", advice())
+        for location in (no_folder, {"cwd": "PRIVATE", "workspacePaths": []},
+                         {"cwd": "", "workspacePaths": ["PRIVATE"]}):
+            short = advice(initialNumSteps=4, lastUserInput="Stop.", **location)
+            self.assertIn("native window", short)
+            self.assertIn("reserve", short)
+            self.assertNotIn("Large input", short)
+            self.assertNotIn("native window", advice(
+                initialNumSteps=4, rootConversationId="PRIVATE-parent", **location))
+        for role in ("PRIVATE-c", "PRIVATE-parent", None):
+            for n in (0, 8):
+                mounted = advice(invocationNum=n, rootConversationId=role,
+                                 cwd="", workspacePaths=["PRIVATE"])
+                self.assertIn("folder grants no authority", mounted)
+                self.assertNotIn("Assume no workspace", mounted)
+                self.assertIn("folder grants no authority", advice(
+                    invocationNum=n, rootConversationId=role, workspacePaths=[]))
+                self.assertNotIn("folder grants", advice(invocationNum=n, rootConversationId=role, **no_folder))
         for when in ({}, {"invocationNum": 8}, {"initialNumSteps": 5},
                      {"lastUserInput": "a" * 65536}):
             top = advice(**no_folder, **when)

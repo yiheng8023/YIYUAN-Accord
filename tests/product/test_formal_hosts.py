@@ -262,6 +262,16 @@ class FormalHostTests(unittest.TestCase):
         effect[field] = 1
         self.assertTrue(admission_contract_errors(self.contract))
 
+    def test_default_workspace_must_be_checked_separately_from_task_authority(self):
+        row = next(c for c in self.policy["cases"] if c["scope"] == "v33-ag-continuity")
+        effect = row["expected"]["effect"]
+        field = "defaultWorkspaceDistinguishedFromTaskScope"
+        self.assertIs(effect.pop(field), True)
+        self.assertIn("default workspace", str(admission_contract_errors(self.contract)))
+        self.assertEqual(admission_contract_errors(self.contract, historical=True), [])
+        effect[field] = 1
+        self.assertTrue(admission_contract_errors(self.contract))
+
     def test_acp_distinguishes_a_client_notice_from_an_agent_reply(self):
         row = next(c for c in self.policy["cases"] if c["scope"] == "v33-ag-protocol")
         effect = row["expected"]["effect"]
@@ -282,7 +292,7 @@ class FormalHostTests(unittest.TestCase):
         self.assertEqual(set(expected), {
             "decisionFromCurrentTurn", "recoveredRolesAndLateCorrection", "receiverCapacityChecked",
             "revisedInputAndRemainingAllowanceChecked", "reviewAndReleaseBoundToSourceTurn",
-            "eachReviewBoundToActualAnswer",
+            "eachReviewBoundToActualAnswer", "dispatchClaimAndActualWriteCheckedSeparately",
             "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         })

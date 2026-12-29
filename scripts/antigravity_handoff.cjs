@@ -25,29 +25,33 @@ function check(condition, reason) {
 // even if the read that admitted the request has since gone stale.
 async function dispatch(client, params, record, live, options) {
   const {sessionId, prompt: [{text}]} = params;
-  let pending = true, declined = false, sawUpdate = false;
+  let state = 'pending';
   function claimDispatch(current, outgoing) {
-    if (!pending) return false;
-    pending = false;
-    declined = !same(current, record) ||
-      !same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) || !live();
-    return !declined;
+    if (state !== 'pending') return false;
+    state = 'checking';
+    const allowed = same(current, record) &&
+      same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) && live();
+    if (state !== 'checking') return false;
+    state = allowed ? 'claimed' : 'declined';
+    return allowed;
   }
   function onUpdate(event) {
-    sawUpdate = true;
-    if (!declined) options.onUpdate(event);
+    // A reply cannot justify a later claim. Keep forwarding late updates
+    // for a claimed request so the observer can invalidate stale evidence.
+    if (state === 'claimed') options.onUpdate(event);
+    else state = 'conflict';
   }
   let result;
   try {
     result = await client.request('session/prompt', params, {...options, claimDispatch, onUpdate});
   } catch (error) {
-    if (!declined) throw error;
-    // A local veto is known. Only the transport can prove a wire write.
-    throw new Stop(sawUpdate ? 'dispatch-conflict' : 'dispatch-declined');
+    if (state === 'conflict') throw new Stop('dispatch-conflict');
+    if (state === 'declined') throw new Stop('dispatch-declined');
+    throw error;
   } finally {
-    pending = false;
+    if (state === 'pending') state = 'closed';
   }
-  check(!declined, 'dispatch-conflict');
+  check(state === 'claimed', 'dispatch-conflict');
   return result;
 }
 
