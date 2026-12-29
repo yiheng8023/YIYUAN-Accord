@@ -1711,6 +1711,26 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
         self.assertEqual([pages[i] for i in sorted(pages)][-2:], [oversized, correction])
         self.assert_unchanged(before)
 
+    def test_compact_first_read_refuses_changed_input_before_page_one(self):
+        self.submit_prompt('Prepare the draft. ' + 'x' * 4100)
+        snapshot = self.compact_snapshot()
+        self.assertFalse(snapshot['checkpoint']['available'])
+        self.assertFalse(snapshot['capturedInput']['inline'])
+        request = snapshot['capturedInput']['firstPageRequest']
+        self.assertIsNotNone(self.invoke(request)['next'])
+        self.submit_prompt('Pause publication. Continue the count.')
+        before = self.state_snapshot()
+        self.assertIn('captured-input-basis-changed', self.invoke(request, success=False))
+        latest = self.compact_snapshot()
+        self.assertNotEqual(latest['receiptEpoch'], snapshot['receiptEpoch'])
+        fresh = latest['capturedInput']['firstPageRequest']
+        page = self.invoke(fresh)
+        self.assertEqual(fresh['expectedReceiptEpoch'], page['receiptEpoch'])
+        while page['next']:
+            page = self.invoke({**fresh, **page['next']})
+        self.assertEqual(page['entries'][-1]['text'], 'Pause publication. Continue the count.')
+        self.assert_unchanged(before)
+
     def test_compact_metadata_overflow_keeps_exact_retrieval_locators(self):
         self.bind()
         receipt = self.receipt_path()

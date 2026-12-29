@@ -2834,6 +2834,9 @@ function compactHint(event, where, entryFile) {
     if (!where) fail('recovery-storage-unavailable');
     const {input, state, inputHash, stateHash} = recoveryBasis(where);
     validateRecoveryIdentity(event, where, input, state);
+    // A correction can land between compaction and the very first read.
+    // Keep an oversized epoch out of the path-only fallback as well.
+    if (input && fits(input.epoch)) request.expectedReceiptEpoch = input.epoch;
     const flags = input ? {interrupted: input.interrupted === true, needsNativeReplay: input.needsNativeReplay === true,
       needsResumeReconciliation: input.needsResumeReconciliation === true} : null;
     const captured = input ? readNativeInput(request, input) : null;
