@@ -2853,6 +2853,17 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertEqual(page['entries'][0]['text'], 'Captured before interruption.')
         # Even valid captured text cannot cause an unbounded response via corrupt metadata.
         data = json.loads(original)
+        self.turn_metadata['turn_id'] = 'later-turn'
+        page = self.read_input()['value']
+        self.assertIn('controlCheck', page)
+        del page['controlCheck']
+        size = len(json.dumps(page, ensure_ascii=False, separators=(',', ':')).encode())
+        data['nativeInputs'][0]['epoch'] += 'x' * (128*1024 - size)
+        write_fixture_json(receipt, data)
+        with self.unchanged_files():
+            bounded = self.read_input()['value']
+            self.assertNotIn('controlCheck', bounded)
+            self.assertEqual(bounded['input']['entries'][0]['text'], 'Captured before interruption.')
         data['nativeInputs'][0]['epoch'] = 'x' * (128*1024)
         write_fixture_json(receipt, data)
         with self.unchanged_files():

@@ -1,6 +1,6 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r394 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r395 · 2026-12-29。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
@@ -10,7 +10,7 @@
 
 **一个新对话默认选中了上个项目。** [无项目改期](../../research/evaluations/continuity-3325.md#desktop-compact-3325)经手动压缩后保住分工和停发，排版未达要求。分清目录和任务授权，续轮短更正也检查余量。核实各入口的实际回调与行为，能原地恢复时继续，不能时查能否自主接班。
 
-**压缩时用户又改了口。** [首读对照](../../research/evaluations/continuity-3325.md#first-read-3325)发现，Codex 在读取第一页前也可能碰到更正。首读和续读已按版本核对。长文后的短更正可从[末页入口](../../research/evaluations/continuity-3325.md#recent-page-3325)读回。若最后只说“好的”，先查前文的分工和暂停。Antigravity 桌面无项目原对话在两次追加中记住了改期和停发。继续查容量紧张时由谁发起、接班后能否独立办完，保留先前答复过长的观察。
+**压缩时用户又改了口。** [首读对照](../../research/evaluations/continuity-3325.md#first-read-3325)发现，Codex 在读取第一页前也可能碰到更正。首读和续读已按版本核对。长文后的短更正可从[末页入口](../../research/evaluations/continuity-3325.md#recent-page-3325)读回。另核[回执之外的停发委派](../../research/evaluations/continuity-3325.md#control-page-3325)。若最后只说“好的”，先查前文的分工和暂停。Antigravity 桌面无项目原对话在两次追加中记住了改期和停发。继续查容量紧张时由谁发起、接班后能否独立办完，保留先前答复过长的观察。
 
 **这份回执核的是哪一稿？** Antigravity CLI 已换到 1.6.5。[原端退出前后的对照](../../research/evaluations/continuity-3325.md#review-3325)发现，首次成果和退出后续作都能误用旧答复的凭据。现由复核方逐次核实原答。另在非交互模式分开验收权限拦截和用户看到的建议。[整包复核](../../research/evaluations/continuity-3325.md#three-replies-3325)已查到三份回执及两组提示。独立 ACP 拒绝编辑后的两次首轮空答仍保留。
 

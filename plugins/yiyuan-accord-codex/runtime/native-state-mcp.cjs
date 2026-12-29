@@ -46,7 +46,7 @@ const TOOL = Object.freeze({
 });
 const INPUT_TOOL = Object.freeze({
   name: 'read_task_input',
-  description: 'Read saved input text pages, or a sourcePart selected from inspect_task_state(includeNativeInputs) or the long-bind media review by cursor/record offset/hash/part index. Source selection is mutually exclusive with index and requires expectedReceiptEpoch. It can read an original anchor or pending text/one inline PNG before reconciliation; wrapper paths and remote URLs are never fetched. Image content is transient, bounded to the existing 8 MiB native-input byte budget. Reading, byte coverage and Agent understanding are separate; no replay, receipt write, read-count gate or permission. ' + OBSERVATION_EFFECT,
+  description: 'Read saved input text pages, or a sourcePart selected from inspect_task_state(includeNativeInputs) or the long-bind media review by cursor/record offset/hash/part index. A terminal page from another turn may offer controlCheck. Use it for unresolved app messages within scope. Retries can also change turns. Source selection is mutually exclusive with index and requires expectedReceiptEpoch. It can read an original anchor or pending text/one inline PNG before reconciliation; wrapper paths and remote URLs are never fetched. Image content is transient, bounded to the existing 8 MiB native-input byte budget. Reading, byte coverage and Agent understanding are separate; no replay, receipt write, read-count gate or permission. ' + OBSERVATION_EFFECT,
   inputSchema: {type: 'object', properties: {
     cwd: TOOL.inputSchema.properties.cwd,
     index: {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: 'Captured input index; defaults to zero. Nonzero pagination requires expectedReceiptEpoch.'},
@@ -598,6 +598,13 @@ function readTaskInput(params, recover = null) {
     const {imageContent, ...description} = input;
     const value = {schema: 'yiyuan-accord-native-input/v1', state: 'observed-input-page',
       source, workspace: {cwd: args.cwd, binding: 'caller-selected'}, input: description, claimLimit: INPUT_CLAIM_LIMIT};
+    // A later app message and an ordinary retry can both leave this receipt unchanged.
+    // Offer the existing bounded inspection without reading any further history here.
+    if (!args.sourcePart && !args.reviewPage && !input.next && input.entries?.length &&
+        input.entries.at(-1).turnId !== source.turnId) {
+      value.controlCheck = {name: TOOL.name, arguments: {cwd: args.cwd, includeNativeInputs: true}};
+      if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) delete value.controlCheck;
+    }
     if (Buffer.byteLength(JSON.stringify(value)) > MAX_RESULT) return rejected('bounded-input-result-exceeded');
     return {isError: false, value, ...(imageContent ? {imageContent} : {})};
   };

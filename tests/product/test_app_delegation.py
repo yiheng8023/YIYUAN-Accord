@@ -215,6 +215,46 @@ class AppDelegationTests(NativeStateMcpFixture, unittest.TestCase):
                         self.assertEqual(result['value']['reason'], 'native-call-turn-conflict')
                         self.assertEqual(case.files(), before)
 
+    def test_end_of_input_pages_can_lead_to_a_later_control_without_claiming_one(self):
+        self.native_context()
+        receipt, original = self.raw_receipt()
+        same_turn = self.read_input()['value']
+        self.assertNotIn('controlCheck', same_turn)
+        self.assertIsNone(same_turn['input']['next'])
+        self.append_app_message_edge('retry', capacity=True)
+        after_retry = self.read_input()['value']
+        self.assertEqual(after_retry['input'], same_turn['input'])
+        self.assertEqual(after_retry.get('controlCheck'), {
+            'name': 'inspect_task_state',
+            'arguments': {'cwd': str(self.work), 'includeNativeInputs': True},
+        })
+        def inspect_from(page):
+            inspected = self.inspect({**self.params, **page['controlCheck']})
+            self.assert_mcp_success(inspected)
+            snapshot = inspected['value']['checkpoint']['snapshot']
+            evidence = snapshot['nativeInputEvidence']
+            return snapshot, evidence, [c for c in evidence.get('controls', []) if c['type'] == 'app-delegation']
+        self.assertEqual(inspect_from(after_retry)[2], [])
+
+        pause = '只核数字，暂停发送。'
+        def add_pause(rows):
+            item = rows[-1]['payload']
+            item['output'] = item['output'].replace('Continue the existing authorized goal.', pause)
+        self.append_app_message_edge('pause', alter=add_pause)
+        partial = self.read_input(maxChars=1)['value']
+        self.assertNotIn('controlCheck', partial)
+        last = self.read_input(**partial['input']['next'])['value']
+        self.assertIsNone(last['input']['next'])
+        self.assertNotIn(pause, json.dumps(last, ensure_ascii=False))
+        self.assertEqual(last['controlCheck'], after_retry['controlCheck'])
+        snapshot, evidence, messages = inspect_from(last)
+        self.assertEqual([m['turnId'] for m in messages], ['pause'])
+        page = self.read_source_part(snapshot, evidence, messages[0], 0)['value']
+        self.assertEqual(page['input']['text'], pause)
+        self.assertFalse(page['input']['sourceReleaseAllowed'])
+        self.assertNotIn('controlCheck', page)
+        self.assertEqual(receipt.read_bytes(), original)
+
     def test_app_message_originals_stay_readable_without_a_file_checkpoint(self):
         self.native_context()
         receipt, original = self.raw_receipt()

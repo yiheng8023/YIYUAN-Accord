@@ -205,7 +205,7 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 
 **压缩后的第一页也会变。** 在已核对的恢复快照中，`capturedInput.firstPageRequest` 携带 `expectedReceiptEpoch`。直接传给运行时即可。用 `read_task_input` 时沿用这次的输入版本及分页参数。遇到 `captured-input-basis-changed`，从最新回执重新核对受影响的原话、分工和暂停。不要删去版本重试或拼接两版内容。若只保留读取位置，先核实当前回执和原件归属。
 
-**只想先核对最后的更正。** 第一页读不完时，快照有时还给出 `capturedInput.recentPage.request`。把这条请求交给同一个运行时。使用 `read_task_input` 时只传当前 `cwd` 和请求里的 `index`、`offset`、`maxChars`、`expectedReceiptEpoch`，由宿主确定会话。它从 `index` 开始读取连续的完整普通输入。前面还有 `index` 条，末页的 `next: null` 只说明已读到末尾。按需要从前一条的开头或首读入口核对，先确认省略的上下文、暂停和分工。没有这个入口时沿用首读。没有读取工具时，保留无法核实之处，继续不依赖这些信息的工作。
+**只想先核对最后的更正。** 第一页读不完时，快照有时还给出 `capturedInput.recentPage.request`。把这条请求交给同一个运行时。使用 `read_task_input` 时只传当前 `cwd` 和请求里的 `index`、`offset`、`maxChars`、`expectedReceiptEpoch`，由宿主确定会话。它从 `index` 开始读取连续的完整普通输入。前面还有 `index` 条，末页的 `next: null` 只说明已读到该回执的末尾。按需要从前一条的开头或首读入口核对，先确认省略的上下文、暂停和分工。没有这个入口时沿用首读。没有读取工具时，保留无法核实之处，继续不依赖这些信息的工作。
 
 3.3.25 开发版在首次保存之前若只能看到部分历史，须核到原回合开场，避免把暂停之后重复出现的上下文当成起点。同一桌面回合有完整 Hook 回执时，用 `inspect_task_state` 的 `includeNativeInputs: true` 请求核对。常规 32 MiB 之外，按第一条回执定位，向前最多取 16 MiB 核开场，逐条核对从起点到末尾最多 96 MiB 的正文。定位、完整解析和提交前复读分别计量。切勿用手填偏移代替证明。遇到附件按 `nativeInputEvidence` 逐项读完并核对，随后用 `reconcile-input` 和新回执保存。若只能核到局部，原端保留责任。
 
@@ -306,6 +306,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 ## 已有输入依据下的原生 App 消息续轮
 
 **只改了时间，原来的分工去哪找？** 先在接收对话中查原委派与后来的更正。能直接核对文字任务时，用稿件、计算结果或确实需要暂停的理由验证接续。无需建立项目或拿一次工具调用充当成果。
+
+**输入末页之后又来了委派。** `read_task_input` 在读完普通输入后若发现末条回合与本次调用不同，结果有空间时会附 `controlCheck`。有待核实的来信时，在获准范围内按其 `name` 和 `arguments` 查询。普通重试也可能切换回合。不能据提示认定有来信，也不能因没有提示就断定来信不存在。已经核过的原件无需重读。
 
 已有真人输入回执时，用当前实际目录调用 `inspect_task_state`，带上 `includeNativeInputs: true`。在返回的 `nativeInputEvidence.controls` 中按原顺序找 `type: "app-delegation"`。核对接收回合 `turnId`、消息 `itemId` 及声明的来源线程 `declaredSourceThreadId`。调用 `read_task_input` 时沿用目录和 `expectedReceiptEpoch`，在 `sourcePart` 传入这次的 `evidenceCursor`、该条的 `recordOffset` 和 `recordSha256`，以及 `partIndex: 0`。按返回的下一页读完本条正文。摘要不含正文，读取不带出发送方历史。
 
