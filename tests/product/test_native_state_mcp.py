@@ -4524,6 +4524,51 @@ fs.readSync = function(fd, buffer, offset, size, position) {
         self.assertEqual(self.checkpoint_path().read_bytes(), before_interrupt)
         self.assertTrue(self.read_receipt()['interrupted'])
 
+    def test_unbound_long_turn_restores_omitted_input_details_without_a_checkpoint(self):
+        notice = self.native_context(v2=True)['hookSpecificOutput']['additionalContext']
+        meta = self.turn_metadata
+        path, records = self.read_current_rollout()
+        turn, text = meta['turn_id'], 'Continue this work.'
+        rows = records[:3] + [
+            typed_user_text(turn, 'first', text),
+            completed_user_input(meta['session_id'], turn, 'first', text, 10, 10),
+            hook_message(turn, notice),
+        ] + [self.configuration_control() for _ in range(512)]
+        rows.extend([rollout_item('reasoning', data='x' * (512 * 1024))] * 65)
+        self.write_rollout(path, [dict(row, ordinal=i, timestamp=records[0]['timestamp'])
+                                  for i, row in enumerate(rows)])
+        before = self.files()
+        call = self.direct_state_caller(timeout=20)
+        response = call('inspect_task_state', includeNativeInputs=True)
+        self.assertFalse(response['isError'], response)
+        summary = response['structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        self.assertEqual(summary.get('details'), 'omitted-bounded-result', summary.get('reason'))
+        self.assertEqual(summary['counts']['controls'], 512)
+        detail = summary['detailRead']
+        request = detail['request']
+        self.assertEqual(request['expectedRevision'], 0)
+        self.assertIsNone(request['checkpointSha256'])
+        def read(data):
+            return self.run_node_json([detail['helperPath']], data)
+        snapshot = self.json_output(read(request))
+        self.assertEqual((snapshot['mode'], snapshot['revision']), ('unbound', 0))
+        full = snapshot['nativeInputEvidence']
+        self.assertEqual([item['itemId'] for item in full['records']], ['first'])
+        self.assertEqual(len(full['controls']), 512)
+        self.assertEqual(full['cursor'], request['evidenceCursor'])
+        self.assertFalse(full['sourceReleaseAllowed'])
+        for field, value in (('checkpointSha256', '0' * 64), ('checkpointSha256', None),
+                             ('expectedRevision', 1), ('runtimeVersion', 'different-version'),
+                             ('evidenceCursor', {**full['cursor'], 'prefixSha256': '0' * 64}),
+                             ('epoch', '11111111-2222-4333-8444-000000000000')):
+            changed = dict(request)
+            if value is None:
+                del changed[field]
+            else:
+                changed[field] = value
+            self.assertNotEqual(read(changed).returncode, 0)
+        self.assert_files(before)
+
     def test_unbound_desktop_inputs_use_the_original_receipt_beyond_the_anonymous_tail(self):
         notice = self.native_context(v2=True)['hookSpecificOutput']['additionalContext']
         meta = self.turn_metadata
@@ -5543,6 +5588,36 @@ process.stdout.write(JSON.stringify({response,changed}));
         self.assertEqual(saved['promptSha256'], original['promptSha256'])
         self.assertNotIn('data:image/', json.dumps(saved))
         self.assertTrue(self.input_evidence()['latestNativeInputsComplete'])
+
+    def test_reconciling_an_earlier_gap_preserves_one_capacity_check_for_a_correction(self):
+        self.native_context()
+        meta = self.turn_metadata
+        self.append_native_message(text='Page context', id='ambient',
+            internal_chat_message_metadata_passthrough={'turn_id': meta['turn_id'],
+                'content_item_kinds': ['additional_content.codex_apps_open_page']})
+        def submit(text):
+            transcript = self.append_native_message(text=text)
+            notice = self.submit_native_prompt(text, transcript, meta)
+            return 'Check current window evidence' in notice['hookSpecificOutput']['additionalContext']
+        self.assertTrue(submit('x' * 65536))
+        preview, evidence = self.preview_with_evidence()
+        self.assert_reconciled(preview['epoch'], 0, evidence['cursor'])
+        self.assertEqual(self.read_receipt()['inputSource'], 'native-input-event')
+        self.assertTrue(submit('Move only the second meeting.'))
+        self.assertFalse(submit('Keep the date.'))
+
+    def test_reconciled_newer_input_does_not_repeat_pressure_for_an_old_hook(self):
+        self.native_context()
+        meta = self.turn_metadata
+        text = 'x' * 65536
+        self.submit_native_prompt(text, self.append_native_message(text=text), meta)
+        self.append_native_message(text='An actual correction.', id='human-c',
+            internal_chat_message_metadata_passthrough=user_text_metadata(meta['turn_id']))
+        self.assert_preview_reconciled(self.native_input_preview(), 0)
+        self.assertEqual(self.read_receipt()['inputSource'], 'reconciled-native-input')
+        text = 'Keep the date.'
+        reply = self.submit_native_prompt(text, self.append_native_message(text=text), meta)
+        self.assertNotIn('Check current window evidence', reply['hookSpecificOutput']['additionalContext'])
 
     def test_native_typed_ambient_gap_keeps_hook_ledger_and_latest_input(self):
         self.native_context()

@@ -518,7 +518,7 @@ function projectNativeInspection(value, currentHost, recovered = false) {
           request: {op: 'status', session_id: source.sessionTreeId, cwd: workspace.cwd,
             nativeInputEvidence: true, ...(currentHost ? {currentHost} : {}),
             ...(recovered ? {epoch: snapshot.epoch, expectedRevision: snapshot.revision,
-              nativeTurnId: source.turnId, checkpointSha256: locator.sha256,
+              nativeTurnId: source.turnId, checkpointSha256: locator?.sha256 ?? null,
               evidenceCursor: adopted ? evidence.adoptedAncestor.cursor : cursor, runtimeVersion: value.runtime.serverVersion,
               ...(adopted ? {adoptedReviewSha256: adopted.sha256} : {})} : {})},
           expected: {epoch: snapshot.epoch, revision: snapshot.revision, storage: snapshot.storage},

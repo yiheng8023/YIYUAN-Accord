@@ -311,6 +311,13 @@ compares the whole record, payload, cancellation and applicable deadline.
 phase. Read-only checks have no writer. Only the receiver owns subsequent
 work. Keep options local and send only the ACP parameters on the wire.
 The adapter cannot enforce a transport queue that skips this check.
+If the first claim fails, keep the pending request. A failed call after
+that veto yields `dispatch-declined`. A reply or observed update despite
+the veto yields `dispatch-conflict`. Neither permits accepting the reply.
+A missing receipt after an allowed write remains `outcome-unknown`.
+Only the transport log can establish whether a write occurred. Reconcile
+against the registered request before any further action. Never resend it
+on the strength of a veto, a timeout or an old reply.
 Forward late updates to the original handler and unexpected receiver events
 to `onUnexpectedUpdate` on the connection. Honor the abort signal even
 while reserving work or releasing a writer.

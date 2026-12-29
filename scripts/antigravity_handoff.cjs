@@ -25,18 +25,30 @@ function check(condition, reason) {
 // even if the read that admitted the request has since gone stale.
 async function dispatch(client, params, record, live, options) {
   const {sessionId, prompt: [{text}]} = params;
-  let pending = true;
+  let pending = true, declined = false, sawUpdate = false;
   function claimDispatch(current, outgoing) {
     if (!pending) return false;
     pending = false;
-    return same(current, record) &&
-      same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) && live();
+    declined = !same(current, record) ||
+      !same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) || !live();
+    return !declined;
   }
+  function onUpdate(event) {
+    sawUpdate = true;
+    if (!declined) options.onUpdate(event);
+  }
+  let result;
   try {
-    return await client.request('session/prompt', params, {...options, claimDispatch});
+    result = await client.request('session/prompt', params, {...options, claimDispatch, onUpdate});
+  } catch (error) {
+    if (!declined) throw error;
+    // A local veto is known. Only the transport can prove a wire write.
+    throw new Stop(sawUpdate ? 'dispatch-conflict' : 'dispatch-declined');
   } finally {
     pending = false;
   }
+  check(!declined, 'dispatch-conflict');
+  return result;
 }
 
 function forecast(budget, review) {

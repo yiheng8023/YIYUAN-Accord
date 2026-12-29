@@ -636,6 +636,11 @@ async function scenario(mode) {
     }
     assert.equal(p.sessionId,record.owner);
     assert.equal(record.sourceRequest.request,hash(p.prompt[0].text));
+    if (mode==='source-stale-answer' && record.turnId==='second') {
+      assert.equal(claimDispatch({...record,paused:true},p),false);
+      return respond(id,onUpdate,'A stale answer.',50);
+    }
+    if (mode==='lost' && record.turnId==='second') assert.equal(claimDispatch(copy(record),p),true);
     if (mode==='guard'||(mode==='queued-expired' && record.turnId==='second')) {
       if (mode==='queued-expired') {
         const {performance}=require('node:perf_hooks'), now=performance.now.bind(performance);
@@ -715,7 +720,7 @@ async function scenario(mode) {
           mode.startsWith('early-') || mode==='progress' || mode==='third' || mode==='stop-next' ||
           ['slack','lost','lost-claim','pause-claim','old-event-claim',
            'stop-lost','stop-lost-claim','late-while-sending','slow-claim','slow-read',
-           'changed-after-claim','guard','queued-expired'].includes(mode)?9:
+           'changed-after-claim','guard','queued-expired','source-stale-answer'].includes(mode)?9:
           mode==='too-big'?71:mode==='equal'?10:mode==='more'?8:11,
           remainingTokens:mode==='more'?2:0,sourceRef:'bounded change'}};
       if (pendingRequest) proof.pendingRequest=copy(pendingRequest);
@@ -759,6 +764,14 @@ async function scenario(mode) {
           if (mode==='queue-text') p.prompt[0].text+=' unrelated';
           if (mode==='queue-paused') record.paused=true;
           assert.equal(signal.aborted,false);
+          if (mode.startsWith('queue-stale-')) {
+            assert.equal(claimDispatch({...record,paused:true},p),false);
+            declined=true;
+            if (mode==='queue-stale-quiet') return {stopReason:'end_turn'};
+            const stale=respond('new',onUpdate,JSON.stringify(fields),20);
+            if (mode==='queue-stale-throw') throw Error('late error');
+            return stale;
+          }
           const allowed=claimDispatch(copy(record),p);
           assert.equal(claimDispatch(copy(record),p),false);
           if (!allowed) {declined=true;throw Error('not dispatched')}
@@ -829,11 +842,22 @@ async function scenario(mode) {
   assert.equal((await call()).continuity.state,'hold');
   const result=await attempt;
   if (mode==='expired') delete require('node:perf_hooks').performance.now;
+  if (mode==='source-stale-answer') {
+    assert.equal(result.continuity.state,'hold');
+    assert.equal(result.continuity.reason,'dispatch-conflict');
+    assert.equal(result.result,undefined);assert.equal(notices,0);
+    assert.equal(opened,0);assert.equal(sourceCalls,1);
+    assert.equal((await call()).continuity.state,'hold');
+    return;
+  }
   if (mode.startsWith('queue-')) {
-    const modified=['queue-text','queue-paused'].includes(mode);
+    const stale=mode.startsWith('queue-stale-');
+    const modified=['queue-text','queue-paused'].includes(mode) || stale;
     const phase=modified?'checking':mode.slice(6);
     assert.equal(result.continuity.state,'hold');
     assert.equal(declined,true);
+    assert.equal(result.continuity.reason,stale?'dispatch-conflict':'dispatch-declined');
+    if (stale) assert.equal(receipts.length,0);
     if (!modified) assert.equal(record.route.authorityRef,'local only');
     assert.equal(record.transfer.phase,phase);
     assert.equal(sent.length,['checking','working','continuing'].indexOf(phase));
@@ -888,7 +912,10 @@ async function scenario(mode) {
     if (['pause','superseded','rebind','old-event','wrong','repeat'].includes(mode)) assert.equal(reviewed,0);
     if (mode==='too-big') assert.equal(result.continuity.reason,'shorter-work-span-needed');
     if (mode==='material') assert.equal(result.continuity.reason,'material-too-large');
-    if (mode==='queued-expired') assert.equal(declined,true);
+    if (mode==='queued-expired') {
+      assert.equal(declined,true);
+      assert.equal(result.continuity.reason,'dispatch-declined');
+    }
     if (mode==='expired') assert.equal(result.continuity.reason,'source-window-expired');
     if (mode==='changed-after-claim') {
       assert.equal(result.continuity.reason,'ownership-unresolved');
@@ -923,6 +950,7 @@ async function scenario(mode) {
     'early-final-stay','early-final-move','early-final-less','early-final-omit','early-final-stop',
     'early-final-change','early-final-local','early-final-replace','early-final-noop',
     'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
+    'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
     'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
     'slow-claim','slow-read','early-proof','wrong-proof','changed-after-claim','guard']){
     try { await scenario(mode); } catch(e) {console.error(mode,e);process.exitCode=1}
@@ -1071,6 +1099,7 @@ async function scenario(mode) {
                          "claimed, before, record, previousEstimate, pendingRequest",
                          "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
                          "options.claimDispatch(currentRecord, params)", "no intervening wait",
+                         "dispatch-declined", "dispatch-conflict", "outcome-unknown",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 

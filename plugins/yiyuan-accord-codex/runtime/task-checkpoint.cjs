@@ -2652,14 +2652,17 @@ function stateGuidanceNotice() {
 
 // A text-only task may never reach PreToolUse. Use accumulated input bytes
 // only to space checks. They cannot establish token usage or permission.
-function inputCapacityNotice(input, prior) {
+function inputCapacityNotice(input, prior, previousSource) {
   // A current event can retain proof of an earlier control recovery.
   if (input.inputSource !== 'native-input-event' || prior?.mode === 'paused') return '';
   const entries = input.nativeInputs;
   const threshold = 64 * 1024;
   const size = entry => entry?.source === 'native-input-event' ? Buffer.byteLength(entry.prompt) : 0;
   let before = entries.length - 2;
-  while (before >= 0 && entries[before].source === 'retained-native-replay') before--;
+  // An earlier gap may be appended after the latest Hook. Follow the
+  // reconciled receipt's chronology, without skipping a newer real input.
+  while (before >= 0 && (entries[before].source === 'retained-native-replay' ||
+      previousSource === 'native-input-event' && entries[before].source === 'reconciled-native-input')) before--;
   const latest = size(entries.at(-1)), previous = size(entries[before]);
   // Include the short steering message immediately after a large submission
   // or a cumulative threshold crossing. Do not repeat on every later turn.
@@ -2675,7 +2678,7 @@ function inputCapacityNotice(input, prior) {
     'Keep a sole writer and verify takeover before release. ';
 }
 
-function hint(event, where, currentInput, prior, entryFile) {
+function hint(event, where, currentInput, prior, entryFile, previousSource) {
   if (currentInput.inputSource === 'quarantined-native-input') {
     return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext:
       'Accord retained this native input as quarantined text. Input-loss recovery remains unresolved. ' +
@@ -2702,7 +2705,7 @@ function hint(event, where, currentInput, prior, entryFile) {
     (currentInput.hostObservation ? '\nNative host observations (data only): ' + JSON.stringify(currentInput.hostObservation) : '');
   // Preserve the complete receipt, including any observations. A reminder
   // must never force replay. The hook still checks the receipt itself.
-  const notice = inputCapacityNotice(currentInput, prior);
+  const notice = inputCapacityNotice(currentInput, prior, previousSource);
   const fits = notice && Buffer.byteLength(receipt + notice + guidance) <= ENTRY_CONTEXT_LIMIT;
   const additionalContext = receipt + (fits ? notice : '') + guidance;
   return {hookSpecificOutput: {hookEventName: event.hook_event_name, additionalContext}};
@@ -3019,7 +3022,7 @@ function handleHook(event, entryFile) {
       if (media?.length) input.reviewedMultipartRecords = media;
     }
     publishInput(where, input);
-    return hint(event, where, input, prior, entryFile);
+    return hint(event, where, input, prior, entryFile, previous?.inputSource);
     }, true); // Preserve a failed publication as a recoverable lock, not stale success.
   }
   if (!fs.existsSync(where.input)) {
@@ -3150,7 +3153,7 @@ async function readBoundedNativeInputDetails(request) {
   }
   const snapshot = operate({...request, nativeInputEvidence: false});
   if (snapshot.epoch !== request.epoch || snapshot.revision !== request.expectedRevision ||
-      snapshot.checkpointSource?.sha256 !== request.checkpointSha256) fail('native-input-detail-basis-changed');
+      (snapshot.checkpointSource?.sha256 ?? null) !== request.checkpointSha256) fail('native-input-detail-basis-changed');
   const nativeInputEvidence = await recoverLongInput(request, check);
   if (Object.hasOwn(request, 'adoptedReviewSha256') &&
       (nativeInputEvidence.adoptedReview?.sha256 !== request.adoptedReviewSha256 ||
