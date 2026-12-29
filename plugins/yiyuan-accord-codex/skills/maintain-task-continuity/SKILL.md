@@ -112,14 +112,12 @@ first usage event; preserve state and choose a smaller justified next step inste
 of polling unchanged evidence. Arguments cannot choose another thread or model.
 
 Choose supported compaction, same-task renewal or a fresh task by the needed effect.
-Use a host fork when an alternative inquiry needs the history at the point of
-divergence and the result justifies its cost. Keep the question and authority
-bounded, reconcile its actual conclusion in the parent and verify closure of any
-owned work. A copied history carries the original context cost. Before history can be omitted, retain
-the goal, authority and pauses, verified results with source references, observed
-or unknown effects and unfinished work. On recovery, reuse valid results, reconcile
-loss and inspect the next necessary source. Repeated reads or renewals without
-progress call for changing the work unit, representation or permitted topology.
+Fork for a bounded inquiry that needs the original history and warrants its
+context cost. Keep authority scoped. Check results in the parent and verify
+closure. Before omitting history, retain the goal, authority, pauses, verified
+results and sources, known or uncertain effects and unfinished work. On recovery,
+reuse valid results, reconcile losses and inspect the next needed source. If
+renewals stall, change the work unit, representation or permitted topology.
 After compaction, compare the last verified milestone and rebuild cost with
 the next step. Token usage describes the rebuilt window. `compaction` reports
 the current turn's observed duration and any earlier distinct completion.
@@ -150,16 +148,12 @@ Check connection and tool registration separately. Installation grants
 no Desktop/IDE control. Discovery is read-only. Messages and shared service
 startup require authority. Protect other clients.
 
-Keep the bound checkout unless transfer is authorized. Quiesce transferred writes,
-rebind the exact destination's authority, paths and state, and keep recovery until
-it has inspected the handoff and demonstrated safe continuation or the required
-pause. In a desktop chat, the source follows the successor through its first useful
-action or justified hold. Check the action against original evidence, each pause,
-pending effect and the writer. If any is missing, keep recovery, use the existing
-handoff authority to close the gap through permitted channels, and verify again.
-A summary or receipt alone is not takeover. Commit to one writer for shared
-effects; independent work may continue. Parent release may terminate descendants,
-so verify the successor and its required support can survive release. After target
-effects begin, reconcile them before rollback to avoid duplication. Handoff grants
-no archiving authority. Source and destination must respect user-selected budgets
-and pauses throughout.
+Keep the bound checkout unless transfer is authorized. Pause transferred writes.
+Rebind authority, paths and state at the exact destination. In desktop chat,
+follow the receiver through its first useful action or necessary hold. Check
+originals, pauses, pending effects and the writer. Use existing authority to
+recover omissions and verify again. Keep recovery until takeover is verified.
+A receipt alone is insufficient. Independent work may continue. Parent release
+may terminate descendants. Check that the receiver and its support survive.
+Reconcile effects before rollback to avoid duplicates. Both sides must honor
+user budgets and pauses. Handoff grants no archiving authority.
