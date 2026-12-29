@@ -272,6 +272,78 @@ Before you disable by name, check for same-name copies. Stop if the scope is unc
 Use documented arguments. In agy 1.6.1, `plugin uninstall` treats `--help` as a plugin name.
 After a global uninstall, check whether a workspace copy still loads in a fresh session."""
 
+ACP_GUIDE = """## Continuing a text task in an ACP client
+
+An existing authorized ACP client can use `sourceTurn` from
+`scripts/accord-handoff.cjs` for ordinary text requests. The client supplies
+the approved original, a durable task record, an independent connection and
+checks for both the answers and the previous writer's exit. The adapter
+uses reported capacity, planned work, likely input and any enforced turn limit.
+It can pass work to another session without a handoff instruction from you.
+If the outcome is uncertain, check the existing request before sending again.
+
+Keep the function returned by `sourceTurn` as `prompt`. Send the first
+request with `prompt(params, options)`. After `stay`, append one original
+and update the work in the same durable task before calling
+`prompt.next({turnId, originalId}, params, options)` with a fresh turn ID.
+Use the same live connection. Keep the old turn ID and `sourceRequest` in
+the record until the adapter registers the new one. The deadline runs from
+the last usage report and includes registration and readback. Check the new
+input against that window before deciding which session receives it.
+On transfer, `pendingRequest` identifies the unsent input. Only the earlier
+request has an answer. A restart cannot reconstruct a live window.
+
+Client implementers should keep one durable revision for every change. Use
+the same atomic comparison for all writers. Charge each enforced source turn
+once. Preserve the forecast and its evidence when appending corrections.
+At dispatch, check the local `options.sourceGuard` against the active writer,
+task, session, turn, revision, permission and request digest. Reject a stale
+record. Keep the guard local and send only the ACP parameters on the wire.
+Forward late updates to the original handler and unexpected receiver events
+to `onUnexpectedUpdate` on the connection. Honor the abort signal even
+while reserving work or releasing a writer.
+
+For a task-wide stop, abort the active request immediately and persist
+`paused: true`. Check outstanding effects before resuming. When instructions
+or progress change, review the new material locally before sharing.
+In `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})`, confirm the current
+permission, recipient and work. Return `decision: 'allow'`, `paused: false`,
+`evidence`, `previousRevision`, `revision`, `taskId`, `sourceId`, `turnId`,
+`authorityRef`, `transferId` and `receiverId`. Use null for the last two
+before the transfer starts. Include an `inputEstimate` with `tokens` for the
+cumulative additions beyond the original work, `remainingTokens` for distinct
+input still expected and a `sourceRef` for that estimate. Use the model's
+token units and count each input once. Include handoff overhead in the
+planned span. Without a supported bound, keep the correction local.
+Use `claimed` as the dispatch baseline. Keep any earlier estimate for
+the same revision. Count a new addition beyond that estimate.
+For `prompt.next`, validate and return the exact `pendingRequest` with its
+new `turnId`, `originalId` and `request` digest. A previous approval is insufficient.
+Return the same task, turn, source, transfer, receiver and revision IDs
+in each `io.review` and `io.release` receipt.
+
+At the read-only `check`, compare the seven `readback` fields with the
+originals. In `verified`, set `goal`, `roles`, `order`, `changes`, `pauses`,
+`unresolved` and `next` to true only for individually confirmed facts.
+Return `answer` as the lowercase SHA-256 hex digest of the UTF-8 bytes of
+`JSON.stringify(text)` for the exact reply. Any missing check holds the work.
+Review the two subsequent results and verify the old writer's exit.
+
+Clients that already send the prompt must provide the complete registered
+pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`
+when the client can give the adapter the original request.
+
+On `hold`, read the actual record and inspect any pending effect. A
+`recheck` phase preserves the last observed writer and phase. A newer
+record or an expired deadline can prevent that annotation. Cancellation
+stops business work. Use the remaining time only to reconcile the exact
+attempted version. Keep uncertain effects visible. Confirm the
+writer and reconcile results before any retry. The final answer records
+work already done. Check capacity again before another request.
+
+This integration is optional. The hook gives guidance. Installing this package
+does not connect your app, transfer permissions or make a helper independent."""
+
 HOOK_GUIDE = """This package includes one advisory `PreInvocation` hook and no MCP servers.
 Check that this entry can run Node.js and that the user accepts the hook.
 Each call starts Node. At invocation zero it selects fixed guidance for the
@@ -417,51 +489,7 @@ In a new session, identify the active copy and check for version `{version}` in 
 Try “Review this draft and flag any numbers that do not match the source. Leave the files
 unchanged.” Check the result against your source in each app, terminal or editor you use.
 
-## Continuing a text task in an ACP client
-
-An existing authorized ACP client can use `sourceTurn` from
-`scripts/accord-handoff.cjs` for a single ordinary prompt. The client supplies
-the approved original, a durable task record, an independent connection and
-checks for both the answers and the previous writer's exit. The adapter
-uses reported capacity, planned work, likely input and any enforced turn limit.
-It can pass work to another session without a handoff instruction from you.
-If the outcome is uncertain, check the existing request before sending again.
-
-Client implementers should keep one durable revision for every change. Use
-the same atomic comparison for all writers. Charge each enforced source turn
-once. Preserve the forecast and its evidence when appending corrections.
-Forward late updates to the original handler and unexpected receiver events
-to `onUnexpectedUpdate` on the connection. Honor the abort signal even
-while reserving work or releasing a writer.
-
-Set `paused: true` for a task-wide stop. When new instructions arrive or
-the progress text changes, review the new material locally before sharing.
-In `io.reviewCorrection({{signal, before, record}})`, confirm the current
-permission, recipient and work. Return `decision: 'allow'`, `paused: false`,
-`evidence`, `previousRevision`, `revision`, `taskId`, `sourceId`, `turnId`,
-`authorityRef`, `transferId` and `receiverId`. Use null for the last two
-before the transfer starts. Include an `inputEstimate` with `tokens` for the
-cumulative additions beyond the original work, `remainingTokens` for distinct
-input still expected and a `sourceRef` for that estimate. Use the model's
-token units and count each input once. Include handoff overhead in the
-planned span. Without a supported bound, keep the correction local.
-Return the same task, turn, source, transfer, receiver and revision IDs
-in each `io.review` and `io.release` receipt.
-
-Clients that already send the prompt must provide the complete registered
-pre-dispatch record to `watchTurn(source, io, claimed)`. Use `sourceTurn`
-when the client can give the adapter the original request.
-
-On `hold`, read the actual record and inspect any pending effect. A
-`recheck` phase preserves the last observed writer and phase. A newer
-record or an expired deadline can prevent that annotation. Cancellation
-stops business work. Use the remaining time only to reconcile the exact
-attempted version. Keep uncertain effects visible. Confirm the
-writer and reconcile results before any retry. The final answer records
-work already done. Check capacity again before another request.
-
-This integration is optional. The hook gives guidance. Installing this package
-does not connect your app, transfer permissions or make a helper independent.
+{ACP_GUIDE}
 
 ## Update or restore
 
@@ -487,7 +515,7 @@ the new copy covers before deciding separately whether to retire any transition 
             "Check the active rules in Desktop Plugins or Customizations. "
             f"{PLUGIN_SCOPE}\n\n"
             "Keep personal settings and transition rules. Verify the result in a new "
-            "session in each affected app, terminal or editor.\n"
+            f"session in each affected app, terminal or editor.\n\n{ACP_GUIDE}\n"
         )
     files = {
         "plugin.json": json_bytes(manifest),

@@ -14,8 +14,6 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 宿主浏览器环境封装只在当前turn、单一原生类型、明确的宿主来源及严格内容形状均匹配时识别；仍保留原始待审记录，读取不自动完成对账或授予调用权限。用户仿写、混合来源、封装外前后缀或额外content部分不能沿该兼容路径通过。封装内部可能包含指令式文本，仍须作为数据审阅，不能据此改变授权。多页续证在当前普通回合核对宿主标记的 `agent.browser_tabs` 记录，随后同一记录 ID 须在相邻目录更新中回读。中间可有一条同回合的客户端时间说明。这一配对记录宿主环境，业务工具效果仍沿各自调用及完成证据核实。初始化使用的连接有界等待器在已过期与计时器到期两条路径保留`DEADLINE_EXCEEDED`；外层取消原因、先前启动错误与进程关闭后态仍分别核对，不能据错误码推断所有效果已停止。
 
-<a id="acp-source-3325"></a>
-
 ## 在隔离的 Codex 连接里核对下一次输入的余量
 
 维护者可在[原生会话测试](../tests/product/test_codex_session_native.py)的独立证据目录下用 `--native-codex <可执行文件> --evidence <新目录> --source-start` 建立对照。另给三个新目录分别追加 `--source-forecast room`、`--source-forecast equal`、`--source-forecast over`。这三个试验仅改变预计的下一次输入量。本地固定响应提供用量，源会话只查一次上下文。只有第一组留有一个词元，另两组应停写，三组均不得派发接班任务。
@@ -24,11 +22,13 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 再给一个新目录配合 `--source-start --source-forecast transfer`，与 `equal` 比较。两次预计输入和原端任务相同。该选项只授权隔离试验创建一个空白接收会话，限同一只读目录和本地固定响应。独立复核还要检查原端终态后是否有追加、两端空闲回执、接收与首次续作、解除原端订阅、持久写权以及接收方随后完成的新一轮。任何一步不明都不能按交接成功处理。
 
+<a id="acp-source-3325"></a>
+
 ## 让 Antigravity ACP 客户端在普通请求里保全并接续工作
 
 这条路径给已经接入 ACP 的客户端使用。桌面用户无需输入交接指令。随包的 `PreInvocation` 只作提醒，不能替客户端创建会话、控制写权或保证接班人独立存活。其他入口逐一核实。
 
-把现有的纯文字请求交给随包模块一次。客户端先在自己的授权存储中保存原话、工作顺序、协作分工、暂停和未决效果。原话太长、涉及未授权资料或文件操作时，保留原任务，别把这些材料送到另一端。
+把现有的纯文字请求交给随包模块。客户端先在自己的授权存储中保存原话、工作顺序、协作分工、暂停和未决效果。原话太长、涉及未授权资料或文件操作时，保留原任务，别把这些材料送到另一端。
 
 ```js
 const {sourceTurn} = require('./scripts/accord-handoff.cjs')
@@ -38,7 +38,21 @@ const {result, continuity} = await prompt({
 }, {signal, onUpdate})
 ```
 
-`client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。每次发送和写入都要核对当前记录与实际执行者。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。任务整体暂停时把 `paused` 记为 `true`。某个动作仍待批准时，把该动作和条件保留在原件中。
+`client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。实际发送时，客户端要在同一写权检查中核对 `options.sourceGuard` 的任务、源会话、回合、版本、授权依据和请求摘要，确认当前写者仍有权派发。改变就停。该对象只供本端核对，别放进 ACP 报文。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。任务整体暂停时把 `paused` 记为 `true`。某个动作仍待批准时，把该动作和条件保留在原件中。
+
+**收到下一条时先查什么？** 上一轮返回 `stay` 后，保留同一个 `prompt`。在同一条记录末尾追加一条原话，按需更新进度、`next` 和 `after`，递增版本。若原话在上一轮结束前已经追加，原样使用。此时仍保留上次的 `turnId` 和 `sourceRequest`。先核准更正，再由适配器决定交给谁。
+
+```js
+const next = await prompt.next(
+  {turnId: freshTurnId, originalId: appendedId},
+  {sessionId, prompt: [{type: 'text', text: appendedText}]},
+  {signal, onUpdate}
+)
+```
+
+只有当前连接留有回答后的真实窗口、原件和有效期限，才可用这次读数判断一次。新输入刚好用完余量也不送回原端。交接记录中的 `pendingRequest` 对应这条待发输入，`answeredRequest` 仍指先前的原话。留任时先原子登记新请求，核回后才发一次。下一次终态用量已含这条输入，预算只结转尚未收到的部分。首次没有上轮读数，无法据此预判。重连、过期或同时到来多条待发原话时，保留原件，另核当下情况。
+
+收到整项暂停时立即用 `signal` 取消在途请求，持久标明暂停，核对迟到答复和真实影响。撤回一项时先停该动作，逐项核准剩余工作。授权或接收范围变化时重新判断，禁止借旧窗口沿用过期授权。
 
 已经自行派发的客户端可改用 `watchTurn(source, io, claimed)`。在发送前核准实际原话、写者和权限，原子登记这一次请求。把登记后的整份记录作为 `claimed`，其中的 `sourceRequest` 与 `source.sourceRequest` 都包含 `turnId`、最后一条原件的 `originalId` 和 `request`。最后一项取 `JSON.stringify(originalText)` 的 UTF-8 字节的 SHA-256 小写十六进制值。先订阅，再派发，按到达顺序调用 `update(params)`，最后用认证的终态调用一次 `finish(result)`。缺少发送前的记录就保留原任务，不能用结束时的内容补签。两种接法只选一种。
 
@@ -49,7 +63,7 @@ const {result, continuity} = await prompt({
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, {signal})` | 原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
-| `io.reviewCorrection({signal, claimed, before, record, previousEstimate})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
+| `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。核实后返回 `decision: 'allow'`、`stage`、`evidence` 与下列六项标识。只读核对另需下述逐项结果和答复摘要。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传 `stopped: true`、`evidence` 与下列六项标识。 |
 
@@ -58,6 +72,8 @@ const {result, continuity} = await prompt({
 **接班人是否理解了仍然有效的要求？** `answeredRequest` 标明原端已答的原件编号，只说明有答复。要证明某项已完成，先在原端核对结果，按权限把必要事实放入 `progress`，不得自动转发整段回答。变更进度须经本端复核。在 `stage: 'check'` 要求接班人用用户的语言简短回答，七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
 
 本端复核回执还需返回 `verified`，逐项使用上述七个字段，均明确为 `true` 才能交权。回执的 `answer` 是将收到的完整 `text` 用 JavaScript 的 `JSON.stringify(text)` 编码后取 UTF-8 的 SHA-256 小写十六进制值。不要重排或改写原答。缺项、矛盾、未证实或答复不符时保留原端，暂不派工。后两轮核实际成果，`readback` 为 `undefined`。
+
+调用 `prompt.next` 时，`pendingRequest` 带新回合的 `turnId`、`originalId` 与 `request` 原话摘要。核准三项后，复核回执须原样返回整个 `pendingRequest`。上一轮的许可不能替这次发送作决定。若当时已核过同一版本，保留两项估计的下限。有效期从末次用量报告到达时起算，包含本轮判断、登记和读回。若结果不明，核实实际版本与执行结果后再继续。
 
 允许转交更正时，`io.reviewCorrection` 同时返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。`claimed` 保留发送前的登记，`before` 是上次版本，`previousEstimate` 为前次估算，首次是 `null`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。追加原话时累计量须比上次大，不能只填本次增量。撤回与改序也会增加需读的输入。实际待做的工作则按生效要求重算。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
 

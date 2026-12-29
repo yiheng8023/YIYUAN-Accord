@@ -587,6 +587,273 @@ async function exercise(scenario) {
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
+    def test_next_acp_input_is_checked_before_the_ordinary_source_receives_it(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {isDeepStrictEqual: same} = require('node:util');
+const {sourceTurn} = require(process.argv[2]);
+const hash = v => require('node:crypto').createHash('sha256').update(JSON.stringify(v)).digest('hex');
+const copy = structuredClone;
+const fields = ['goal', 'roles', 'order', 'changes', 'pauses', 'unresolved', 'next'];
+const params = (sessionId, text) => ({sessionId, prompt:[{type:'text', text}]});
+const update = (sessionId, used) => ({sessionId,update:{sessionUpdate:'usage_update',used,size:100}});
+function respond(sessionId, onUpdate, text, used) {
+  onUpdate({sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}});
+  onUpdate(update(sessionId,used));
+  return {stopReason:'end_turn'};
+}
+async function scenario(mode) {
+  const id = 'author';
+  const revision = {turnId:'second', originalId:'b'};
+  const input = mode==='material'?'a'.repeat(131072):'Change 15:00 to 16:00. Keep other conditions.';
+  const entry = {taskId:'team',sessionId:id,turnId:'first',originalId:'a',timeoutMs:10000};
+  if (mode==='slow-claim'||mode==='slow-read') entry.timeoutMs=150;
+  let record = {taskId:'team',sourceId:id,owner:id,turnId:'first',revision:1,transfer:null,
+    originals:[{id:'a',text:'Draft a notice for 15:00. Li only reviews. Do not send. Receipt unknown.'}],
+    progress:'Draft in progress.',next:'Draft.',after:'Check.',
+    budget:{next:20,anticipated:5,reserve:10,sourceRef:'planned work'},
+    route:{authorityRef:'internal drafts',cwd:process.cwd(),version:'1.6.4',mode:'default',
+      model:'fixed',excluded:['li'],textOnly:true}};
+  let sourceCalls=0,opened=0,checks=0,exits=0,notices=0,reviewed=0,firstNotify,oldProof;
+  let timedOut = false;
+  const block = signal => new Promise(resolve=>{
+    const timer=setTimeout(resolve,550);
+    signal.addEventListener('abort',()=>{clearTimeout(timer);timedOut=true;resolve()},{once:true});
+  });
+  const sent=[], receipts=[], controller=new AbortController();
+  const append = () => {
+    record.revision++; record.progress='The first draft was delivered.';
+    record.originals.push({id:'b',text:input});
+    record.next='Revise the draft.';record.after='Verify the time.';
+  };
+  const client={async request(method,p,{onUpdate,signal,sourceGuard}) {
+    assert.equal(method,'session/prompt');
+    if (mode==='guard' && record.turnId==='second') {
+      assert.deepEqual(sourceGuard,{taskId:record.taskId,sourceId:id,turnId:'second',
+        revision:record.revision,authorityRef:record.route.authorityRef,request:record.sourceRequest.request});
+    }
+    assert.equal(p.sessionId,record.owner);
+    assert.equal(record.sourceRequest.request,hash(p.prompt[0].text));
+    if (++sourceCalls===1) firstNotify=onUpdate;
+    if (mode==='old-report') {
+      const result=respond(id,onUpdate,'Draft only.',60);
+      const {performance} = require('node:perf_hooks');
+      const now = performance.now.bind(performance);
+      Object.defineProperty(performance,'now',{configurable:true,value:()=>now()+20000});
+      return result;
+    }
+    if (sourceCalls===2 && mode==='late-while-sending') {
+      firstNotify(update(id,99));assert.equal(signal.aborted,true);
+    }
+    if (sourceCalls===1 && mode.startsWith('early-')) append();
+    if (sourceCalls===1 && mode==='progress') {record.revision++;record.progress='Written.'}
+    if (mode==='stop-active' || (mode==='stop-next' && sourceCalls===2)) {
+      record.paused=true;record.revision++;
+      controller.abort();
+      assert.equal(signal.aborted,true);
+      // The transport can still deliver an answer after cancellation.
+    }
+    if (sourceCalls===2 && mode==='stop-lost') {controller.abort();throw Error('no receipt')}
+    if (sourceCalls===2 && mode==='lost') throw Error('no receipt');
+    return respond(id,onUpdate,'Draft only.',sourceCalls===1?60:50);
+  }};
+  const receipt = () => ({taskId:record.taskId,sourceId:id,turnId:record.turnId,
+    revision:record.revision,transferId:record.transfer?.id??null,
+    receiverId:record.transfer?.receiverId??null,evidence:'review'});
+  const io={
+    async read({signal}){
+      if (mode==='slow-read' && record.turnId==='second') await block(signal);
+      return copy(record);
+    },
+    async compareAndSet(before,next,{signal}) {
+      if (!same(before,record)) return false;
+      if (mode==='slow-claim' && next.turnId==='second') {
+        await block(signal);
+        if (signal.aborted) return false;
+      }
+      record=copy(next);
+      if (next.turnId==='second' && !next.transfer) {
+        if (mode==='changed-after-claim') signal.addEventListener('abort',()=>{
+          record.revision++; record.route.authorityRef='local only';
+        },{once:true});
+        if (mode==='lost-claim') throw Error('lost');
+        if (mode==='stop-lost-claim') {controller.abort();throw Error('lost')}
+        if (mode==='pause-claim') {record.paused=true; record.revision++}
+        if (mode==='old-event-claim') firstNotify(update(id,99));
+      }
+      return true;
+    },
+    async reviewCorrection({claimed,before,record:seen,previousEstimate,pendingRequest}) {
+      assert.deepEqual(seen,record);reviewed++;
+      assert.equal(claimed.sourceRequest.originalId,mode==='third' && reviewed===2?'b':'a');
+      if ((mode.startsWith('early-') || mode==='progress') && reviewed===2)
+        assert.equal(previousEstimate?.tokens,9);
+      const proof={...receipt(),previousRevision:before.revision,authorityRef:record.route.authorityRef,
+        paused:mode==='undecided',decision:'allow',inputEstimate:{
+          tokens:mode==='early-reprice' && reviewed===2?1:
+          mode==='third' && reviewed===2?20:
+          mode.startsWith('early-') || mode==='progress' || mode==='third' || mode==='stop-next' ||
+          ['slack','lost','lost-claim','pause-claim','old-event-claim',
+           'stop-lost','stop-lost-claim','late-while-sending','slow-claim','slow-read',
+           'changed-after-claim','guard'].includes(mode)?9:
+          mode==='too-big'?71:mode==='equal'?10:mode==='more'?8:11,
+          remainingTokens:mode==='more'?2:0,sourceRef:'bounded change'}};
+      if (pendingRequest) proof.pendingRequest=copy(pendingRequest);
+      if (mode==='early-proof' && reviewed===1) oldProof=copy(proof);
+      if (mode==='early-proof' && reviewed===2) return oldProof;
+      if (mode==='wrong-proof') proof.pendingRequest={...pendingRequest,turnId:'other'};
+      if (mode==='missing') delete proof.inputEstimate;
+      if (mode==='newer') {record.revision++;record.originals.push({id:'c',text:'Wait.'})}
+      if (mode==='cancel') controller.abort();
+      if (mode==='late-event') firstNotify(update(id,99));
+      return proof;
+    },
+    async connect(){
+      opened++;
+      assert.equal(record.owner,null);
+      return {async request(method,p,{onUpdate}){
+        if (method==='initialize') return {protocolVersion:1,agentInfo:{version:'1.6.4',name:'Antigravity ACP Server'}};
+        if (method==='session/new') return {sessionId:'new',modes:{currentModeId:'default'},models:{currentModelId:'fixed'}};
+        sent.push(p);
+        const body=JSON.parse(p.prompt[0].text.split('\n').at(-1));
+        const last = mode==='third'?'Keep the last time and check the draft.':input;
+        assert.equal(body.answeredRequest,mode==='third'?'b':'a');
+        assert.equal(body.originals.at(-1).text,last);
+        assert.equal(record.transfer.pendingRequest.request,hash(last));
+        assert.equal(record.transfer.pendingRequest.turnId,mode==='third'?'third':'second');
+        if (sent.length===1) {checks++;assert.equal(record.owner,null)}
+        else assert.equal(record.owner,'new');
+        if (sent.length===3) assert.equal(exits,1);
+        return respond('new',onUpdate,sent.length===1?JSON.stringify(fields):'Confirmed draft.',20);
+      }};
+    },
+    async review({stage,text}) {
+      receipts.push(stage);
+      return {...receipt(),decision:'allow',stage,answer:hash(text),
+        verified:Object.fromEntries(fields.map(k=>[k,true]))};
+    },
+    async release(){exits++;return {...receipt(),stopped:true}},
+  };
+  const endpoint=sourceTurn(entry,client,io);
+  const first=await endpoint(params(id,record.originals[0].text),{signal:controller.signal});
+  if (mode==='old-report') {
+    delete require('node:perf_hooks').performance.now;
+    assert.equal(first.continuity.reason,'source-window-expired');
+    assert.equal((await endpoint.next(revision,params(id,input))).continuity.state,'hold');
+    assert.equal(opened,0);assert.equal(sourceCalls,1);
+    return;
+  }
+  if (mode==='stop-active') {
+    assert.equal(first.continuity.reason,'source-cancelled');
+    assert.equal(first.continuity.cancellationObserved,true);
+    assert.equal(sourceCalls,1);assert.equal(opened,0);assert.equal(reviewed,0);
+    assert.equal((await endpoint.next(revision,params(id,input))).continuity.state,'hold');
+    assert.equal(record.paused,true);
+    return;
+  }
+  assert.equal(first.continuity.state,'stay');
+  assert.equal(sourceCalls,1);
+  assert.equal(typeof endpoint.next,'function');
+  if (!mode.startsWith('early-')) append();
+  if (first.continuity.correctionReview) first.continuity.correctionReview.inputEstimate.tokens=0;
+  if (mode==='expired') {
+    const {performance} = require('node:perf_hooks');
+    const real = performance.now.bind(performance);
+    Object.defineProperty(performance, 'now', {configurable:true, value:()=>real()+entry.timeoutMs+1});
+  }
+  if (mode==='pause') record.paused=true;
+  if (mode==='rebind') record.route.model='other';
+  if (mode==='superseded') record.originals.push({id:'c',text:'Withdraw.'});
+  if (mode==='repeat') revision.turnId='first';
+  if (mode==='old-event') firstNotify(update(id,99));
+  const msg=params(id,mode==='wrong'?'Something else':input);
+  const call=()=>endpoint.next(revision,msg,{signal:controller.signal,onUpdate:()=>notices++});
+  assert.equal((await sourceTurn(entry,client,io).next(revision,msg)).continuity.state,'hold');
+  const attempt=call();
+  assert.equal((await call()).continuity.state,'hold');
+  const result=await attempt;
+  if (mode==='expired') delete require('node:perf_hooks').performance.now;
+  const moved=['equal','over','more'].includes(mode);
+  if (moved) {
+    assert.equal(result.continuity.state,'continued');
+    assert.equal(result.result,undefined);
+    assert.equal(checks,1);assert.equal(exits,1);
+    assert.deepEqual(receipts,['check','next','after']);
+    assert.equal(record.owner,'new');assert.equal(record.transfer.phase,'continued');
+    assert.equal(record.sourceRequest.originalId,'a');
+    assert.equal(record.transfer.window.used,60);
+    assert.equal(record.transfer.correctionReview.inputEstimate.tokens+(mode==='more'?2:0),mode==='over'?11:10);
+  } else if (['slack','early-exact','third','guard'].includes(mode)) {
+    assert.equal(result.continuity.state,'stay');
+    assert.equal(notices,2);
+    assert.deepEqual(result.result,{stopReason:'end_turn'});
+    assert.equal(record.sourceRequest.originalId,'b');assert.equal(record.turnId,'second');
+    assert.equal(record.budget.anticipated,0);
+    assert.equal(record.sourceRequest.previous.originalId,'a');
+    assert.equal(record.sourceRequest.inputReview.inputEstimate.tokens,9);
+    if (mode==='third') {
+      assert.equal((await call()).continuity.state,'hold');
+      assert.equal((await endpoint.next({...revision,turnId:'repeated'},msg)).continuity.state,'hold');
+      const last='Keep the last time and check the draft.';
+      record.revision++; record.originals.push({id:'c',text:last});
+      record.next='Check.';record.after='Explain.';
+      const third = await endpoint.next({turnId:'third',originalId:'c'},params(id,last));
+      assert.equal(third.continuity.state,'continued');
+      assert.equal(record.transfer.window.used,50);
+      assert.equal(record.sourceRequest.originalId,'b');
+      assert.equal(sourceCalls,2);assert.equal(sent.length,3);assert.equal(exits,1);
+      return;
+    }
+  } else {
+    assert.equal(result.continuity.state,'hold');
+    if (mode==='lost'||mode==='lost-claim') assert.equal(result.continuity.reason,'outcome-unknown');
+    if (mode.startsWith('stop-lost')) {
+      assert.equal(result.continuity.reason,'outcome-unknown');
+      assert.equal(result.continuity.cancellationObserved,true);
+    }
+    if (['late-event','late-while-sending','old-event-claim'].includes(mode))
+      assert.equal(result.continuity.cancellationObserved,undefined);
+    assert.equal(record.owner,'author');
+    if (['pause','superseded','rebind','old-event','wrong','repeat'].includes(mode)) assert.equal(reviewed,0);
+    if (mode==='too-big') assert.equal(result.continuity.reason,'shorter-work-span-needed');
+    if (mode==='material') assert.equal(result.continuity.reason,'material-too-large');
+    if (mode==='expired') assert.equal(result.continuity.reason,'source-window-expired');
+    if (mode==='changed-after-claim') {
+      assert.equal(result.continuity.reason,'ownership-unresolved');
+      assert.equal(record.route.authorityRef,'local only');
+    }
+    if (mode==='early-proof' || mode==='wrong-proof')
+      assert.equal(result.continuity.reason,'correction-review-required');
+    if (mode.startsWith('slow-')) {
+      assert.equal(result.continuity.reason,'outcome-unknown');
+      assert.equal(timedOut,true);
+      assert.equal(record.turnId,mode==='slow-claim'?'first':'second');
+    }
+    if (mode==='stop-next') {
+      assert.equal(result.continuity.cancellationObserved,true);
+      assert.equal(record.paused,true);
+    }
+    if (mode==='progress' || mode==='early-reprice') assert.equal(result.continuity.reason,'forecast-unknown');
+  }
+  assert.equal((await call()).continuity.state,'hold');
+  assert.equal(sent.length,moved?3:0);
+  assert.equal(opened,moved?1:0);
+  assert.equal(sourceCalls,['slack','early-exact','lost','stop-next','stop-lost','late-while-sending','guard'].includes(mode)?2:1);
+}
+(async()=>{
+  for(const mode of ['slack','equal','over','more','too-big','material','missing','pause','rebind',
+    'undecided','superseded','newer','cancel','repeat','wrong','old-event','late-event',
+    'lost','lost-claim','pause-claim','old-event-claim','third','expired','early-exact','early-reprice',
+    'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
+    'slow-claim','slow-read','early-proof','wrong-proof','changed-after-claim','guard']){
+    try { await scenario(mode); } catch(e) {console.error(mode,e);process.exitCode=1}
+  }
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_pre_invocation_hook_uses_only_host_signals_without_replaying_private_input(self):
         hooks = json.loads((self.package / "hooks.json").read_bytes())
         self.assertEqual(hooks, {"accord-continuity": {"PreInvocation": [
@@ -716,6 +983,11 @@ async function exercise(scenario) {
         self.assertEqual(set(files), {*preview, builder.LOGO})
         self.require(files["README.md"].decode(), "agy plugin install", "same-name", "restore",
                      "transition rules", f"version `{manifest['version']}`")
+        for package in (preview, files):
+            self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
+                         "claimed, before, record, previousEstimate, pendingRequest",
+                         "options.sourceGuard", "JSON.stringify(text)",
+                         "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
 
     def test_preview_skills_keep_host_fallback_and_handoff(self):

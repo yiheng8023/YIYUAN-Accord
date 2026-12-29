@@ -118,6 +118,10 @@ function reasonToMove(record, window, review) {
 // Attach before the ordinary source turn. Feed that one request's native
 // notifications in order and call finish on its authenticated terminal reply.
 function watchTurn(source, io, claimed) {
+  return observeSource(source, io, claimed);
+}
+
+function observeSource(source, io, claimed, keep, invalidated = new AbortController()) {
   const {taskId, sessionId, turnId, timeoutMs, signal: cancelled} = source;
   const key = {taskId, sessionId, turnId};
   // A listener cannot reconstruct the dispatch basis from the state it
@@ -134,8 +138,7 @@ function watchTurn(source, io, claimed) {
   } catch {
     // The caller can still finish its ordinary turn. No transfer is eligible.
   }
-  let used, size, answered = false, blocked = false, ended = false;
-  const invalidated = new AbortController();
+  let used, size, observedAt, answered = false, blocked = false, ended = false;
   function update(params) {
     if (ended) { invalidated.abort(); return; }
     if (params?.sessionId !== sessionId || !params?.update) { blocked = true; return; }
@@ -144,6 +147,7 @@ function watchTurn(source, io, claimed) {
       if (!validWindow(u)) blocked = true;
       used = u.used;
       size = u.size;
+      observedAt = performance.now();
     } else if (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') {
       // A new session can announce zero before doing the work. A window
       // that predates the last output cannot speak for the completed turn.
@@ -166,41 +170,64 @@ function watchTurn(source, io, claimed) {
     if (blocked || result?.stopReason !== 'end_turn' || !answered || !used ||
         !size || ![taskId, sessionId, turnId].every(id) ||
         !count(timeoutMs) || !timeoutMs || timeoutMs > 2147483647) return hold('unconfirmed-source');
-    const controller = new AbortController();
-    const deadline = controller.signal;
-    const until = performance.now() + timeoutMs;
-    let timer;
-    try {
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Stop('outcome-unknown')); }, timeoutMs);
-      });
-      const current = () => !deadline.aborted && performance.now() < until;
-      return await Promise.race([
-        observedTransfer(key, io, {used, size}, deadline, current, invalidated, cancelled), timeout]);
-    } catch (err) {
-      const reason = err instanceof Stop ? err.message : 'outcome-unknown';
-      if (!cancelled?.aborted) return hold(reason);
-      // Keep an uncertain write or failed readback visible even if the
-      // caller also cancelled. A cancellation is never a zero-effect receipt.
-      return {...hold(reason === 'source-or-request-changed' ? 'source-cancelled' : reason),
-        cancellationObserved: true};
-    } finally {
-      clearTimeout(timer);
-      controller.abort();
+    const until = observedAt + timeoutMs;
+    const window = {used, size};
+    let retained;
+    const decision = await decide(key, io, window, until, invalidated, cancelled, {
+      stay(record) { retained = record; },
+    });
+    if (keep && decision.state === 'stay') {
+      // Keep the original clocks, notifications and exact terminal record on
+      // this connection. A persisted request or caller-supplied count cannot
+      // recreate the right to reuse the sample.
+      keep({key, window, until, invalidated, cancelled, record: retained,
+        estimate: structuredClone(decision.correctionReview?.inputEstimate)});
     }
+    return decision;
   }
 
   return {update, finish};
 }
 
+async function withinWindow(until, operation, close) {
+  const remaining = Math.ceil(until - performance.now());
+  check(remaining > 0, 'source-window-expired');
+  const controller = new AbortController();
+  const deadline = controller.signal;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { controller.abort(); reject(new Stop('outcome-unknown')); }, remaining);
+    });
+    const current = () => !deadline.aborted && performance.now() < until;
+    return await Promise.race([operation(deadline, current), timeout]);
+  } finally {
+    clearTimeout(timer);
+    if (close) controller.abort();
+  }
+}
+
+async function decide(source, io, window, until, invalidated, cancelled, observation) {
+  try {
+    return await withinWindow(until, (deadline, current) =>
+      observedTransfer(source, io, window, deadline, current, invalidated, cancelled, observation), true);
+  } catch (err) {
+    const reason = err instanceof Stop ? err.message : 'outcome-unknown';
+    if (!cancelled?.aborted) return hold(reason);
+    // An uncertain write or failed readback survives cancellation.
+    return {...hold(reason === 'source-or-request-changed' ? 'source-cancelled' : reason),
+      cancellationObserved: true};
+  }
+}
+
 // An in-flight commit can land after its basis was withdrawn. Stop business
 // work immediately. Only annotate the exact record observed on readback,
 // under the original deadline. Do not retry a business effect or undo a grant.
-async function observedTransfer(source, io, window, deadline, current, invalidated, cancelled) {
+async function observedTransfer(source, io, window, deadline, current, invalidated, cancelled, observation) {
   const signal = AbortSignal.any([deadline, invalidated.signal, ...(cancelled ? [cancelled] : [])]);
   let attempted;
   try {
-    const result = await transfer(source, io, window, {signal, current,
+    const result = await transfer(source, io, window, {signal, current, observation,
       invalidate: () => invalidated.abort(), remember: next => { attempted = next; }});
     check(!signal.aborted && current(), 'source-or-request-changed');
     return result;
@@ -220,7 +247,7 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
   }
 }
 
-async function transfer(source, io, window, {signal, current, invalidate, remember}) {
+async function transfer(source, io, window, {signal, current, invalidate, remember, observation}) {
   const {sessionId: sourceId} = source;
   const matchesSource = proof => proof?.taskId === source.taskId &&
     proof.sourceId === sourceId && proof.turnId === source.turnId;
@@ -235,19 +262,22 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   let record = await read();
   check(followsRequest(source.claimed, record), 'source-changed');
   check(record.owner === sourceId && record.transfer === null, 'ownership-unresolved');
+  observation.verify?.(record);
   // Structural append-only checks cannot tell whether new words stop the
   // task or narrow what may be shared. Consult the current owner locally
   // before opening a receiver or sending it the new material.
   let correctionReview;
-  async function reviewCorrection(before, latest) {
+  async function reviewCorrection(before, latest, repeated = false) {
     ensure();
     check(typeof io.reviewCorrection === 'function', 'correction-review-required');
-    const previousEstimate = correctionReview?.inputEstimate ?? null;
+    const previousEstimate = correctionReview?.inputEstimate ?? observation.estimate ?? null;
     const proof = structuredClone(await io.reviewCorrection({signal,
+      ...(observation.request ? {pendingRequest: structuredClone(observation.request)} : {}),
       claimed: structuredClone(source.claimed), previousEstimate: structuredClone(previousEstimate),
       before: structuredClone(before), record: structuredClone(latest)}));
     ensure();
     check(proof?.decision === 'allow' && proof.paused === false && matchesSource(proof) &&
+      same(proof.pendingRequest, observation.request) &&
       proof.previousRevision === before.revision && proof.revision === latest.revision &&
       proof.authorityRef === latest.route.authorityRef && proof.transferId === (latest.transfer?.id ?? null) &&
       proof.receiverId === (latest.transfer?.receiverId ?? null) && text(proof.evidence),
@@ -256,17 +286,27 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     check(count(inputEstimate?.tokens) && count(inputEstimate.remainingTokens) &&
       // Each append requires an allowance beyond the already counted input.
       // An outstanding allowance can fall as the material actually arrives.
-      (latest.originals.length === before.originals.length || inputEstimate.tokens > (previousEstimate?.tokens ?? 0)) &&
+      (repeated
+        ? inputEstimate.tokens >= previousEstimate.tokens && inputEstimate.remainingTokens >= previousEstimate.remainingTokens
+        : latest.originals.length === before.originals.length || inputEstimate.tokens > (previousEstimate?.tokens ?? 0)) &&
       text(inputEstimate.sourceRef) && same(inputEstimate, {tokens: inputEstimate.tokens,
         remainingTokens: inputEstimate.remainingTokens, sourceRef: inputEstimate.sourceRef}), 'forecast-unknown');
     check(same(await read(), latest), 'recheck-latest-input');
     return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence, inputEstimate};
   }
-  if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress)
-    correctionReview = await reviewCorrection(source.claimed, record);
+  if (record.originals.length > source.claimed.originals.length || record.progress !== source.claimed.progress) {
+    // A correction already priced at end_turn still needs current permission.
+    // Re-reading it adds no new bytes and cannot reduce the reviewed bound.
+    const repeated = observation.estimate && same(observation.ended, record);
+    const before = repeated ? source.claimed : observation.ended ?? source.claimed;
+    correctionReview = await reviewCorrection(before, record, repeated);
+  }
   const {route} = record;
   const reason = reasonToMove(record, window, correctionReview);
-  if (!reason) return correctionReview ? {state: 'stay', correctionReview} : {state: 'stay'};
+  if (!reason) {
+    await observation.stay(record, correctionReview, signal);
+    return correctionReview ? {state: 'stay', correctionReview} : {state: 'stay'};
+  }
   const unchanged = async () => check(same(await read(), record), 'recheck-latest-input');
   // Both sides must use the same persistent compare-and-set as their write
   // fence. Never retry a reservation, prompt or release after a lost reply.
@@ -282,6 +322,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   }
 
   await move('opening', null, {id: randomUUID(), window, sourceId, reason,
+    ...(observation.request ? {pendingRequest: observation.request} : {}),
     ...(correctionReview ? {correctionReview} : {})});
   ensure();
   const client = await io.connect({signal, onUnexpectedUpdate: invalidate});
@@ -382,40 +423,127 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
 // that dispatch exactly once, even across caller restarts. The client still
 // enforces the task's writer fence and its own request deadline on the wire.
 function sourceTurn(source, client, io) {
-  const {taskId, sessionId, turnId, originalId, timeoutMs} = source;
-  let started = false;
-  return async (params, {signal, onUpdate} = {}) => {
+  const {taskId, sessionId, timeoutMs} = source;
+  const first = {turnId: source.turnId, originalId: source.originalId};
+  let started = false, previous;
+  const turns = new Set();
+  function stop(err, signal) {
+    const continuity = hold(err instanceof Stop ? err.message : 'outcome-unknown');
+    if (signal?.aborted) continuity.cancellationObserved = true;
+    return {continuity};
+  }
+
+  function message({turnId, originalId}, params) {
+    const msg = structuredClone(params);
+    const input = msg?.prompt?.[0];
+    check([taskId, sessionId, turnId, originalId].every(id) && !turns.has(turnId) && count(timeoutMs) &&
+      timeoutMs && timeoutMs <= 2147483647 && msg?.sessionId === sessionId &&
+      input?.type === 'text' && text(input.text) &&
+      same(msg, {sessionId, prompt: [{type: 'text', text: input.text}]}), 'unconfirmed-source');
+    return {msg, request: {turnId, originalId, request: digest(input.text)}};
+  }
+
+  async function register({request}, before, signal, prior, inputReview) {
+    const {turnId} = request;
+    const live = () => !signal?.aborted && (!prior || performance.now() < prior.until);
+    check(live() && count(before.revision) && count(before.revision + 1), 'unconfirmed-source');
+    checkLimit(before, true);
+    const sourceRequest = {...request};
+    let budget = before.budget;
+    if (prior) {
+      const old = before.sourceRequest;
+      sourceRequest.previous = {turnId: old.turnId, originalId: old.originalId, request: old.request};
+      sourceRequest.inputReview = inputReview;
+      sourceRequest.window = prior.window;
+      // After this send the next native terminal usage includes this input.
+      // Carry forward only the amount that the reviewer still expects.
+      budget = {...budget, anticipated: inputReview.inputEstimate.remainingTokens,
+        sourceRef: inputReview.inputEstimate.sourceRef};
+    }
+    const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest, budget};
+    turns.add(turnId);
+    check(await io.compareAndSet(structuredClone(before), structuredClone(claimed), {signal}) === true &&
+      live(), 'ownership-unresolved');
+    return claimed;
+  }
+
+  async function send({msg}, claimed, cancelled, onUpdate, prior) {
+    // Late events invalidate the whole connection. The original sample
+    // limits registration and dispatch, not the new request's wire lifetime.
+    const signal = prior ? AbortSignal.any([prior.invalidated.signal, cancelled]) : cancelled;
+    const {turnId, sourceRequest} = claimed;
+    const observer = observeSource({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal: cancelled},
+      io, claimed, snapshot => { previous = snapshot; }, prior?.invalidated);
+    // Check after reservation cleanup and observer setup. The client must
+    // use this revision in its local writer fence at the actual wire send.
+    const sourceGuard = {taskId, sourceId: sessionId, turnId, revision: claimed.revision,
+      authorityRef: claimed.route?.authorityRef, request: sourceRequest.request};
+    check(!signal?.aborted, 'ownership-unresolved');
+    const live = prior ? await withinWindow(prior.until, deadline =>
+      io.read({signal: AbortSignal.any([signal, deadline])}), false) : await io.read({signal});
+    check(same(claimed, live) && !signal?.aborted &&
+      (!prior || performance.now() < prior.until), 'ownership-unresolved');
+    const result = await client.request('session/prompt', msg, {signal, sourceGuard, onUpdate(event) {
+      observer.update(event);
+      onUpdate?.(event);
+    }});
+    return {result, continuity: await observer.finish(result)};
+  }
+
+  async function prompt(params, {signal, onUpdate} = {}) {
     if (started) return {continuity: hold('already-started')};
     started = true;
     try {
-      const msg = structuredClone(params);
-      const input = msg?.prompt?.[0];
-      check([taskId, sessionId, turnId, originalId].every(id) && count(timeoutMs) &&
-        timeoutMs && timeoutMs <= 2147483647 && msg?.sessionId === sessionId &&
-        input?.type === 'text' && text(input.text) &&
-        same(msg, {sessionId, prompt: [{type: 'text', text: input.text}]}), 'unconfirmed-source');
+      const data = message(first, params);
       const before = structuredClone(await io.read({signal}));
       const last = before?.originals?.at(-1);
       check(unpaused(before), 'source-paused');
-      check(!signal?.aborted && before?.taskId === taskId && before.sourceId === sessionId &&
-        before.turnId === turnId && before.owner === sessionId && before.transfer === null &&
-        before.sourceRequest == null && last?.id === originalId && last.text === input.text &&
-        count(before.revision) && count(before.revision + 1), 'unconfirmed-source');
-      checkLimit(before, true);
-      const sourceRequest = {turnId, originalId, request: digest(input.text)};
-      const claimed = {...before, revision: before.revision + 1, sourceRequest};
-      check(await io.compareAndSet(structuredClone(before), structuredClone(claimed), {signal}) === true &&
-        same(claimed, await io.read({signal})) && !signal?.aborted, 'ownership-unresolved');
-      const observer = watchTurn({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal}, io, claimed);
-      const result = await client.request('session/prompt', msg, {signal, onUpdate(event) {
-        observer.update(event);
-        onUpdate?.(event);
-      }});
-      return {result, continuity: await observer.finish(result)};
-    } catch (err) {
-      return {continuity: hold(err instanceof Stop ? err.message : 'outcome-unknown')};
-    }
+      check(before.taskId === taskId && before.sourceId === sessionId && before.turnId === first.turnId &&
+        before.owner === sessionId && before.transfer === null && before.sourceRequest == null &&
+        last?.id === first.originalId && last.text === data.msg.prompt[0].text, 'unconfirmed-source');
+      return await send(data, await register(data, before, signal), signal, onUpdate);
+    } catch (err) { return stop(err, signal); }
+  }
+
+  // The owner appends an original before calling next. Consume one live
+  // observation once. If it is tight, the receiver sees the new input as
+  // pending and the original request remains the last answered one.
+  prompt.next = async (identity, params, {signal, onUpdate} = {}) => {
+    const prior = previous;
+    if (!prior) return {continuity: hold('no-live-source-window')};
+    let active = signal;
+    try {
+      const data = message(identity, params);
+      const {key, window, until, invalidated, cancelled, record: ended} = prior;
+      // An old delivery can arrive after a later stay. It has no claim
+      // on the window that belongs to the next distinct original.
+      check(!key.claimed.originals.some(item => item.id === data.request.originalId) &&
+        previous === prior, 'unconfirmed-source');
+      previous = undefined;
+      active = AbortSignal.any([cancelled, signal].filter(Boolean));
+      let ready;
+      const pending = {
+        request: data.request,
+        ended, estimate: prior.estimate,
+        verify(record) {
+          const last = record.originals.at(-1);
+          check(record.originals.length === key.claimed.originals.length + 1 &&
+            last.id === data.request.originalId && last.text === data.msg.prompt[0].text &&
+            (same(ended, record) || correction({...ended, progress: record.progress}, record)),
+            'recheck-latest-input');
+          check(Buffer.byteLength(last.text) <= 128 * 1024, 'material-too-large');
+        },
+        async stay(record, review, bounded) {
+          check(review, 'correction-review-required');
+          ready = await register(data, record, bounded, prior, review);
+        },
+      };
+      const continuity = await decide(key, io, window, until, invalidated, active, pending);
+      if (continuity.state !== 'stay') return {continuity};
+      return await send(data, ready, active, onUpdate, prior);
+    } catch (err) { return stop(err, active); }
   };
+  return prompt;
 }
 
 module.exports = {watchTurn, sourceTurn};
