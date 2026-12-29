@@ -36,7 +36,9 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 **收到试用邀请？** 请先看[随邀请收到的副本](docs/user-guide.md#invited-copy-zh)。试用期间跳过下方的公开安装步骤。
 
-**想用公开版？** 在平时用的应用里问 agent 就行。
+**想用公开版？** 可以在常用的应用里问。
+
+**用的是 VS Code 里的 Antigravity 扩展？** 即使只发一句提问，也请先检查待审修改和排队批注。发送消息默认会接受后台文件的修改。即使关闭自动接受，发送后也会清空排队批注。[查看扩展说明](https://antigravity.google/docs/ide/extensions/vscode/)
 
 > 我用的这个应用能用 Accord 吗？帮我查查 GitHub 上的 yiheng8023/YIYUAN-Accord，不要改动现有设置。查不到的地方请告诉我。要安装或启用什么，先说清楚有何影响，等我同意。
 

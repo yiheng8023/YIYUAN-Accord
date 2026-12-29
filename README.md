@@ -36,7 +36,9 @@ Here’s one possible draft.
 
 **Invited to try a build?** [Check the copy you received](docs/user-guide.md#invited-copy). Skip the public installation steps below for this trial.
 
-**Looking for the public release?** Ask the agent in the app you already use.
+**Looking for the public release?** Ask in the app you use.
+
+**Using the Antigravity extension in VS Code?** Review pending edits and queued comments before sending even a question. By default, sending accepts edits in background files. Sending also clears queued comments, even with automatic acceptance off. [How review works](https://antigravity.google/docs/ide/extensions/vscode/)
 
 > Can I use Accord in this app? Check yiheng8023/YIYUAN-Accord on GitHub. Don’t change my settings. Tell me what you can’t verify. Before installing or enabling anything, explain the impact and wait for my approval.
 

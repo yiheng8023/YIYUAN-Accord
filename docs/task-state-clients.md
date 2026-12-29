@@ -118,12 +118,12 @@ const next = await prompt.next(
 | --- | --- |
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
-| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。每次发出前仍核会话、模式和模型。活动回执已变时立即停下，不能等另一个窗口通知。 |
-| `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
+| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。每次发出前仍核会话、模式和模型。选项里的模型名可能指一组模型。分别以原来选定的选项和实际模型编号为准，核对时不要混用。活动回执已变时立即停下，不能等另一个窗口通知。 |
+| `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前直接从本次原始参数读取 `options.sourceCurrent`，如有就调用它，返回假时拒写。接收会话建立后，即使原端没有绑定连接也要核对。复制参数可能遗漏此函数。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
-| `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。绑定了 `origin` 的初连和重连都会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
+| `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。持锁停机前调用原始参数上的 `sourceCurrent()`，核实接班会话仍有效。若绑定了 `origin`，初连和重连都须另核 `connectionId` 仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
 
 每份复核与退出回执都要对应当前记录的 `taskId`、`turnId`、`sourceId`、`transferId`、`receiverId` 和 `revision`。已退出却没取得匹配回执时，保留退出待核状态。先查真实进程和写者。
 
@@ -293,6 +293,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 **接班人收到更正怎么办？** 核对原件期间，原端可能在等审批，接班人所在窗口却已收到一句“先别发”。把新消息与它要改的任务对应起来。原端仍负责交权前的工作，交权后由接班人核回。暂停受影响的操作，保留原件、未决结果和实际写者。独立任务可继续。
 
 自有 Codex 连接从申请创建接班会话起检查新消息。外部接班在只读核对后重新连接，也要从发出恢复请求时开始核对。通知只能提示变化。提交前按原顺序核对实际轮次、每轮收到的用户输入和空闲状态。缺页、多出一轮、原件变化或待处理队列变化时，保留当前写者，核清后再做下一步。客户自带的传输须提供同等检查。无法回读的窗口和未送达的更正仍需另核。
+
+接班人等待审批时，继续检查接班窗口。核对当前请求自己的输入回显，区分同轮追加的更正。队列变化后，停止沿用旧批准。只能中断确实属于这次接班且仍在运行的回合。接管时，即使没有启用容量预测，也要核对接班人的末轮回执，直到写权结算、读回和下次发出前。
 
 Codex 连接进行交接失败对账、接班首轮核回和收尾时，先按实际需要确定是否要读完整历史。自有连接识别 [宿主返回的历史模式](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/schema/typescript/v2/ThreadHistoryMode.ts)。自定义连接支持下列两种调用时，可在 `transport` 上声明 `paginatedHistory: true`。只允许原有 `thread/read` 的连接保留原读取范围。
 

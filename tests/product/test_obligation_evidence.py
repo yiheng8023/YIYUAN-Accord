@@ -342,6 +342,8 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assertEqual(report['obligationEvidence']['supplement-1']['supportedObligations'], self.IDS)
         self.check_links(contract, report, self.IDS[0], [case['id']], True)
+        with patch.dict(report, obligationEvidenceRejections={'supplement-1': 'supplementary-final-qualification-failed'}):
+            self.check_links(contract, report, self.IDS[0], [case['id']], False)
         for remote in ('chatgpt-mobile', 'chatgpt-desktop'):
             with self.subTest(remote=remote), patch.dict(self.supplement(report),
                                                          executor={'entry': remote, 'mode': 'remote'}):
@@ -868,6 +870,24 @@ class ObligationEvidenceTests(unittest.TestCase):
                 check([], False)
         del report['obligationEvidence']
         check([], False)
+
+    @with_fixture_history
+    def test_graph_checks_rejected_supplements_by_witness_id(self):
+        contract, observer = self.correction_fixture()
+        report = self.assess(contract, observer)
+        key = 'a04-actual-retroactive-correction'
+        view = {'observedObligations': [key], 'obligationCount': 1, 'progress': report['progress']}
+        reason = 'supplementary-execution-changed'
+        with patch.dict(report, obligationEvidenceRejections={'other': reason}):
+            self.check_links(contract, report, key, [], True)
+            nodes, _ = d._release_relations(contract, report, view)
+            self.assertEqual(nodes['obligation:' + key]['properties']['state'], 'supported')
+        for rejected in ({'supplement-1': reason}, ['supplement-1'], None, {'other': []}, {' ': reason}):
+            with self.subTest(rejected=rejected), patch.dict(report, obligationEvidenceRejections=rejected):
+                with self.assertRaisesRegex(ValueError, 'rejection'):
+                    d._release_relations(contract, report, view)
+            with self.subTest(links=rejected), patch.dict(report, obligationEvidenceRejections=rejected):
+                self.check_links(contract, report, key, [], False)
 
     def check_links(self, contract, report, key, links, valid):
         view = {'observedObligations': [key], 'obligationToCase': {key: links}}

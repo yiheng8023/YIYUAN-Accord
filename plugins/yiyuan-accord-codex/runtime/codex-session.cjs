@@ -380,7 +380,7 @@ function createSession(options, restoreMode = false) {
   let proposalGuard = null;
   let adoptionSourceGuard = null;
   let nextForecast = null;
-  let receiverTerminal = null;
+  let receiverTerminal = null, adoptedGuard = null;
   let state = {
     status: restoreMode ? 'restore-required' : 'new',
     phase: restoreMode ? 'restore-required' : 'new',
@@ -466,10 +466,15 @@ function createSession(options, restoreMode = false) {
 
   async function pumpHandoffTerminal(threadId, turnId, deadline, phase = 'handoff-target',
       guard = proposalGuard) {
+    const checkReceiver = phase === 'handoff-target' && checkedGuard(
+      Reflect.apply(bound.receiverGuard, undefined, [threadId, null, 'turn/start', turnId]));
     const check = () => {
       ensureBindings();
       guard?.();
-      if (phase === 'handoff-target') adoptionSourceGuard?.();
+      if (checkReceiver) {
+        adoptionSourceGuard?.();
+        checkReceiver();
+      }
     };
     const watch = Reflect.apply(bound.watchActivity, undefined, [check]);
     try {
@@ -488,7 +493,7 @@ function createSession(options, restoreMode = false) {
       checkProposal();
       if (activity?.type === 'terminal') {
         const terminal = immutable(activity.terminal);
-        if (forecast && phase === 'handoff-target') receiverTerminal = terminal;
+        if (phase === 'handoff-target') receiverTerminal = terminal;
         return terminal;
       }
       if (activity?.type !== 'request' || !plainObject(activity.request)) {
@@ -809,6 +814,10 @@ function createSession(options, restoreMode = false) {
       ensureBindings();
       const sourceThreadId = await ensureSource(budget.monotonicDeadline);
       await requireWritableScope(sourceThreadId, budget.monotonicDeadline, 'source-scope-before-turn');
+      // Settlement restores the sole writer, not permission to ignore a
+      // correction queued before that writer's first ordinary request.
+      adoptedGuard?.();
+      adoptedGuard = null;
       if (nextForecast) {
         // A completed forecast cannot reserve a future turn or know its actual
         // input. Recheck at the last source boundary before native dispatch.
@@ -1055,25 +1064,23 @@ function createSession(options, restoreMode = false) {
         throw Object.assign(new Error('target continuity tools are absent from the durable plan'),
           {code: 'TARGET_CONTINUITY_TOOLS_UNAVAILABLE'});
       }
-      // The receiver already has an intake and a continuation. Its first
-      // new input must use its own terminal and model, never the old source's.
-      let adoptedForecast;
-      if (forecast) {
-        const turnId = handoff.target.continuationTurnId;
-        if (!turnId || ledger.continuationTurn?.threadId !== targetThreadId ||
-            ledger.continuationTurn.turnId !== turnId || terminalStatus(receiverTerminal) !== 'completed' ||
-            receiverTerminal.params.threadId !== targetThreadId || receiverTerminal.params.turn.id !== turnId) {
-          throw Object.assign(new Error('receiver continuation terminal differs from the transfer'),
-            {code: 'TARGET_RECORD_STALE'});
-        }
-        adoptedForecast = {terminal: receiverTerminal, sourceThreadId: targetThreadId, turnId,
-          completedModel: plan.target.model, checkSample: retainSourceGuard(receiverTerminal, true)};
-        adoptedForecast.checkSample();
+      // Every adoption needs an unchanged receiver through settlement.
+      // Only forecasts also depend on the freshness of its usage sample.
+      const turnId = handoff.target.continuationTurnId;
+      if (!turnId || ledger.continuationTurn?.threadId !== targetThreadId ||
+          ledger.continuationTurn.turnId !== turnId || terminalStatus(receiverTerminal) !== 'completed' ||
+          receiverTerminal.params.threadId !== targetThreadId || receiverTerminal.params.turn.id !== turnId) {
+        throw Object.assign(new Error('receiver continuation terminal differs from the transfer'),
+          {code: 'TARGET_RECORD_STALE'});
       }
+      const checkReceiver = forecast
+        ? retainSourceGuard(receiverTerminal, true)
+        : handoffTransport.receiverGuard(targetThreadId, receiverTerminal);
       const checkAdoption = () => {
         adoptionSourceGuard?.();
-        adoptedForecast?.checkSample();
+        checkReceiver();
       };
+      checkAdoption();
       const targetRead = immutable(await Reflect.apply(bound.request, undefined,
         ['thread/read', {threadId: targetThreadId}, budget.monotonicDeadline]));
       ensureBindings();
@@ -1146,7 +1153,9 @@ function createSession(options, restoreMode = false) {
       state = {...rest, status: 'ready', phase: 'ready', sourceThreadId: targetThreadId,
         lastTurnId: null, transferCount: 0, pendingRequest: null, scope: currentScope,
         lastSafeReceipt: settled, transfers, adoptedFromTransferId: transferId};
-      nextForecast = adoptedForecast ?? null;
+      nextForecast = forecast ? {terminal: receiverTerminal, sourceThreadId: targetThreadId, turnId,
+        completedModel: plan.target.model, checkSample: checkReceiver} : null;
+      adoptedGuard = forecast ? null : checkReceiver;
       receiverTerminal = null;
       adoptionSourceGuard = null;
       return immutable({status: 'adopted', scopeRef, sourceThreadId: targetThreadId,

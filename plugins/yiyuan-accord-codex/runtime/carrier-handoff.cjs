@@ -2828,5 +2828,5 @@ function errorData(error) {
   return data;
 }
 
-module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
+module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, nativeInput, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
   reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, readRecoveryThread, CarrierHandoffError};

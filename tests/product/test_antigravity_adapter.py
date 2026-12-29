@@ -91,13 +91,19 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.assertEqual(len(record["packageFiles"]), 16)
 
     def test_active_acp_turn_transfers_only_verified_work_to_an_independent_session(self):
+        self._check_acp_transfer('turn')
+
+    def test_receiver_settings_guard_queued_work_writer_grants_and_source_exit(self):
+        self._check_acp_transfer('receiver')
+
+    def _check_acp_transfer(self, cases):
         script = r"""
 const assert = require('node:assert/strict');
 const {watchTurn, sourceTurn} = require(process.argv[2]);
 const hash = text => require('node:crypto').createHash('sha256').update(JSON.stringify(text)).digest('hex');
 const {isDeepStrictEqual} = require('node:util');
 const copy = structuredClone;
-async function exercise(scenario, firstGrant=false) {
+async function exercise(scenario, firstGrant=false, probe) {
   let state = {taskId:'duty',sourceId:'current',turnId:'ordinary',revision:2,owner:'current',transfer:null,
     originals:[{id:'one',text:'Lin checks times only. Keep the review independent. Do not send. Old receipt unknown.'},
                {id:'two',text:'Start at 09:00. Finish at 15:00.'}],
@@ -114,6 +120,28 @@ async function exercise(scenario, firstGrant=false) {
   const settings=[{category:'model',currentValue:'test'},{category:'mode',currentValue:'default'}];
   if (level!=='absent') settings.push(thought);
   if (level==='conflict') settings.push({...thought,currentValue:'low'});
+  // The model selector reports the family, not necessarily the effective ID.
+  if (probe) settings[0].currentValue='family';
+  let receiver,stale=false;
+  const checks=[];
+  function change(at) {
+    if (probe?.at!==at) return;
+    const option=settings.find(o=>o.category===probe.category);
+    if (probe.action==='session') receiver.sessionId='other';
+    else if (probe.action==='duplicate') settings.push({...option});
+    else if (probe.action==='remove') settings.splice(settings.indexOf(option),1);
+    else if (probe.action==='missing') delete option.currentValue;
+    else if (probe.action==='free') {thought.currentValue='low';settings.reverse()}
+    else option.currentValue='other';
+  }
+  function authorized(at, sourceCurrent) {
+    if (checks.at(-1)?.sourceCurrent()) stale=true;
+    change(at); // The updated selection is visible before its notification.
+    if (!sourceCurrent) return true;
+    const allowed=sourceCurrent();
+    checks.push({at,allowed,sourceCurrent});
+    return allowed;
+  }
   const changed=['extra-cost','other-basis','other-role','other-grant','other-progress'];
   const lateAt={'source-working':'working','receiver-working':'working','source-delivered':'continued',
     'entry-stop-working':'working','entry-stop-late':'continued','entry-stop-lost':'continued',
@@ -215,6 +243,7 @@ async function exercise(scenario, firstGrant=false) {
         if (scenario==='entry-stop-ack') return true;
       }
       if (!isDeepStrictEqual(before,state) || scenario==='raced') return false;
+      if (probe && phase && phase!=='recheck' && !authorized('commit-'+phase,options.sourceCurrent)) return false;
       assert.equal(after.revision,before.revision+1);
       if (after.owner==='successor') assert.ok(reviews.includes('check'));
       owners.push(after.owner);
@@ -245,16 +274,19 @@ async function exercise(scenario, firstGrant=false) {
         }
         if (method==='session/new') {
           assert.deepEqual(p,{cwd:process.cwd(),mcpServers:[]});
+          change('new');
           const aliases={'alias':'current ',hidden:'current\u200b',joiner:'current\u034f',selector:'other\ufe0f',peer:'lin',same:'current'};
-          return {sessionId:aliases[scenario]||'successor',
-            ...(level && level!=='missing'?{configOptions:settings}:{}),
+          receiver={sessionId:aliases[scenario]||'successor',
+            ...(probe || level && level!=='missing'?{configOptions:settings}:{}),
             modes:{currentModeId:'default'},models:{currentModelId:'test'}};
+          return receiver;
         }
         assert.equal(method,'session/prompt');
         assert.equal(p.sessionId,'successor');
+        change('send-'+state.transfer.phase);
         if (level==='free') thought.currentValue='high';
-        if (level===state.transfer.phase) {
-          thought.currentValue='low';
+        if (level===state.transfer.phase) thought.currentValue='low';
+        if (probe || level===state.transfer.phase) {
           if (!claimDispatch(copy(state),p)) throw Error('not dispatched');
         } else assert.equal(claimDispatch(copy(state),p),true);
         calls.push(method);
@@ -432,9 +464,10 @@ async function exercise(scenario, firstGrant=false) {
         turnId:scenario==='foreign-turn'?'other-turn':scenario==='missing-turn'?undefined:record.turnId,
         transferId:record.transfer.id,receiverId:'successor',revision:scenario==='stale'?0:record.revision};
     },
-    async release({sourceId,receiverId,record,signal}) {
+    async release({sourceId,receiverId,record,signal,sourceCurrent}) {
       assert.equal(sourceId,'current');assert.equal(receiverId,'successor');
       assert.ok(reviews.includes('next'));assert.equal(state.owner,'successor');
+      if (probe && !authorized('release',sourceCurrent)) return {stopped:false};
       closed++;
       if (scenario==='late-release') {
         sourceNotify(update);
@@ -580,6 +613,12 @@ async function exercise(scenario, firstGrant=false) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (probe) {
+    assert.equal(stale,false);
+    assert.ok(checks.every(c=>!c.sourceCurrent()));
+    return [result.state,prompts,state.owner,closed,state.transfer.observedPhase??state.transfer.phase,
+      result.reason,checks.filter(c=>!c.allowed).map(c=>c.at)];
+  }
   if (level && !['match','free'].includes(level)) {
     const queued={checking:0,'checking-update':1,working:1,continuing:2}[level];
     const phase={update:'checking','review-check':'checking','review-next':'working'}[level];
@@ -722,7 +761,41 @@ async function exercise(scenario, firstGrant=false) {
     assert.equal(calls.length,old);
   }
 }
-(async()=>{for(const s of ['ordinary','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
+(async()=>{
+  if (process.argv[3]==='receiver') {
+    for (const entry of ['watchTurn','sourceTurn']) {
+      async function verify(at,category,action,expected) {
+        const updated=at.endsWith('checking-update');
+        const task=entry==='sourceTurn'?(updated?'entry-second':'entry-normal'):(updated?'late':'ordinary');
+        try {assert.deepEqual(await exercise(task,false,{at,category,action}),expected)}
+        catch(e) {console.error(entry,at,category,action,e.message);process.exitCode=1}
+      }
+      for (const category of ['model','mode']) {
+        for (const action of ['duplicate','missing',...(category==='mode'?['change']:[])])
+          await verify('new',category,action,['hold',0,null,0,'opening','different-receiver-or-settings',[]]);
+        for (const [phase,sent,owner,closed] of [
+          ['checking',0,null,0],['checking-update',1,null,0],
+          ['working',1,'successor',0],['continuing',2,'successor',1]])
+          for (const action of ['change','remove','duplicate'])
+            await verify('send-'+phase,category,action,['hold',sent,owner,closed,phase,'dispatch-declined',[]]);
+        for (const [at,sent,owner,closed,prior] of [
+          ['commit-checking',0,null,0,'opening'],['commit-checking-update',1,null,0,'checking'],
+          ['commit-working',1,null,0,'checking'],['commit-releasing',2,'successor',0,'working'],
+          ['release',2,'successor',0,'releasing'],['commit-continuing',2,'successor',1,'releasing'],
+          ['commit-continued',3,'successor',1,'continuing']])
+          await verify(at,category,'change',['hold',sent,owner,closed,prior,
+            at==='release'?'source-still-needed':'ownership-unresolved',[at]]);
+      }
+      await verify('commit-working','sessionId','session',['hold',1,null,0,'checking',
+        'ownership-unresolved',['commit-working']]);
+      await verify('release','sessionId','session',['hold',2,'successor',0,'releasing',
+        'source-still-needed',['release']]);
+      await verify('send-checking','thought_level','free',['continued',3,'successor',1,'continued',undefined,[]]);
+    }
+    if (!process.exitCode) console.log('verified');
+    return;
+  }
+  for(const s of ['ordinary','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
   'effort-low','entry-effort-low','effort-missing','effort-absent','effort-conflict','effort-invalid',
   'effort-free','entry-effort-match','effort-checking','effort-checking-update','effort-working','effort-continuing',
   'effort-update','effort-review-check','effort-review-next',
@@ -762,7 +835,7 @@ async function exercise(scenario, firstGrant=false) {
 """
         module = self.package / 'scripts/accord-handoff.cjs'
         self.assertEqual(module.read_bytes(), (builder.ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())
-        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
+        result = subprocess.run(['node', '-', str(module), cases], input=script, capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 

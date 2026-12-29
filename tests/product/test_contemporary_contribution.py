@@ -924,6 +924,56 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertEqual(key in actual['currentParentApplicability'][base]['derivedOutcomes'], valid)
 
     @fixtures.with_fixture_history
+    def test_single_entry_execution_must_match_the_original_on_admission_and_replay(self):
+        current, case, _, observe = self.derived_fixture()
+        base, key = case['id'], 'a01-side-inputs-preserve-goal'
+        execution = case['conditions']['execution']
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+
+        def retain(item, fields):
+            row = item['contemporary']['derivedOutcomes'][0]
+            row['chain'][0]['facts'].update(fields)
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(fields):
+            report = self.fixture.assess(current, self.mutate(observe, lambda item: retain(item, fields)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            return report
+
+        valid = assess({'comparison': {'execution': {'reasoning': 'low'}}})
+        self.assertIn(key, valid['currentApplicability'][base]['derivedOutcomes'])
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'caseBindings': valid['caseBindings'], 'subject': valid['currentApplicability'][base]['current']['subject']}
+        for fields, supported in [
+            ({'execution': {}}, True), ({'conditions': case['conditions']}, True),
+            ({'execution': {'model': execution['model'], 'goalModeActive': False}}, True),
+            ({'execution': {'usageCaps': {'outputTokens': execution['usageCaps']['outputTokens']}}}, True),
+            ({'model': 'business model', 'reasoning': 'business rationale'}, True),
+            ({'execution': {'roles': {'coordinator': {'model': 'other'}, 'executor': {'entry': case['entry']}}}}, True),
+            ({'execution': {'caseSha256': '1' * 64}}, False),
+            ({'execution': {'model': 'other'}}, False),
+            ({'execution': {'reasoning': 'low'}}, False),
+            ({'execution': {'goalModeActive': True}}, False),
+            ({'conditions': {'goalModeActive': 0}}, False),
+            ({'conditions': {'execution': {'usageCaps': {'outputTokens': 1}}}}, False),
+            ({'facts': {'execution': {'profile': {'model': 'other'}}}}, False),
+            ({'effect': {'goalInterpretation': {'execution': {'model': None}}}}, False),
+            ({'execution': {'roles': {'executor': {'profile': {'reasoning': 'low'}}}}}, False),
+            ({'confirmedExecutor': {'collaborationMode': 'plan'}}, False),
+        ]:
+            with self.subTest(fields=fields):
+                data = copy.deepcopy(valid)
+                retain(data['currentApplicability'][base], fields)
+                if supported:
+                    development._check_case_bindings(current, packages, data, view, pinned=True)
+                else:
+                    with self.assertRaises(ValueError):
+                        development._check_case_bindings(current, packages, data, view, pinned=True)
+        invalid = assess({'execution': {'caseSha256': '1' * 64}})['currentApplicability'][base]
+        self.assertNotIn(key, invalid['derivedOutcomes'])
+        self.assertIn(key, invalid['unsupportedOutcomes'])
+
+    @fixtures.with_fixture_history
     def test_derived_worker_must_preserve_declared_execution_settings_on_admission_and_replay(self):
         base = 'v33-environment-adaptation-current-capacity-02'
         key = 'a06-changed-environment-actual-adaptation'
@@ -970,11 +1020,16 @@ class ContemporaryContributionTests(unittest.TestCase):
             execution = case['conditions']['execution']
             observer, worker = execution['entry'], execution['worker']['entry']
             self.assertEqual((observer, worker), ('cx-desktop', 'cx-sdk'))
+            # Distinguish the roles even when their original models happen to match.
+            execution['model'] = 'observer-model'
             _, _, group, outcome = pointer.split('/')
             roles = {'observerEntry': observer, 'subjectEntry': worker}
             actor = {'entry': worker, 'actor': 'Alice', 'profile': {'settings': {'local': True}}}
             for owner, valid in [
                 (roles, True), ({'execution': execution}, True), ({'conditions': {'execution': execution}}, True),
+                ({'execution': {'model': 'observer-model', 'executor': {'model': execution['worker']['model']}}}, True),
+                ({'execution': {'model': execution['worker']['model']}}, False),
+                ({'execution': {'worker': {'model': 'observer-model'}}}, False),
                 ({'execution': {'roles': {'coordinator': {'entry': observer}, 'executor': {'entry': worker}}}}, True),
                 ({'executor': {'entry': worker}}, True),
                 ({'execution': {'worker': {'entry': worker, 'reasoning': 'medium'}}}, True),

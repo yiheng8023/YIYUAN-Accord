@@ -291,12 +291,13 @@ async function decide(source, io, window, until, invalidated, cancelled, observa
   }
 }
 
-// A client can check the source under its writer lock only during this
-// action. No callback from a previous revision can attest a later grant.
-async function withSourceCheck(connection, current, options, action) {
-  if (!connection) return action(options);
+// Both the bound source connection and the receiver can change while the
+// client waits for its lock. A check is valid for only this commit or exit.
+async function withSourceCheck({connection, receiverCurrent}, current, options, action) {
+  if (!connection && !receiverCurrent) return action(options);
   let open = true;
-  options.sourceCurrent = () => open && current();
+  // Keep previously cloneable options cloneable for clients without origin.
+  Object.defineProperty(options, 'sourceCurrent', {enumerable: !!connection, value: () => open && current()});
   try {
     check(options.sourceCurrent(), 'source-or-request-changed');
     return await action(options);
@@ -443,7 +444,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       get: () => receiverMessages && !signal.aborted && current() ? receiverMessages : undefined,
     });
     try {
-      check(count(next.revision) && await withSourceCheck(observation.connection, current, options,
+      check(count(next.revision) && await withSourceCheck(observation, current, options,
         controls => io.compareAndSet(structuredClone(record), structuredClone(next), controls)) === true,
       'ownership-unresolved');
     } finally {
@@ -467,21 +468,22 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   ensure();
   const session = await client.request('session/new', {cwd: route.cwd, mcpServers: []}, {signal});
   const receiverId = session?.sessionId;
-  // A pin applies to the receiver, independently of the source's own
-  // settings on reload. Check the selected value, never the model name or catalog.
+  // The model selector can name a family while currentModelId identifies a
+  // variant. Keep each observed choice against its own baseline. Ignore
+  // unpinned effort and changes to the catalog or option order.
   const pinned = Object.hasOwn(route, 'thoughtLevel');
+  const receiverOptions = () => selectedOptions(session, 'different-receiver-or-settings',
+    category => category === 'model' || category === 'mode' || pinned && category === 'thought_level');
+  const initial = receiverOptions();
   function receiverCurrent() {
     try {
-      if (session.sessionId !== receiverId || session.modes?.currentModeId !== route.mode ||
-          session.models?.currentModelId !== route.model) return false;
-      if (!pinned) return true;
-      const options = session.configOptions;
-      if (!Array.isArray(options)) return false;
-      const levels = options.filter(option => option.category === 'thought_level');
-      return levels.length === 1 && levels[0].currentValue === route.thoughtLevel;
+      return session.sessionId === receiverId && session.modes?.currentModeId === route.mode &&
+        session.models?.currentModelId === route.model && same(initial, receiverOptions());
     } catch { return false; }
   }
-  check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) && receiverCurrent(),
+  check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) &&
+    (!initial.mode || initial.mode === route.mode) && (!pinned || initial.thought_level === route.thoughtLevel) &&
+    receiverCurrent(),
     'different-receiver-or-settings');
   // Recheck the live session, mode and model at the writer fence and on
   // dequeue even without a thought-level pin. Notifications can arrive later.
@@ -570,7 +572,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   const first = await prompt('next');
   await move('releasing', receiverId, {first});
   ensure();
-  const release = await withSourceCheck(observation.connection, current,
+  const release = await withSourceCheck(observation, current,
     {sourceId, receiverId, signal, record: structuredClone(record),
       ...(observation.connection ? {connectionId: observation.connection.id} : {})},
     controls => io.release(controls));
@@ -586,15 +588,24 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   return {state: 'continued', receiverId, transferId: record.transfer.id};
 }
 
+function selectedOptions(session, reason, include = () => true) {
+  const config = session?.configOptions ?? [];
+  check(Array.isArray(config), reason);
+  const options = {};
+  for (const option of config) {
+    const category = option?.category;
+    if (!include(category)) continue;
+    const value = option?.currentValue;
+    check(id(category) && id(value) && !Object.hasOwn(options, category) && category !== '__proto__', reason);
+    options[category] = value;
+  }
+  return options;
+}
+
 // Compare the effective session, not the catalog of other models. Never
 // recover a new controller from a stored count, a resume ID or a transcript.
 function selected(session) {
-  const options = {};
-  for (const {category, currentValue} of session?.configOptions ?? []) {
-    check(id(category) && id(currentValue) && !Object.hasOwn(options, category) &&
-      category !== '__proto__', 'source-settings-unconfirmed');
-    options[category] = currentValue;
-  }
+  const options = selectedOptions(session, 'source-settings-unconfirmed');
   const model = session?.models?.currentModelId;
   const mode = session?.modes?.currentModeId;
   check([session?.sessionId, model, mode, options.model, options.mode, options.thought_level].every(id),
@@ -778,7 +789,7 @@ function sourceFlow(source, client, io, watching) {
     }
     const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest, budget};
     turns.add(turnId);
-    check(await withSourceCheck(connection, live, {signal}, controls =>
+    check(await withSourceCheck({connection}, live, {signal}, controls =>
       io.compareAndSet(structuredClone(before), structuredClone(claimed), controls)) === true &&
       live(), 'ownership-unresolved');
     return claimed;

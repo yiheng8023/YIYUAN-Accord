@@ -89,10 +89,15 @@ const adoptionPrecondition = ['adopt-old-lease', 'adopt-stale-ref',
 const output = new PassThrough(), sent = [], starts = [], serverResponses = [];
 const completedInputs = new Map();
 const veto = mode.match(/^(?:after-|resolver-)veto-(.+)$/)?.[1];
+const whileApproving = veto?.startsWith('recipient-') && veto.slice('recipient-'.length);
 let stopTimer, lateWrite = false, ownerAborted = false, changedBeforeInterrupt = false;
 function targetNotice(frame, id) {
   const threadId = frame.params.threadId;
   const finish = status => emit({method:'turn/completed', params:{threadId, turn:{id,status,items:[]}}});
+  if (whileApproving) {
+    emit({method:'turn/started',params:{threadId,turn:{id}}});
+    return serverRequest(205,'approval/request',{threadId,turnId:id});
+  }
   const change = () => {
     if (veto==='new-turn') emit({method:'turn/started',params:{threadId,turn:{id:'other-turn'}}});
     if (veto==='closed') { output.end(); return; }
@@ -149,6 +154,10 @@ function handle(frame) {
   sent.push(frame);
   if (!frame.method) {
     serverResponses.push(frame);
+    if (frame.id===205 && whileApproving) {
+      queueMicrotask(()=>emit({method:'turn/completed', params:{threadId:'target-1',
+        turn:{id:'target-turn-2',status:'completed',items:[]}}}));
+    }
     if ((mode === 'retry-success' || mode.startsWith('after-')) && frame.id === 101) {
       queueMicrotask(() => emit({method:'turn/completed', params:{threadId:'source-1',
         turn:{id:'source-turn-1', status:'completed', items:[]}}}));
@@ -473,7 +482,8 @@ let adoptionStarted = false, adoptionRecordChanged = false;
 const wrappedRecorder = ['scope-active','scope-after-terminal','decline-scope-change',
   'decline-scope-after-send','adopt-old-lease',
   'adopt-missing-tools','adopt-settle-loss','adopt-bad-settle','adopt-session-error','adopt-late-correction',
-  'adopt-notice-settle','adopt-notice-read','adopt-deadline-before-settle','no-claim-recorder'].includes(mode);
+  'adopt-notice-settle','adopt-notice-read','adopt-notice-receiver-settle','adopt-notice-receiver-read',
+  'adopt-deadline-before-settle','no-claim-recorder'].includes(mode);
 const sessionRecorder = wrappedRecorder ? {
   bindScope:recorder.bindScope, begin:recorder.begin, beginFromScope:recorder.beginFromScope,
   compareAndSet:recorder.compareAndSet,
@@ -492,6 +502,7 @@ const sessionRecorder = wrappedRecorder ? {
     settleCalls++;
     const value = recorder.settle(...args);
     if (mode==='adopt-notice-settle') lateNotice('correction');
+    if (mode==='adopt-notice-receiver-settle') lateNotice('queued','target-1');
     if (mode === 'adopt-settle-loss') throw new Error('settle acknowledgement lost');
     if (mode === 'adopt-session-error') throw new CodexSourceSessionError('CALLBACK_FAILURE', 'settle acknowledgement lost');
     if (mode === 'adopt-bad-settle') return {...value, revision:'unknown'};
@@ -501,6 +512,7 @@ const sessionRecorder = wrappedRecorder ? {
     scopeReads++;
     const scope = recorder.readScope(scopeRef);
     if (mode==='adopt-notice-read' && settleCalls) lateNotice('correction');
+    if (mode==='adopt-notice-receiver-read' && settleCalls) lateNotice('queued','target-1');
     if (mode === 'scope-active' && scopeReads >= 2)
       return {...scope, activeTransferId:'foreign-transfer'};
     if (mode === 'scope-after-terminal' && scopeReads >= 3)
@@ -681,6 +693,10 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     }
     if (stage === 'adopt-target') {
       adoptionVerifyCalls++;
+      if (mode==='after-adopt-target-queue') lateNotice('queued','target-1');
+      if (mode==='after-adopt-target-peer') lateNotice('queued','independent');
+      if (mode==='after-adopt-target-turn')
+        emit({method:'turn/started',params:{threadId:'target-1',turn:{id:'other'}}});
       if (mode === 'adopt-deadline-before-settle' && adoptionVerifyCalls === 1)
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
     }
@@ -719,8 +735,19 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   ownerRequest(request, context) {
     ownerCalls.push(request);
     ownerPhases.push(context.phase || 'ordinary');
-    if (veto==='owner' && request.id===205) return new Promise(resolve=>{
-      const timer=setTimeout(()=>resolve({result:{decision:'approved'}}),520);
+    if ((veto==='owner'||whileApproving) && request.id===205) return new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve({result:{decision:'approved'}}),whileApproving?45:520);
+      if (whileApproving) queueMicrotask(()=>{
+        const {threadId,turnId}=request.params;
+        const content=completedInputs.get(threadId).at(-1).items[0].content;
+        const item={type:'userMessage',id:'original',content};
+        for (const method of ['item/started','item/completed']) emit({method,params:{threadId,turnId,item}});
+        if (whileApproving==='peer') lateNotice('queued','independent');
+        if (whileApproving==='queued') lateNotice('queued',threadId);
+        if (whileApproving==='edit') emit({method:'item/completed',params:{threadId,turnId,item:{
+          type:'userMessage',id:'correction',content:[{type:'text',text:'Hold all drafts.'}]}}});
+        if (whileApproving==='new') emit({method:'turn/started',params:{threadId,turn:{id:'superseding'}}});
+      });
       context.signal.addEventListener('abort',()=>{
         clearTimeout(timer);ownerAborted=true;resolve({result:{decision:'approved'}});
       },{once:true});
@@ -765,12 +792,17 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         result.secondOrdinary = await session.run({input:'continue without a transfer',
           deadlineMs:Date.now()+3000});
       } catch (error) { result.error = {code:error.code, phase:error.phase, state:error.state}; }
-    } else if (['after-transfer', 'after-release-peer', 'after-adoption-source-change'].includes(mode)) {
+  } else if (mode.startsWith('after-adopt-target-') ||
+      ['after-transfer', 'after-release-peer', 'after-adoption-source-change'].includes(mode)) {
       result.first = await session.run({input:'one source turn', deadlineMs:Date.now()+20000});
       if (mode === 'after-adoption-source-change') invalidateProposalSource();
       try { result.adopted = await session.adoptTarget({deadlineMs:Date.now()+5000}); }
       catch (e) { result.adoptionError = e.code; }
-      if (result.adopted) result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000});
+    if (result.adopted && mode==='after-adopt-target-late') lateNotice('queued','target-1');
+    if (result.adopted) {
+      try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
+      catch (e) { if (mode!=='after-adopt-target-late') throw e; result.laterError=e.code; }
+    }
     } else if (budgetMode) {
       try {
         result.first = await session.run({input:'one ordinary turn',deadlineMs:Date.now()+20000});
@@ -1126,6 +1158,46 @@ class CodexSourceSessionTests(unittest.TestCase):
                     'activeRecord.state.failure.code': 'PROPOSAL_SOURCE_CHANGED',
                     'activeRecord.state.pendingEffect': None, 'finalScope.writerThreadId': 'target-1'})
                 self.assertEqual(sum(f.get('method') == 'thread/unsubscribe' for f in r['sent']), 1)
+
+    def test_receiver_change_during_approval_blocks_only_the_affected_turn(self):
+        for path in ('after', 'resolver'):
+            for edge in ('echo', 'peer', 'queued', 'edit', 'new'):
+                with self.subTest(path=path, edge=edge):
+                    r = self.run_case(path + '-veto-recipient-' + edge)
+                    changed = edge not in ('echo', 'peer')
+                    self.assertEqual(r['veto']['ownerAborted'], changed)
+                    self.assertEqual(sum(f['id'] == 205 for f in r['serverResponses']), int(not changed))
+                    self.assertEqual([f['params'] for f in r['sent'] if f.get('method') == 'turn/interrupt'],
+                                     [{'threadId': 'target-1', 'turnId': 'target-turn-2'}]
+                                     if edge in ('queued', 'edit') else [])
+                    if changed:
+                        self.assertNotIn('thread/unsubscribe', [f.get('method') for f in r['sent']])
+                        self.assertEqual(r['activeRecord']['state']['writer'], 'target')
+                    else:
+                        self.assertEqual(r['first']['status'], 'transferred')
+
+    def test_receiver_is_checked_through_adoption_and_before_the_next_input(self):
+        for edge in ('queue', 'turn', 'peer', 'late'):
+            with self.subTest(edge=edge):
+                r = self.run_case('after-adopt-target-' + edge)
+                if edge == 'peer':
+                    self.assertEqual(r['afterAdoption']['status'], 'completed')
+                    continue
+                self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 3)
+                self.assertNotIn('afterAdoption', r)
+                self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                if edge == 'late':
+                    self.assertIn('laterError', r)
+                    self.assertEqual(r['settleCalls'], 1)
+                else:
+                    self.assertIn('adoptionError', r)
+                    self.assertEqual(r['settleCalls'], 0)
+        for edge in ('settle', 'read'):
+            with self.subTest(edge=edge):
+                r = self.run_case('adopt-notice-receiver-' + edge)
+                self.assertEqual(r['snapshot']['phase'], 'adopt-target-settle-unknown')
+                self.assertEqual(r['settleCalls'], 1)
+                self.assertNotIn('adopted', r)
 
     def test_source_withdrawal_interrupts_its_active_target_without_waiting_for_a_callback(self):
         for path in ('after', 'resolver'):

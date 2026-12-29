@@ -3,7 +3,7 @@ const {performance} = require('node:perf_hooks');
 const {createHash} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
-const {sourceBasisChanged} = require('./carrier-handoff.cjs');
+const {sourceBasisChanged, nativeInput} = require('./carrier-handoff.cjs');
 const DEFAULT_MESSAGE_BYTES = 1024 * 1024, DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024, MAX_PENDING = 64;
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const positive = (v, fallback) => {
@@ -141,7 +141,11 @@ function createOwnedAppServerConnection(options) {
     const id = `accord-owned:${++nextId}`; let entry;
     const reply = bounded(deadline, 'native request', finish => {
       entry = {method, finish, since: sequence};
-      if (method === 'turn/start') entry.start = {threadId: params?.threadId, since: sequence};
+      if (method === 'turn/start') {
+        const input = nativeInput({items: [{type: 'userMessage', content: params?.input}]});
+        entry.start = {threadId: params?.threadId, since: sequence,
+          input: input && createHash('sha256').update(input).digest('hex')};
+      }
       pending.set(id, entry);
       return () => pending.delete(id);
     });
@@ -246,11 +250,57 @@ function createOwnedAppServerConnection(options) {
     if (terminal) return frozen({terminal: copy(terminal)});
     return result.turn.status === 'inProgress' ? frozen({active: true}) : null;
   }
-  // Guard only the receiving thread, beginning at its own native reply.
-  // During intake its ordinary userMessage is expected. The caller checks
-  // the submitted input against native history before trusting the result.
-  function receiverGuard(threadId, terminal, opening = 'thread/start') {
+  // Follow just the turn issued by this client. Check buffered events as
+  // well as live ones: a queue notice may precede the turn/start reply.
+  function activeReceiverGuard(threadId, turnId) {
+    const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
+      r.message.result?.turn?.id === turnId);
+    const start = startedTurns.get(reply);
+    if (!start?.input || !targetTurnState(threadId, turnId)) throw new Error('receiver turn unavailable');
+    let cursor = start.since, terminal = null, inputId;
+    const echoes = new Set();
+    return () => {
+      assertLive();
+      if (!journal.length || journal[0].sequence > start.since + 1)
+        throw new Error('receiver turn history expired');
+      for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
+        const row = journal[i], {message} = row;
+        const {method, params: p} = message;
+        if (invalidatesSourceRpc(row, threadId, turnId) ||
+            (row !== reply && startedTurns.get(row)?.threadId === threadId)) {
+          throw new Error('receiver binding changed');
+        }
+        if (p?.threadId === threadId) {
+          if (method === 'turn/started' && (terminal || p.turn?.id !== turnId))
+            throw new Error('receiver has another active turn');
+          if (method === 'turn/completed') {
+            if (p.turn?.id !== turnId || (terminal && canonical(terminal) !== canonical(p)))
+              throw new Error('receiver completed another turn');
+            terminal = p;
+          }
+          if (sourceBasisChanged(message)) {
+            // One native text input may have started, completed and raw
+            // representations. A steer can share its turn id, not its input.
+            const raw = method === 'rawResponseItem/completed', item = p.item;
+            const body = raw ? item?.content?.[0] : null;
+            const input = raw && item?.content?.length === 1 && body?.type === 'input_text'
+              ? body.text : item?.type === 'userMessage' && nativeInput({items: [item]});
+            if (terminal || p.turnId !== turnId || echoes.has(method) || !text(input) ||
+                createHash('sha256').update(input).digest('hex') !== start.input ||
+                (!raw && inputId !== undefined && item.id !== inputId))
+              throw new Error('receiver changed during its active turn');
+            echoes.add(method);
+            if (!raw) inputId = item.id;
+          }
+        }
+        cursor = row.sequence;
+      }
+    };
+  }
+  // Opening and completed guards cover the intervals between turns.
+  function receiverGuard(threadId, terminal, opening = 'thread/start', turnIdInFlight) {
     assertLive();
+    if (opening === 'turn/start') return activeReceiverGuard(threadId, turnIdInFlight);
     if (!text(threadId)) throw new Error('receiver identity unavailable');
     if (!terminal) {
       const opened = threadModels.get(threadId);

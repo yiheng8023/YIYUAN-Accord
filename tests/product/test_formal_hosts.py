@@ -185,6 +185,21 @@ class FormalHostTests(unittest.TestCase):
                 gap = summary["caseBindingGaps"][scope][case["claims"][0]]
                 self.assertEqual(gap["missingDimensions"]["scenarios"], [scenario])
 
+    def test_editor_effects_are_visible_before_the_first_public_query_and_install_prompt(self):
+        for name, effects in [('README.md', ('background files', 'queued comments')),
+                              ('README.zh-CN.md', ('后台文件', '排队批注'))]:
+            with self.subTest(page=name):
+                page = (ROOT / name).read_text(encoding='utf-8')
+                first = next(line for line in page.splitlines()
+                             if line.startswith('> ') and 'yiheng8023/YIYUAN-Accord' in line)
+                install = page.split('<a id="install-antigravity"></a>', 1)[1]
+                for lead in (page.partition(first)[0], install.partition('\n> ')[0]):
+                    self.assertIn('VS Code', lead)
+                    self.assertIn('Antigravity', lead)
+                    self.assertIn('antigravity.google/docs/ide/extensions/vscode/', lead)
+                    for effect in effects:
+                        self.assertIn(effect, lead)
+
     def test_first_readers_can_check_the_invited_copy_without_following_a_future_tag(self):
         guide = 'docs/user-guide.md'
         routes = {'README.md': 'invited-copy', 'README.zh-CN.md': 'invited-copy-zh'}

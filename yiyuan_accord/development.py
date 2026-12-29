@@ -19,7 +19,7 @@ from .guardrails import check_generated_projection, projection_package
 from .obligation_evidence import (supplement_basis, _supplement_basis, selected_executor_site,
                                   supplement_executor_matches)
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
-                        _entry_selection, _entry_selection_report,
+                        _entry_selection, _entry_selection_report, _text as _admission_text,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         _acceptance_progress, _case_binding_summary, _scope_coverage,
@@ -988,6 +988,18 @@ def _reported_outcomes_3324(case, criteria, original, rows):
             **({"unsupportedOutcomes": sorted(unresolved)} if unresolved else {})}
 
 
+def _check_supplement_rejections(admission):
+    # Admission removes a rejected witness by ID. Other observations in
+    # the same report may still support their own obligations.
+    retained = admission.get("obligationEvidence", {})
+    rejected = admission.get("obligationEvidenceRejections", {})
+    if (not isinstance(retained, dict) or not isinstance(rejected, dict)
+            or retained.keys() & rejected.keys()
+            or not all(_admission_text(key) for key in retained)
+            or not all(_admission_text(key) and _admission_text(reason) for key, reason in rejected.items())):
+        raise ValueError("supplementary rejections conflict with the reported observations")
+
+
 def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
@@ -1032,6 +1044,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
         raise ValueError("invalid supplementary observations")
     bases = set()
     if contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        _check_supplement_rejections(admission)
         for row in extra.values():
             if not isinstance(row, dict) or "baseCase" not in row:
                 continue
@@ -1322,6 +1335,7 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         if (not isinstance(rejections, dict) or not rejections.keys() <= cases_by_id.keys()
                 or accepted.intersection(rejections) or not all(_strings(reasons) for reasons in rejections.values())):
             raise ValueError("case rejections conflict with the declaration or accepted cases")
+        _check_supplement_rejections(admission)
         declaration_summary = _case_binding_summary(contract, policy)
         gaps = declaration_summary["scenarioDutyGaps"]
         if (admission.get("scenarioDutyGaps") != gaps

@@ -267,6 +267,17 @@ def _source_roles_match(value, case, identity, choices, executor):
     if worker.get("entry", subject) != subject:
         return False
     subjects = [subject] if subject else _case_subject_entries(case)
+    # Some settings are bound alongside execution. Only an explicit execution
+    # or conditions block can assert them, not a like-named business fact.
+    settings = {key: declared[key] for key in (
+        "entryProtocol", "model", "reasoning", "windowsSandbox", "codexVersion",
+        "collaborationMode", "goalModeActive", "businessNetwork") if key in declared}
+    settings.update({k: v for k, v in execution.items() if k != "worker"})
+
+    def settings_match(actual):
+        keys = settings.keys() & actual.keys()
+        return _merge_executor_fields({k: copy.deepcopy(settings[k]) for k in keys},
+                                      {k: actual[k] for k in keys})
 
     def matches(role, expected):
         return _identity_matches(role, {**identity, "entry": expected})
@@ -275,6 +286,10 @@ def _source_roles_match(value, case, identity, choices, executor):
         if (not any(matches(actor, candidate) for candidate in subjects)
                 or not _narrow_executors(choices, actor, "entry")
                 or "actor" in actor and not _execution_id(actor["actor"])):
+            return False
+        # A separately named worker need not share the observer's settings.
+        if not subject and subjects == [entry] and not (
+                settings_match(actor) and settings_match(actor.get("profile", {}))):
             return False
         # Worker settings may survive directly or in the executor profile.
         # Other receipt metadata and other roles do not identify this actor.
@@ -298,7 +313,10 @@ def _source_roles_match(value, case, identity, choices, executor):
             if role == "actor" and role in actual and subjects == [entry] and not executor_matches(actual[role]):
                 return False
         actual = node.get("execution", {})
-        if not matches(actual, entry) or not _narrow_executors(choices, actual, "subjectEntry"):
+        if (not matches(actual, entry) or not _narrow_executors(choices, actual, "subjectEntry")
+                or not settings_match(actual)
+                or isinstance(actual.get("profile"), dict) and not settings_match(actual["profile"])
+                or node is not value and not settings_match(node)):
             return False
         # A retained site, a confirmed selection and a full receipt can
         # coexist. Every declaration must identify the same executor.
