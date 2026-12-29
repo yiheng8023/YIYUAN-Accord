@@ -16,8 +16,10 @@ from urllib.parse import urlsplit
 from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
                        external_product_references_errors)
 from .guardrails import check_generated_projection, projection_package
-from .obligation_evidence import supplement_basis, _supplement_basis, selected_executor_site
+from .obligation_evidence import (supplement_basis, _supplement_basis, selected_executor_site,
+                                  supplement_executor_matches)
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
+                        _entry_selection, _entry_selection_report,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         _scenario_duty_gaps, _package_reuse, _sparse_package_files, _scope_cases_covered,
@@ -1152,9 +1154,8 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             raise ValueError("invalid supplementary base")
         base = row["baseCase"]
         keys, current = row.get("supportedObligations"), row.get("current")
-        if (prior == "3.3.25" and base == policy["supplementalGoalEvidence"]["baseCase"]
-                and site["entry"] != cases[base]["entry"]):
-            raise ValueError("goal supplement must execute at its declared entry")
+        if prior == "3.3.25" and not supplement_executor_matches(cases[base], site["entry"]):
+            raise ValueError("supplement must execute at its declared entry")
         if published_3324:
             _supplement_basis(contract, cases[base], keys, _PREVIOUS_CONTINUITY_POLICY)
         else:
@@ -1309,6 +1310,12 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
     if admission and contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        surfaces = contract["capabilityMap"]["entrySurfaces"]
+        selection = _entry_selection(policy, {row["id"]: row["host"] for row in surfaces["rows"]},
+                                     surfaces.get("modeCatalog"))
+        if (selection is None or _hash(admission.get("entrySelection")) != _hash(_entry_selection_report(selection))
+                or not selection["final"] and accepted.intersection(selection["caseIds"])):
+            raise ValueError("entry selection disagrees with the declaration or accepted cases")
         rejections = admission.get("caseRejections", {})
         if (not isinstance(rejections, dict) or not rejections.keys() <= cases_by_id.keys()
                 or accepted.intersection(rejections) or not all(_strings(reasons) for reasons in rejections.values())):

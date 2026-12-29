@@ -1267,6 +1267,32 @@ class ReleaseGraphTests(unittest.TestCase):
         single = next(c for c in policy['cases'] if c['id'] == policy['supplementalContinuityEvidence']['baseCase'])
         self.assertIs(selected_outcome(single, {'subjectEntry': 'cx-sdk'}, 'ordinary'), foreign)
 
+    def test_selected_receivers_do_not_own_computer_effects(self):
+        policy = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())['acceptance']['admission']
+        case = next(c for c in policy['cases'] if c['id'] == 'v33-whole-host-lifecycle-current-development-02')
+        episode = case['conditions']['currentDecisionBinding']['episodeId']
+        original = {'episodeId': episode, 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': '1' * 64, 'recordSha256': '2' * 64, 'definitionSha256': '3' * 64}
+        key = 'defaultAndCustomInstallTrustLoadUseObserved'
+        computer = {'entry': 'cx-desktop', 'host': 'codex'}
+        phone = {'entry': 'chatgpt-mobile', 'host': 'codex', 'profile': {'mode': 'remote'}}
+
+        def derive(receiver, executor=computer, role='consumer'):
+            facts = {'subjectEntry': executor['entry'], 'observerEntry': computer['entry'],
+                     'execution': {'roles': {'executor': executor, role: receiver}},
+                     'effect': {'lifecycle': {key: True}}}
+            return admission._source_outcome(facts, '/effect/lifecycle/' + key, original, case)
+
+        self.assertIs(derive(phone), True)
+        self.assertIs(derive(dict(phone, entry='chatgpt-desktop')), True)
+        for wrong in (dict(phone, host='antigravity'), dict(phone, episodeId='other'),
+                      dict(phone, entry='cx-xcode'), dict(phone, mode='work-local'),
+                      dict(phone, profile={'mode': 'chat'}), dict(phone, profile=None)):
+            with self.subTest(wrong=wrong):
+                self.assertIs(derive(wrong), admission._FOREIGN_SOURCE)
+        self.assertIs(derive(computer, executor=phone), admission._FOREIGN_SOURCE)
+        self.assertIs(derive(phone, role='observer'), admission._FOREIGN_SOURCE)
+
     def test_eligibility_requires_every_scenario_duty(self):
         contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
         policy = contract['acceptance']['admission']
@@ -1284,7 +1310,28 @@ class ReleaseGraphTests(unittest.TestCase):
                   'scenarioDutyGaps': {},
                   'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
         view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
+        surfaces = contract['capabilityMap']['entrySurfaces']
+        selection = admission._entry_selection(policy, {r['id']: r['host'] for r in surfaces['rows']},
+                                              surfaces['modeCatalog'])
+        selected = {k: selection[k] for k in ('final', 'selectedModes', 'pendingModes')}
+        selected['selected'] = sorted(selection['selected'])
+        report['entrySelection'] = selected
         development._release_relations(contract, report, view)
+        for key, value in (('final', False), ('final', 1), ('selected', selected['selected'][:-1]),
+                           ('selectedModes', {**selected['selectedModes'], 'chatgpt-desktop': ['work-local']}),
+                           ('pendingModes', {**selected['pendingModes'], 'chatgpt-mobile': ['remote']})):
+            with self.subTest(entrySelection=key, value=value), patch.dict(selected, {key: value}):
+                with self.assertRaisesRegex(ValueError, 'entry selection'):
+                    development._release_relations(contract, report, view)
+        # A pending selection cannot include its dependent cases even if
+        # the report correctly repeats the unfinished selection.
+        pending = deepcopy(contract)
+        for collection in ('scopes', 'cases'):
+            for row in pending['acceptance']['admission'][collection]:
+                if 'selectionFinal' in row['conditions']:
+                    row['conditions']['selectionFinal'] = False
+        with patch.dict(selected, final=False), self.assertRaisesRegex(ValueError, 'entry selection'):
+            development._release_relations(pending, report, view)
         # Agreement between the two lists does not erase an explicit denial.
         veto = {'v33-codex-sdk-lifecycle-01': ['current-conditions-changed']}
         for conflicts in (veto, {'unlisted': ['unknown']}, ['case'], None):
@@ -1382,7 +1429,7 @@ class ReleaseGraphTests(unittest.TestCase):
             bindings[base].update(episodeId=episode, recordSha256='5' * 64)
             witness = {'baseCase': base, 'episodeId': 'additional', 'operationId': 'first',
                        'baseEpisodeId': episode, 'baseRecordSha256': '5' * 64,
-                       'executor': {'entry': cases[base]['entry']},
+                       'executor': {'entry': 'cx-sdk' if base == handoff['baseCase'] else cases[base]['entry']},
                        'supportedObligations': sorted(keys),
                        'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
             # The SDK supplement cannot itself certify a desktop outcome.
@@ -1413,6 +1460,10 @@ class ReleaseGraphTests(unittest.TestCase):
             if base == goal['baseCase']:
                 with self.assertRaises(ValueError):
                     check({'sample': dict(witness, executor={'entry': 'cx-desktop'})})
+            if base == handoff['baseCase']:
+                for wrong in ('cx-desktop', 'cx-cli'):
+                    with self.subTest(base=base, wrong=wrong), self.assertRaises(ValueError):
+                        check({'sample': dict(witness, executor={'entry': wrong})})
             for mutation in ({'baseEpisodeId': 'wrong'}, {'baseRecordSha256': '4' * 64},
                              {'episodeId': episode}, {'evidenceSha256': '5' * 64}):
                 with self.subTest(base=base, mutation=mutation), self.assertRaises(ValueError):

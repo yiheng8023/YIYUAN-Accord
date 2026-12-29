@@ -1879,7 +1879,27 @@ function sameIncrement(previous, current, usage) {
   return completeCounts(previous) && completeCounts(current) &&
     USAGE_FIELDS.every(key => current[key] - previous[key] === usage[key]);
 }
-function counterBasis(prior, measured, reported, window) {
+// Keep only the adjacent observation, the last confirmed counts and, after
+// a regression, the reference to recover. A provisional spike or a change
+// in window size cannot replace an established pair.
+function advanceCounters(prior, measured, reported, window) {
+  const {responseId, threadCounts} = measured;
+  const counts = {threadCounts, reported};
+  let rollback = prior?.rollback;
+  if (!rollback && prior?.reported && (
+      USAGE_FIELDS.some(key => threadCounts[key] < prior.threadCounts[key] || reported[key] < prior.reported[key]) ||
+      measured.usage.total_tokens > 0 && (threadCounts.total_tokens === prior.threadCounts.total_tokens ||
+        reported.total_tokens === prior.reported.total_tokens))) {
+    rollback = prior.confirmed ?? (prior.window === window
+      ? {threadCounts: prior.threadCounts, reported: prior.reported} : null);
+  }
+  const basis = counterBasis(prior, measured, reported, window, rollback);
+  return {responseId, ...counts, window, counterBasis: basis,
+    confirmed: basis === 'unconfirmed' ? prior?.confirmed : counts,
+    rollback: basis === 'unconfirmed' ? rollback : null};
+}
+
+function counterBasis(prior, measured, reported, window, rollback) {
   if (!completeCounts(reported)) return null;
   const equal = canonical(measured.threadCounts) === canonical(reported);
   if (!prior?.reported) return equal ? 'same-counters' : 'unconfirmed';
@@ -1891,6 +1911,17 @@ function counterBasis(prior, measured, reported, window) {
   if (!prior.responseId || prior.responseId === measured.responseId || measured.usage.total_tokens === 0 ||
       !sameIncrement(prior.threadCounts, measured.threadCounts, measured.usage) ||
       !sameIncrement(prior.reported, reported, measured.usage)) return 'unconfirmed';
+  if (rollback) {
+    // Aligned counters can independently corroborate a new pair. Otherwise
+    // both streams must have advanced together since the last safe reading.
+    if (measured.threadCounts.total_tokens <= rollback.threadCounts.total_tokens ||
+        reported.total_tokens <= rollback.reported.total_tokens ||
+        USAGE_FIELDS.some(key => {
+          const thread = measured.threadCounts[key] - rollback.threadCounts[key];
+          const report = reported[key] - rollback.reported[key];
+          return thread < 0 || report < 0 || (!equal && thread !== report);
+        })) return 'unconfirmed';
+  }
   return equal ? 'same-counters' : 'matching-increments';
 }
 
@@ -7765,6 +7796,35 @@ function toolUsageBoundary(rows, before, binding, model, responseId, pendingId) 
   return boundary(-1);
 }
 
+// The reverse read already checked the two newest pairs and their boundary.
+// Earlier full pairs in that same buffer can disprove apparent recovery. They
+// never supply a missing measurement or enlarge the Hook's read allowance.
+function earlierToolCounters(rows, first, end, binding, model) {
+  let prior, measured;
+  const responses = new Set();
+  for (let i = first; i < end; i++) {
+    const line = parseRow(rows[i]), p = line?.payload;
+    if (line?.type === 'token_usage_record') {
+      measured = null;
+      if (p?.model !== model || !nativeRootUsage(line, binding, binding.turnId, model) ||
+          responses.has(p.response_id)) continue;
+      responses.add(p.response_id);
+      measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
+    } else if (line && tokenCountEvent(line)) {
+      const info = p.info;
+      if (measured && integer(info?.model_context_window) && info.model_context_window > 0 &&
+          completeCounts(info.total_token_usage) && completeCounts(info.last_token_usage) &&
+          info.last_token_usage.total_tokens <= Math.min(info.model_context_window, info.total_token_usage.total_tokens) &&
+          windowOwnerMatches(p, binding.sessionId, binding.turnId, binding.turnId, model, measured.responseId) &&
+          canonical(info.last_token_usage) === canonical(measured.usage)) {
+        prior = advanceCounters(prior, measured, info.total_token_usage, info.model_context_window);
+      }
+      measured = null;
+    }
+  }
+  return prior;
+}
+
 // On the existing short tool read, assess the last complete pair. A new
 // tool request can already have its own sample, without a window yet.
 // A reminder is advisory. It grants no basis for a capacity or handoff claim.
@@ -7822,8 +7882,9 @@ function toolWindowTransition(rows, binding, previous, now) {
       const measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
       if (candidate) {
         if (p.model !== candidate.model) return null;
-        const prior = {...measured, window, reported: total};
-        const basis = counterBasis(prior, candidate.measured, candidate.total, candidate.window);
+        const earlier = earlierToolCounters(rows, candidate.boundary + 1, i, binding, p.model);
+        const prior = advanceCounters(earlier, measured, total, window);
+        const basis = advanceCounters(prior, candidate.measured, candidate.total, candidate.window).counterBasis;
         return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
       }
       if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window)) return null;
@@ -8641,17 +8702,17 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // A model conflict can quarantine the last pair. Keep its counters as
     // a check against repeats and lost detail when this model returns.
     const predecessor = counterReference ?? latestToken ?? diagnosticPair;
-    const counters = responseUsage?.repeated ? {counterBasis: 'unconfirmed'} :
-      responseUsage && completeCounts(info.total_token_usage) ? {
-      counterBasis: counterBasis(predecessor, responseUsage, info.total_token_usage, window),
-      responseId: responseUsage.responseId, threadCounts: responseUsage.threadCounts,
-      reported: info.total_token_usage, usageBinding: responseUsage.binding}
-      : responseUsage && predecessor?.counterBasis ? {counterBasis: 'unconfirmed'} : {};
+    let counters = {};
+    if (responseUsage && !responseUsage.repeated && completeCounts(info.total_token_usage)) {
+      counterReference = advanceCounters(predecessor, responseUsage, info.total_token_usage, window);
+      counters = {counterBasis: counterReference.counterBasis, usageBinding: responseUsage.binding};
+    } else if (responseUsage && (responseUsage.repeated || predecessor?.counterBasis)) {
+      counters = {counterBasis: 'unconfirmed'};
+    }
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
       sampleAtMs, ...counters, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
     diagnosticPair = responseUsage && requiresUsageModel ? latestToken : null;
-    if (counters.reported) counterReference = {...counters, window};
     pendingGeneration = null;
   }
 

@@ -1415,7 +1415,7 @@ function observeContext(request, now = Date.now()) {
             continue;
           }
           lastCounter = {total, window, boundary};
-        } else if (needsTotal) {
+        } else if (lastCounter || needsTotal) {
           invalidate('unordered-usage', sequence); continue;
         }
         // Even a reading received while a correction is open sets a lower

@@ -216,6 +216,26 @@ def _narrow_executors(choices, actor, field):
     return bool(choices)
 
 
+def _case_selected_modes(case):
+    conditions = case["conditions"]
+    if "selectedModes" in conditions:
+        return conditions["selectedModes"]
+    return {entry: [mode for mode, row in value.get("modes", {}).items() if row["status"] == "selected"]
+            for entry, value in conditions.get("entryDispositions", {}).items()}
+
+
+def _remote_recipient(actor, case, identity):
+    """A receiver may name a selected link without becoming a second executor."""
+    if not isinstance(actor, dict) or not _text(actor.get("entry")):
+        return False
+    entry = actor["entry"]
+    profile = actor.get("profile", {})
+    return (entry in _case_subject_entries(case) and "remote" in _case_selected_modes(case).get(entry, ())
+            and isinstance(profile, dict) and actor.get("mode", profile.get("mode")) == "remote"
+            and profile.get("mode", "remote") == "remote"
+            and _identity_matches(actor, {**identity, "entry": entry}))
+
+
 def _source_roles_match(value, case, identity, choices):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
@@ -257,6 +277,8 @@ def _source_roles_match(value, case, identity, choices):
             if not isinstance(roles, dict) or "executor" not in roles:
                 return False
             for name, actor in roles.items():
+                if name == "consumer" and _remote_recipient(actor, case, identity):
+                    continue
                 allowed = subjects if name == "executor" else [entry]
                 if not any(matches(actor, candidate) for candidate in allowed):
                     return False
@@ -305,10 +327,7 @@ def _source_outcome(facts, pointer, original, case):
                 "evaluatedTree": original["subject"]["tree"],
                 **{k: original[k] for k in ("packageSha256", "recordSha256", "definitionSha256")}}
 
-    modes = case["conditions"].get("selectedModes")
-    if modes is None:
-        modes = {entry: [mode for mode, row in value.get("modes", {}).items() if row["status"] == "selected"]
-                 for entry, value in case["conditions"].get("entryDispositions", {}).items()}
+    modes = _case_selected_modes(case)
     choices = {(entry, mode) for entry in _case_subject_entries(case)
                for mode in modes.get(entry) or (None,)}
     worker = case["conditions"].get("execution", {}).get("worker")
@@ -671,6 +690,12 @@ def _entry_selection(policy, entries, mode_catalog=None):
             "caseIds": {row["id"] for row in [*cases, *coverage_cases, *selected_cases]}, "selected": selected,
             "selectedModes": {key: sorted(mode for mode, value in values.items() if value["status"] == "selected")
                               for key, values in modes.items()}, "pendingModes": pending_modes}
+
+
+def _entry_selection_report(selection):
+    """The same selected entries and modes govern admission and later readback."""
+    return {"final": selection["final"], "selected": sorted(selection["selected"]),
+            "selectedModes": selection["selectedModes"], "pendingModes": selection["pendingModes"]}
 
 
 def required_v33_hosts(cycle, status):
@@ -2162,11 +2187,7 @@ def _case_subject_entries(case):
 
 def _parent_bindings(material, record, case, refs, require, *, deferred_condition=None):
     """Complete-case only. Source meaning and actual causality need source review."""
-    modes = case["conditions"].get("selectedModes")
-    if modes is None:
-        modes = {key: [name for name, row in value.get("modes", {}).items()
-                       if row["status"] == "selected"]
-                 for key, value in case["conditions"].get("entryDispositions", {}).items()}
+    modes = _case_selected_modes(case)
     entries = _case_subject_entries(case)
     selected = {(entry, None) for entry in entries} | {
         (entry, mode) for entry in entries for mode in modes.get(entry, [])}
@@ -2785,10 +2806,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
             admitted.remove(key)
             reject_case(key, "entry-selection-pending")
     if entry_selection is not None:
-        report["entrySelection"] = {"final": entry_selection["final"],
-                                    "selected": sorted(entry_selection["selected"]),
-                                    "selectedModes": entry_selection["selectedModes"],
-                                    "pendingModes": entry_selection["pendingModes"]}
+        report["entrySelection"] = _entry_selection_report(entry_selection)
     report["acceptedCases"] = sorted(admitted)
     if admitted & recall.keys():
         report["recallEvidence"] = {k: recall[k] for k in sorted(admitted & recall.keys())}

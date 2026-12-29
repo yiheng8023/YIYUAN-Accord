@@ -888,6 +888,50 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(current.get('counterBasis'), 'same-counters')
         self.assertIn('pairedUsageBinding', current)
 
+    def test_unconfirmed_high_does_not_replace_a_confirmed_origin(self):
+        self.conditional_plan()
+        for offset in (1, 1, 6, 1, 1):
+            usage = self.append_pending_usage(4100)
+            self.append_paired_report(usage, reported={
+                k: v + offset * usage[k] for k, v in self.thread_counts.items()})
+        self.assertIn('pairedUsageBinding', self.inspect()['value']['context'])
+
+    def test_rollback_after_window_change_keeps_the_confirmed_reference(self):
+        self.conditional_plan()
+        totals = []
+        for window in (12000, 12000, 12000, 13000):
+            use = self.append_pending_usage(4100)
+            totals.append(dict(self.thread_counts))
+            self.append_paired_report(use, window=window)
+        for old in totals[:2]:
+            self.append_paired_report(self.append_pending_usage(4100), reported=old)
+        current = self.inspect()['value']['context']
+        self.assertEqual(current.get('counterBasis'), 'unconfirmed')
+        self.assertNotIn('pairedUsageBinding', current)
+
+    def test_rollback_cannot_seed_a_new_counter_origin(self):
+        self.conditional_plan()
+        old = []
+        for _ in range(3):
+            usage = self.append_pending_usage(4100)
+            old.append(dict(self.thread_counts))
+            self.append_paired_report(usage)
+        self.assertIn('pairedUsageBinding', self.inspect()['value']['context'])
+        # New response IDs and matching increments do not make old totals fresh.
+        # Even the fourth delayed report is now higher than the third original.
+        for n in range(5):
+            usage = self.append_pending_usage(4100)
+            totals = old[n] if n < 3 else {k: v + (n - 2) * usage[k] for k, v in old[-1].items()}
+            self.append_paired_report(usage, reported=totals)
+            current = self.inspect()['value']['context']
+            with self.subTest(delayed=n):
+                self.assertEqual(current.get('counterBasis'), 'unconfirmed')
+                self.assertNotIn('pairedUsageBinding', current)
+        for _ in range(2):
+            usage = self.append_pending_usage(4100)
+            self.append_paired_report(usage)
+        self.assertIn('pairedUsageBinding', self.inspect()['value']['context'])
+
     def test_same_turn_input_invalidates_the_sample_but_keeps_counter_history(self):
         for mode in ('stale', 'partial', 'advanced', 'same-context'):
             with self.subTest(mode=mode):

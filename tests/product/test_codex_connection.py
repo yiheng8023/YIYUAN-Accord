@@ -64,8 +64,9 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
       const report=(last,total)=>emit({method:'thread/tokenUsage/updated',params:{threadId,turnId,tokenUsage:{
         modelContextWindow:10000,last:{totalTokens:last},...(total===null?{}:{total:{totalTokens:total}})}}});
       emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
-      report(4000,10000);report(9000,19000);
-      for (const method of ['item/started','item/completed']) {
+      if(name==='legacy') report(4000,null);
+      else {report(4000,10000); report(9000,19000);}
+      if(!['legacy','lost','recovered'].includes(name)) for (const method of ['item/started','item/completed']) {
         emit({method,params:{threadId,turnId,item:{type:'userMessage',id:'changed'}}});
         if(method==='item/started') report(1000,20000);
       }
@@ -84,6 +85,9 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
     await run('advanced',[[3000,23000],[4000,10000]]);
     await run('flat',[[1000,21000]]);
     await run('conflict',[[3000,23000],[1000,23000]]);
+    await run('lost',[[1000,null]]);
+    await run('recovered',[[1000,null],[2500,21500]]);
+    await run('legacy',[[1500,null]]);
  } else if(process.argv[3]==='resume-context'){
   const threadId='t1';
   async function bind(method,model) {
@@ -464,11 +468,13 @@ async function observe(which) {
     def test_late_pre_correction_usage_does_not_refresh_live_or_terminal_capacity(self):
         result = self.run_case('late-usage')
         self.assertNotIn('error', result)
-        for key in ('earlier', 'repeated', 'missing', 'conflict'):
+        for key in ('earlier', 'repeated', 'missing', 'conflict', 'lost'):
             with self.subTest(order=key):
                 self.assertEqual(result[key], [['unknown', None]] * 2)
         self.assertEqual(result['advanced'], [['window-observed', 3000]] * 2)
         self.assertEqual(result['flat'], [['window-observed', 1000]] * 2)
+        self.assertEqual(result['recovered'], [['window-observed', 2500]] * 2)
+        self.assertEqual(result['legacy'], [['window-observed', 1500]] * 2)
 
     def test_resume_rebinds_live_context_and_tool_to_the_same_new_window(self):
         result = self.run_case('resume-context')

@@ -3241,8 +3241,21 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
             refreshed["events"].append(dict(receivedAtMs=signals["events"][-1]["receivedAtMs"], event={
                 "method": "thread/tokenUsage/updated", "params": {"threadId": "thread", "turnId": "turn",
                     "tokenUsage": {"modelContextWindow": window, "last": {"totalTokens": 4000}}}}))
-        self.assertEqual(self.signals(refreshed)["state"], "window-observed")
-        self.assertIsNone(self.signals(refreshed)["remainingTokens"])
+        # The first sample included a cumulative total. Neither unsequenced
+        # update can establish that a new response followed the tool result.
+        unordered = self.signals(refreshed)
+        self.assertEqual(unordered["state"], "unknown")
+        self.assertIsNone(unordered["remainingTokens"])
+
+        legacy = deepcopy(refreshed)
+        del legacy["events"][1]["event"]["params"]["tokenUsage"]["total"]
+        for total, entry in enumerate(refreshed["events"][-2:], start=1000001):
+            entry["event"]["params"]["tokenUsage"]["total"] = {"totalTokens": total}
+        for sample in (legacy, refreshed):
+            current = self.signals(sample)
+            self.assertEqual(current["state"], "window-observed")
+            self.assertEqual(current["occupancy"], 4000)
+            self.assertIsNone(current["remainingTokens"])
 
         signals["events"].append(dict(receivedAtMs=signals["events"][-1]["receivedAtMs"], event={
             "method": "item/completed", "params": {"threadId": "thread", "turnId": "turn", "item": {

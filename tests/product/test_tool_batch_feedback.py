@@ -247,6 +247,14 @@ for(const [label,change] of Object.entries({
  spoof:r=>r.push(record('event_msg',{type:'token_count',info:null,rate_limits:{}})),
 })) {const r=pair();change(r);negatives[label]=begin()(r)}
 negatives.below=begin()(pair(1999));
+function delayedReports() {
+  const chain=[];
+  for(let n=0;n<5;n++)chain.push(pair(2100,chain.at(-1)));
+  for(let n=3;n<5;n++)chain[n].at(-1).payload.info.total_token_usage=
+    {...chain[n-3][0].payload.thread_token_usage};
+  return chain.flat();
+}
+negatives.regressed=begin()(delayedReports());
 negatives.unknown=begin()(pair(),{},{threadId:thread_id,callId:'fake'});
 negatives.other=begin()(pair(),{cwd:require('node:path').dirname(base.cwd)});
 const progress=begin()([...firstHigh,clock(),record('response_item',{type:'custom_tool_call'}),

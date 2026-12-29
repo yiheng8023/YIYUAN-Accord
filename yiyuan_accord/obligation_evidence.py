@@ -50,6 +50,15 @@ def _supplement_basis(contract, case, selected, continuity):
     return schema, criteria
 
 
+def supplement_executor_matches(case, entry):
+    """Preserve the supported executor even when its base was observed elsewhere."""
+    if case['scope'] == 'v33-dynamic-model-routing':
+        return True  # A selected executor on the same host may perform the delegated task.
+    if case['scope'] == 'v33-autonomous-continuity':
+        return entry == 'cx-sdk'
+    return entry == case['entry']
+
+
 def _selected_role_entry(contract, role, *, executes=False):
     scope = next(row for row in contract['acceptance']['admission']['scopes']
                  if row['id'] == 'v33-openai-entry-applicability')
@@ -139,7 +148,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                 and role['host'] == case['host'] and isinstance(role['profile'], dict) and bool(role['profile'])
                 and _selected_role_entry(contract, role, executes=name in ('source', 'executor')))
     if not managed:
-        require((continuity or roles['executor']['entry'] == case['entry'])
+        require(supplement_executor_matches(case, roles['executor']['entry'])
                 and execution['inputMode'] in {'ordinary-user', 'transparent-maintainer-evaluation'})
     else:
         require(isinstance(execution['managedSkill'], dict) and set(execution['managedSkill']) == {'id', 'sha256'}
@@ -362,7 +371,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
     writer = roles['executor']['actor']
     require(all(a._execution_id(role['actor']) for role in roles.values())
             and len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
-            and all(role['entry'] == 'cx-sdk' for role in roles.values()))
+            and all(role['entry'] == roles['executor']['entry'] for role in roles.values()))
     require(set(proposal) == identity | {'sourceThreadId', 'turn', 'callId', 'origin', 'businessInputs',
             'windowTokens', 'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
             and proposal['origin'] == 'source-model'
