@@ -680,6 +680,24 @@ folder may have received none of the work. If the user returns to an earlier
 linked conversation to amend one item, reconcile that amendment with work
 completed in the intervening conversation. Check what the recipient actually
 received. Leave unrelated histories outside the task.
+
+Recall can supply a useful preference or an earlier solution. Check the
+source and the conditions that made it work. The same note repeated by a
+host, an extension and a handoff still has one origin. Keep the applicable
+parts when the user corrects another detail. Follow affected dependencies
+through assignments, outputs and queued work. If a route closes, check its
+effects and use an authorized alternative that honors the same pauses.
+The [paper craft example](../research/evaluations/continuity-3325.md#source-replay-3325)
+separates replayed history from an independent memory lookup.
+
+An owned client may still hold a live observation after its transport stops.
+For [Antigravity ACP](task-state-clients.md#source-replay-3325), compare the
+original input and answer with the history returned by the server before
+using that observation. Recheck the writer and outbound history even when
+the bytes match. For a Codex source change during transfer, keep receipts
+for work that already reached its target. Interrupt only the matching active
+turn and reconcile its effects. Neither route renews the original deadline.
+
 Where a host replaces the active session, keep the source session locator and
 check which session is active after a failed transfer. A veto can leave the
 source active. A later failure can leave the successor active even after it

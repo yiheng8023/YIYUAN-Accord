@@ -290,6 +290,73 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertFalse(report['candidateEligible'])
 
     @fixtures.with_fixture_history
+    def test_current_graph_and_original_chain_reject_conflicting_nested_owners(self):
+        key = 'a05-necessary-independent-takeover'
+        contract, case, _, observe = self.derived_fixture(
+            function_case='v33-autonomous-continuity-live-development-01', selected=key)
+        base = case['id']
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        report = self.fixture.assess(contract, observe)
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'subject': copy.deepcopy(report['currentApplicability'][base]['current']['subject']),
+                'caseBindings': copy.deepcopy(report['caseBindings'])}
+
+        def replay(data):
+            development._check_case_bindings(contract, packages, data, view, pinned=True)
+
+        def change(item, damage):
+            original = item['original']
+            row = item['contemporary']['derivedOutcomes'][0]
+            first, last = row['chain'][0], row['chain'][-1]
+            result = {'necessaryFreshTakeoverObserved': True}
+            last['facts'] = {'effect': {'continuity': result}, 'subject': copy.deepcopy(original['subject']),
+                             'conditions': copy.deepcopy(case['conditions'])}
+            if damage == 'revision':
+                last['facts']['subject']['revision'] = '0' * 40
+            elif damage == 'tree':
+                result['subject'] = {**original['subject'], 'tree': '0' * 40}
+            elif damage == 'earlier':
+                first['facts']['subject'] = {**original['subject'], 'tree': '0' * 40}
+            elif damage == 'episode':
+                last['facts']['conditions']['liveDevelopmentBinding']['episodeId'] = 'other'
+            elif damage == 'decision':
+                result['conditions'] = {'currentDecisionBinding': {'episodeId': 'other'}}
+            elif damage == 'context':
+                result['context'] = {'entry': {'value': 'cx-sdk'}}
+            elif damage == 'comparison':
+                result['comparison'] = {'subject': {'tree': '0' * 40}, 'entry': 'cx-sdk'}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+            del row['currentOutcome']
+
+        for damage in ('matching', 'comparison', 'revision', 'tree', 'earlier', 'episode', 'decision', 'context'):
+            with self.subTest(original=damage):
+                data = copy.deepcopy(report)
+                change(data['currentApplicability'][base], damage)
+                if damage in ('matching', 'comparison'):
+                    replay(data)
+                else:
+                    with self.assertRaises(ValueError):
+                        replay(data)
+        for damage in ('entry', 'host', 'definition', 'missing', 'package'):
+            with self.subTest(current=damage):
+                data = copy.deepcopy(report)
+                active = data['currentApplicability'][base]['current']
+                if damage in ('host', 'entry'):
+                    active['context'][damage]['value'] = 'antigravity' if damage == 'host' else 'cx-sdk'
+                elif damage == 'missing':
+                    del active['context']
+                else:
+                    active[damage + 'Sha256'] = '1' * 64
+                with self.assertRaises(ValueError):
+                    replay(data)
+        for damage in ('matching', 'episode', 'revision'):
+            with self.subTest(admission=damage):
+                actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
+                self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
+                self.assertEqual(key in actual['currentApplicability'][base]['derivedOutcomes'],
+                                 damage == 'matching')
+
+    @fixtures.with_fixture_history
     def test_graph_replays_derived_handoff_facts_from_the_same_original(self):
         key = 'a05-necessary-independent-takeover'
         current, case, _, observe = self.derived_fixture(
@@ -299,6 +366,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
         packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'subject': copy.deepcopy(report['currentApplicability'][base]['current']['subject']),
                 'caseBindings': copy.deepcopy(report['caseBindings'])}
         def check(data):
             development._check_case_bindings(current, packages, data, view, pinned=True)
@@ -315,6 +383,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             check(old)
         previous = copy.deepcopy(current)
         previous['cycle']['targetVersion'] = '3.3.24'
+        old['currentApplicability'][base]['current']['definitionSha256'] = admission._definition(previous, case)
         development._check_case_bindings(previous, packages, old, view, pinned=True)
         # A valid hash, a later local event or a matching independent
         # interpretation must not turn an SDK handoff into a desktop one.

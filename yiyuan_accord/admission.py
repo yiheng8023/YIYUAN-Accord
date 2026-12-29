@@ -185,13 +185,33 @@ def _outcome_pointer(pointer):
     return parts
 
 
+def _same_outcome_owner(value, identity):
+    """Read declared ownership at this node, never an unrelated comparison."""
+    if any(value.get(key, bound) != bound for key, bound in identity.items()):
+        return False
+    subject = value.get("subject")
+    if isinstance(subject, dict) and any(
+            field in subject and subject[field] != identity[key]
+            for field, key in (("revision", "evaluatedRevision"), ("tree", "evaluatedTree"))):
+        return False
+    conditions = value.get("conditions")
+    if isinstance(conditions, dict) and not _episode_matches(conditions, identity["episodeId"]):
+        return False
+    context = value.get("context")
+    if isinstance(context, dict):
+        for key in ("host", "entry"):
+            actual = context.get(key, identity[key])
+            if (actual.get("value") if isinstance(actual, dict) else actual) != identity[key]:
+                return False
+    return True
+
+
 def _outcome_value(expected, pointer, *, identity=None):
     value = expected
     for part in (*_outcome_pointer(pointer), None):
         # Only explicit ownership on the selected path binds the result.
         # A sibling can describe another participant or a comparison.
-        if identity and isinstance(value, dict) and any(
-                value.get(key, bound) != bound for key, bound in identity.items()):
+        if identity and isinstance(value, dict) and not _same_outcome_owner(value, identity):
             return _FOREIGN_SOURCE
         if part is None:
             return value
@@ -1601,6 +1621,23 @@ def _episode_matches(conditions, episode):
                for name in ("liveDevelopmentBinding", "currentDecisionBinding") if name in conditions)
 
 
+def current_applicability_matches(contract, case, current, subject, package_sha):
+    """Recompute the identity used at admission and again by the maintenance graph."""
+    if (not isinstance(current, dict) or set(current) != {"subject", "definitionSha256", "packageSha256", "context"}
+            or not isinstance(subject, dict) or current["subject"] != subject
+            or current["packageSha256"] != package_sha or current["definitionSha256"] != _definition(contract, case)):
+        return False
+    context = current["context"]
+    other = {"configuration", "authority", "helpers", "continuingState"}
+    if (not isinstance(context, dict) or set(context) != {"host", "entry"} | other or
+            not all(isinstance(context[k], dict) and set(context[k]) == {"value", "sources"}
+                    and context[k]["value"] == case[k] for k in ("host", "entry"))):
+        return False
+    return all(isinstance(refs, list) and refs and all(_text(key) for key in refs)
+               and len(set(refs)) == len(refs) for refs in
+               [context["host"]["sources"], context["entry"]["sources"], *(context[k] for k in other)])
+
+
 def _original_qualification_matches(case, original):
     """Check the retained identity against the declaration as well as itself."""
     if not isinstance(original, dict) or set(original) != {
@@ -1814,15 +1851,10 @@ def _current_impact(root, material, record, original_contract, original, contrac
     qualified = _fresh(qualification["qualifiedAt"], float("inf"), now)
     require(qualified is not None and qualified >= _fresh(record["observedAt"], float("inf"), now))
     current = material["current"]
-    require(isinstance(current, dict) and set(current) == {"subject", "definitionSha256", "packageSha256", "context"})
-    require(current["subject"] == subject and current["definitionSha256"] == _definition(contract, case)
-            and current["packageSha256"] == snapshots[1]["sha256"])
+    require(current_applicability_matches(contract, case, current, subject, snapshots[1]["sha256"]))
     context = current["context"]
-    require(isinstance(context, dict) and set(context) == {
-        "host", "entry", "configuration", "authority", "helpers", "continuingState"})
     for key in ("host", "entry"):
-        require(isinstance(context[key], dict) and set(context[key]) == {"value", "sources"}
-                and context[key]["value"] == case[key] and refs(context[key]["sources"], "current-observation"))
+        require(refs(context[key]["sources"], "current-observation"))
     require(all(refs(context[key], "current-observation")
                 for key in ("configuration", "authority", "helpers", "continuingState")))
     differences = material["differences"]

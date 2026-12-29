@@ -36,6 +36,7 @@ function createOwnedAppServerConnection(options) {
   let closed = false, broken = null, input = Buffer.alloc(0), sequence = 0, nextId = 0, journalBytes = 0;
   const journal = [], pending = new Map(), inbound = [], waiters = [], listeners = new Set(), threadModels = new Map(), answeredAnchors = new WeakSet(), timers = new Set(), aborters = new Set();
   const stopTimer = (timer) => { clearTimeout(timer); timers.delete(timer); };
+  const guards = new Set(), startedTurns = new WeakMap();
   function fail(reason) {
     if (broken) return;
     broken = reason instanceof Error ? reason : new Error(reason);
@@ -77,6 +78,7 @@ function createOwnedAppServerConnection(options) {
     const message = record.message, response = Object.hasOwn(message, 'id') && !Object.hasOwn(message, 'method') && (Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error'));
     if (response) {
       const entry = pending.get(String(message.id)); if (!entry) return fail('unmatched native JSON-RPC response'); pending.delete(String(message.id));
+      if (entry.start) startedTurns.set(record, entry.start);
       if (entry.method === 'thread/start' || entry.method === 'thread/resume') {
         const threadId = message.result?.thread?.id, model = modelFrom(message);
         if (text(threadId)) {
@@ -91,7 +93,20 @@ function createOwnedAppServerConnection(options) {
     if (text(message.method) && !Object.hasOwn(message, 'id')) { const event = frozen({connectionId, hostVersion, method: message.method, params: message.params}); for (const listener of [...listeners]) { try { listener(event); } catch (error) { fail(error); break; } } return; }
     fail('invalid native JSONL message');
   }
-  function frame(line) { if (line.length > maxMessageBytes) return fail('native JSONL frame exceeds the message limit'); let message; try { message = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(line)); } catch (_) { return fail('invalid native JSONL frame'); } if (!message || typeof message !== 'object' || Array.isArray(message)) return fail('invalid native JSONL message'); const record = append(message, line.length); if (record) deliver(record); }
+  function frame(line) {
+    if (line.length > maxMessageBytes) return fail('native JSONL frame exceeds the message limit');
+    let message;
+    try { message = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(line)); }
+    catch (_) { return fail('invalid native JSONL frame'); }
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return fail('invalid native JSONL message');
+    const record = append(message, line.length);
+    if (record) {
+      deliver(record);
+      // Proposal listeners must see the event before its guard is sampled.
+      // Also sample server requests and replies, not only notifications.
+      for (const check of [...guards]) check();
+    }
+  }
   function onData(chunk) {
     if (closed || broken) return;
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -118,7 +133,14 @@ function createOwnedAppServerConnection(options) {
   function write(value, deadline, label) { assertLive(); const body = Buffer.from(JSON.stringify(value) + '\n', 'utf8'); if (body.length > maxMessageBytes) return Promise.reject(new Error('outbound JSONL frame exceeds the message limit')); return bounded(deadline, label, (finish) => { try { stdin.write(body, (error) => finish(error || null)); } catch (error) { finish(error); } }); }
   async function request(method, params, deadline) {
     assertLive(); if (!text(method) || pending.size >= MAX_PENDING) throw new Error('native request is unavailable');
-    const id = `accord-owned:${++nextId}`; let entry; const reply = bounded(deadline, 'native request', (finish) => { entry = {method, finish}; pending.set(id, entry); return () => pending.delete(id); }); reply.catch(() => {});
+    const id = `accord-owned:${++nextId}`; let entry;
+    const reply = bounded(deadline, 'native request', finish => {
+      entry = {method, finish};
+      if (method === 'turn/start') entry.start = {threadId: params?.threadId, since: sequence};
+      pending.set(id, entry);
+      return () => pending.delete(id);
+    });
+    reply.catch(() => {});
     try {
       if (!entry) return await reply;
       try { await write({id, method, params}, deadline, 'native request write'); }
@@ -140,8 +162,9 @@ function createOwnedAppServerConnection(options) {
   function receiveRequest(predicate, deadline) { assertLive(); if (typeof predicate !== 'function') return Promise.reject(new Error('request predicate is required')); const index = inbound.findIndex((value) => { try { return predicate(value); } catch (_) { return false; } }); if (index >= 0) return Promise.resolve(inbound.splice(index, 1)[0]); if (waiters.length >= maxEntries) return Promise.reject(new Error('server request waiter limit exceeded')); return bounded(deadline, 'server request', (finish) => { const waiter = {predicate, finish}; waiters.push(waiter); return () => { const i = waiters.indexOf(waiter); if (i >= 0) waiters.splice(i, 1); }; }); }
   // One waiter owns both alternatives. Racing receiveRequest with waitTerminal
   // would leave the losing waiter alive and able to consume a later request.
-  function receiveTurnActivity(threadId, turnId, deadline, {includeUnscoped = false} = {}) {
+  function receiveTurnActivity(threadId, turnId, deadline, {includeUnscoped = false, signal} = {}) {
     assertLive();
+    signal?.throwIfAborted();
     if (!text(threadId) || !text(turnId) || typeof includeUnscoped !== 'boolean') throw new TypeError('bound thread/turn and explicit unscoped request ownership are required');
     const remaining = deadline - performance.now();
     if (!Number.isFinite(deadline) || remaining <= 0 || remaining > 0x7fffffff) return Promise.reject(new Error('turn activity deadline is invalid or exceeded'));
@@ -160,9 +183,63 @@ function createOwnedAppServerConnection(options) {
     return bounded(deadline, 'turn activity', finish => {
       const waiter = {predicate, finish: (error, request) => finish(error, frozen({type: 'request', request}))};
       const listener = event => { if (terminalMatches(event, threadId, turnId)) finish(null, frozen({type: 'terminal', terminal: {method: event.method, params: event.params}})); };
+      const abort = () => finish(signal.reason);
+      signal?.addEventListener('abort', abort, {once: true});
       waiters.push(waiter); listeners.add(listener);
-      return () => { const i = waiters.indexOf(waiter); if (i >= 0) waiters.splice(i, 1); listeners.delete(listener); };
+      return () => {
+        const i = waiters.indexOf(waiter);
+        if (i >= 0) waiters.splice(i, 1);
+        listeners.delete(listener);
+        signal?.removeEventListener('abort', abort);
+      };
     });
+  }
+  // One subscription spans both the native wait and any owner callback.
+  // A changed source stops only this consumer, never the shared connection.
+  function watchActivity(guard) {
+    assertLive();
+    if (typeof guard !== 'function' || aborters.size >= MAX_PENDING * 2)
+      throw new Error('activity guard unavailable');
+    const controller = new AbortController();
+    function close() { guards.delete(check); aborters.delete(abort); }
+    function abort(error) { close(); controller.abort(error); }
+    function check() {
+      if (!guards.has(check)) return;
+      try { guard(); } catch (error) { abort(error); }
+    }
+    guards.add(check);
+    aborters.add(abort);
+    check();
+    return Object.freeze({signal: controller.signal, close});
+  }
+  // Correlate the actual turn/start request and reply on this connection.
+  // An evicted anchor or a superseding turn is not permission to interrupt.
+  function targetTurnState(threadId, turnId) {
+    assertLive();
+    if (!text(threadId) || !text(turnId)) return null;
+    const starts = journal.filter(r => startedTurns.get(r)?.threadId === threadId &&
+      r.message.result?.turn?.id === turnId);
+    if (starts.length !== 1) return null;
+    const start = startedTurns.get(starts[0]), result = starts[0].message.result;
+    if (journal[0].sequence > start.since + 1 ||
+        (result.threadId != null && result.threadId !== threadId) ||
+        (result.turn.threadId != null && result.turn.threadId !== threadId)) return null;
+    let terminal = null;
+    for (const record of journal) {
+      if (record.sequence <= start.since) continue;
+      const {message} = record;
+      if (record !== starts[0] && startedTurns.get(record)?.threadId === threadId) return null;
+      if (message.params?.threadId !== threadId) continue;
+      if (terminalMatches(message, threadId, turnId)) {
+        if (terminal && canonical(terminal) !== canonical(message)) return null;
+        terminal = message;
+      } else if (message.method === 'turn/started' && (terminal || message.params.turn?.id !== turnId) ||
+          ['thread/archived', 'thread/deleted', 'thread/reverted', 'thread/closed'].includes(message.method)) {
+        return null;
+      }
+    }
+    if (terminal) return frozen({terminal: copy(terminal)});
+    return result.turn.status === 'inProgress' ? frozen({active: true}) : null;
   }
   // A direct owner decision starts at a real completed turn. The source must
   // remain unchanged while the owner decides and until transfer finishes.
@@ -181,7 +258,13 @@ function createOwnedAppServerConnection(options) {
     const anchor = completedAnchor(terminal);
     return sourceGuardSince(anchor, terminal.params.threadId, watchBudget, terminal);
   }
-  function sourceGuardSince(anchor, threadId, watchBudget, terminal) {
+  function proposalGuard(request) {
+    const anchor = requestAnchor(request);
+    const {threadId, turnId} = request?.params || {};
+    if (!anchor || !text(threadId) || !text(turnId)) throw new Error('proposal anchor unavailable');
+    return sourceGuardSince(anchor, threadId, false, null, turnId);
+  }
+  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
@@ -195,7 +278,9 @@ function createOwnedAppServerConnection(options) {
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
         const {sequence: n, message} = journal[i];
         if (message.params?.threadId === threadId &&
-            (Object.hasOwn(message, 'id') || message.method === 'turn/started' || sourceBasisChanged(message) ||
+            (Object.hasOwn(message, 'id') && (!activeTurn || message.params.turnId != null &&
+              message.params.turnId !== activeTurn) ||
+             message.method === 'turn/started' || sourceBasisChanged(message) ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
                /^(item|rawResponseItem)\//.test(message.method)) ||
              message.method === 'turn/completed' && (!terminal || canonical(message.params) !== canonical(terminal.params)))) {
@@ -361,7 +446,8 @@ function createOwnedAppServerConnection(options) {
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
   return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}),
-    receiveRequest, receiveTurnActivity, completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
+    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, proposalGuard,
+    completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});
 }
 // The owner supplies an already-connected standard WebSocket. Its implementation

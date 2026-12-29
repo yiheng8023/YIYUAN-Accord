@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25",
-        "packageSha256": "4d82b1b14fbe3e43c97ddbe70edadf10f4f16aec768074a1d676533311e6fb10",
+        "packageSha256": "702151b716c07846de1f20a58970484a06f2775f83bce46a70b143a0eed6ef4f",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25",
-        "packageSha256": "289640018ea22ebd3f644cf0ab28e48c1237c5ed03039fcf9e05e0a0e5a628c7",
+        "packageSha256": "e5a1e2b49e798e9143be45319ee042719261d04f8bfad3ef6bbb35368ab282e9",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1522,8 +1522,8 @@
           "ag-editor",
           "ag-skills"
         ],
-        "role": "Accord 负责纠正的接纳、保留、适用及行为复验；借用宿主 Agent 和任务状态执行。跨任务学习仅在有用且获准时持久化，不能成为当前纠错的前提。",
-        "nextProbe": "核实当前任务更正改变后续动作。把同一旧记录经原生记忆、第三方卡片和接班摘要带回，核换稿后的委派、验收、仍有效的授权和待查效果。另测获准跨任务经验的适用、恢复及无关任务不受影响。",
+        "role": "原生或第三方记忆可找回偏好与既有做法。Accord 负责核实适用条件、纠正受影响的工作，并在旧办法失效时核过已有结果再按原权限换路。借用宿主 Agent 和任务状态复验。跨任务保存经验须有用途和授权，当前纠错不依赖保存。",
+        "nextProbe": "同一任务中保留仍适用的偏好，按更正改稿并更新截止日，旧渠道关闭时按原分工改用可行方式，核新结果、待查效果与暂停。追到原生记忆、第三方卡片和接班摘要的共同来源。换稿后复核委派、验收和有效授权。另测获准跨任务经验的适用、恢复及无关任务不受影响。",
         "assessment": "unverified"
       },
       {
@@ -8665,7 +8665,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r414",
+    "revision": "r415",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

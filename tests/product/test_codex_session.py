@@ -88,12 +88,35 @@ const adoptionPrecondition = ['adopt-old-lease', 'adopt-stale-ref',
   'adopt-busy', 'adopt-missing-tools'].includes(mode);
 const output = new PassThrough(), sent = [], starts = [], serverResponses = [];
 const completedInputs = new Map();
+const veto = mode.match(/^(?:after-|resolver-)veto-(.+)$/)?.[1];
+let stopTimer, lateWrite = false, ownerAborted = false, changedBeforeInterrupt = false;
+function targetNotice(frame, id) {
+  const threadId = frame.params.threadId;
+  const finish = status => emit({method:'turn/completed', params:{threadId, turn:{id,status,items:[]}}});
+  const change = () => {
+    if (veto==='new-turn') emit({method:'turn/started',params:{threadId,turn:{id:'other-turn'}}});
+    if (veto==='closed') { output.end(); return; }
+    if (veto==='source-request') serverRequest(901, 'approval/request',
+      {threadId:'source-1',turnId:'source-turn-2'});
+    else lateNotice(veto==='queue'?'queued':'correction', veto==='peer'?'independent':'source-1');
+    if (veto==='terminal' || veto==='peer') return finish('completed');
+    if (veto==='new-turn') return;
+    if (veto==='lost') return;
+    stopTimer=setTimeout(()=>{lateWrite=true;finish('completed')},450);
+  };
+  if (veto==='owner') serverRequest(205,'approval/request',{threadId,turnId:id});
+  if (veto==='ack' || veto==='intake') change();
+  else setTimeout(change, 15);
+}
 let retainedOwner;
 let targetTurn = 0, sourceTurn = 0, targetCreated = 0, sourceUnsubscribed = 0, sourceStarted = false;
 const emit = value => output.write(Buffer.from(JSON.stringify(value) + '\n'));
 const response = (frame, result) => queueMicrotask(() => emit({jsonrpc:'2.0', id:frame.id, result}));
 function serverRequest(id, method, params) {
   if (id === 102) {
+    if (mode === 'resolver-token-before') {
+      storedRecorder.claimScope('fixture-scope', storedRecorder.readScope('fixture-scope'));
+    }
     if (mode === 'proposal-no-turn') delete params.turnId;
     if (mode === 'proposal-unscoped') delete params.threadId;
     if (mode === 'proposal-no-call') delete params.callId;
@@ -276,6 +299,7 @@ function handle(frame) {
       const id = `target-turn-${++targetTurn}`;
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
+        if (veto && targetTurn === (veto==='intake' ? 1 : 2)) return targetNotice(frame, id);
         if (budgetMode.startsWith('adopt-')) {
           const threadId=frame.params.threadId;
           emit({method:'turn/started',params:{threadId, turn:{id}}});
@@ -306,10 +330,20 @@ function handle(frame) {
   if (frame.method === 'thread/unsubscribe') {
     sourceUnsubscribed++;
       if (mode==='after-budget-next-recover') return response(frame,{status:'notSubscribed'});
-    if (mode === 'after-release-response') invalidateProposalSource();
+    if (mode.endsWith('-release-response')) invalidateProposalSource();
     return response(frame, {status:'unsubscribed'});
   }
-  if (frame.method === 'turn/interrupt') return response(frame, {});
+  if (frame.method === 'turn/interrupt') {
+    if (veto==='lost') return output.end();
+    if (frame.params.threadId==='target-1' && frame.params.turnId==='target-turn-'+targetTurn) {
+      clearTimeout(stopTimer);
+      response(frame, {});
+      queueMicrotask(()=>emit({method:'turn/completed', params:{threadId:'target-1',
+        turn:{id:frame.params.turnId,status:'interrupted',items:[]}}}));
+      return;
+    }
+    throw new Error('cross-turn interrupt');
+  }
   throw new Error('unexpected native method: ' + frame.method);
 }
 let buffered = '';
@@ -376,7 +410,8 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   return storedRecorder.settleOwnerTransfer(...args);
 }, beginFromScope(id, digest, initial, scope) {
   beginCalls++;
-  if (mode === 'after-begin-race') storedRecorder.claimScope(scope.scopeRef, scope);
+  if (mode === 'after-begin-race' || mode === 'resolver-token-begin')
+    storedRecorder.claimScope(scope.scopeRef, scope);
   return storedRecorder.beginFromScope(id, digest, initial, scope);
 }, begin(...args) {
   beginCalls++;
@@ -387,7 +422,12 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   if (slowReleaseMs && args[2].phase === 'source-subscription-released')
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowReleaseMs);
   const releasing = args[2].phase === 'source-subscription-released';
-  if (releasing && mode === 'after-release-commit') invalidateProposalSource();
+  if (veto==='raced' && args[2].pendingEffect?.method==='turn/interrupt' && !changedBeforeInterrupt) {
+    changedBeforeInterrupt=true;
+    emit({method:'turn/started',params:{threadId:'target-1',turn:{id:'other-turn'}}});
+    clearTimeout(stopTimer);
+  }
+  if (releasing && mode.endsWith('-release-commit')) invalidateProposalSource();
   const committed = storedRecorder.compareAndSet(...args);
   if (releasing && mode === 'after-release-peer') {
     const peer = openCarrierRecorder({path:databasePath, create:false});
@@ -397,11 +437,11 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
       catch (e) { peerSettleResult = e.code; }
     } finally { peer.close(); }
   }
-  if (releasing && mode === 'after-release-ack') invalidateProposalSource();
+  if (releasing && mode.endsWith('-release-ack')) invalidateProposalSource();
   return committed;
 }, read(...args) {
   const observed = storedRecorder.read(...args);
-  if (observed.state.phase === 'source-subscription-released' && mode === 'after-release-read') {
+  if (observed.state.phase === 'source-subscription-released' && mode.endsWith('-release-read')) {
     invalidateProposalSource();
   }
   return observed;
@@ -413,7 +453,8 @@ const wrappedRecorder = ['scope-active','scope-after-terminal','decline-scope-ch
   'adopt-missing-tools','adopt-settle-loss','adopt-bad-settle','adopt-session-error','adopt-late-correction',
   'adopt-notice-settle','adopt-notice-read','adopt-deadline-before-settle','no-claim-recorder'].includes(mode);
 const sessionRecorder = wrappedRecorder ? {
-  bindScope:recorder.bindScope, begin:recorder.begin, compareAndSet:recorder.compareAndSet,
+  bindScope:recorder.bindScope, begin:recorder.begin, beginFromScope:recorder.beginFromScope,
+  compareAndSet:recorder.compareAndSet,
   claimScope:recorder.claimScope,
   read(...args) {
     recordReads++;
@@ -450,6 +491,7 @@ const sessionRecorder = wrappedRecorder ? {
   },
 } : recorder;
 if(mode==='no-claim-recorder')delete sessionRecorder.claimScope;
+if(mode==='resolver-token-unsupported')delete sessionRecorder.beginFromScope;
 const planCalls = [], ownerCalls = [], ownerPhases = [], currentCalls = [], verifyCalls = [];
 let adoptionVerifyCalls = 0;
 const afterCalls = [];
@@ -489,7 +531,7 @@ const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context)
 }} : {};
 const forecasts=[];
 const budgetMode=mode.startsWith('after-budget-') ? mode.slice('after-budget-'.length) : '';
-const ownerOptions=budgetMode ? {sourceForecast:{
+const ownerOptions=budgetMode || mode.startsWith('mixed-') ? {sourceForecast:{
   maxAgeMs:['expired','next-expire','expire-prepare','expire-current','expire-final'].includes(budgetMode)?200:30000,
   async estimate({sourceThreadId,turnId,observation,scope,signal,pending}) {
     if (budgetMode.startsWith('adopt-') && sourceThreadId==='target-1') {
@@ -561,6 +603,17 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       inputSchema:{type:'object', properties:{}, additionalProperties:false}}]},
   planResolver(request, context) {
     planCalls.push({request, context:{...context, signal:undefined}});
+    if (mode === 'resolver-token-during') {
+      storedRecorder.claimScope(context.scopeRef, storedRecorder.readScope(context.scopeRef));
+    }
+    if (mode==='resolver-revoked') return new Promise(resolve=>{
+      const late=()=>resolve({decision:'continue-source',reason:'Old basis.',sourceRef:'stale'});
+      const timer=setTimeout(late,250);
+      context.signal.addEventListener('abort',()=>{
+        ownerAborted=true;clearTimeout(timer);late();
+      },{once:true});
+      queueMicrotask(()=>lateNotice('correction'));
+    });
     const ordinal = planCalls.length;
     if (mode === 'resolver-null') return null;
     if (mode === 'resolver-throws') throw new Error('current authority cannot be established');
@@ -616,6 +669,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         assertCurrent:connection.completedTurnGuard(context.terminal,true)};
     const stale=budgetMode==='next-stale'||(budgetMode==='next-stale-final'&&context.ownerDecision);
     const facts={scopeRef:'fixture-scope', authorityRef:'authority-1',
+      ...(mode.startsWith('mixed-') && mode !== 'mixed-unknown' ?
+        {paused:mode==='mixed-paused', pendingInputSha256:mode==='mixed-pending'?'1'.repeat(64):null}:{}),
       ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'||
         budgetMode==='adopt-paused' && !!context.pending}:{}),
       ...(context.pending?{pendingInputSha256:stale?null:context.pending.sha256}:{}),
@@ -627,6 +682,12 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   ownerRequest(request, context) {
     ownerCalls.push(request);
     ownerPhases.push(context.phase || 'ordinary');
+    if (veto==='owner' && request.id===205) return new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve({result:{decision:'approved'}}),520);
+      context.signal.addEventListener('abort',()=>{
+        clearTimeout(timer);ownerAborted=true;resolve({result:{decision:'approved'}});
+      },{once:true});
+    });
     if (mode.startsWith('after-') && request.id === 101)
       return {result:{success:false,contentItems:[{type:'inputText',text:'fixed role denied write; zero effect'}]}};
     if (mode.endsWith('-owner') && mode.startsWith('fault-') &&
@@ -783,8 +844,13 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
     if (mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
       result.finalScope = recorder.readScope('fixture-scope');
-    if (mode.startsWith('after-') && result.finalScope?.activeTransferId)
+    if ((veto || mode.startsWith('after-') || mode.startsWith('resolver-release-')) && result.finalScope?.activeTransferId)
       result.activeRecord = recorder.read(result.finalScope.activeTransferId, 'fixture-scope');
+    if (mode==='resolver-revoked') result.resolverAborted=ownerAborted;
+    if (veto) {
+      clearTimeout(stopTimer);
+      result.veto={lateWrite,ownerAborted,changedBeforeInterrupt};
+    }
     if (mode === 'source-ephemeral' || mode === 'source-persistence-missing') {
       try { recorder.readScope('fixture-scope'); result.scopeReadCode = 'present'; }
       catch (error) { result.scopeReadCode = error.code; }
@@ -816,6 +882,8 @@ const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixtu
     if(method==='thread/unsubscribe')return {status:'unsubscribed'};
     throw Error('unexpected old request:'+method);},
   async waitTerminal(threadId,turnId){return {method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed',items:[]}}};}},
+  watchActivity(){return {signal:new AbortController().signal,close(){}}},targetTurnState(){return null},
+  proposalGuard(){return ()=>{}},
   async receiveTurnActivity(threadId,turnId){
     if(threadId==='source-1'&&!proposalUsed&&(!sourceMode||mode==='active')){proposalUsed=true;return {type:'request',request:{connectionId:'old-connection',hostVersion:'fixture-host',id:41,
       method:'item/tool/call',params:{threadId,turnId,callId:'proposal-call',tool:'accord_request_handoff',namespace:null,arguments:{reason:'fixed'}}}};}
@@ -985,6 +1053,100 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
 
 
 class CodexSourceSessionTests(unittest.TestCase):
+    def test_proposal_retains_a_correction_during_decision_intake_and_release(self):
+        with self.subTest(stage='resolve'):
+            r = self.run_case('resolver-revoked')
+            assert_fields(self, r, {'second': 'SESSION_FAILED', 'snapshot.pendingRequest.id': 102,
+                'resolverAborted': True, 'beginCalls': 0, 'planCalls': 1, 'ownerCalls': 1})
+            self.assertNotIn(102, [f['id'] for f in r['serverResponses']])
+        with self.subTest(stage='intake'):
+            r = self.run_case('resolver-veto-intake')
+            state = r['activeRecord']['state']
+            self.assertEqual(state['writer'], 'source')
+            self.assertEqual(state['intakeTurn'], {'threadId': 'target-1', 'turnId': 'target-turn-1'})
+            self.assertEqual(state['intakeTurns'][0]['input'], state['plan']['handoffText'])
+            self.assertTrue(state['failure']['targetTurnTerminal'])
+            self.assertEqual(state['failure']['recovery']['terminal']['params']['turn']['status'], 'interrupted')
+            self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 2)
+        for at in ('response', 'commit', 'ack', 'read'):
+            with self.subTest(stage=at):
+                r = self.run_case('resolver-release-' + at)
+                assert_fields(self, r, {'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+                    'activeRecord.state.phase': 'reconciliation-required',
+                    'activeRecord.state.releaseObservation.nativeStatus': 'unsubscribed',
+                    'activeRecord.state.failure.code': 'PROPOSAL_SOURCE_CHANGED',
+                    'activeRecord.state.pendingEffect': None, 'finalScope.writerThreadId': 'target-1'})
+                self.assertEqual(sum(f.get('method') == 'thread/unsubscribe' for f in r['sent']), 1)
+
+    def test_source_withdrawal_interrupts_its_active_target_without_waiting_for_a_callback(self):
+        for path in ('after', 'resolver'):
+            for edge in ('queue', 'ack', 'owner', 'source-request', 'lost'):
+                with self.subTest(path=path, edge=edge):
+                    r = self.run_case(path + '-veto-' + edge)
+                    frames = r['sent']
+                    self.assertFalse(r['veto']['lateWrite'])
+                    self.assertEqual(r['veto']['ownerAborted'], edge == 'owner')
+                    self.assertEqual([f['params'] for f in frames if f.get('method') == 'turn/interrupt'],
+                                     [{'threadId': 'target-1', 'turnId': 'target-turn-2'}])
+                    self.assertNotIn(205, [f['id'] for f in r['serverResponses']])
+                    self.assertNotIn('thread/unsubscribe', [f.get('method') for f in frames])
+                    self.assertEqual(sum(f.get('method') == 'turn/start' for f in frames), 3)
+                    assert_fields(self, r, {'second': 'SESSION_FAILED', 'snapshot.status': 'failed',
+                        'activeRecord.state.phase': 'reconciliation-required',
+                        'activeRecord.state.sourceRecovery': 'retained',
+                        'activeRecord.state.writer': 'target'})
+                    state = r['activeRecord']['state']
+                    if edge == 'lost':
+                        self.assertEqual(state['pendingEffect']['method'], 'turn/interrupt')
+                        self.assertFalse(state['failure']['targetTurnTerminal'])
+                    else:
+                        self.assertIsNone(state['pendingEffect'])
+                        self.assertEqual(state['failure']['recovery']['terminal']['params']['turn']['status'],
+                                         'interrupted')
+
+    def test_withdrawal_does_not_interrupt_an_unrelated_finished_or_unconfirmed_target(self):
+        for path in ('after', 'resolver'):
+            for edge in ('new-turn', 'terminal', 'closed', 'raced', 'peer'):
+                with self.subTest(path=path, edge=edge):
+                    r = self.run_case(path + '-veto-' + edge)
+                    methods = [f.get('method') for f in r['sent']]
+                    self.assertNotIn('turn/interrupt', methods)
+                    if edge == 'peer':
+                        self.assertEqual(r['first']['status'], 'transferred')
+                        self.assertEqual(methods.count('thread/unsubscribe'), 1)
+                    else:
+                        self.assertEqual(r['second'], 'SESSION_FAILED')
+                        self.assertNotIn('thread/unsubscribe', methods)
+                        self.assertEqual(r['veto']['changedBeforeInterrupt'], edge == 'raced')
+                        self.assertEqual(r['snapshot']['status'], 'failed')
+                        self.assertEqual(r['activeRecord']['state']['sourceRecovery'], 'retained')
+                        if edge == 'terminal':
+                            self.assertTrue(r['activeRecord']['state']['failure']['targetTurnTerminal'])
+
+    def test_native_proposal_rejects_a_reclaimed_writer_even_when_thread_matches(self):
+        for at in ('before', 'during', 'begin', 'unsupported'):
+            with self.subTest(at=at):
+                r = self.run_case('resolver-token-' + at)
+                assert_fields(self, r, {'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+                    'finalScope.activeTransferId': None, 'finalScope.writerThreadId': 'source-1',
+                    'beginCalls': int(at == 'begin'), 'planCalls': int(at != 'before')})
+                self.assertEqual(len(r['starts']), 1)
+                self.assertNotIn(102, [f['id'] for f in r['serverResponses']])
+                self.assertNotIn('thread/unsubscribe', [f.get('method') for f in r['sent']])
+
+    def test_native_proposal_and_forecast_share_one_current_reader(self):
+        for disposition in ('idle', 'paused', 'pending', 'unknown'):
+            with self.subTest(disposition=disposition):
+                r = self.run_case('mixed-' + disposition)
+                self.assertEqual(r['currentCalls'], 1)
+                if disposition == 'idle':
+                    self.assertEqual(r['first']['status'], 'transferred')
+                    self.assertEqual(len(r['starts']), 2)
+                else:
+                    self.assertEqual(r['snapshot']['status'], 'failed')
+                    self.assertEqual(len(r['starts']), 1)
+                    self.assertNotIn('thread/unsubscribe', [f.get('method') for f in r['sent']])
+
     def test_source_session_supplies_independent_owner_for_pending_input_recovery(self):
         r = self.run_case('after-budget-next-recover')
         recovery = r['recovery']

@@ -374,15 +374,38 @@ Keep the function returned by `sourceTurn` as `prompt`. Send the first
 request with `prompt(params, options)`. After `stay`, append one original
 and update the work in the same durable task before calling
 `prompt.next({turnId, originalId}, params, options)` with a fresh turn ID.
-Use the same live connection. Keep the old turn ID and `sourceRequest` in
+Reuse the live connection when available. Keep the old turn ID and `sourceRequest` in
 the record until the adapter registers the new one. The deadline runs from
 the last usage report and includes registration and readback. Check the new
 input against that window before deciding which session receives it.
 On transfer, `pendingRequest` identifies the unsent input. Only the earlier
-request has an answer. A restart cannot reconstruct a live window.
+request has an answer. A restarted controller cannot reconstruct a live window.
 If the new original arrived before the answer, record confirmed progress
 afterwards with a higher revision. Keep the same original and assignment.
 Review the new record before sending. Preserve both prior input estimates.
+
+If only the ACP process stopped after the first text answer, the same
+controller can check a replacement connection. At creation give `sourceTurn`
+an `origin` with the original client's `connectionId`, server `version`,
+`cwd` and `session` (the native new-session result). Use an owned client
+initialized with the same server version and directory, its own distinct
+`connectionId` and confirmed `loadSession: true`. Call
+`await prompt.reconnect(client, {signal})` once. The client must check
+`claimDispatch` before sending the exact `session/load` request. Deliver
+ordered notifications through `onUpdate`, call `onLoaded` at its native
+reply, then await the trailing usage update before returning the reply.
+Keep both listeners bound for late events. Never replay the prompt.
+
+In `io.reviewReconnect({stage, binding, record, signal})`, check the
+outbound history and writer before load and again after it. Return the
+exact `stage` (`before-load` or `after-load`) and `binding`, confirmed
+`priorClosed: true, exclusive: true, paused: false, pendingEffects: false`,
+an `evidence` reference and the same `lineageRef` for the durable history.
+Return `unanswered: 'none'` or, only for one verified unsent addition,
+`unanswered: 'never-dispatched'`. After load also supply `capacityRef` for
+current accounting. A matching count alone cannot exclude rollback.
+`restored` only permits the normal check of the next input under the
+original deadline. On a hold, reconcile unknown effects without resending.
 
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn

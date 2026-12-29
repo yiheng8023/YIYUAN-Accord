@@ -125,13 +125,19 @@ function callbackDeadline(deadline, label) {
   return remaining;
 }
 
-async function boundedCallback(callback, args, deadline, label) {
+async function boundedCallback(callback, args, deadline, label, signal) {
   const remaining = callbackDeadline(deadline, label);
+  signal?.throwIfAborted();
   const controller = new AbortController();
   const context = args[args.length - 1];
   if (plainObject(context)) context.signal = controller.signal;
-  let timer;
+  let timer, cancel;
   const timeout = new Promise((_, reject) => {
+    cancel = () => {
+      reject(signal.reason);
+      controller.abort(signal.reason);
+    };
+    signal?.addEventListener('abort', cancel, {once: true});
     timer = setTimeout(() => {
       controller.abort();
       reject(new Error(`${label} callback deadline exceeded`));
@@ -139,11 +145,15 @@ async function boundedCallback(callback, args, deadline, label) {
   });
   try {
     return await Promise.race([
-      Promise.resolve().then(() => Reflect.apply(callback, undefined, args)),
+      Promise.resolve().then(() => {
+        signal?.throwIfAborted();
+        return Reflect.apply(callback, undefined, args);
+      }),
       timeout,
     ]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -312,6 +322,9 @@ function createSession(options, restoreMode = false) {
     connectionId: connection.transport.connectionId,
     hostVersion: connection.transport.hostVersion,
     receive: connection.receiveTurnActivity,
+    watchActivity: connection.watchActivity,
+    proposalGuard: connection.proposalGuard,
+    targetTurnState: connection.targetTurnState,
     respond: connection.respondRequest,
     replyContext: connection.replyContext,
     proposalChannel: connection.proposalChannel,
@@ -336,8 +349,24 @@ function createSession(options, restoreMode = false) {
     ownerRequest: options.ownerRequest,
   });
   const handoffTransport = Object.freeze({connectionId: bound.connectionId,
-    hostVersion: bound.hostVersion, request: bound.request, waitTerminal: pumpHandoffTerminal});
-  const handoffRecorder = Object.freeze({begin: bound.begin, compareAndSet: bound.compareAndSet});
+    hostVersion: bound.hostVersion, request: bound.request, waitTerminal: pumpHandoffTerminal,
+    targetTurnState(thread, turn) {
+      ensureBindings();
+      return Reflect.apply(bound.targetTurnState, undefined, [thread, turn]);
+    },
+    waitStopped: bound.waitTerminal});
+  function scopedRecorder(scope) {
+    if (typeof bound.watchActivity !== 'function' || typeof bound.targetTurnState !== 'function') {
+      throw new TypeError('source transfer requires live activity guards and exact target observation');
+    }
+    if (typeof bound.beginFromScope !== 'function') {
+      throw new TypeError('source transfer requires an atomic begin from the retained writer scope');
+    }
+    return Object.freeze({begin: (id, digest, initial) => {
+      ensureBindings();
+      return Reflect.apply(bound.beginFromScope, undefined, [id, digest, initial, scope]);
+    }, compareAndSet: bound.compareAndSet, read: bound.readRecord});
+  }
   const ownUnscopedRequests = options.ownUnscopedRequests === true;
   let busy = false;
   // Capture this proposal's guard in each pump, including target continuation.
@@ -360,6 +389,8 @@ function createSession(options, restoreMode = false) {
         connection.transport.connectionId !== bound.connectionId ||
         connection.transport.hostVersion !== bound.hostVersion ||
         connection.receiveTurnActivity !== bound.receive || connection.respondRequest !== bound.respond ||
+        connection.watchActivity !== bound.watchActivity || connection.targetTurnState !== bound.targetTurnState ||
+        connection.proposalGuard !== bound.proposalGuard ||
         connection.replyContext !== bound.replyContext || connection.proposalChannel !== bound.proposalChannel ||
         recorder.readScope !== bound.readScope || recorder.bindScope !== bound.bindScope ||
         recorder.begin !== bound.begin || recorder.compareAndSet !== bound.compareAndSet ||
@@ -372,8 +403,8 @@ function createSession(options, restoreMode = false) {
         forecast && (forecast.estimate !== bound.estimate || forecast.prepare !== bound.prepare ||
           forecast.maxAgeMs !== bound.maxAgeMs || connection.completedTurnContext !== bound.completedTurnContext ||
           connection.restoredTurnBoundary !== bound.restoredTurnBoundary) ||
-        (bound.afterSourceTurn || forecast) && (recorder.beginFromScope !== bound.beginFromScope ||
-          recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
+        recorder.beginFromScope !== bound.beginFromScope ||
+        (bound.afterSourceTurn || forecast) && recorder.settleOwnerTransfer !== bound.settleOwnerTransfer ||
         options.verify !== bound.verify || options.current !== bound.current ||
         options.ownerRequest !== bound.ownerRequest) {
       throw new Error('source session owner binding changed');
@@ -404,18 +435,18 @@ function createSession(options, restoreMode = false) {
     lockedFailures.add(failure);
     throw failure;
   }
-  async function callOwner(callback, args, deadline, label) {
+  async function callOwner(callback, args, deadline, label, signal) {
     ensureBindings();
-    const value = await boundedCallback(callback, args, deadline, label);
+    const value = await boundedCallback(callback, args, deadline, label, signal);
     ensureBindings();
     callbackDeadline(deadline, label);
     return value;
   }
 
-  async function receiveBoundActivity(threadId, turnId, deadline) {
+  async function receiveBoundActivity(threadId, turnId, deadline, signal) {
     ensureBindings();
     const activity = await Reflect.apply(bound.receive, undefined,
-      [threadId, turnId, deadline, {includeUnscoped: ownUnscopedRequests}]);
+      [threadId, turnId, deadline, {includeUnscoped: ownUnscopedRequests, signal}]);
     // All phases consume requests from the same borrowed reader. Preserve the
     // actual request before checking changes during receive, not its parent
     // handoff proposal or a later request that has not been processed.
@@ -427,11 +458,27 @@ function createSession(options, restoreMode = false) {
   }
 
   async function pumpHandoffTerminal(threadId, turnId, deadline, phase = 'handoff-target',
-      checkProposal = proposalGuard) {
+      guard = proposalGuard) {
+    const check = () => {
+      ensureBindings();
+      guard?.();
+      if (phase === 'handoff-target') adoptionSourceGuard?.();
+    };
+    const watch = Reflect.apply(bound.watchActivity, undefined, [check]);
+    try {
+      return await pumpWhileCurrent(threadId, turnId, deadline, phase, check, watch.signal);
+    } finally {
+      watch.close();
+    }
+  }
+
+  async function pumpWhileCurrent(threadId, turnId, deadline, phase, checkProposal, signal) {
     for (;;) {
-      if (checkProposal) checkProposal();
-      const activity = await receiveBoundActivity(threadId, turnId, deadline);
-      if (checkProposal) checkProposal();
+      signal.throwIfAborted();
+      checkProposal();
+      const activity = await receiveBoundActivity(threadId, turnId, deadline, signal);
+      signal.throwIfAborted();
+      checkProposal();
       if (activity?.type === 'terminal') {
         const terminal = immutable(activity.terminal);
         if (forecast && phase === 'handoff-target') receiverTerminal = terminal;
@@ -457,12 +504,14 @@ function createSession(options, restoreMode = false) {
       } else {
         const ownerContext = {threadId, turnId, scopeRef, deadline, phase};
         const body = requestBody(await callOwner(bound.ownerRequest,
-          [nativeRequest, ownerContext], deadline, 'ownerRequest'));
-        if (checkProposal) checkProposal();
+          [nativeRequest, ownerContext], deadline, 'ownerRequest', signal));
+        signal.throwIfAborted();
+        checkProposal();
         await Reflect.apply(bound.respond, undefined, [nativeRequest, body, deadline]);
       }
       ensureBindings();
-      if (checkProposal) checkProposal();
+      signal.throwIfAborted();
+      checkProposal();
       state = {...state, pendingRequest: null};
     }
   }
@@ -704,9 +753,7 @@ function createSession(options, restoreMode = false) {
       const {releasedRecord, ...transfer} = await handoff(plan, {
         transport: {...handoffTransport, waitTerminal: (thread, turn, until) =>
           pumpHandoffTerminal(thread, turn, until, 'handoff-target', checkCurrent)},
-        recorder: {begin: (id, digest, initial) =>
-          Reflect.apply(bound.beginFromScope, undefined, [id, digest, initial, scope]),
-          compareAndSet: bound.compareAndSet, read: bound.readRecord},
+        recorder: scopedRecorder(scope),
         verify: (stage, facts, until) =>
           Reflect.apply(bound.verify, undefined, [stage, immutable({...facts, ownerDecision: observation}), until]),
       }, {ownerDecision: observation, assertCurrent: checkCurrent});
@@ -844,10 +891,19 @@ function createSession(options, restoreMode = false) {
             if (state.transferCount !== 0) throw new Error('source session handoff proposal is already used');
             validateProposalRequest(nativeRequest,
               {source: {threadId: sourceThreadId, turnId}}, bound);
+            const sourceScope = await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
+              'source-scope-before-proposal');
             const resolverContext = {threadId: sourceThreadId, turnId, scopeRef,
               deadlineMs: budget.wallDeadlineMs};
-            const rawPlan = await callOwner(bound.planResolver,
-              [nativeRequest, resolverContext], budget.monotonicDeadline, 'planResolver');
+            const checkRequest = checkedGuard(Reflect.apply(bound.proposalGuard, undefined, [nativeRequest]));
+            const resolving = Reflect.apply(bound.watchActivity, undefined, [checkRequest]);
+            let rawPlan;
+            try {
+              rawPlan = await callOwner(bound.planResolver, [nativeRequest, resolverContext],
+                budget.monotonicDeadline, 'planResolver', resolving.signal);
+              resolving.signal.throwIfAborted();
+              checkRequest();
+            } finally { resolving.close(); }
             if (plainObject(rawPlan) && Object.hasOwn(rawPlan, 'decision')) {
               const decision = immutable(rawPlan);
               if (Object.keys(decision).sort().join('|') !== 'decision|reason|sourceRef' ||
@@ -860,6 +916,7 @@ function createSession(options, restoreMode = false) {
               // Unknown callbacks, lost ownership and uncertain sends still lock.
               await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
                 'source-scope-before-decline');
+              checkRequest();
               state = {...state, phase: 'handoff-decline-pending'};
               const payload = immutable({code: 'HANDOFF_DECLINED', accepted: false,
                 ...decision});
@@ -873,8 +930,22 @@ function createSession(options, restoreMode = false) {
             }
             const plan = validatePlanForRun(rawPlan, sourceThreadId, turnId, scopeRef,
               budget.wallDeadlineMs);
-            const current = deadline => callOwner(bound.current, [{nativeRequest, sourceThreadId,
-              turnId, scopeRef, deadline}], Math.min(deadline, budget.monotonicDeadline), 'current');
+            await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
+              'source-scope-after-proposal');
+            checkRequest();
+            const current = async deadline => {
+              const facts = immutable(await callOwner(bound.current, [{nativeRequest, sourceThreadId,
+                turnId, scopeRef, deadline}], Math.min(deadline, budget.monotonicDeadline), 'current'));
+              // The proposal ledger binds four identifiers. A forecast reader can
+              // also report pause and pending input. Never project a veto away.
+              if (!plainObject(facts) || ((forecast || Object.hasOwn(facts, 'paused') ||
+                  Object.hasOwn(facts, 'pendingInputSha256')) && facts.paused !== false) ||
+                  (Object.hasOwn(facts, 'pendingInputSha256') && facts.pendingInputSha256 !== null)) {
+                throw new Error('proposal cannot proceed with paused, unknown or pending source input');
+              }
+              const {paused, pendingInputSha256, ...identity} = facts;
+              return identity;
+            };
             const nativeChannel = Reflect.apply(bound.proposalChannel, undefined, [nativeRequest, current]);
             if (!plainObject(nativeChannel) ||
                 Object.keys(nativeChannel).sort().join('|') !== 'current|respond|subscribe' ||
@@ -909,10 +980,11 @@ function createSession(options, restoreMode = false) {
               get respond() { return nativeChannel.respond === respond ? respondAndPump : nativeChannel.respond; },
             };
             state = {...state, phase: 'handoff-running', transferCount: 1};
-            const handoff = await runHandoffProposal(plan, {
-              transport: handoffTransport, recorder: handoffRecorder, verify: bound.verify,
+            const {releasedRecord, ...handoff} = await runHandoffProposal(plan, {
+              transport: handoffTransport, recorder: scopedRecorder(sourceScope), verify: bound.verify,
             }, nativeRequest, channel);
-            return await finishTransfer(handoff, sourceThreadId, turnId, budget);
+            adoptionSourceGuard?.();
+            return await finishTransfer(handoff, sourceThreadId, turnId, budget, undefined, releasedRecord);
           }
           const ownerContext = {threadId: sourceThreadId, turnId, scopeRef,
             deadline: budget.monotonicDeadline};

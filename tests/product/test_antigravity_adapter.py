@@ -1152,6 +1152,179 @@ async function scenario(mode) {
         result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_connection_recovery_requires_exact_replay_and_preserves_the_original_clock(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {sourceTurn} = require(process.argv[2]);
+const {performance} = require('node:perf_hooks');
+const msg = text => ({sessionId:'author',prompt:[{type:'text',text}]});
+const event = (sessionUpdate, data) => ({sessionId:'author',update:{sessionUpdate,...data}});
+const part = (kind,text) => event(kind+'_message_chunk',{content:{type:'text',text}});
+const usage = (used=50) => event('usage_update',{used,size:100});
+async function test(mode) {
+  const original='Draft only. No tools. Tuesday.', correction='Move to Friday. Keep everything else.';
+  const answer='Tuesday ✨ 🛶';
+  let state = {taskId:'draft',sourceId:'author',turnId:'one',owner:'author',revision:0,transfer:null,
+    originals:[{id:'a',text:original}],progress:'Draft underway',next:'Draft.',after:'Review.',
+    budget:{next:20,anticipated:10,reserve:10,sourceRef:'review'},
+    route:{authorityRef:'private',cwd:process.cwd(),textOnly:true,version:'1.6.5',
+      model:'candidate',mode:'default',excluded:[]}};
+  const session={sessionId:'author',models:{currentModelId:'writer-high'},modes:{currentModeId:'default'},
+    configOptions:['model','mode','thought_level'].map((category,i) =>
+      ({category,currentValue:['writer','default','high'][i]}))};
+  const origin={connectionId:'old',version:'1.6.5',cwd:process.cwd(),session};
+  const entry={taskId:'draft',sessionId:'author',turnId:'one',originalId:'a',timeoutMs:5000,origin};
+  if(mode==='unbound')delete entry.origin;
+  let beforeNotify, loadNotify, loads=0, prompts=[], checks=0, opened=0;
+  const controller=new AbortController();
+  const io={
+    async read(){return state},
+    async compareAndSet(before,next) {
+      assert.deepEqual(before,state); state=next;
+      if(mode==='after-cas' && state.turnId==='two') loadNotify(usage());
+      return true;
+    },
+    async reviewReconnect({stage,binding,record,signal}) {
+      assert.ok(!signal.aborted);assert.deepEqual(record,state);
+      assert.equal(stage,checks++===0?'before-load':'after-load');
+      assert.equal(binding.revision,record.revision);assert.equal(binding.taskId,'draft');
+      assert.equal(binding.authorityRef,'private');assert.equal(binding.sourceId,'author');
+      assert.equal(binding.previousConnectionId,'old');assert.equal(binding.connectionId,'new');
+      assert.equal(binding.turnId,'one');assert.deepEqual(binding.window,{used:50,size:100});
+      if (record.originals.length===2) {
+        assert.equal(binding.unanswered.originalId,'b');
+        assert.equal(typeof binding.unanswered.request,'string');
+      } else assert.equal(binding.unanswered,null);
+      if(mode==='later-stop' && stage==='after-load') state={...state,paused:true,revision:state.revision+1};
+      if(mode==='mutate' && stage==='after-load')binding.revision++;
+      return {binding,stage,priorClosed:mode!=='old-active',exclusive:mode!=='peer',paused:false,
+        pendingEffects:mode==='pending',evidence:'owner-'+stage,
+        lineageRef:mode==='rollback'?'':mode==='lineage'&&stage==='after-load'?'replaced':'chain',
+        unanswered:mode==='sent'?'unknown':binding.unanswered?'never-dispatched':'none',
+        ...(stage==='after-load' && mode!=='no-current' ? {capacityRef:'current-accounting'}:{})};
+    },
+    async reviewCorrection({before,record,pendingRequest}){
+      return {taskId:'draft',sourceId:'author',turnId:'one',decision:'allow',paused:false,pendingRequest,
+        previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
+        receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'?20:8,
+        remainingTokens:0,sourceRef:'bound'}};
+    },
+    async open(){ opened++;throw Error('controlled unavailable receiver'); }
+  };
+  if(mode==='no-review')delete io.reviewReconnect;
+  const old={connectionId:'old',async request(method,p,opts) {
+    assert.equal(method,'session/prompt');assert.deepEqual(p,msg(original));
+    assert.ok(opts.claimDispatch(state,p));prompts.push(p.prompt[0].text);
+    beforeNotify=opts.onUpdate;
+    beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
+    beforeNotify(usage());return {stopReason:'end_turn'};
+  }};
+  const fresh={connectionId:mode==='same'?'old':'new',version:mode==='version'?'1.6.6':'1.6.5',
+    cwd:mode==='workspace'?process.cwd()+'-elsewhere':process.cwd(),loadSession:mode!=='resume',
+    async request(method,p,opts){
+      if(method==='session/prompt'){
+        assert.deepEqual(p,msg(correction));
+        if(mode==='after-claim')beforeNotify(usage());
+        if(!opts.claimDispatch(state,p))throw Error('declined');
+        prompts.push(p.prompt[0].text); opts.onUpdate(part('agent','Friday'));opts.onUpdate(usage(60));
+        return {stopReason:'end_turn'};
+      }
+      assert.equal(method,'session/load');
+      assert.deepEqual(p,{cwd:process.cwd(),sessionId:'author',mcpServers:[]});
+      loadNotify=opts.onUpdate;
+      if(mode==='old-late')beforeNotify(usage());
+      if(mode==='changed')state={...state,revision:state.revision+1};
+      if(mode==='early')opts.onLoaded(session);
+      if(mode==='outgoing')p.cwd='changed';
+      if(!opts.claimDispatch(state,p))throw Error('declined');
+      loads++;
+      if(mode==='lost')throw Error('load reply lost');
+      if(mode==='abort')controller.abort();
+      if(mode==='reverse')loadNotify(part('agent',answer));
+      if(mode!=='no-user')loadNotify(part('user',mode==='wrong-user'?'altered':original));
+      if(mode==='duplicate')loadNotify(part('user',original));
+      if(mode==='tool')loadNotify(event('tool_call',{}));
+      loadNotify(event('agent_thought_chunk',{}));
+      if(mode!=='no-answer')loadNotify(part('agent',mode==='wrong-answer'?'other':answer));
+      const ack=structuredClone(session);
+      if(mode==='foreign')ack.sessionId='peer';
+      if(mode==='model')ack.models.currentModelId='other';
+      if(mode==='option')ack.configOptions[2].currentValue='low';
+      if(mode==='mode')ack.modes.currentModeId='other';
+      if(mode==='early-usage')loadNotify(usage());
+      if(mode!=='no-ack')opts.onLoaded(ack);
+      if(mode==='dupe-ack')opts.onLoaded(ack);
+      if(mode==='late-content')loadNotify(part('agent','extra'));
+      if(mode==='foreign-event')loadNotify({...usage(),sessionId:'peer'});
+      if(mode!=='no-usage')loadNotify(usage(mode==='different'?49:50));
+      if(mode==='double-usage')loadNotify(usage());
+      if(mode==='changed-ack')ack.modes.currentModeId='changed';
+      return ack;
+    }
+  };
+  const handler=sourceTurn(entry,old,io);
+  const first=await handler(msg(original));assert.equal(first.continuity.state,'stay');
+  if(mode==='expired')Object.defineProperty(performance,'now',{configurable:true,value:()=>1e12});
+  if(mode==='pause')state={...state,revision:state.revision+1,paused:true};
+  const append=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'b',text:correction}]};
+  const next=()=>handler.next({turnId:'two',originalId:'b'},msg(correction));
+  const registered=['pending-correction','sent','replaced','rewound','pending-progress'].includes(mode);
+  if(registered)append();
+  if(mode==='rewound')state={...state,revision:state.revision+1};
+  if(mode==='multiple'){append();state.originals.push({id:'c',text:'One more update.'})}
+  if(mode==='old-stopped')beforeNotify(usage());
+  const pending=handler.reconnect(fresh,{signal:controller.signal});
+  assert.equal((await handler.reconnect(fresh)).state,'hold');
+  assert.equal((await next()).continuity.state,'hold');
+  const restored=await pending;
+  if(mode==='expired')delete performance.now;
+  assert.deepEqual(prompts,[original]);assert.ok(loads<=1);
+  if(['unbound','resume','workspace','version','same','old-active','peer','pending','no-review',
+    'old-late','pause','old-stopped','expired','outgoing','changed','early','rollback','sent',
+    'multiple'].includes(mode))assert.equal(loads,0);
+  if(mode==='multiple')assert.equal(checks,0);
+  const good=['ok','pending-correction','late','after-cas','after-claim','tight','replaced',
+    'rewound','pending-progress','client-changed'].includes(mode);
+  assert.equal(restored.state,good?'restored':'hold',JSON.stringify(restored));
+  if(good) {
+    assert.equal(checks,2);assert.equal(loads,1);
+    if(mode==='late')loadNotify(usage());
+  }
+  if(!registered && mode!=='multiple')append();
+  if(mode==='replaced')state={...state,revision:state.revision+1,next:'Different work.'};
+  if(mode==='rewound')state={...state,revision:state.revision-1};
+  if(mode==='pending-progress')state={...state,revision:state.revision+1,progress:'Draft checked.'};
+  if(mode==='client-changed')fresh.connectionId='unknown';
+  const result=await next();
+  if(mode==='ok'||mode==='pending-correction'||mode==='pending-progress'){
+    assert.equal(result.continuity.state,'stay',JSON.stringify(result));
+    assert.equal(state.sourceRequest.reconnect.connectionId,'new');
+    assert.equal(state.sourceRequest.reconnect.capacityRef,'current-accounting');
+    assert.deepEqual(prompts,[original,correction]);
+  }else{
+    assert.equal(result.continuity.state,'hold');assert.deepEqual(prompts,[original]);
+  }
+  assert.equal((await handler.reconnect(fresh)).state,'hold');
+  assert.equal((await next()).continuity.state,'hold');
+  assert.equal((await sourceTurn(entry,old,io).reconnect(fresh)).state,'hold');
+  assert.ok(loads<=1);
+}
+(async()=>{
+  for(const m of ['ok','pending-correction','unbound','resume','workspace','version','same','old-active',
+    'peer','pending','no-review','old-late','pause','old-stopped','expired','outgoing','changed','early',
+    'foreign','model','mode','option','reverse','duplicate','no-user','no-answer','wrong-user','wrong-answer',
+    'tool','early-usage','no-ack','dupe-ack','late-content','foreign-event','no-usage','different','double-usage',
+    'changed-ack','lost','abort','later-stop','no-current','mutate','late','after-cas','after-claim','tight',
+    'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed']){
+    try{await test(m)}catch(e){console.error(m,e);process.exitCode=1}
+  }
+})();
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True,
+                                text=True, timeout=20, encoding='utf-8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_pre_invocation_hook_uses_only_host_signals_without_replaying_private_input(self):
         hooks = json.loads((self.package / "hooks.json").read_bytes())
         self.assertEqual(hooks, {"accord-continuity": {"PreInvocation": [

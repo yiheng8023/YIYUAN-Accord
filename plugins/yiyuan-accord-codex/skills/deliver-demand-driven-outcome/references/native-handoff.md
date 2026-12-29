@@ -567,6 +567,21 @@ not prove model compliance or renewed permission. `current(context)` returns
 current scope/authority/state/writer references, and `verify` retains the core's
 independent stage-by-stage contract. The session supplies no semantic verdict.
 
+Bind the writer, scope, input and authority to the same current revision.
+A paused record, an outstanding effect or a changed writer token blocks
+new work. Keep the checks active while the owner decides, the receiver
+answers and the controller records the release. A source queue change can
+invalidate the old decision without telling us what the user now wants.
+Read the new input before interpreting it. Keep acknowledgements for any
+work or unsubscribe request that already reached the server.
+
+If the connection can still prove the exact target turn is running and
+belongs to this transfer, the controller can request one interruption and
+check its terminal event. Never interrupt a replacement turn. An interrupted
+turn may already have changed the destination. Reconcile its effects and
+writer against the native receipts before further use. When the connection
+cannot confirm the outcome, keep it unknown and preserve the request.
+
 Other server requests go to `ownerRequest(request, context)`, which returns
 exactly `{result}` or `{error}` according to the owner's authority. Contexts carry
 a deadline and cancellation signal; callback timeout does not forcibly terminate

@@ -292,6 +292,10 @@ function validateInterfaces(dependencies) {
   if (typeof transport.request !== 'function' || typeof transport.waitTerminal !== 'function') {
     throw new TypeError('transport request and waitTerminal callbacks are required');
   }
+  if (('targetTurnState' in transport || 'waitStopped' in transport) &&
+      (typeof transport.targetTurnState !== 'function' || typeof transport.waitStopped !== 'function')) {
+    throw new TypeError('target observation requires independent terminal readback');
+  }
   if (!plainObject(recorder) || typeof recorder.begin !== 'function' ||
       typeof recorder.compareAndSet !== 'function') {
     throw new TypeError('recorder begin and compareAndSet callbacks are required');
@@ -604,9 +608,11 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
   const callbackBinding = {
     request: transport.request,
     waitTerminal: transport.waitTerminal,
+    targetTurnState: transport.targetTurnState,
+    waitStopped: transport.waitStopped,
     begin: recorder.begin,
     compareAndSet: recorder.compareAndSet,
-    releaseRead: ownerDecision ? recorder.read : undefined,
+    releaseRead: ownerDecision || transport.targetTurnState ? recorder.read : undefined,
     verify,
   };
   const transferId = plan.transferId;
@@ -678,15 +684,17 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     return source;
   }
 
-  function ensureBinding(name) {
-    if (proposalChannelCheck) proposalChannelCheck();
+  function ensureBinding(name, observeOrStop = false) {
+    if (proposalChannelCheck) proposalChannelCheck(observeOrStop);
     if (transport.connectionId !== connectionBinding.connectionId ||
         transport.hostVersion !== connectionBinding.hostVersion ||
         transport.request !== callbackBinding.request ||
         transport.waitTerminal !== callbackBinding.waitTerminal ||
+        transport.targetTurnState !== callbackBinding.targetTurnState ||
+        transport.waitStopped !== callbackBinding.waitStopped ||
         recorder.begin !== callbackBinding.begin ||
         recorder.compareAndSet !== callbackBinding.compareAndSet ||
-        (ownerDecision && recorder.read !== callbackBinding.releaseRead) ||
+        ((ownerDecision || callbackBinding.targetTurnState) && recorder.read !== callbackBinding.releaseRead) ||
         rawDependencies.verify !== callbackBinding.verify) {
       bindingCertain = false;
       fail('HOST_BINDING_CHANGED', `${name} host/controller binding changed`, {
@@ -727,7 +735,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         checkOwnerBasis('begin');
         return Reflect.apply(callbackBinding.begin, undefined, [transferId, planDigest, initial]);
       }, workDeadlineMs, 'recorder.begin');
-      ensureBinding('begin');
+      ensureBinding('begin', true);
       ensureWork('begin');
     } catch (cause) {
       if (ownerFault && cause === ownerFault) throw cause;
@@ -783,15 +791,18 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     const snap = immutable({...next, scopeRef: plan.scopeRef,
       writerThreadId: next.writerThreadId, expectedLease, observedLease: lease});
     let result;
+    // The native start has already happened. Its identity must survive a
+    // veto in the same batch, without admitting a new turn or writer.
+    const startReceipt = ['target-started', 'intake-started', 'continuation-started'].includes(next.phase);
+    ensureBinding(`record:${next.phase}`, useRecovery || startReceipt);
     try {
-      ensureBinding(`record:${next.phase}`);
       result = await bounded(() => {
         if (next.phase === 'writer-transferred' || next.phase === 'source-subscription-released') {
           checkOwnerBasis(next.phase);
         }
         return Reflect.apply(callbackBinding.compareAndSet, undefined, [transferId, revision, snap, expectedLease]);
       }, deadline, 'recorder.compareAndSet');
-      ensureBinding(`record:${next.phase}`);
+      ensureBinding(`record:${next.phase}`, true);
       before(deadline, `record:${next.phase}`, transferId);
     } catch (cause) {
       if (ownerFault && cause === ownerFault) throw cause;
@@ -840,30 +851,40 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     }
     const deadline = recovery ? recoveryDeadlineMs : workDeadlineMs;
     before(deadline, effectStage, transferId);
-    if (mutating && !ownerGuard) nativeMutation = true;
     const plannedEffect = mutating ? immutable({method, params}) : null;
-    if (plannedEffect && !ownerGuard) unresolvedEffect = plannedEffect;
+    let issued = false;
     try {
-      ensureBinding(effectStage);
+      ensureBinding(effectStage, recovery);
       const value = await bounded(
         () => {
-          checkOwnerBasis(effectStage);
-          if (plannedEffect && ownerGuard) {
+          ensureBinding(effectStage, recovery);
+          if (recovery && callbackBinding.targetTurnState) {
+            // Only a targeted stop may outlive the invalidated business
+            // decision. Recheck after the intent CAS, at native dispatch.
+            if (method !== 'turn/interrupt' || params.threadId !== targetThreadId ||
+                params.turnId !== targetTurnId || !activeTarget()) {
+              fail('TARGET_CONTROL_UNCONFIRMED', 'no confirmed target for interruption', {
+                stage: effectStage, transferId, reconciliationRequired: true});
+            }
+          } else checkOwnerBasis(effectStage);
+          if (plannedEffect) {
             nativeMutation = true;
             unresolvedEffect = plannedEffect;
           }
+          issued = true;
           return Reflect.apply(callbackBinding.request, undefined, [method, immutable(params), deadline]);
         },
         deadline, `transport.request:${method}`);
       before(deadline, effectStage, transferId);
-      ensureBinding(effectStage);
+      // Keep the actual receipt even when the source changed in flight.
+      ensureBinding(effectStage, true);
       const result = immutable(value);
       if (plannedEffect) unresolvedEffect = null;
       return result;
     } catch (cause) {
       if (ownerFault && cause === ownerFault) throw cause;
       const requestRef = nativeRequestReference(cause, method, connectionBinding);
-      if (mutating) {
+      if (mutating && issued) {
         nativeRequestUnresolved = true;
         if (requestRef) unresolvedEffect = immutable({...plannedEffect, requestRef});
       }
@@ -883,13 +904,14 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     before(deadline, waitStage, transferId);
     let value;
     try {
-      ensureBinding(waitStage);
+      ensureBinding(waitStage, recovery);
+      const wait = recovery && callbackBinding.waitStopped || callbackBinding.waitTerminal;
       value = immutable(await bounded(
-        () => Reflect.apply(callbackBinding.waitTerminal, undefined,
+        () => Reflect.apply(wait, undefined,
           [threadId, turnId, deadline]),
         deadline, 'transport.waitTerminal'));
       before(deadline, waitStage, transferId);
-      ensureBinding(waitStage);
+      ensureBinding(waitStage, recovery);
     } catch (cause) {
       if (cause instanceof CarrierHandoffError) throw cause;
       throw new CarrierHandoffError('TERMINAL_OUTCOME_UNKNOWN', `${waitStage} failed`, {
@@ -947,25 +969,41 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     return result;
   }
 
+  function activeTarget() {
+    const observed = Reflect.apply(callbackBinding.targetTurnState, undefined,
+      [targetThreadId, targetTurnId]);
+    if (observed?.terminal) {
+      exactTerminal(observed.terminal, targetThreadId, targetTurnId, 'recovery:target-observation', transferId);
+      targetTurnTerminal = true;
+    }
+    return !targetTurnTerminal && observed?.active === true;
+  }
+
   async function bestEffortTargetStop() {
     if (!recorderCertain || !bindingCertain) {
       return {attempted: false, recorderCertain, bindingCertain};
     }
-    try { checkOwnerBasis('recovery:binding'); }
-    catch (_) { return {attempted: false, ownerBasisChanged: true}; }
-    try { ensureBinding('recovery:binding'); }
+    if (!callbackBinding.targetTurnState) {
+      try { checkOwnerBasis('recovery:binding'); }
+      catch (_) { return {attempted: false, ownerBasisChanged: true}; }
+    }
+    try { ensureBinding('recovery:binding', true); }
     catch (_) { return {attempted: false, recorderCertain, bindingCertain: false}; }
     if (nativeRequestUnresolved || !targetThreadId || !targetTurnId || targetTurnTerminal ||
         performance.now() >= recoveryDeadlineMs) {
       return {attempted: false, unresolvedNativeRequest: nativeRequestUnresolved};
     }
-    const recovery = {attempted: true, threadId: targetThreadId, turnId: targetTurnId};
+    const recovery = {attempted: false, threadId: targetThreadId, turnId: targetTurnId};
     try {
+      if (callbackBinding.targetTurnState && !activeTarget()) {
+        return {...recovery, terminalObserved: targetTurnTerminal, targetControlUnconfirmed: !targetTurnTerminal};
+      }
       if (recorderCertain && revision !== null) {
         await record({...recordState, phase: 'reconciliation-required', sourceRecovery: 'retained',
           pendingEffect: {method: 'turn/interrupt', threadId: targetThreadId, turnId: targetTurnId}}, true);
       }
       ensureRecovery('recovery:target-interrupt');
+      recovery.attempted = true;
       recovery.interrupt = await request('turn/interrupt',
         {threadId: targetThreadId, turnId: targetTurnId}, 'recovery:target-interrupt', true, true);
       recovery.terminal = await waitTerminal(targetThreadId, targetTurnId,
@@ -977,6 +1015,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
             turnId: targetTurnId, terminalObserved: true}}, true);
       }
     } catch (error) {
+      if (error.code === 'TARGET_CONTROL_UNCONFIRMED') recovery.attempted = false;
       recovery.error = errorData(error);
     }
     return immutable(recovery);
@@ -1398,6 +1437,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     // during the commit or its readback must retain the native release receipt
     // and can only correct the revision and lease actually acknowledged.
     checkOwnerBasis('release:committed');
+    ensureBinding('release:committed');
     let releasedRecord;
     if (callbackBinding.releaseRead) {
       releasedRecord = immutable(await bounded(() => Reflect.apply(callbackBinding.releaseRead,
@@ -1408,7 +1448,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
           releasedRecord.state?.transferId !== transferId || releasedRecord.state?.planDigest !== planDigest ||
           releasedRecord.state?.writerThreadId !== targetThreadId || releasedRecord.state?.pendingEffect !== null ||
           releasedRecord.state?.phase !== 'source-subscription-released' ||
-          canonical(releasedRecord.state?.ownerDecision) !== canonical(ownerDecision)) {
+          canonical(releasedRecord.state?.ownerDecision ?? null) !== canonical(ownerDecision)) {
         fail('RELEASE_RECORD_CHANGED', 'released transfer readback differs from the acknowledged record',
           {stage: 'release:readback', transferId, reconciliationRequired: true});
       }
@@ -1583,19 +1623,23 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     }
     // Only two correlated receipts are retained. The owning receiver continues
     // pumping RPC replies and keeps the original ordered journal independently.
-    let toolCompleted = null, sourceTerminal = null, fault = null, boundRequest;
+    let toolCompleted = null, sourceTerminal = null, fault = null, boundRequest, sourceVeto;
     let responseStarted = false, accepting = true, unsubscribe = null;
     let wake;
     const ready = new Promise(resolve => { wake = resolve; });
     const channelError = (code, message) => new CarrierHandoffError(code, message, {
       stage: 'proposal-channel', transferId, reconciliationRequired: true,
     });
-    function checkChannelCallbacks() {
+    function checkChannelCallbacks(observeOrStop = false) {
       if (Object.keys(callbacks).some(key => callbacks[key] !== channel[key])) {
         bindingCertain = false;
         throw channelError('PROPOSAL_CHANNEL_CHANGED', 'proposal channel callbacks changed');
       }
-      if (fault) { bindingCertain = false; throw fault; }
+      if (fault) {
+        if (fault !== sourceVeto || !callbackBinding.targetTurnState) bindingCertain = false;
+        else if (observeOrStop) return;
+        throw fault;
+      }
     }
     function checkChannel() {
       if (!accepting) throw fault || channelError('PROPOSAL_CHANNEL_CLOSED',
@@ -1621,7 +1665,8 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
           throw channelError('PROPOSAL_EVENT_BINDING_CHANGED', 'proposal event connection differs');
         }
         if (!responseStarted || changed) {
-          throw channelError('PROPOSAL_SOURCE_CHANGED', 'source events do not belong to the queued response');
+          sourceVeto = channelError('PROPOSAL_SOURCE_CHANGED', 'source events do not belong to the queued response');
+          throw sourceVeto;
         }
         const event = immutable({method: envelope.method, params});
         if (canonical(event).length > MAX_TEXT) {
@@ -1669,10 +1714,11 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       checkChannel();
       // dispatch owns all existing receipt, CAS, semantic and recovery gates.
       result = await prepared.dispatch({toolCompleted, sourceTerminal, current});
+      checkChannel();
     } catch (error) {
       // Preparation/dispatch already preserve their own failures. Channel
       // failures retain the unanswered/uncertain tool response in the same log.
-      if (!prepared || dispatchStarted) failure = error;
+      if (!prepared || dispatchStarted && !result) failure = error;
       else {
         try { await handleFailure(error); } catch (retained) { failure = retained; }
       }

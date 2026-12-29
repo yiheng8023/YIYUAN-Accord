@@ -21,7 +21,7 @@ from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
-                        _INDEPENDENT_OBLIGATION_POLICY)
+                        _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches)
 
 
 DEVELOPMENT_FILE = "product/development.json"
@@ -969,6 +969,13 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
     for case, item in facts.items():
         if case not in accepted or not isinstance(item, dict):
             raise ValueError("applicability lacks an admitted case")
+        # Older graph-only records predate the cycle and context fields.
+        # Replaying a current report requires the same declaration and entry
+        # as initial admission, even when no derived finding is supplied.
+        if ("cycle" in contract and ("subject" in readback or "current" in item or pinned)
+                and not current_applicability_matches(contract, cases[case], item.get("current"),
+                                                      readback.get("subject"), packages[cases[case]["host"]])):
+            raise ValueError("applicability differs from the current subject, entry or definition")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
             raise ValueError("invalid contemporary review")

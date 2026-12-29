@@ -23,14 +23,13 @@ function check(condition, reason) {
 // The client owns the queue and store. In the same critical section as
 // the wire write it can check the current record and actual ACP parameters,
 // even if the read that admitted the request has since gone stale.
-async function dispatch(client, params, record, live, options) {
-  const {sessionId, prompt: [{text}]} = params;
+async function dispatch(client, params, record, live, options, method = 'session/prompt') {
+  const expected = structuredClone(params);
   let state = 'pending';
   function claimDispatch(current, outgoing) {
     if (state !== 'pending') return false;
     state = 'checking';
-    const allowed = same(current, record) &&
-      same(outgoing, {sessionId, prompt: [{type: 'text', text}]}) && live();
+    const allowed = same(current, record) && same(outgoing, expected) && live();
     if (state !== 'checking') return false;
     state = allowed ? 'claimed' : 'declined';
     return allowed;
@@ -43,7 +42,12 @@ async function dispatch(client, params, record, live, options) {
   }
   let result;
   try {
-    result = await client.request('session/prompt', params, {...options, claimDispatch, onUpdate});
+    const controls = {...options, claimDispatch, onUpdate};
+    if (options.onLoaded) controls.onLoaded = reply => {
+      if (state === 'claimed') options.onLoaded(reply);
+      else state = 'conflict';
+    };
+    result = await client.request(method, params, controls);
   } catch (error) {
     if (state === 'conflict') throw new Stop('dispatch-conflict');
     if (state === 'declined') throw new Stop('dispatch-declined');
@@ -188,6 +192,8 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
     // The caller can still finish its ordinary turn. No transfer is eligible.
   }
   let used, size, observedAt, answered = false, blocked = false, ended = false;
+  const hash = source.captureAnswer ? createHash('sha256') : null;
+  let length = 0;
   function update(params) {
     if (ended) { invalidated.abort(); return; }
     if (params?.sessionId !== sessionId || !params?.update) { blocked = true; return; }
@@ -203,7 +209,13 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
       used = undefined;
       if (u.sessionUpdate === 'agent_message_chunk') {
         if (u.content?.type !== 'text' || typeof u.content.text !== 'string') blocked = true;
-        else if (text(u.content.text)) answered = true;
+        else {
+          if (text(u.content.text)) answered = true;
+          if (hash) {
+            hash.update(u.content.text, 'utf16le');
+            length += u.content.text.length;
+          }
+        }
       }
     } else if (!['session_info_update', 'available_commands_update'].includes(u.sessionUpdate)) {
       // No ownership transfer over an unexamined tool call or mode change.
@@ -230,6 +242,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
       // this connection. A persisted request or caller-supplied count cannot
       // recreate the right to reuse the sample.
       keep({key, window, until, invalidated, cancelled, record: retained,
+        answer: hash ? {length, hash:hash.digest('hex')} : undefined,
         estimate: structuredClone(decision.correctionReview?.inputEstimate)});
     }
     return decision;
@@ -495,11 +508,133 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   return {state: 'continued', receiverId, transferId: record.transfer.id};
 }
 
+// Compare the effective session, not the catalog of other models. Never
+// recover a new controller from a stored count, a resume ID or a transcript.
+function selected(session) {
+  const options = {};
+  for (const {category, currentValue} of session?.configOptions ?? []) {
+    check(id(category) && id(currentValue) && !Object.hasOwn(options, category) &&
+      category !== '__proto__', 'source-settings-unconfirmed');
+    options[category] = currentValue;
+  }
+  const model = session?.models?.currentModelId;
+  const mode = session?.modes?.currentModeId;
+  check([session?.sessionId, model, mode, options.model, options.mode, options.thought_level].every(id),
+    'source-settings-unconfirmed');
+  return {sessionId: session.sessionId, model, mode, options};
+}
+
+// The client delivers onLoaded at the exact reply boundary and keeps
+// listening through the following usage update. Never store replay text.
+// UTF-16 code units also match across chunks that split a surrogate pair.
+function watchLoad(prior, settings) {
+  const {invalidated, key, window, answer} = prior;
+  const original = key.claimed.originals[0].text;
+  const hash = createHash('sha256');
+  let offset = 0, length = 0, replying = false, loaded = false, counted = false, done = false;
+  const invalid = () => invalidated.abort();
+  function onUpdate(params) {
+    if (done || params?.sessionId !== key.sessionId || !params.update) return invalid();
+    const {sessionUpdate: kind, content, used, size} = params.update;
+    if (loaded) {
+      if (['available_commands_update', 'session_info_update'].includes(kind)) return;
+      if (counted || kind !== 'usage_update' || used !== window.used || size !== window.size) return invalid();
+      counted = true;
+      return;
+    }
+    if (kind === 'agent_thought_chunk' && offset === original.length && !length) {
+      replying = true;
+      return;
+    }
+    if (content?.type !== 'text' || typeof content.text !== 'string' || !content.text.length) return invalid();
+    if (kind === 'user_message_chunk' && !replying && original.startsWith(content.text, offset)) {
+      offset += content.text.length;
+    } else if (kind === 'agent_message_chunk' && offset === original.length) {
+      replying = true;
+      length += content.text.length;
+      if (length > answer.length) return invalid();
+      hash.update(content.text, 'utf16le');
+    } else invalid();
+  }
+  function onLoaded(result) {
+    if (done || loaded || !length || length !== answer.length || hash.digest('hex') !== answer.hash ||
+      !same(settings, selected(result))) return invalid();
+    loaded = true;
+  }
+  function finish(result) {
+    done = true;
+    check(loaded && counted && !invalidated.signal.aborted && same(settings, selected(result)),
+      'replay-unconfirmed');
+  }
+  return {onUpdate, onLoaded, finish};
+}
+
+async function recoverSource(origin, old, fresh, prior, io, cancelled) {
+  const {key, window, until, invalidated, record: ended} = prior;
+  check(prior.answer && origin && !prior.reconnect && key.claimed.originals.length === 1 &&
+    id(origin.connectionId) && old.connectionId === origin.connectionId && id(origin.version) &&
+    id(fresh?.connectionId) && fresh.connectionId !== origin.connectionId && fresh.loadSession === true &&
+    fresh.version === origin.version && text(origin.cwd) && path.isAbsolute(origin.cwd) &&
+    fresh.cwd === origin.cwd && typeof io.reviewReconnect === 'function', 'source-reconnect-unavailable');
+  const settings = selected(origin.session);
+  check(settings.sessionId === key.sessionId, 'source-changed');
+  const connectionId = fresh.connectionId;
+  const connected = () => fresh.connectionId === connectionId && fresh.cwd === origin.cwd &&
+    fresh.version === origin.version;
+  return withinWindow(until, async (deadline, current) => {
+    const signal = AbortSignal.any([deadline, invalidated.signal, cancelled]);
+    const active = () => current() && !signal.aborted && connected();
+    check(active(), 'source-or-request-changed');
+    const record = structuredClone(await io.read({signal}));
+    validate(record, key);
+    check(active() && record.owner === key.sessionId && record.transfer === null &&
+      (same(ended, record) || progressOnly(ended, record) ||
+      correction({...ended, progress: record.progress}, record)), 'source-changed');
+    // A replay cannot distinguish a clean disconnect from rollback after
+    // an uncertain dispatch. The owner must retain the original outbound
+    // history independently and attest the same revision on both sides.
+    check(record.originals.length <= 2, 'recheck-latest-input');
+    const pending = record.originals[1];
+    const unanswered = pending ? {originalId: pending.id, request: digest(pending.text)} : null;
+    const binding = {taskId:key.taskId, sourceId:key.sessionId, turnId:key.turnId,
+      authorityRef:record.route.authorityRef, revision:record.revision, request:key.sourceRequest.request,
+      previousConnectionId:origin.connectionId, connectionId, version:origin.version, cwd:origin.cwd,
+      settings, window, unanswered};
+    async function review(stage) {
+      check(active(), 'source-or-request-changed');
+      const result = structuredClone(await io.reviewReconnect({stage, signal,
+        binding:structuredClone(binding), record:structuredClone(record)}));
+      check(active() && result?.stage === stage && same(result.binding, binding) &&
+        result.priorClosed === true && result.exclusive === true && result.paused === false &&
+        text(result.lineageRef) && result.unanswered === (pending ? 'never-dispatched' : 'none') &&
+        result.pendingEffects === false && text(result.evidence), 'reconnect-review-required');
+      check(same(record, await io.read({signal})) && active(), 'source-changed');
+      return result;
+    }
+    const before = await review('before-load');
+    const observer = watchLoad(prior, settings);
+    const params = {sessionId:key.sessionId, cwd:origin.cwd, mcpServers:[]};
+    const reply = await dispatch(fresh, params, record, active, {signal,
+      sourceGuard:structuredClone(binding), onLoaded:observer.onLoaded, onUpdate:observer.onUpdate}, 'session/load');
+    observer.finish(reply);
+    const after = await review('after-load');
+    check(active() && before.lineageRef === after.lineageRef, 'source-changed');
+    check(text(after.capacityRef), 'current-capacity-required');
+    // Anchor next to what was just confirmed, including an already
+    // registered input. Comparing only to the first answer would permit a
+    // replacement task or earlier revision to slip through as a new edit.
+    return {connected, record, reconnect:{connectionId, previousConnectionId:origin.connectionId,
+      revision:record.revision, lineageRef:after.lineageRef, unanswered,
+      before:before.evidence, after:after.evidence, capacityRef:after.capacityRef}};
+  }, true);
+}
+
 // For an existing text client, handle the ordinary request itself. Reserve
 // that dispatch exactly once, even across caller restarts. The client still
 // enforces the task's writer fence and its own request deadline on the wire.
 function sourceTurn(source, client, io) {
   const {taskId, sessionId, timeoutMs} = source;
+  const origin = source.origin ? structuredClone(source.origin) : null;
   const first = {turnId: source.turnId, originalId: source.originalId};
   let started = false, previous;
   const turns = new Set();
@@ -531,6 +666,7 @@ function sourceTurn(source, client, io) {
       sourceRequest.previous = {turnId: old.turnId, originalId: old.originalId, request: old.request};
       sourceRequest.inputReview = inputReview;
       sourceRequest.window = prior.window;
+      if (prior.reconnect) sourceRequest.reconnect = structuredClone(prior.reconnect);
       // After this send the next native terminal usage includes this input.
       // Carry forward only the amount that the reviewer still expects.
       budget = {...budget, anticipated: inputReview.inputEstimate.remainingTokens,
@@ -548,8 +684,9 @@ function sourceTurn(source, client, io) {
     // limits registration and dispatch, not the new request's wire lifetime.
     const signal = prior ? AbortSignal.any([prior.invalidated.signal, cancelled]) : cancelled;
     const {turnId, sourceRequest} = claimed;
-    const observer = observeSource({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal: cancelled},
-      io, claimed, snapshot => { previous = snapshot; }, prior?.invalidated);
+    const observer = observeSource({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal: cancelled,
+      captureAnswer: !!origin && !prior && origin.connectionId === client.connectionId},
+      io, claimed, snapshot => { previous = {...snapshot, connected:prior?.connected}; }, prior?.invalidated);
     // Check after reservation cleanup and observer setup. The client must
     // use this revision in its local writer fence at the actual wire send.
     const sourceGuard = {taskId, sourceId: sessionId, turnId, revision: claimed.revision,
@@ -559,7 +696,8 @@ function sourceTurn(source, client, io) {
       io.read({signal: AbortSignal.any([signal, deadline])}), false) : await io.read({signal});
     check(same(claimed, live) && !signal?.aborted &&
       (!prior || performance.now() < prior.until), 'ownership-unresolved');
-    const ready = () => !signal?.aborted && (!prior || performance.now() < prior.until);
+    const ready = () => !signal?.aborted && (!prior || performance.now() < prior.until) &&
+      (!prior?.connected || prior.connected());
     const result = await dispatch(client, msg, claimed, ready, {signal, sourceGuard, onUpdate(event) {
       observer.update(event);
       onUpdate?.(event);
@@ -582,6 +720,24 @@ function sourceTurn(source, client, io) {
     } catch (err) { return stop(err, signal); }
   }
 
+  // A lost wire consumes the same observation as next. A failed or
+  // uncertain load grants no retry and never resends the previous work.
+  prompt.reconnect = async (fresh, {signal} = {}) => {
+    const prior = previous;
+    if (!prior) return hold('no-live-source-window');
+    previous = undefined;
+    let active = signal;
+    try {
+      active = AbortSignal.any([signal, prior.cancelled].filter(Boolean));
+      const receipt = await recoverSource(origin, client, fresh, prior, io, active);
+      check(!active.aborted && !prior.invalidated.signal.aborted && performance.now() < prior.until &&
+        receipt.connected(), 'source-or-request-changed');
+      client = fresh;
+      previous = {...prior, ...receipt, cancelled:active};
+      return {state:'restored'};
+    } catch (err) { return stop(err, active).continuity; }
+  };
+
   // The owner appends an original before calling next. Consume one live
   // observation once. If it is tight, the receiver sees the new input as
   // pending and the original request remains the last answered one.
@@ -598,6 +754,7 @@ function sourceTurn(source, client, io) {
         previous === prior, 'unconfirmed-source');
       previous = undefined;
       active = AbortSignal.any([cancelled, signal].filter(Boolean));
+      check(!prior.connected || prior.connected(), 'source-changed');
       let ready;
       const pending = {
         request: data.request,
