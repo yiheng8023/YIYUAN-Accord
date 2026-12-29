@@ -30,6 +30,8 @@ rl.on('line', line => {
   if (request.method === 'configRequirements/read') return send({id: request.id, result: {
     requirements: mode === 'requirements-deny' ? {allowedSandboxModes: ['read-only']} : null}});
   if (request.method === 'thread/resume' && mode === 'resume-ack-loss') return;
+  if (request.method === 'thread/resume' && mode === 'receive-during-resume')
+    send({method: 'thread/queue/changed', params: {threadId:'wire-target'}});
   if (request.method === 'thread/resume') return send({id: request.id, result: {
     thread: {id: 'wire-target', ephemeral: false, status: {type: 'idle'}}, cwd: process.cwd(),
     model: 'fixture', approvalPolicy: 'never', sandbox: mode === 'policy-missing' ? undefined : mode === 'policy-readonly' ? {type: 'readOnly'} :
@@ -38,7 +40,7 @@ rl.on('line', line => {
   if (paged && request.method === 'thread/turns/list') {
     const rows = history(), index = Number(request.params.cursor || 0);
     const data = rows.slice(index, index + 1).map(row => ({...row, itemsView:'full', items:[
-      {type:'agentMessage',text:'x'.repeat(540000)},
+      ...row.items, {type:'agentMessage',text:'x'.repeat(540000)},
     ]}));
     return send({id: request.id, result: {data, nextCursor:index+1<rows.length ? String(index+1) : null}});
   }
@@ -67,8 +69,13 @@ rl.on('line', line => {
     setTimeout(() => {
       process.stdout.write(bytes.subarray(split));
       const completed = {id: turnId, status: mode === 'write-interrupted' && turn === 2 ? 'interrupted' : 'completed'};
-      fs.writeFileSync(historyPath, JSON.stringify([...history(), completed]));
-      send({method: 'turn/completed', params: {threadId: 'wire-target', turn: completed}});
+      const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input}];
+      fs.writeFileSync(historyPath, JSON.stringify([...history(), {...completed, items}]));
+      if (turn === 1 && mode === 'receive-queue')
+        send({method: 'thread/queue/changed', params: {threadId:'wire-target'}});
+      if (turn === 2 && ['receive-goal', 'receive-peer'].includes(mode))
+        send({method: 'thread/goal/updated', params: {threadId:mode === 'receive-peer' ? 'another' : 'wire-target'}});
+      send({method: 'turn/completed', emittedAtMs: Date.now(), params: {threadId: 'wire-target', turn: completed}});
     }, 5);
     return;
   }

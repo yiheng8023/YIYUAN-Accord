@@ -88,7 +88,7 @@ function createOwnedAppServerConnection(options) {
         if (text(threadId)) {
           reboundThreads.set(record, threadId);
           threadModels.delete(threadId);
-          if (model) threadModels.set(threadId, {model, record, method: entry.method});
+      if (model) threadModels.set(threadId, {model, record, method: entry.method, since: entry.since});
           while (threadModels.size > maxEntries) threadModels.delete(threadModels.keys().next().value);
         }
       }
@@ -140,7 +140,7 @@ function createOwnedAppServerConnection(options) {
     assertLive(); if (!text(method) || pending.size >= MAX_PENDING) throw new Error('native request is unavailable');
     const id = `accord-owned:${++nextId}`; let entry;
     const reply = bounded(deadline, 'native request', finish => {
-      entry = {method, finish};
+      entry = {method, finish, since: sequence};
       if (method === 'turn/start') entry.start = {threadId: params?.threadId, since: sequence};
       pending.set(id, entry);
       return () => pending.delete(id);
@@ -246,6 +246,42 @@ function createOwnedAppServerConnection(options) {
     if (terminal) return frozen({terminal: copy(terminal)});
     return result.turn.status === 'inProgress' ? frozen({active: true}) : null;
   }
+  // Guard only the receiving thread, beginning at its own native reply.
+  // During intake its ordinary userMessage is expected. The caller checks
+  // the submitted input against native history before trusting the result.
+  function receiverGuard(threadId, terminal, opening = 'thread/start') {
+    assertLive();
+    if (!text(threadId)) throw new Error('receiver identity unavailable');
+    if (!terminal) {
+      const opened = threadModels.get(threadId);
+      if (!opened || opened.method !== opening) throw new Error('receiver binding unavailable');
+      // A queue change may precede the reply to start or resume.
+      return sourceGuardSince({sequence: opened.since}, threadId, false, null, null, opened.record);
+    }
+    const turnId = terminal.params?.turn?.id;
+    const observed = targetTurnState(threadId, turnId);
+    // A live waiter forwards method and params. A buffered receipt can
+    // additionally carry host envelope metadata such as emittedAtMs.
+    if (terminal.method !== 'turn/completed' || terminal.params?.threadId !== threadId ||
+        !observed?.terminal || canonical(observed.terminal.params) !== canonical(terminal.params)) {
+      throw new Error('receiver turn changed');
+    }
+    const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
+      r.message.result?.turn?.id === turnId);
+    const since = startedTurns.get(reply).since;
+    // This turn must contain its own intake. A queue, role, goal or
+    // settings change can precede completion without a second user item.
+    for (const record of journal) {
+      if (record.sequence <= since) continue;
+      const {message} = record, p = message.params;
+      if (reboundThreads.get(record) === threadId) throw new Error('receiver rebound during the turn');
+      if (p?.threadId !== threadId || !sourceBasisChanged(message)) continue;
+      if (p.turnId === turnId && (p.item?.type === 'userMessage' ||
+          message.method === 'rawResponseItem/completed' && p.item?.role === 'user')) continue;
+      throw new Error('receiver changed during the turn');
+    }
+    return completedTurnGuard(terminal);
+  }
   // A direct owner decision starts at a real completed turn. The source must
   // remain unchanged while the owner decides and until transfer finishes.
   function completedAnchor(terminal) {
@@ -275,7 +311,7 @@ function createOwnedAppServerConnection(options) {
       message.params?.threadId === threadId && Object.hasOwn(message, 'id') &&
       (!activeTurn || message.params.turnId != null && message.params.turnId !== activeTurn);
   }
-  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn) {
+  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn, expectedOpen) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
@@ -289,7 +325,7 @@ function createOwnedAppServerConnection(options) {
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
         const record = journal[i];
         const {sequence: n, message} = record;
-        if (invalidatesSourceRpc(record, threadId, activeTurn) ||
+        if (record !== expectedOpen && invalidatesSourceRpc(record, threadId, activeTurn) ||
             message.params?.threadId === threadId &&
             (message.method === 'turn/started' || sourceBasisChanged(message) ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
@@ -492,7 +528,7 @@ function createOwnedAppServerConnection(options) {
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
   return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal}),
-    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, proposalGuard,
+    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, receiverGuard, proposalGuard,
     completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});
 }
@@ -555,6 +591,13 @@ function createOwnedAppServerWebSocketConnection(options) {
         if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
         boundary.guard();
       }});
+    },
+    receiverGuard(...args) {
+      const check = connection.receiverGuard(...args);
+      return () => {
+        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+        check();
+      };
     },
     completedTurnGuard(...args) {
       const check = connection.completedTurnGuard(...args);

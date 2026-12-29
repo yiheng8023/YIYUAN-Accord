@@ -304,6 +304,12 @@ function handle(frame) {
       });
     } else {
       const id = `target-turn-${++targetTurn}`;
+      if (mode!=='after-budget-next-recover') {
+        const {threadId,input}=frame.params;
+        const received=completedInputs.get(threadId) || [];
+        received.push({id,status:'completed',items:[{type:'userMessage',content:input}]});
+        completedInputs.set(threadId,received);
+      }
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
         if (veto && targetTurn === (veto==='intake' ? 1 : 2)) return targetNotice(frame, id);
@@ -331,6 +337,15 @@ function handle(frame) {
     }
     return;
   }
+    if (mode.includes('receiver-') && mode.includes('-paged-') && frame.params.threadId === 'target-1') {
+      if (frame.method === 'thread/read') return response(frame, {thread:{id:'target-1', historyMode:'paginated',
+        ephemeral:false,status:{type:'idle'},turns:[]}});
+      if (frame.method === 'thread/turns/list') {
+        const rows=completedInputs.get('target-1'), i=Number(frame.params.cursor || 0);
+        return response(frame, {data:rows.slice(i,i+1).map(row=>({...row,itemsView:'full'})),
+          nextCursor:i+1<rows.length ? String(i+1) : null});
+      }
+    }
     if (frame.method === 'thread/read') return response(frame, {thread:{id:frame.params.threadId,
       ...(frame.params.includeTurns && completedInputs.size ? {turns:completedInputs.get(frame.params.threadId)} : {}),
     status:{type:mode==='adopt-busy' && sourceUnsubscribed>0 && frame.params.threadId==='target-1'?'active':'idle'}, ephemeral:false}});
@@ -649,6 +664,15 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
   },
   verify(stage, facts) {
     verifyCalls.push(stage);
+    const receiverChange = /^(?:after-)?receiver-(accepted|continue|release)-(?:paged-)?(queued|correction|peer|silent|extra)$/.exec(mode);
+    if (receiverChange && stage === receiverChange[1] && receiverChange[2]==='extra') {
+      completedInputs.get('target-1').push({id:'another',status:'completed',items:[]});
+    } else if (receiverChange && stage === receiverChange[1] && receiverChange[2]==='silent') {
+      completedInputs.get('target-1').at(-1).items.push({type:'userMessage',
+        content:[{type:'text',text:'Hold this task.'}]});
+    } else if (receiverChange && stage === receiverChange[1])
+      lateNotice(receiverChange[2] === 'peer' ? 'queued' : receiverChange[2],
+        receiverChange[2] === 'peer' ? 'independent' : 'target-1');
     if (mode.startsWith('after-') && stage !== 'adopt-target') {
       if (facts.ownerDecision?.sourceRef !== 'owner:observed-result' || facts.packet.plan.source.turnId)
         throw new Error('incorrect completed-turn provenance');
@@ -855,9 +879,9 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.settleCalls = settleCalls;
     result.peerSettleResult = peerSettleResult;
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
-    if (mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
+    if (mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
       result.finalScope = recorder.readScope('fixture-scope');
-    if ((veto || mode.startsWith('after-') || mode.startsWith('resolver-release-')) && result.finalScope?.activeTransferId)
+    if ((veto || mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('resolver-release-')) && result.finalScope?.activeTransferId)
       result.activeRecord = recorder.read(result.finalScope.activeTransferId, 'fixture-scope');
     if (mode==='resolver-revoked') result.resolverAborted=ownerAborted;
     if (veto) {
@@ -886,16 +910,22 @@ const slowRecordMs=Number(process.argv[5]||0);
 const sourceMode=rawMode.startsWith('source-'), mode=sourceMode?rawMode.slice(7):rawMode;
 const until=ms=>Date.now()+ms, mono=()=>performance.now()+5000;
 let threadStarts=0, targetTurn=0, proposalUsed=false;
-const oldCalls=[];
+const oldCalls=[], delivered=[];
 const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixture-host',
   async request(method,params){oldCalls.push({method,params:JSON.parse(JSON.stringify(params))});
     if(method==='thread/start'){const id=++threadStarts===1?'source-1':'target-1';return {thread:{id,ephemeral:false,status:{type:'idle'}},model:params.model};}
-    if(method==='thread/read')return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'}}};
-    if(method==='turn/start')return {turn:{id:params.threadId==='source-1'?'source-turn':`target-turn-${++targetTurn}`,status:'inProgress'}};
+    if(method==='thread/read')return {thread:{id:params.threadId,ephemeral:false,status:{type:'idle'},
+      ...(params.includeTurns&&params.threadId==='target-1'?{turns:delivered}:{})}};
+    if(method==='turn/start'){
+      const id=params.threadId==='source-1'?'source-turn':`target-turn-${++targetTurn}`;
+      if(params.threadId==='target-1')delivered.push({id,status:'completed',items:[{type:'userMessage',content:params.input}]});
+      return {turn:{id,status:'inProgress'}};
+    }
     if(method==='thread/unsubscribe')return {status:'unsubscribed'};
     throw Error('unexpected old request:'+method);},
   async waitTerminal(threadId,turnId){return {method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed',items:[]}}};}},
   watchActivity(){return {signal:new AbortController().signal,close(){}}},targetTurnState(){return null},
+  receiverGuard(){return ()=>{}},
   proposalGuard(){return ()=>{}},
   async receiveTurnActivity(threadId,turnId){
     if(threadId==='source-1'&&!proposalUsed&&(!sourceMode||mode==='active')){proposalUsed=true;return {type:'request',request:{connectionId:'old-connection',hostVersion:'fixture-host',id:41,
@@ -1496,6 +1526,25 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         self.assertIsNone(r["finalScope"]["activeTransferId"])
         self.assertEqual([x["thread"] for x in r["afterCalls"]], ["source-1", "target-1"])
         self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in r["sent"]), 1)
+
+    def test_receiver_change_before_continuation_suspends_stale_work(self):
+        for path in ('after-', ''):
+            for stage in ('accepted', 'continue', 'release'):
+                for change in ('queued', 'correction', 'silent', 'peer', 'paged-silent', 'paged-extra', 'paged-peer'):
+                    with self.subTest(path=path, stage=stage, change=change):
+                        r = self.run_case(path + 'receiver-' + stage + '-' + change)
+                        self.assertIn(stage, r['verifyCalls'])
+                        if change.startswith('paged-'):
+                            self.assertTrue(any(x.get('method') == 'thread/turns/list' for x in r['sent']))
+                        if change.endswith('peer'):
+                            self.assertEqual(r['first']['status'], 'transferred')
+                            continue
+                        self.assertEqual(sum(x.get('method') == 'turn/start' for x in r['sent']), 3 if stage == 'release' else 2)
+                        self.assertEqual(r['second'], 'SESSION_FAILED')
+                        state = r['activeRecord']['state']
+                        self.assertEqual(state['phase'], 'reconciliation-required')
+                        self.assertEqual(state['writer'], 'source' if stage == 'accepted' else 'target')
+                        self.assertFalse(any(x.get('method') == 'thread/unsubscribe' for x in r['sent']))
 
     def test_owner_retains_or_holds_source_and_rejects_changed_or_unknown_basis(self):
         r = self.run_case("after-continue")

@@ -202,17 +202,24 @@ def _identity_matches(value, identity):
 
 def _narrow_executors(choices, actor, field):
     """Intersect explicit declarations on one outcome path, never its comparisons."""
+    profile = actor.get("profile", {})
+    if not isinstance(profile, dict):
+        if field == "entry" or field in actor:
+            return False
+        profile = {}  # An opaque historical fact need not be an actor profile.
+    # A receipt may omit the mode. Even without a catalog, a declared
+    # remote session is a communication link, never a local executor.
+    declared = actor.get("mode", profile.get("mode"))
+    if (profile.get("mode", declared) != declared
+            or ("mode" in actor or "mode" in profile) and not _execution_id(declared)):
+        return False
     for entry, mode in tuple(choices):
-        if field in actor and actor[field] != entry:
+        if actor.get(field, entry) != entry:
             choices.discard((entry, mode))
-            continue
-        # Only mixed entries have a mode catalog. A legacy receipt may
-        # omit mode, but two explicit locations must agree with selection.
-        if mode is not None:
-            profile = actor.get("profile")
-            if (actor.get("mode", mode) != mode
-                    or isinstance(profile, dict) and profile.get("mode", mode) != mode):
-                choices.discard((entry, mode))
+        elif declared is not None and declared != mode:
+            choices.discard((entry, mode))
+            if mode is None and entry_evidence_role(entry, declared) != "communication":
+                choices.add((entry, declared))  # Bind later declarations to this mode.
     return bool(choices)
 
 
@@ -252,6 +259,10 @@ def _source_roles_match(value, case, identity, choices):
     def matches(role, expected):
         return _identity_matches(role, {**identity, "entry": expected})
 
+    def executor_matches(actor):
+        return (any(matches(actor, candidate) for candidate in subjects)
+                and _narrow_executors(choices, actor, "entry"))
+
     # Execution bindings can be retained on their own or in a full case.
     for node in (value, value.get("conditions")):
         if not isinstance(node, dict):
@@ -265,24 +276,30 @@ def _source_roles_match(value, case, identity, choices):
             actual = node.get(binding, {})
             if (not matches(actual, entry) or role in actual and not matches(actual[role], entry)):
                 return False
+            if role == "actor" and role in actual and subjects == [entry] and not executor_matches(actual[role]):
+                return False
         actual = node.get("execution", {})
-        if not matches(actual, entry):
+        if not matches(actual, entry) or not _narrow_executors(choices, actual, "subjectEntry"):
             return False
-        if "worker" in actual and (not subject or not matches(actual["worker"], subject)):
-            return False
-        # Execution receipts name their own actors. A supplemental executor
-        # cannot stand in for the case observer or its declared worker.
-        if "roles" in actual:
-            roles = actual["roles"]
+        # A retained site, a confirmed selection and a full receipt can
+        # coexist. Every declaration must identify the same executor.
+        for binding in (node, actual):
+            if "worker" in binding and (not subject or not executor_matches(binding["worker"])):
+                return False
+            for key in ("executor", "confirmedExecutor"):
+                if key in binding and not executor_matches(binding[key]):
+                    return False
+            if "roles" not in binding:
+                continue
+            roles = binding["roles"]
+            if binding is node and isinstance(roles, list):
+                continue  # A parent may retain a list of reviewed roles.
             if not isinstance(roles, dict) or "executor" not in roles:
                 return False
             for name, actor in roles.items():
                 if name == "consumer" and _remote_recipient(actor, case, identity):
                     continue
-                allowed = subjects if name == "executor" else [entry]
-                if not any(matches(actor, candidate) for candidate in allowed):
-                    return False
-                if name == "executor" and not _narrow_executors(choices, actor, "entry"):
+                if not (executor_matches(actor) if name == "executor" else matches(actor, entry)):
                     return False
     return True
 
@@ -2402,13 +2419,6 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
     errors = report["errors"]
     case_errors = []
     hosts = {v["id"]: v for v in contract["delivery"]["hostProjections"]}
-    required = {
-        "duties": {v["id"] for v in contract["acceptance"]["duties"]},
-        "qualityAxes": {v["id"] for v in contract["systemOptimization"]["qualityAxes"]},
-        # The inventory names possible conditions; required scopes activate them.
-        # Keep this axis so each scope still requires its selected case evidence.
-        "scenarios": set(),
-    }
     admitted, package_reuse, current_applicability, parent_applicability = set(), {}, {}, {}
     recall = {}
     original_bindings = {}
@@ -2834,46 +2844,6 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         report["currentParentApplicability"] = {key: parent_applicability[key]
             for key in sorted(admitted & parent_applicability.keys())}
     report["packageReuse"] = {key: package_reuse[key] for key in sorted(admitted & set(package_reuse))}
-    bound = {claim: {key for key in ids if key in scopes and claim in scopes[key]["claims"]}
-             for claim, ids in policy["requiredCoverage"].items()}
-    report["unboundCoverage"] = {claim: sorted(set(ids) - bound[claim])
-                                 for claim, ids in policy["requiredCoverage"].items()}
-    completed = {claim: bool(bound[claim]) and not report["unboundCoverage"][claim] and not errors
-                 for claim in bound}
-    # A08 integration requires one complete episode, not a union of unrelated
-    # successes. Case admission already checks all facets against its episode.
-    joint_scopes = _joint_scopes(policy) if policy["schema"] == CURRENT_SCHEMA else set()
-    if policy["schema"] == CURRENT_SCHEMA:
-        report["unjoinedCoverage"] = {"function": []}
-    report["productCoverage"] = {}
-    required_hosts = policy["requiredHosts"] if policy["schema"] == CURRENT_SCHEMA else hosts
-    for host in required_hosts:
-        selected = [scopes[key] for key in set().union(*bound.values()) if scopes[key]["host"] == host]
-        report["productCoverage"][host] = {
-            k: sorted(values - {v for scope in selected for v in scope[k]}) for k, values in required.items()}
-        for claim in ("function", "package-lifecycle") + (("impact-assessment",) if policy["schema"] in {IMPACT_SCHEMA, CURRENT_SCHEMA} else ()):
-            completed[claim] &= any(scopes[key]["host"] == host for key in bound[claim])
-    for scope_id, scope in scopes.items():
-        row = {"host": scope["host"], "entry": scope["entry"],
-               "conditions": copy.deepcopy(scope["conditions"]), "claims": {}}
-        if "subjectEntries" in scope:
-            row["subjectEntries"] = copy.deepcopy(scope["subjectEntries"])
-        report["openCoverage"][scope_id] = row
-        for claim in scope["claims"]:
-            relevant = _scope_cases(cases, scope_id, claim)
-            covered = {k: set() for k in required}
-            for key in admitted & relevant:
-                for field in covered:
-                    covered[field].update(cases[key][field])
-            missing = {k: sorted(set(scope[k]) - values) for k, values in covered.items()}
-            row["claims"][claim] = missing
-            if scope_id in bound[claim]:
-                completed[claim] &= bool(relevant) and relevant <= admitted and not any(missing.values())
-            if claim == "function" and scope_id in joint_scopes:
-                if not any(all(set(scope[field]) <= set(cases[key][field]) for field in required)
-                           for key in admitted & relevant):
-                    report["unjoinedCoverage"][claim].append(scope_id)
-                    completed[claim] = False
     missing_obligations, obligation_reasons = {}, {}
     if policy["schema"] == CURRENT_SCHEMA:
         # Accepted records have already passed independent observe/recheck,
@@ -2889,9 +2859,6 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
             missing_obligations[requirement["id"]] = []
             obligation_reasons[requirement["id"]] = {}
             for obligation in requirement["outcomeObligations"]:
-                scope_id, claim = obligation["scope"], obligation["claim"]
-                coverage = report["openCoverage"][scope_id]["claims"][claim]
-                coverage.setdefault("outcomeObligations", [])
                 source_cases, candidates, independent = obligation_sources(
                     cases, admitted, obligation, derived_cases, supplemental)
                 source_key = (obligation["source"]["path"], obligation["source"]["anchor"])
@@ -2904,12 +2871,10 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                               "consequence-unobserved" if not candidates and not independent else
                               "criterion-not-in-case-oracle" if not source_cases and not independent else "criterion-anchor-unavailable")
                     obligation_reasons[requirement["id"]][obligation["id"]] = reason
-                    coverage["outcomeObligations"].append(obligation["id"])
-                    completed[claim] = False
-        for row in report["openCoverage"].values():
-            for coverage in row["claims"].values():
-                if "outcomeObligations" in coverage:
-                    coverage["outcomeObligations"].sort()
+    global_errors = bool(errors)
+    coverage, completed, bound = _scope_coverage(contract, cases, admitted, missing_obligations,
+                                                 global_errors=global_errors)
+    report.update(coverage)
     if policy["schema"] == CURRENT_SCHEMA:
         declaration_summary = _case_binding_summary(contract, policy)
         if "scenarioDutyGaps" in declaration_summary:
@@ -2922,7 +2887,6 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         report["functionalCompletion"] = False
     report["incrementalValue"] = "supported-for-bound-cases" if completed["incremental-value"] else "unverified"
     report["impactAssessment"] = "complete-for-bound-scopes" if completed.get("impact-assessment") else "unverified"
-    global_errors = bool(errors)
     errors.extend(case_errors)
     required_claims = {claim for claim, ids in policy["requiredCoverage"].items() if ids}
     report["candidateEligible"] = (not errors and all(completed[claim] for claim in required_claims) and len(admitted) == len(cases)
@@ -2951,27 +2915,101 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         # identify a single faulty scope or invalidate independent results.
         requirements["A08"]["complete"] &= not (requirements["A08"]["blockedBy"]
                                               or report.get("scenarioDutyGaps"))
-        # Derived counts and coverage expose remaining work without adding a gate.
-        required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}
-        missing_pairs = {(claim, scope) for row in requirements.values()
-                         for claim, ids in row["missingScopes"].items() for scope in ids}
-        defined_pairs = {(claim, scope) for claim, ids in bound.items() for scope in ids}
-        verified_pairs = required_pairs - missing_pairs if not global_errors else set()
-        # The same declaration-only diagnostic is exposed by the static CLI.
         report["caseBindingGaps"] = declaration_summary["caseBindingGaps"]
-        report["progress"] = {
-            "scope": "acceptance-evidence-coverage-not-effort-or-implementation-completion",
-            "requirementsTotal": len(requirements),
-            "requirementsComplete": sum(bool(row["complete"]) for row in requirements.values()),
-            "coverageTotal": len(required_pairs),
-            "coverageDefined": len(required_pairs & defined_pairs),
-            "coverageVerified": len(verified_pairs),
-            "coverageScorePercent": round(100 * len(verified_pairs) / len(required_pairs), 2) if required_pairs else None,
-            "coverageUnbound": len(required_pairs - defined_pairs),
-            "coverageDefinedButUnverified": len((required_pairs & defined_pairs) - verified_pairs),
-            "coverageWithoutCases": declaration_summary["coverageWithoutCases"],
-            "coverageWithCaseBindingGaps": declaration_summary["coverageWithCaseBindingGaps"],
-            "casesDefined": len(cases),
-            "casesAccepted": len(admitted),
-        }
+        report["progress"] = _acceptance_progress(policy, requirements, declaration_summary, admitted, bound,
+                                                  global_errors=global_errors)
     return report
+
+
+def _scope_coverage(contract, cases, admitted, missing_obligations, *, global_errors=False):
+    """Project gaps by scope and claim from admitted cases and requirement-specific outcomes."""
+    policy = contract["acceptance"]["admission"]
+    scopes = {v["id"]: v for v in policy["scopes"]}
+    report = {"openCoverage": {}}
+    required = {
+        "duties": {v["id"] for v in contract["acceptance"]["duties"]},
+        "qualityAxes": {v["id"] for v in contract["systemOptimization"]["qualityAxes"]},
+        # The inventory names possible conditions; required scopes activate them.
+        # Keep this axis so each scope still requires its selected case evidence.
+        "scenarios": set(),
+    }
+    bound = {claim: {key for key in ids if key in scopes and claim in scopes[key]["claims"]}
+             for claim, ids in policy["requiredCoverage"].items()}
+    report["unboundCoverage"] = {claim: sorted(set(ids) - bound[claim])
+                                 for claim, ids in policy["requiredCoverage"].items()}
+    completed = {claim: bool(bound[claim]) and not report["unboundCoverage"][claim] and not global_errors
+                 for claim in bound}
+    # A08 integration requires one complete episode, not a union of unrelated
+    # successes. Case admission already checks all facets against its episode.
+    joint_scopes = _joint_scopes(policy) if policy["schema"] == CURRENT_SCHEMA else set()
+    if policy["schema"] == CURRENT_SCHEMA:
+        report["unjoinedCoverage"] = {"function": []}
+    report["productCoverage"] = {}
+    required_hosts = policy["requiredHosts"] if policy["schema"] == CURRENT_SCHEMA else (
+        row["id"] for row in contract["delivery"]["hostProjections"])
+    for host in required_hosts:
+        selected = [scopes[key] for key in set().union(*bound.values()) if scopes[key]["host"] == host]
+        report["productCoverage"][host] = {
+            k: sorted(values - {v for scope in selected for v in scope[k]}) for k, values in required.items()}
+        for claim in ("function", "package-lifecycle") + (("impact-assessment",) if policy["schema"] in {IMPACT_SCHEMA, CURRENT_SCHEMA} else ()):
+            completed[claim] &= any(scopes[key]["host"] == host for key in bound[claim])
+    for scope_id, scope in scopes.items():
+        row = {"host": scope["host"], "entry": scope["entry"],
+               "conditions": copy.deepcopy(scope["conditions"]), "claims": {}}
+        if "subjectEntries" in scope:
+            row["subjectEntries"] = copy.deepcopy(scope["subjectEntries"])
+        report["openCoverage"][scope_id] = row
+        for claim in scope["claims"]:
+            relevant = _scope_cases(cases, scope_id, claim)
+            covered = {k: set() for k in required}
+            for key in admitted & relevant:
+                for field in covered:
+                    covered[field].update(cases[key][field])
+            missing = {k: sorted(set(scope[k]) - values) for k, values in covered.items()}
+            row["claims"][claim] = missing
+            if scope_id in bound[claim]:
+                completed[claim] &= bool(relevant) and relevant <= admitted and not any(missing.values())
+            if claim == "function" and scope_id in joint_scopes:
+                if not any(all(set(scope[field]) <= set(cases[key][field]) for field in required)
+                           for key in admitted & relevant):
+                    report["unjoinedCoverage"][claim].append(scope_id)
+                    completed[claim] = False
+    if policy["schema"] == CURRENT_SCHEMA:
+        for requirement in policy["acceptanceRequirements"]:
+            missing = missing_obligations.get(requirement["id"], [])
+            for obligation in requirement.get("outcomeObligations", []):
+                scope_id, claim = obligation["scope"], obligation["claim"]
+                coverage = report["openCoverage"][scope_id]["claims"][claim]
+                coverage.setdefault("outcomeObligations", [])
+                if obligation["id"] in missing:
+                    coverage["outcomeObligations"].append(obligation["id"])
+                    completed[claim] = False
+        for row in report["openCoverage"].values():
+            for coverage in row["claims"].values():
+                if "outcomeObligations" in coverage:
+                    coverage["outcomeObligations"].sort()
+    return report, completed, bound
+
+
+def _acceptance_progress(policy, requirements, declaration_summary, admitted, bound, *, global_errors=False):
+    # Derived counts and coverage expose remaining work without adding a gate.
+    required_pairs = {(claim, scope) for claim, ids in policy["requiredCoverage"].items() for scope in ids}
+    missing_pairs = {(claim, scope) for row in requirements.values()
+                     for claim, ids in row["missingScopes"].items() for scope in ids}
+    defined_pairs = {(claim, scope) for claim, ids in bound.items() for scope in ids}
+    verified_pairs = required_pairs - missing_pairs if not global_errors else set()
+    return {
+        "scope": "acceptance-evidence-coverage-not-effort-or-implementation-completion",
+        "requirementsTotal": len(requirements),
+        "requirementsComplete": sum(bool(row["complete"]) for row in requirements.values()),
+        "coverageTotal": len(required_pairs),
+        "coverageDefined": len(required_pairs & defined_pairs),
+        "coverageVerified": len(verified_pairs),
+        "coverageScorePercent": round(100 * len(verified_pairs) / len(required_pairs), 2) if required_pairs else None,
+        "coverageUnbound": len(required_pairs - defined_pairs),
+        "coverageDefinedButUnverified": len((required_pairs & defined_pairs) - verified_pairs),
+        "coverageWithoutCases": declaration_summary["coverageWithoutCases"],
+        "coverageWithCaseBindingGaps": declaration_summary["coverageWithCaseBindingGaps"],
+        "casesDefined": declaration_summary["casesDefined"],
+        "casesAccepted": len(admitted),
+    }

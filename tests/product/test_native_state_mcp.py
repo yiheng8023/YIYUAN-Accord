@@ -7039,7 +7039,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         stages = []
         while True:
             value = self.execution_until(call, operation_id, lambda x:
-                x['reviewRequest'] is not None or x['phase'] in ('awaiting-intake-review', 'awaiting-release-review', 'completed', 'held', 'cancelled-held'))
+                x['reviewRequest'] is not None or (not x['busy'] and x['phase'] in (
+                    'awaiting-intake-review', 'awaiting-release-review', 'completed', 'held', 'cancelled-held')))
             self.assertNotIn(value['phase'], ('held', 'cancelled-held'), value)
             if value['phase'] == 'completed':
                 self.assertTrue(value['nativeClosed']['closed'])
@@ -7059,7 +7060,8 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 self.assert_mcp_success(accepted)
             else:
                 action = 'commit' if value['phase'] == 'awaiting-intake-review' else 'release'
-                self.assertFalse(call(action, operationId=operation_id)['isError'])
+                reply = call(action, operationId=operation_id)
+                self.assertFalse(reply['isError'], (action, value.get('busy'), reply.get('structuredContent', {}).get('reason')))
         self.assertEqual(stages, ['prepare', 'target-created', 'commit', 'release', 'result', 'closed'])
         wire = self.execution_wire()
         self.assertEqual(sum(row['method']=='turn/start' for row in wire), 3)
@@ -7174,20 +7176,25 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
             'network_access': False, 'exclude_tmpdir_env_var': True, 'exclude_slash_tmp': True}})
 
     def test_execution_workspace_actual_policy_denials_hold_without_writes(self):
-        contract = self.execution_write_contract()
-        contract['deadlineMs'] = int(time.time()*1000)+60000
         for mode in ('policy-readonly', 'policy-extra-root', 'policy-network', 'policy-missing', 'requirements-deny'):
             with self.subTest(mode=mode):
-                _, _, _, call = self.start_execution_wire(peer_mode=mode)
-                operation_id = self.execution_intake(call, {**contract, 'scopeRef': mode})
+                # Each scenario creates its own target history. Reuse the same
+                # history only for the resume within that policy decision.
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                contract = case.execution_write_contract()
+                contract['deadlineMs'] = int(time.time()*1000)+60000
+                _, _, _, call = case.start_execution_wire(peer_mode=mode)
+                operation_id = case.execution_intake(call, {**contract, 'scopeRef': mode})
                 call('commit', operationId=operation_id)
-                self.execution_accept(call, operation_id, 'write-prepare')
-                held = self.execution_at_phase(call, operation_id, 'held')
-                self.assertEqual(held['writer'], 'source')
-                self.assertIn(held['failure'], ('NATIVE_WRITE_POLICY_UNVERIFIED', 'NATIVE_REQUIREMENTS_DENIED'))
-                self.assertIsNone(held['reconciliationBasis'])
-                self.assertIsNotNone(held['targetReconciliationBasis'])
-                self.assertFalse((self.work/'review.json').exists())
+                case.execution_accept(call, operation_id, 'write-prepare')
+                held = case.execution_at_phase(call, operation_id, 'held')
+                case.assertEqual(held['writer'], 'source')
+                case.assertIn(held['failure'], ('NATIVE_WRITE_POLICY_UNVERIFIED', 'NATIVE_REQUIREMENTS_DENIED'))
+                case.assertIsNone(held['reconciliationBasis'])
+                case.assertIsNotNone(held['targetReconciliationBasis'])
+                case.assertFalse((case.work/'review.json').exists())
 
     def test_execution_workspace_review_drift_holds_before_policy_transition(self):
         call, operation_id, _ = self.start_write_intake()

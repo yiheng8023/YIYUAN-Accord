@@ -421,6 +421,11 @@ original deadline. On a hold, reconcile unknown effects without resending.
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
+If the user specifies the receiver's reasoning level, bind that exact
+value in `route.thoughtLevel`. Check the receiver's selected `thought_level`
+in `session/new` before sending originals. Forward configuration changes
+and late notifications. Recheck live settings at dispatch. The receiver
+may have a different approved setting from the original session.
 When using `origin`, bind the client's `connectionId`, absolute `cwd` and
 `version` from the first registration through exit, including any reload.
 Call `options.sourceCurrent()` when supplied under that lock just before

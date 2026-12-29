@@ -11,6 +11,7 @@ const {spawn, spawnSync} = require('node:child_process');
 const {EventEmitter} = require('node:events');
 const {StringDecoder} = require('node:string_decoder');
 const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
+const {readRecoveryThread} = require('./carrier-handoff.cjs');
 const {workspaceWriteResumeParams} = require('./carrier-recorder.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -68,6 +69,33 @@ function createExternalHandoff(options) {
   let reviewedWork = null;
   const startCancellation = new AbortController();
   const seenTurns = new Set();
+  const receivedTurns = [];
+  let receiver = null;
+  function protectReceiver(terminal, opening) {
+    if (!native?.receiverGuard) return;
+    try { receiver = native.receiverGuard(state.target.threadId, terminal, opening); }
+    catch { reject('TARGET_BASIS_CHANGED'); }
+    checkReceiver();
+  }
+  function checkReceiver() {
+    if (!receiver) return;
+    try { receiver(); }
+    catch { reject('TARGET_BASIS_CHANGED'); }
+  }
+  async function confirmReceiver() {
+    if (!receiver || !receivedTurns.length) return;
+    const id = state.target.threadId;
+    const {thread} = await readRecoveryThread(id, request);
+    if (thread.ephemeral !== false || thread.status?.type !== 'idle') reject('TARGET_NOT_IDLE');
+    if (!Array.isArray(thread.turns) || thread.turns.length !== receivedTurns.length ||
+        !thread.turns.every((turn, index) => {
+          const expected = receivedTurns[index];
+          if (turn?.id !== expected.turnId || turn.status !== 'completed' || !Array.isArray(turn.items)) return false;
+          const inputs = turn.items.filter(item => item?.type === 'userMessage');
+          return inputs.length === 1 && inputDigest(inputs[0].content) === expected.inputSha256;
+        })) reject('TARGET_BASIS_CHANGED');
+    checkReceiver();
+  }
   const inspect = () => copy({...state, revision, busy, cancelRequested: cancelled,
     nativeStartPending, lateNativeClosed, skillPreparationPending,
     recovery: state.phase === 'held' || state.phase === 'cancelled-held'
@@ -101,6 +129,7 @@ function createExternalHandoff(options) {
       const scope = recorder.readScope(plan.scopeRef);
       if (scope.activeTransferId !== plan.transferId || scope.writerThreadId !== lease.writerThreadId || scope.token !== lease.token) reject('SCOPE_CHANGED');
     }
+    checkReceiver();
     return observed;
   }
   async function review(stage, supplied) {
@@ -108,6 +137,7 @@ function createExternalHandoff(options) {
     const verdict = copy(await bounded(() => verify(stage, copy(supplied ?? null), inspect()), deadline));
     await guard('after-' + stage);
     if (verdict?.decision !== 'allow' || !text(verdict.evidenceRef)) reject('VERIFICATION_DENIED');
+    if (['write-prepare', 'commit', 'release', 'result'].includes(stage)) await confirmReceiver();
     return verdict.evidenceRef;
   }
   async function request(method, params, mutating = false) {
@@ -119,7 +149,9 @@ function createExternalHandoff(options) {
     const response = copy(await bounded(() => native.request(method, copy(params), deadline, intent ? ref => {
       live();
       if (ref?.connectionId !== native.connectionId || ref.hostVersion !== native.hostVersion || ref.method !== method || !text(ref.requestId)) reject('REQUEST_REFERENCE_INVALID');
+      checkReceiver();
       sentRef = copy(ref); record({pendingEffect: {...intent, requestRef: sentRef}});
+      if (method === 'turn/start') receiver = null;
     } : undefined), deadline));
     if (intent) {
       if (!sentRef) reject('NATIVE_REQUEST_REFERENCE_MISSING');
@@ -132,6 +164,7 @@ function createExternalHandoff(options) {
   async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
     const readOnlyIntake = purpose === 'intake' || purpose === 'supplement';
     if (!readOnlyIntake) await prepareSkill();
+    if (purpose === 'supplement') await confirmReceiver();
     const skillInput = purpose === 'first-continuation'
       ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:
@@ -218,6 +251,8 @@ function createExternalHandoff(options) {
     else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
     else if (continuation) observation.intakeContinuation = {...continuation, receipt};
     if (purpose === 'post-release') observation.receipt = receipt;
+    receivedTurns.push(receipt);
+    protectReceiver(terminal);
     activeTurn = null;
     if (supplementBinding) {
       record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
@@ -298,7 +333,7 @@ function createExternalHandoff(options) {
     record({priorNative: {connection: priorConnection, closure: closed, intakeReceipt: state.lastNativeReceipt}, pendingEffect: null,
       verification: {...state.verification, writePrepare: evidenceRef}});
     live(); // Preserve the old closure; do not spawn its replacement after cancellation.
-    native = null; closePromise = null;
+    receiver = null; native = null; closePromise = null;
     await startNative();
     if (native.hostVersion !== priorConnection.hostVersion || native.connectionId === priorConnection.connectionId) reject('NATIVE_REPLACEMENT_MISMATCH');
     const requirements = await request('configRequirements/read', {});
@@ -308,6 +343,7 @@ function createExternalHandoff(options) {
     if (limits?.allowedSandboxModes != null && (!Array.isArray(limits.allowedSandboxModes) || !limits.allowedSandboxModes.includes('workspace-write')) ||
         limits?.allowedApprovalPolicies != null && (!Array.isArray(limits.allowedApprovalPolicies) || !limits.allowedApprovalPolicies.includes('never'))) reject('NATIVE_REQUIREMENTS_DENIED');
     const resumed = await request('thread/resume', workspaceWriteResumeParams(state.target.threadId), true);
+    protectReceiver(null, 'thread/resume');
     const sandbox = resumed?.sandbox;
     record({writePolicy: {sandbox: sandbox || null, cwd: resumed?.cwd || null, approvalPolicy: resumed?.approvalPolicy || null,
       requirements: limits === null ? null : Object.fromEntries(['allowedSandboxModes', 'allowedApprovalPolicies', 'allowedPermissionProfiles', 'defaultPermissions', 'network'].filter(k => Object.hasOwn(limits, k)).map(k => [k, limits[k]])),
@@ -390,6 +426,7 @@ function createExternalHandoff(options) {
       record({target: {threadId: started.thread.id}, phase: 'target-created'});
       if (!path.isAbsolute(started.cwd || '') || !samePath(started.cwd, plan.cwd) ||
           started.sandbox?.type !== 'readOnly' || started.approvalPolicy !== 'never') reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
+      protectReceiver(null, 'thread/start');
       const targetEvidence = await review('target-created', started);
       record({verification: {...state.verification, targetCreated: targetEvidence}});
       const coldBinding = {kind: 'external-target-cold-intake/v1', inputOrigin: 'controller-delegated',
@@ -460,6 +497,7 @@ function createExternalHandoff(options) {
       if (idle?.thread?.id !== state.target.threadId || idle.thread.ephemeral !== false || idle.thread.status?.type !== 'idle') reject('TARGET_NOT_IDLE');
       const resultEvidence = await review('result', {postReleaseTurn: state.postReleaseTurn, idle});
       record({phase: 'closing-native', verification: {...state.verification, result: resultEvidence}});
+      receiver = null;
       const closure = await closeNative();
       if (closure?.closed !== true || !Number.isInteger(closure.exitCode) || closure.forced !== false || closure.exitCode !== 0) reject('NATIVE_CLOSE_UNVERIFIED');
       await guard('closed');
@@ -632,6 +670,7 @@ async function createOwnedNativeRunner(options) {
     throw error;
   } finally { signal?.removeEventListener('abort', abortStart); }
   return Object.freeze({connectionId, hostVersion: options.hostVersion,
+    receiverGuard: connection.receiverGuard,
     async request(method, params, deadline, beforeSend) {
       if (armed) reject('NATIVE_REQUEST_BUSY');
       if (beforeSend) armed = {method, paramsDigest: digest(params), callback: beforeSend};

@@ -108,6 +108,12 @@ async function exercise(scenario, firstGrant=false) {
   let calls=[], owners=[], reviews=[], closed=0, connects=0, inFlight=false, notify;
   if (scenario==='missing') state.originals=[];
   if (scenario==='no-grant') state.route.authorityRef='';
+  const level=scenario.match(/^(?:entry-)?effort-(.+)$/)?.[1];
+  if (level && level!=='free') state.route.thoughtLevel=level==='invalid'?null:'high';
+  const thought={category:'thought_level',currentValue:['low','free'].includes(level)?'low':'high'};
+  const settings=[{category:'model',currentValue:'test'},{category:'mode',currentValue:'default'}];
+  if (level!=='absent') settings.push(thought);
+  if (level==='conflict') settings.push({...thought,currentValue:'low'});
   const changed=['extra-cost','other-basis','other-role','other-grant','other-progress'];
   const lateAt={'source-working':'working','receiver-working':'working','source-delivered':'continued',
     'entry-stop-working':'working','entry-stop-late':'continued','entry-stop-lost':'continued',
@@ -124,7 +130,7 @@ async function exercise(scenario, firstGrant=false) {
   const addedBefore=[...consecutive,'entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
     'entry-room-append','entry-reforecast','entry-more-input','entry-large-append','entry-no-estimate',
     'entry-bad-estimate','entry-no-remaining','entry-zero-cost'];
- const addedDuring=['late','new-pause','local-with-peer','correction-replaced','older-review','absent-review',
+ const addedDuring=['late','new-pause','local-with-peer','correction-replaced','older-review','absent-review','effort-checking-update',
     'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit','late-more-input'];
   const invalidReview=['foreign-task','foreign-source','foreign-turn','missing-turn'];
   const invalidExit=['other-task-exit','other-turn-exit','missing-task-exit'];
@@ -232,7 +238,7 @@ async function exercise(scenario, firstGrant=false) {
       unexpected=onUnexpectedUpdate;
       assert.equal(state.owner,null);connects++;
       return {async request(method,p,{onUpdate,claimDispatch}) {
-        calls.push(method);
+        if (method!=='session/prompt') calls.push(method);
         if (method==='initialize') {
           assert.deepEqual(p,{protocolVersion:1,clientCapabilities:{}});
           return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.4'}};
@@ -241,11 +247,16 @@ async function exercise(scenario, firstGrant=false) {
           assert.deepEqual(p,{cwd:process.cwd(),mcpServers:[]});
           const aliases={'alias':'current ',hidden:'current\u200b',joiner:'current\u034f',selector:'other\ufe0f',peer:'lin',same:'current'};
           return {sessionId:aliases[scenario]||'successor',
+            ...(level && level!=='missing'?{configOptions:settings}:{}),
             modes:{currentModeId:'default'},models:{currentModelId:'test'}};
         }
         assert.equal(method,'session/prompt');
         assert.equal(p.sessionId,'successor');
-        assert.equal(claimDispatch(copy(state),p),true);
+        if (level===state.transfer.phase) {
+          thought.currentValue='low';
+          if (!claimDispatch(copy(state),p)) throw Error('not dispatched');
+        } else assert.equal(claimDispatch(copy(state),p),true);
+        calls.push(method);
         const msg=p.prompt[0].text;
         if (preview) assert.equal(msg,preview[state.transfer.phase.startsWith('checking')?'check':
           state.transfer.phase==='working'?'next':'after']);
@@ -313,6 +324,8 @@ async function exercise(scenario, firstGrant=false) {
         if (scenario==='initial-target-usage')
           onUpdate({sessionId:'successor',update:{sessionUpdate:'usage_update',size:100,used:0}});
         onUpdate(update);
+        if (level==='update') onUpdate({sessionId:'successor',update:{
+          sessionUpdate:'config_option_update',configOptions:[{...thought,currentValue:'low'}]}});
         if (scenario==='large-answer'||scenario==='tool') cancelledInFlight=signal.aborted;
         const stage=state.transfer.phase;
         if (!['no-target-window','initial-target-usage'].includes(scenario)) {
@@ -408,6 +421,7 @@ async function exercise(scenario, firstGrant=false) {
       }
       if (scenario==='late-tool') notify({sessionId:'successor',update:{sessionUpdate:'tool_call'}});
       if (scenario==='orphan-update') unexpected();
+      if (level==='review-'+stage) thought.currentValue='low';
       if (scenario==='bad') return null;
       return {stage,decision:scenario==='deny'?'deny':'allow',evidence:stage+'-checked',
         answer:hash(scenario==='foreign-answer'?'other':text),
@@ -565,6 +579,19 @@ async function exercise(scenario, firstGrant=false) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (level && !['match','free'].includes(level)) {
+    const queued={checking:0,'checking-update':1,working:1,continuing:2}[level];
+    const phase={update:'checking','review-check':'checking','review-next':'working'}[level];
+    assert.deepEqual({state:result.state,prompts,closed,owner:state.owner},
+      {state:'hold',prompts:queued??(phase==='working'?2:phase?1:0),closed:queued===2?1:0,
+       owner:level==='invalid'?'current':['working','continuing'].includes(phase??level)?'successor':null});
+    if (queued!==undefined || phase) {
+      if (!phase) assert.equal(result.reason,'dispatch-declined');
+      assert.equal(state.transfer.phase,'recheck');
+      assert.equal(state.transfer.observedPhase,phase??level);
+    } else if (level==='invalid') assert.equal(connects,0);
+    else assert.equal(result.reason,'different-receiver-or-settings');
+  }
   if (lastOptions) assert.equal(lastOptions.receiverMessages,undefined);
   if (scenario==='entry-trimmed') assert.equal(result.reason,'unconfirmed-source');
   if (scenario==='entry-revoke-preview') assert.equal(result.cancellationObserved,true);
@@ -611,7 +638,7 @@ async function exercise(scenario, firstGrant=false) {
       assert.equal(closed,0);
     }
   }
-  if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota','entry-second',
+  if (['ordinary','late','limited','private','effort-free','entry-effort-match','entry-normal','entry-over','entry-quota','entry-second',
        'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress','manual-next-grant'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.deepEqual(inspected,['opening','checking',...(['late','entry-second'].includes(scenario)?['checking-update']:[])]);
@@ -683,7 +710,7 @@ async function exercise(scenario, firstGrant=false) {
       assert.equal(prompts,2);assert.equal(closed,1);
       assert.equal(state.owner,'successor');assert.equal(state.transfer.phase,'releasing');
     }
-    else assert.equal(closed,0);
+    else if (level!=='continuing') assert.equal(closed,0);
     if (scenario==='tool'||scenario==='large-answer') {
       assert.equal(cancelledInFlight,true);assert.equal(prompts,1);assert.equal(reviews.length,0);
     }
@@ -695,6 +722,9 @@ async function exercise(scenario, firstGrant=false) {
   }
 }
 (async()=>{for(const s of ['ordinary','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
+  'effort-low','entry-effort-low','effort-missing','effort-absent','effort-conflict','effort-invalid',
+  'effort-free','entry-effort-match','effort-checking','effort-checking-update','effort-working','effort-continuing',
+  'effort-update','effort-review-check','effort-review-next',
   'abort','raced','lost-claim','same','peer','foreign','tool','cancelled','empty','bad','lost','revoked','replaced',
   'after-start','live','timeout','late-tool','deny','stale','overflow','overbudget','oversize','blocked',
   'private','limited','full-at-check','full-at-next','tight-target','bad-target-usage','no-target-window',
@@ -731,7 +761,7 @@ async function exercise(scenario, firstGrant=false) {
 """
         module = self.package / 'scripts/accord-handoff.cjs'
         self.assertEqual(module.read_bytes(), (builder.ROOT / 'scripts/antigravity_handoff.cjs').read_bytes())
-        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
@@ -780,7 +810,7 @@ run([fail]);
 console.log('verified');
 """
         module = self.package / 'scripts/accord-handoff.cjs'
-        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
@@ -1226,7 +1256,7 @@ async function scenario(mode, large=false) {
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
         module = self.package / 'scripts/accord-handoff.cjs'
-        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_connection_recovery_requires_exact_replay_and_preserves_the_original_clock(self):
@@ -1256,6 +1286,9 @@ async function test(mode) {
   const session={sessionId:'author',models:{currentModelId:'writer-high'},modes:{currentModeId:'default'},
     configOptions:['model','mode','thought_level'].map((category,i) =>
       ({category,currentValue:['writer','default','high'][i]}))};
+  // A receiver can be explicitly approved for a different level. Reload still checks the source.
+  if (mode==='wire-release' || mode==='option') state.route.thoughtLevel='low';
+  if (mode==='wire-low') state.route.thoughtLevel='high';
   const origin={connectionId:'old',version:'1.6.5',cwd:process.cwd(),session};
   const entry={taskId:'draft',sessionId:'author',turnId:'one',originalId:'a',timeoutMs:5000,origin};
   const drift=mode.startsWith('wire-'), delivered=[];
@@ -1342,7 +1375,8 @@ async function test(mode) {
     if(!drift&&!amend) throw Error('controlled unavailable receiver');
     return {async request(method,p,opts) {
       if(method==='initialize') return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.5'}};
-      if(method==='session/new') return {sessionId:'peer',models:{currentModelId:'candidate'},modes:{currentModeId:'default'}};
+      if(method==='session/new') return {sessionId:'peer',models:{currentModelId:'candidate'},modes:{currentModeId:'default'},
+        ...(state.route.thoughtLevel?{configOptions:[{category:'thought_level',currentValue:'low'}]}:{})};
       const phase=state.transfer.phase;
       if(mode==='wire-'+phase)fresh.connectionId='other';
       if(!opts.claimDispatch(state,p))throw Error('declined');
@@ -1564,6 +1598,10 @@ async function test(mode) {
     assert.deepEqual(prompts,[original]);
     if(['wire-review','wire-getter','wire-stay','wire-precommit'].includes(mode)){
       assert.equal(state.owner,'author');assert.equal(state.turnId,'one');assert.equal(opened,0);
+    }else if(mode==='wire-low'){
+      assert.equal(result.continuity.reason,'different-receiver-or-settings');
+      assert.equal(state.owner,null);assert.equal(opened,1);assert.deepEqual(delivered,[]);
+      assert.equal(fresh.connectionId,'new');
     }else if(mode==='wire-release'){
       assert.ok(oldChecks.length >= 5);
       assert.ok(oldChecks.every(check=>check()===false));
@@ -1602,7 +1640,7 @@ async function test(mode) {
     'changed-ack','lost','abort','later-stop','no-current','mutate','late','after-cas','after-claim','tight',
   'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed',
   'wire-review','wire-getter','wire-stay','wire-precommit','wire-frozen','wire-void','wire-throw','wire-pause',
-  'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
+  'wire-checking','wire-working','wire-unproved','wire-release','wire-low','wire-terminal',
   'original-id','original-cwd','original-version','original-ok','first-queue',
   'local-only','local-tight','local-after','local-reopen',
    'initial-grant','initial-grant-revoke',

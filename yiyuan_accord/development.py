@@ -22,7 +22,8 @@ from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _
                         _entry_selection, _entry_selection_report,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
-                        _scenario_duty_gaps, _package_reuse, _sparse_package_files, _scope_cases_covered,
+                        _acceptance_progress, _case_binding_summary, _scope_coverage,
+                        _package_reuse, _sparse_package_files, _scope_cases_covered,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1309,7 +1310,8 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
     cases_by_id = {row["id"]: row for row in policy["cases"]}
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
-    if admission and contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+    current = contract.get("cycle", {}).get("targetVersion") == "3.3.25"
+    if admission and current:
         surfaces = contract["capabilityMap"]["entrySurfaces"]
         selection = _entry_selection(policy, {row["id"]: row["host"] for row in surfaces["rows"]},
                                      surfaces.get("modeCatalog"))
@@ -1320,7 +1322,8 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         if (not isinstance(rejections, dict) or not rejections.keys() <= cases_by_id.keys()
                 or accepted.intersection(rejections) or not all(_strings(reasons) for reasons in rejections.values())):
             raise ValueError("case rejections conflict with the declaration or accepted cases")
-        gaps = _scenario_duty_gaps(contract, policy, policy["cases"])
+        declaration_summary = _case_binding_summary(contract, policy)
+        gaps = declaration_summary["scenarioDutyGaps"]
         if (admission.get("scenarioDutyGaps") != gaps
                 or gaps and (verdicts["A08"]["complete"] or admission["functionalCompletion"])):
             raise ValueError("scenario duty coverage conflicts with the current declaration")
@@ -1540,6 +1543,18 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         if (not missing_pairs <= required_pairs or len(required_pairs) != progress["coverageTotal"]
                 or len(required_pairs - missing_pairs) != progress["coverageVerified"]):
             raise ValueError("scope totals disagree with the report gaps")
+        if current:
+            # Rebuild both summaries before filtering. Multiple requirements
+            # can share a scope, each with its own missing obligations.
+            missing = {key: row.get("missingObligations", []) for key, row in verdicts.items()}
+            coverage, _, bound = _scope_coverage(contract, cases_by_id, accepted, missing)
+            coverage["caseBindingGaps"] = declaration_summary["caseBindingGaps"]
+            actual = {key: admission.get(key) for key in coverage}
+            if _hash(actual, limit=_GRAPH_EVIDENCE_LIMIT) != _hash(coverage, limit=_GRAPH_EVIDENCE_LIMIT):
+                raise ValueError("scope coverage disagrees with the admitted cases or missing obligations")
+            expected = _acceptance_progress(policy, verdicts, declaration_summary, accepted, bound)
+            if _hash(progress) != _hash(expected) or readback and _hash(readback["progress"]) != _hash(expected):
+                raise ValueError("progress disagrees with the declaration or report gaps")
         if admission["candidateEligible"] and (len(accepted) != len(policy["cases"]) or missing_pairs
                 or not all(verdict["complete"] for verdict in verdicts.values())
                 or admission["functionalCompletion"] is not True or admission["errors"]):

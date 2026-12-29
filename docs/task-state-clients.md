@@ -79,7 +79,7 @@ const next = await prompt.next(
 **同一控制器还在，ACP 进程退出了。** 若原会话只完成过一次纯文字问答并返回 `stay`，可调用一次 `await prompt.reconnect(client, {signal})`。若要支持重连，建立原端时传入 `origin`，包括原连接编号 `connectionId`、服务版本 `version`、绝对工作目录 `cwd` 和新会话回执 `session`。控制器从第一次登记起核对前三项，在请求实际发出前再次确认。新客户端须有不同的连接编号、同一版本和目录，且已核实 `loadSession: true`。重连与下一次输入共用原来的时限和可用读数。只有返回 `restored` 才能进入 `prompt.next` 的正常检查，重连本身不会发稿。
 
 1. 在 `io.reviewReconnect` 里，加载前后各核一次原进程退出、唯一写者、修订、未决效果和暂停。用独立保留的出站记录排除回滚。已有一条待发更正时，须确认从未发出。重连后再按现行权限和预算复核。
-2. 客户端在实际发送 `session/load` 前用 `claimDispatch` 核对记录和参数。按序向 `onUpdate` 传入原话和答复回放，在回执抵达时调用 `onLoaded`，等到同会话的用量通知才返回该回执。会话标题可能比回执先到，照常转交事件。标题不能证明恢复完成或容量可用。原话、答复、模型、模式与用量须能对应。只用 `session/resume` 找回编号不足以完成这项检查。
+2. 客户端在实际发送 `session/load` 前用 `claimDispatch` 核对记录和参数。按序向 `onUpdate` 传入原话和答复回放，在回执抵达时调用 `onLoaded`，等到同会话的用量通知才返回该回执。会话标题可能比回执先到，照常转交事件。标题不能证明恢复完成或容量可用。原话、答复、模型、模式、已选推理强度与用量须能对应。按原端已选配置核重连，另核接班人获准的档位。只用 `session/resume` 找回编号不足以完成这项检查。
 3. 保留新旧连接的迟到通知。遇到旧修订、其他工具操作、缺少当前容量依据或未知发出结果时，保留原件和已生效的记录，先查清再继续。见[两次试验](../research/evaluations/continuity-3325.md#source-replay-3325)。
 
 更正可能早于原端的答复。若已登记并估算过这条更正，原端交稿后可以单独更新 `progress` 并增加版本号。核实交付才记完成。保留原文、任务、权限和待发请求，再按新版本核准。已到和待到两项估计都不能因进度更新而下调。仅增加版本号或顺便改派工作不能沿用这个判断。
@@ -94,7 +94,7 @@ const next = await prompt.next(
 
 在原始选项对象上直接读取。展开、序列化或复制选项不会带走预览。取消、到期或此次调用结束后不能再从该对象读取。先前读出的文字仍由客户端保护。未经允许时不提交该版本，返回 `false`。核实实际写者与在途工作。客户端须自行执行权限判断。旧客户端忽略预览时，不会自动识别受限文字。
 
-**请求排过队时，在出队后核对。** 原端和接收端的每次 `session/prompt` 都要在客户端核实际发送。取得同一个任务的写锁，核对收件人、整份实发文字的当前权限与暂停，再用最新完整记录和即将发出的参数调用一次 `options.claimDispatch(currentRecord, params)`。仅在返回 `true` 时立即写入传输通道。核对和写入之间不能等待或释放锁。写入后即可解锁，不占着锁等答复。返回 `false` 时停止，另核已发生的影响。这个本地检查会比对整条记录、会话与正文，检查取消和有效期。没有接入这一步的队列仍会漏掉排队期间的变化。
+**请求排过队时，在出队后核对。** 原端和接收端的每次 `session/prompt` 都要在客户端核实际发送。取得同一个任务的写锁，核对收件人、指定的推理强度、整份实发文字的当前权限与暂停，再用最新完整记录和即将发出的参数调用一次 `options.claimDispatch(currentRecord, params)`。仅在返回 `true` 时立即写入传输通道。核对和写入之间不能等待或释放锁。写入后即可解锁，不占着锁等答复。返回 `false` 时停止，另核已发生的影响。这个本地检查会比对整条记录、会话与正文，检查取消和有效期。没有接入这一步的队列仍会漏掉排队期间的变化。
 
 **没有放行就收到答复怎么办？** 原端和接收端都按下表处理。收到更新再补领会失败。重复领取返回 `false`，不能再发。已放行请求的迟到更新仍交原观察器核对。已暂停的请求若又有动静，客户端保留实际记录并核对影响，不把旧答当作新进度。
 
@@ -118,9 +118,9 @@ const next = await prompt.next(
 | --- | --- |
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
-| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
+| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
-| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
+| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。绑定了 `origin` 的初连和重连都会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
@@ -205,7 +205,7 @@ const next = await prompt.next(
 报告到达时重新核对用量、停写依据、输入、期限和剩余空间。复核后也要查最新报告。
 同样的本轮用量不能证明报告归属。当两套累计计数都可核对时，
 要看同一回合内相邻两次的各项增量是否都与本轮用量相符。
-两侧总数恰好相等也要核对先后进展。复审时不能丢掉先前已取得的完整配对。同一执行中窗口大小发生变化时先留作对照，待相同窗口的新报告与累计增量相符再用。 连续迟到的报告也可能有相同的增量。发生回退时，再与回退前最近的已确认记录比对。只作为候选的高值不能代替该记录。
+两侧总数恰好相等也要核进展。保留最近一次确认的完整配对。窗口大小变化后，先留新值作对照，等同一窗口相邻增量一致再核。中间缺报时，连续两份迟到报告的增量也可能一样。此时还要比对自最近一次确认以来各项的净变化，不能让未确认的高值替代原记录。没有漏掉中间轮次、只有计数起点改变时，可以用连续报告核实新起点。
 累计总数不能用作当前上下文占用。参见[窗口补报与旧报告反例](../research/evaluations/continuity-3325.md#delayed-window-3325)。
 
 只想知道接下来能安排多少工作时，可用 `inspect_task_state` 的只读评估。
@@ -225,6 +225,8 @@ const next = await prompt.next(
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
 从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。
+收到复核请求时，按请求编号核对原件并答复。还在核对接班历史时，界面可能仍显示上一阶段。没有新复核请求且 `busy` 为真时，继续查看同一操作。确认空闲且到了相应阶段，再发起交权或退出。不要重复提交。
+
 接收意见指出需补的原件时，可在交权前用 `supplement-intake` 向同一目标补交。
 源端保持写权。图按原生入站项列出有效补交，观察数也随 `inspect` 更新。
 查看图中每项的来源指针，缺证项保持未知。如需核原始接收正文和独立审阅，按同一
@@ -285,6 +287,10 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 发布后应答丢失时，先从操作和作用域同次读回确认写者，再处理其余工作。
 停止操作的两种复核入口也可以按当前检查点核长来源。同一控制器的恢复使用新的
 取消信号和截止时间，复核以原操作和作用域记录为依据。
+
+**接班人收到更正怎么办？** 核对原件期间，原端可能在等审批，接班人所在窗口却已收到一句“先别发”。把新消息与它要改的任务对应起来。原端仍负责交权前的工作，交权后由接班人核回。暂停受影响的操作，保留原件、未决结果和实际写者。独立任务可继续。
+
+自有 Codex 连接从申请创建接班会话起检查新消息。外部接班在只读核对后重新连接，也要从发出恢复请求时开始核对。通知只能提示变化。提交前按原顺序核对实际轮次、每轮收到的用户输入和空闲状态。缺页、多出一轮、原件变化或待处理队列变化时，保留当前写者，核清后再做下一步。客户自带的传输须提供同等检查。无法回读的窗口和未送达的更正仍需另核。
 
 Codex 连接进行交接失败对账、接班首轮核回和收尾时，先按实际需要确定是否要读完整历史。自有连接识别 [宿主返回的历史模式](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/schema/typescript/v2/ThreadHistoryMode.ts)。自定义连接支持下列两种调用时，可在 `transport` 上声明 `paginatedHistory: true`。只允许原有 `thread/read` 的连接保留原读取范围。
 

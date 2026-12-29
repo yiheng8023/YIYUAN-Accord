@@ -888,6 +888,33 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(current.get('counterBasis'), 'same-counters')
         self.assertIn('pairedUsageBinding', current)
 
+    def test_missing_pair_cannot_rebase_late_counts(self):
+        # Window totals start aligned, one response ahead, or behind.
+        # A missed report can let two old increments look current, even
+        # when their absolute totals happen to equal the thread's.
+        for offset in (0, 1, -1):
+            with self.subTest(offset=offset):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.conditional_plan()
+                if offset < 0:
+                    case.append_pending_usage(4100)
+                for n in range(7):
+                    usage = case.append_pending_usage(4100)
+                    if n == 2:
+                        continue
+                    drift = offset - int(n in (3, 4))
+                    case.append_paired_report(usage, reported={
+                        k: v + drift * usage[k] for k, v in case.thread_counts.items()})
+                    if n in (1, 4, 6):
+                        context = case.inspect()['value']['context']
+                        if n == 4:
+                            case.assertEqual(context.get('counterBasis'), 'unconfirmed')
+                            case.assertNotIn('pairedUsageBinding', context)
+                        else:
+                            case.assertIn('pairedUsageBinding', context)
+
     def test_unconfirmed_high_does_not_replace_a_confirmed_origin(self):
         self.conditional_plan()
         for offset in (1, 1, 6, 1, 1):
@@ -1414,6 +1441,54 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         return self.execution_until(call, operation, lambda row:
             row['phase'] == 'awaiting-intake-review' and row['intakeSupplementCount'] == 1 and not row['busy'])
 
+    def test_receiver_changes_during_external_handoff_hold_the_current_writer(self):
+        for stage, change in (('commit', 'queue'), ('release', 'goal'), ('commit', 'extra-input'),
+                              ('release', 'extra-turn'), ('commit', 'during-resume'), ('release', 'peer')):
+            with self.subTest(stage=stage, change=change):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                write = change == 'during-resume'
+                mode = 'receive-' + change
+                contract = case.execution_write_contract() if write else case.execution_contract()
+                _, _, _, call = case.start_execution_wire(peer_mode=mode)
+                op = case.execution_prepare(call, **contract)
+                for before in ('prepare', 'target-created'):
+                    case.execution_accept(call, op, before)
+                status = case.execution_at_phase(call, op, 'awaiting-intake-review', 'held')
+                count = 1 if stage == 'commit' else 2
+                if status['phase'] != 'held' and stage == 'release':
+                    case.assert_mcp_success(call('commit', operationId=op))
+                    case.execution_accept(call, op, 'commit')
+                    status = case.execution_at_phase(call, op, 'awaiting-release-review', 'held')
+                if status['phase'] != 'held':
+                    if change in ('extra-input', 'extra-turn'):
+                        path = case.root / 'native-wire.jsonl.turns.json'
+                        rows = json.loads(path.read_text())
+                        late = dict(type='userMessage', id='later', content=[dict(type='text', text='Pause now.')])
+                        if change == 'extra-turn':
+                            rows.append(dict(id='later', status='completed', items=[late]))
+                        else:
+                            rows[-1]['items'].append(late)
+                        path.write_text(json.dumps(rows))
+                    case.assert_mcp_success(call(stage, operationId=op))
+                    if write:
+                        case.execution_accept(call, op, 'write-prepare')
+                    for review in (('commit',) if stage == 'commit' else ('release', 'result', 'closed')):
+                        status = case.execution_until(call, op, lambda row:
+                            row['phase'] == 'held' or row.get('reviewRequest'))
+                        if status['phase'] == 'held':
+                            break
+                        case.execution_accept(call, op, review)
+                    status = case.execution_at_phase(call, op, 'held', 'awaiting-release-review', 'completed')
+                starts = sum(r['method'] == 'turn/start' for r in case.execution_wire())
+                if change == 'peer':
+                    self.assertEqual((starts, status['phase']), (3, 'completed'))
+                else:
+                    self.assertEqual((starts, status['phase'], status['writer']),
+                                     (count, 'held', 'source' if stage == 'commit' else 'target'))
+                    self.assertEqual(case.execution_state(status)['failure']['code'], 'TARGET_BASIS_CHANGED')
+
     def test_execution_supplements_same_target_before_transfer(self):
         plan = self.execution_contract()
         plan.update(continuation='Retry the first submission.', postRelease='Submit the next item.')
@@ -1543,7 +1618,16 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertTrue(held['nativeClosed']['closed'])
         basis = held['targetReconciliationBasis' if target else 'reconciliationBasis']
         self.assertIsNotNone(basis, held)
-        before = [r for r in self.execution_wire() if r['method'] == 'turn/start']
+        before_wire = self.execution_wire()
+        preflight = [row for row in before_wire if row['method'] == 'thread/turns/list']
+        if target:
+            # One intake before the supplement, two before closing the read-only owner.
+            self.assertEqual(len(preflight), 2 + 4)
+            self.assertEqual([row['params'].get('cursor') for row in preflight],
+                             [None, None, None, '1', None, '1'])
+        else:
+            self.assertFalse(preflight)
+        before = [r for r in before_wire if r['method'] == 'turn/start']
         inputs, extra = ['drain.json'], {}
         if target:
             inputs.append('effects.json')
@@ -1579,9 +1663,11 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             self.assertFalse((self.work/'review.json').exists())
             wire = self.execution_wire()
             pages = [row for row in wire if row['method'] == 'thread/turns/list']
-            self.assertEqual(len(pages), len(before) * 4)
+            self.assertEqual(pages[:len(preflight)], preflight)
+            self.assertEqual(len(pages) - len(preflight), len(before) * 4)
             self.assertTrue(all(row['params']['itemsView'] == 'full' for row in pages))
-            self.assertEqual(len({row['id'] for row in pages}), len(pages))
+            for group in (preflight, pages[len(preflight):]):
+                self.assertEqual(len({row['id'] for row in group}), len(group))
             self.assertFalse(any(row['params'].get('includeTurns') for row in wire if row['method'] == 'thread/read'))
         self.assertEqual([r for r in self.execution_wire() if r['method'] == 'turn/start'], before)
         graph = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']

@@ -311,7 +311,12 @@ class ContemporaryContributionTests(unittest.TestCase):
             result = {'necessaryFreshTakeoverObserved': True}
             last['facts'] = {'effect': {'continuity': result}, 'subject': copy.deepcopy(original['subject']),
                              'conditions': copy.deepcopy(case['conditions'])}
-            if damage.startswith('execution-'):
+            if damage in ('flat-executor', 'flat-match', 'flat-comparison'):
+                actor = {'entry': case['entry'] if damage == 'flat-match' else 'cx-sdk'}
+                last['facts'] = {'effect': {'continuity': result}}
+                owner = result.setdefault('comparison', {}) if damage == 'flat-comparison' else last['facts']
+                owner['executor'] = actor
+            elif damage.startswith('execution-'):
                 execution = {k: copy.deepcopy(original[k]) for k in ('episodeId', 'subject', 'packageSha256')}
                 execution['roles'] = {'executor': {'host': case['host'], 'entry': case['entry']}}
                 if damage == 'execution-episode':
@@ -361,9 +366,10 @@ class ContemporaryContributionTests(unittest.TestCase):
             bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
             del row['currentOutcome']
 
-        matches = ('matching', 'comparison', 'comparison-actor', 'legacy', 'execution-ok', 'execution-comparison')
+        matches = ('matching', 'comparison', 'comparison-actor', 'legacy', 'execution-ok', 'execution-comparison',
+                   'flat-match', 'flat-comparison')
         mismatches = ('execution-other', 'execution-episode', 'execution-tree', 'execution-package',
-                      'execution-actor', 'execution-roles')
+                      'execution-actor', 'execution-roles', 'flat-executor')
         for damage in (*matches, 'revision', 'tree', 'earlier', 'episode', 'decision', 'context',
                        'actor', 'malformed', 'foreign-host', 'earlier-actor', *mismatches):
             with self.subTest(original=damage):
@@ -386,7 +392,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                     active[damage + 'Sha256'] = '1' * 64
                 with self.assertRaises(ValueError):
                     replay(data)
-        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other'):
+        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other', 'flat-executor'):
             with self.subTest(admission=damage):
                 actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
@@ -852,13 +858,15 @@ class ContemporaryContributionTests(unittest.TestCase):
             effect = {'lifecycle': {'defaultAndCustomInstallTrustLoadUseObserved': True}}
             facts = {'subjectEntry': desktop, 'execution': {'roles': {'executor': executor}}, 'effect': effect,
                      'comparison': {'execution': {'roles': {'executor': {'entry': desktop, 'mode': 'work-local'}}}}}
-            if kind in ('connected', 'receiver'):
+            if kind in ('connected', 'receiver', 'remote-computer'):
                 facts['subjectEntry'] = executor['entry'] = 'cx-desktop'
                 executor['profile'] = {'connection': 'local'}
                 facts['communication'] = {'entry': desktop, 'mode': 'remote'}
-                if kind == 'receiver':
+                if kind != 'connected':
                     facts['execution']['roles']['consumer'] = {
                         'entry': 'chatgpt-mobile', 'host': 'codex', 'profile': {'mode': 'remote'}}
+                if kind == 'remote-computer':
+                    executor['profile']['mode'] = 'remote'
             elif kind == 'local':
                 executor['profile']['mode'] = 'work-local'
             elif kind == 'conflicting':
@@ -887,7 +895,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': report['caseBindings'],
                 'subject': report['currentParentApplicability'][base]['current']['subject']}
-        for kind in ('connected', 'receiver', 'remote', 'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
+        for kind in ('connected', 'receiver', 'remote-computer', 'remote', 'legacy', 'local', 'conflicting',
+                     'mobile', 'blank', 'wrapped'):
             valid = kind in ('connected', 'receiver')
             with self.subTest(graph=kind):
                 data = copy.deepcopy(report)
@@ -897,7 +906,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         development._check_case_bindings(current, packages, data, view, pinned=True)
-            if kind in ('connected', 'receiver', 'remote', 'local'):
+            if kind in ('connected', 'receiver', 'remote-computer', 'remote', 'local'):
                 with self.subTest(admission=kind):
                     actual = assess(kind)
                     self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
@@ -921,6 +930,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             for owner, valid in [
                 (roles, True), ({'execution': execution}, True), ({'conditions': {'execution': execution}}, True),
                 ({'execution': {'roles': {'coordinator': {'entry': observer}, 'executor': {'entry': worker}}}}, True),
+                ({'executor': {'entry': worker}}, True),
+                ({'executor': {'entry': observer}}, False),
+                ({'execution': {'worker': {'entry': worker, 'profile': {'mode': 'remote'}}}}, False),
                 ({'execution': {'roles': {'executor': {'entry': observer}}}}, False),
                 ({'execution': {'roles': {'executor': {'host': 'antigravity', 'entry': worker}}}}, False),
                 ({'entry': worker, **roles}, False), ({'subjectEntry': observer}, False),

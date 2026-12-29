@@ -1266,6 +1266,9 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertIs(selected_outcome(case, {'subjectEntry': 'cx-xcode'}, episode), foreign)
         single = next(c for c in policy['cases'] if c['id'] == policy['supplementalContinuityEvidence']['baseCase'])
         self.assertIs(selected_outcome(single, {'subjectEntry': 'cx-sdk'}, 'ordinary'), foreign)
+        actor = {'entry': single['entry'], 'profile': {'mode': 'remote'}}
+        live = {'liveDevelopmentBinding': {'episodeId': 'ordinary', 'actor': actor}}
+        self.assertIs(selected_outcome(single, live, 'ordinary'), foreign)
 
     def test_selected_receivers_do_not_own_computer_effects(self):
         policy = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())['acceptance']['admission']
@@ -1292,6 +1295,37 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertIs(derive(wrong), admission._FOREIGN_SOURCE)
         self.assertIs(derive(computer, executor=phone), admission._FOREIGN_SOURCE)
         self.assertIs(derive(phone, role='observer'), admission._FOREIGN_SOURCE)
+        self.assertIs(derive(phone, executor=dict(computer, profile={'mode': 'local'})), True)
+        local = dict(computer, entry='chatgpt-desktop', mode='work-local', profile={'mode': 'work-local'})
+        with patch.dict(case['conditions']['selectedModes'], {'chatgpt-desktop': ['work-local', 'remote']}):
+            self.assertIs(derive(phone, executor=local), True)
+            self.assertIs(derive(phone, executor=dict(local, mode='remote')), admission._FOREIGN_SOURCE)
+        for location in ({'mode': 'remote'}, {'profile': {'mode': 'remote'}}, {'mode': 'remote '},
+                         {'mode': 'remote', 'profile': {'mode': 'local'}},
+                         {'mode': 'local', 'profile': {'mode': 'remote'}}):
+            with self.subTest(location=location):
+                self.assertIs(derive(phone, executor={**computer, **location}), admission._FOREIGN_SOURCE)
+
+        # Equivalent declarations on the selected path must agree with one another.
+        sdk = dict(computer, entry='cx-sdk')
+        for owner, valid in (
+                ({'executor': computer, 'comparison': {'executor': sdk}}, True),
+                ({'executor': sdk}, False), ({'executor': None}, False),
+                ({'confirmedExecutor': sdk}, False),
+                ({'roles': {'executor': sdk, 'consumer': phone}}, False),
+                ({'roles': {'executor': computer, 'consumer': phone}}, True),
+                ({'execution': {'executor': sdk}}, False),
+                ({'execution': {'roles': {'executor': computer}}, 'executor': sdk}, False),
+                ({'executor': dict(computer, mode='local'),
+                  'execution': {'roles': {'executor': dict(computer, profile={'mode': 'local'})}}}, True),
+                ({'executor': dict(computer, mode='local'),
+                  'execution': {'roles': {'executor': dict(computer, profile={'mode': 'other'})}}}, False),
+                ({'conditions': {'executor': dict(computer, host='antigravity')}}, False),
+                ({'execution': dict(computer, profile={'mode': 'remote'})}, False)):
+            with self.subTest(owner=owner):
+                facts = {'subjectEntry': computer['entry'], 'effect': {'lifecycle': {key: True, **owner}}}
+                self.assertIs(admission._source_outcome(facts, '/effect/lifecycle/' + key, original, case),
+                              True if valid else admission._FOREIGN_SOURCE)
 
     def test_eligibility_requires_every_scenario_duty(self):
         contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
@@ -1304,11 +1338,18 @@ class ReleaseGraphTests(unittest.TestCase):
                 'missingScopes': {claim: [] for claim in requirement['requiredCoverage']}}
         verdicts['A08']['blockedBy'] = []
         count = sum(map(len, policy['requiredCoverage'].values()))
-        progress = {'casesAccepted': len(policy['cases']), 'coverageTotal': count,
-                    'coverageVerified': count, 'requirementsComplete': len(verdicts)}
-        report = {'acceptedCases': [c['id'] for c in policy['cases']], 'candidateEligible': True,
-                  'scenarioDutyGaps': {},
-                  'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
+        report = admission.assess_development_evidence(ROOT, contract, None)
+        progress = report['progress']
+        progress.update(casesAccepted=len(policy['cases']), coverageVerified=count, coverageScorePercent=100.0,
+                        coverageDefinedButUnverified=0, requirementsComplete=len(verdicts))
+        report.update(acceptedCases=[c['id'] for c in policy['cases']], candidateEligible=True,
+                      functionalCompletion=True, acceptanceRequirements=verdicts, unjoinedCoverage={'function': []})
+        sdk = 'v33-codex-sdk-lifecycle'
+        sdk_gap = deepcopy(report['openCoverage'][sdk])
+        for row in report['openCoverage'].values():
+            for claim in row['claims'].values():
+                for gaps in claim.values():
+                    gaps.clear()
         view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
         surfaces = contract['capabilityMap']['entrySurfaces']
         selection = admission._entry_selection(policy, {r['id']: r['host'] for r in surfaces['rows']},
@@ -1316,7 +1357,18 @@ class ReleaseGraphTests(unittest.TestCase):
         selected = {k: selection[k] for k in ('final', 'selectedModes', 'pendingModes')}
         selected['selected'] = sorted(selection['selected'])
         report['entrySelection'] = selected
-        development._release_relations(contract, report, view)
+        nodes, _ = development._release_relations(contract, report, view)
+        takeover = 'a05-necessary-independent-takeover'
+        self.assertEqual(nodes['obligation:' + takeover]['properties']['state'], 'supported')
+        continuity = report['openCoverage']['v33-autonomous-continuity']['claims']['function']
+        for row, field, value in ((continuity, 'outcomeObligations', [takeover]),
+                                  (report, 'caseBindingGaps', {sdk: {}}),
+                                  (report['unboundCoverage'], 'incremental-value', [sdk]),
+                                  (report['unjoinedCoverage'], 'function', [sdk]),
+                                  (report['productCoverage']['codex'], 'duties', ['package-lifecycle'])):
+            with self.subTest(gap=field), patch.dict(row, {field: value}):
+                with self.assertRaisesRegex(ValueError, 'coverage'):
+                    development._release_relations(contract, report, view)
         for key, value in (('final', False), ('final', 1), ('selected', selected['selected'][:-1]),
                            ('selectedModes', {**selected['selectedModes'], 'chatgpt-desktop': ['work-local']}),
                            ('pendingModes', {**selected['pendingModes'], 'chatgpt-mobile': ['remote']})):
@@ -1347,10 +1399,20 @@ class ReleaseGraphTests(unittest.TestCase):
                 development._release_relations(contract, report, view)
             with patch.dict(verdicts['A06'], complete=False, missingScopes={
                     **verdicts['A06']['missingScopes'], 'package-lifecycle': ['v33-codex-sdk-lifecycle']}), \
-                    patch.dict(progress, coverageVerified=count-1, requirementsComplete=len(verdicts)-2):
+                    patch.dict(report['openCoverage'], {sdk: sdk_gap}), \
+                    patch.dict(progress, coverageVerified=count-1, requirementsComplete=len(verdicts)-2,
+                               coverageDefinedButUnverified=1, coverageScorePercent=round(100 * (count-1) / count, 2)):
                 with patch.dict(verdicts['A08'], complete=False, blockedBy=admission._integration_blockers(verdicts)):
                     with patch.dict(report, caseRejections=veto):
                         development._release_relations(contract, report, view)
+                        for field, value in (('coverageScorePercent', 100), ('coverageDefinedButUnverified', 0),
+                                             ('coverageDefined', count-1), ('coverageUnbound', 1),
+                                             ('coverageWithCaseBindingGaps', 1), ('coverageWithoutCases', False),
+                                             ('casesDefined', len(without)), ('requirementsTotal', len(verdicts)-2),
+                                             ('scope', 'effort')):
+                            with self.subTest(field=field), patch.dict(progress, {field: value}):
+                                with self.assertRaisesRegex(ValueError, 'progress'):
+                                    development._release_relations(contract, report, view)
         for gap in ({'codex': {'scenario': ['missing']}}, [], None):
             with patch.dict(report, scenarioDutyGaps=gap), self.assertRaises(ValueError):
                 development._release_relations(contract, report, view)
@@ -1983,6 +2045,43 @@ class ReleaseGraphTests(unittest.TestCase):
                         "nativeSha256": "1" * 64, "controlSha256": "2" * 64}],
             "obligationCount": 1}
         return report, readback
+
+    def test_current_graph_checks_pinned_progress_and_scope_gaps_before_filtering(self):
+        contract = self._contract()
+        packages = {row['id']: row['packageSha256'] for row in contract['delivery']['hostProjections']}
+        report, readback = self._observation(admission.evidence_subject(ROOT), contract['delivery']['version'],
+                                             packages, [])
+        result = admission.assess_development_evidence(ROOT, contract, None)
+        report.update(productId=contract['productId'], evidenceAdmission=result)
+        readback.update(caseBindings={}, obligationToCase={}, observedObligations=[], obligationCount=0,
+                        candidateEligible=False)
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary)
+
+            def write(name, record):
+                raw = json.dumps(record).encode()
+                (run / name).write_bytes(raw)
+                return hashlib.sha256(raw).hexdigest()
+
+            def filtered(**override):
+                digest = write('report.json', report)
+                readback.update(reportSha256=digest, progress={**result['progress'], **override})
+                return query_release_graph(ROOT, run=run, report_sha256=digest,
+                                           readback_sha256=write('readback.json', readback),
+                                           labels=['host=antigravity'])
+
+            graph = filtered()
+            self.assertTrue(graph['valid'], graph.get('error'))
+            self.assertEqual(graph['acceptance']['progress']['coverageVerified'], 0)
+            self.assertFalse(filtered(casesAccepted=False)['valid'])
+            gaps = result['openCoverage']['v33-autonomous-continuity']['claims']['function']
+            self.assertIn('a05-necessary-independent-takeover', gaps['outcomeObligations'])
+            for row, field, bad in ((gaps, 'outcomeObligations', []), (gaps, 'duties', []),
+                                    (result['progress'], 'coverageScorePercent', 100)):
+                with self.subTest(field=field), patch.dict(row, {field: bad}):
+                    invalid = filtered()
+                    self.assertFalse(invalid['valid'])
+                    self.assertEqual(invalid['nodes'], [])
 
     def test_observed_cases_bind_each_entry_before_filtering(self):
         with self._graph_repository() as (root, contract, write, commit):

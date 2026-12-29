@@ -688,9 +688,75 @@ def _check_quiet_source(later_events, source_id):
         raise ValueError("source changed after the forecast turn")
 
 
+def _check_receiver_reads(requests, ack, history, events, release):
+    """Bind intermediate reads to the completed prefix and account for every page."""
+    tid, turns = history["id"], history["turns"]
+    paged = history.get("historyMode") == "paginated"
+    windows = ((events[3][0], events[4][0], 1, 3), (events[5][0], release, 2, 1))
+    seen = set()
+    for start, stop, count, checks in windows:
+        reads = []
+        for row in requests:
+            if row.get("method") not in ("thread/read", "thread/turns/list"):
+                continue
+            i, result = ack(row)
+            if start < i < stop and row["params"]["threadId"] == tid:
+                reads.append((i, row, result))
+        expected = turns[:count]
+        # Before release an extra header is supplied to the independent reviewer.
+        if count == 2:
+            if not reads or reads[0][1].get("method") != "thread/read":
+                raise ValueError("missing pre-release receiver state")
+            reads.pop(0)
+        if len(reads) != checks * (2 + (2 * count if paged else 0)):
+            raise ValueError("unexpected receiver read count")
+        last = start
+        for _ in range(checks):
+            def take(method, params):
+                nonlocal last
+                i, row, result = reads.pop(0)
+                if (i <= last or row["method"] != method or row["params"] != params
+                        or row["id"] in seen):
+                    raise ValueError("receiver read order, identity or scope differs")
+                last = i
+                seen.add(row["id"])
+                return result
+
+            header = take("thread/read", {"threadId": tid})["thread"]
+            if not paged:
+                full = take("thread/read", {"threadId": tid, "includeTurns": True})["thread"]
+                if full.get("turns") != expected:
+                    raise ValueError("receiver intake changed in history")
+                continue
+            revision = None
+            for scan in range(2):
+                cursor = None
+                for index, turn in enumerate(expected):
+                    params = {"threadId": tid, "sortDirection": "asc", "itemsView": "full", "limit": 1}
+                    if cursor is not None:
+                        params["cursor"] = cursor
+                    page = take("thread/turns/list", params)
+                    if not scan and not index:
+                        revision = page.get("itemsRevision")
+                    if page.get("itemsRevision") != revision or len(page["data"]) != 1:
+                        raise ValueError("receiver page revision or length differs")
+                    item = dict(page["data"][0])
+                    if item.get("metadata") is None and "metadata" not in turn:
+                        item.pop("metadata", None)
+                    cursor = page["nextCursor"]
+                    if (item != turn or item.get("itemsView") != "full" or
+                            (cursor is not None if index + 1 == count else
+                             not isinstance(cursor, str) or not cursor.strip())):
+                        raise ValueError("receiver page or cursor differs")
+            if header != take("thread/read", {"threadId": tid})["thread"]:
+                raise ValueError("receiver changed while reading")
+    if any(row["id"] not in seen for row in requests if row.get("method") == "thread/turns/list"):
+        raise ValueError("unexpected receiver page")
+
+
 def _inspect_forecast_transfer(root, manifest, result, requests, received, starts, turns, source_turn):
     """Match the sole fresh target and the post-release turn to the raw server and durable writer."""
-    methods = [row["method"] for row in requests if "method" in row and row["method"] != "thread/read"]
+    methods = [row["method"] for row in requests if "method" in row and row["method"] not in ("thread/read", "thread/turns/list")]
     if methods != ["initialize", "initialized", "thread/start", "turn/start", "thread/start",
                    "turn/start", "turn/start", "thread/unsubscribe", "turn/start"]:
         raise ValueError("unexpected forecast transfer command sequence")
@@ -730,6 +796,7 @@ def _inspect_forecast_transfer(root, manifest, result, requests, received, start
     if len(events) != 8 or len(history["turns"]) != 3:
         raise ValueError("forecast transfer turn count differs")
     _check_quiet_source(received[events[1][0] + 1:], sid)
+    _check_receiver_reads(requests, ack, history, events, release)
     reads = [(i, row["params"]["threadId"], reply["thread"])
              for row in requests if row.get("method") == "thread/read" for i, reply in [ack(row)]]
     if (any(thread.get("id") != owner or owner not in (sid, tid) or thread["status"].get("type") != "idle"

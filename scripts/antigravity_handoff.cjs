@@ -83,7 +83,8 @@ function validate(s, source) {
   check(request?.turnId === source.turnId && same(s.sourceRequest, request) &&
     originals.some(v => v.id === request.originalId && digest(v.text) === request.request), 'source-changed');
   check(route?.textOnly === true && text(route.authorityRef) && text(route.cwd) && path.isAbsolute(route.cwd) &&
-    [route.version, route.model, route.mode].every(id) && Array.isArray(route.excluded) &&
+    [route.version, route.model, route.mode].every(id) &&
+    (!Object.hasOwn(route, 'thoughtLevel') || id(route.thoughtLevel)) && Array.isArray(route.excluded) &&
     route.excluded.every(id), 'independent-route-unavailable');
   check(text(budget?.sourceRef) && [budget.next, budget.anticipated, budget.reserve].every(count) &&
     budget.next && budget.reserve && count(budget.next + budget.anticipated + budget.reserve), 'forecast-unknown');
@@ -314,6 +315,7 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
   // asynchronous reads, commits and transport queues until a verified exit.
   const active = () => {
     if (!released && observation.connection && !observation.connection.live()) invalidated.abort();
+    if (observation.receiverCurrent && !observation.receiverCurrent()) invalidated.abort();
     return current() && !signal.aborted;
   };
   try {
@@ -465,9 +467,25 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   ensure();
   const session = await client.request('session/new', {cwd: route.cwd, mcpServers: []}, {signal});
   const receiverId = session?.sessionId;
-  check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) &&
-    session.modes?.currentModeId === route.mode && session.models?.currentModelId === route.model,
+  // A pin applies to the receiver, independently of the source's own
+  // settings on reload. Check the selected value, never the model name or catalog.
+  const pinned = Object.hasOwn(route, 'thoughtLevel');
+  function receiverCurrent() {
+    try {
+      if (session.sessionId !== receiverId || session.modes?.currentModeId !== route.mode ||
+          session.models?.currentModelId !== route.model) return false;
+      if (!pinned) return true;
+      const options = session.configOptions;
+      if (!Array.isArray(options)) return false;
+      const levels = options.filter(option => option.category === 'thought_level');
+      return levels.length === 1 && levels[0].currentValue === route.thoughtLevel;
+    } catch { return false; }
+  }
+  check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) && receiverCurrent(),
     'different-receiver-or-settings');
+  // Also check a live reply at the writer fence and on dequeue. Independent
+  // configuration notifications invalidate the transfer through the listeners.
+  if (pinned) observation.receiverCurrent = receiverCurrent;
   await move('checking', null, {receiverId}, messages);
 
   async function prompt(stage) {

@@ -47,6 +47,7 @@ function sourceBasisChanged({method, params}) {
 
 const ALLOWED_METHODS = new Set([
   'thread/read',
+  'thread/turns/list',
   'turn/interrupt',
   'thread/start',
   'turn/start',
@@ -688,6 +689,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     request: transport.request,
     waitTerminal: transport.waitTerminal,
     targetTurnState: transport.targetTurnState,
+    receiverGuard: transport.receiverGuard,
     waitStopped: transport.waitStopped,
     begin: recorder.begin,
     compareAndSet: recorder.compareAndSet,
@@ -730,9 +732,28 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
   let dispatchStarted = false;
   let proposalChannelCheck = null;
   let ownerFault = null;
+  let receiverGuard = null;
+  function guardReceiver(terminal) {
+    if (!callbackBinding.receiverGuard) return;
+    try {
+      receiverGuard = callbackBinding.receiverGuard(targetThreadId, terminal);
+      assertOwnerCurrent(receiverGuard);
+    } catch (cause) {
+      fail('TARGET_BASIS_CHANGED', 'receiver evidence is unavailable', {
+        stage, transferId, reconciliationRequired: true, details: {cause: errorData(cause)}});
+    }
+  }
   function checkOwnerBasis(stage) {
-    if (!ownerGuard) return;
     if (ownerFault) throw ownerFault;
+    if (receiverGuard) {
+      try { assertOwnerCurrent(receiverGuard); }
+      catch (cause) {
+        ownerFault = new CarrierHandoffError('TARGET_BASIS_CHANGED', 'receiver changed after verification', {
+          stage, transferId, reconciliationRequired: true, details: {cause: errorData(cause)}});
+        throw ownerFault;
+      }
+    }
+    if (!ownerGuard) return;
     try {
       assertOwnerCurrent(ownerGuard);
     } catch (cause) {
@@ -770,6 +791,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         transport.request !== callbackBinding.request ||
         transport.waitTerminal !== callbackBinding.waitTerminal ||
         transport.targetTurnState !== callbackBinding.targetTurnState ||
+        transport.receiverGuard !== callbackBinding.receiverGuard ||
         transport.waitStopped !== callbackBinding.waitStopped ||
         recorder.begin !== callbackBinding.begin ||
         recorder.compareAndSet !== callbackBinding.compareAndSet ||
@@ -946,6 +968,8 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
                 stage: effectStage, transferId, reconciliationRequired: true});
             }
           } else checkOwnerBasis(effectStage);
+          // Consume the idle guard only at dispatch of our own next turn.
+          if (method === 'turn/start') receiverGuard = null;
           if (plannedEffect) {
             nativeMutation = true;
             unresolvedEffect = plannedEffect;
@@ -1268,7 +1292,8 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     }
     await record({...recordState, phase: 'target-started', target: {threadId: targetThreadId},
       pendingEffect: {method: 'thread/read', threadId: targetThreadId}});
-    const targetRead = await request('thread/read', {threadId: targetThreadId},
+    guardReceiver(null);
+    let targetRead = await request('thread/read', {threadId: targetThreadId},
       'target-created:thread-read');
     threadFrom(targetRead, targetThreadId, stage, transferId);
     const targetCreated = await verifyStage('target-created', {
@@ -1294,6 +1319,25 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     let sourceReadAccepted = null;
     let accepted = null;
     let continuationInput = plan.continuation.input;
+    // A notification can be local to another window. Read the new
+    // thread's own inputs again after review, not only at creation.
+    async function refreshReceiver(includeContinuation = false) {
+      if (!receiverGuard) return;
+      const read = await readRecoveryThread(targetThreadId,
+        (method, params) => request(method, params, stage + ':receiver-history'));
+      const {turns, ...header} = threadFrom(read, targetThreadId, stage, transferId);
+      const last = Array.isArray(turns) && turns.at(-1);
+      if (header.ephemeral !== false || !['idle', 'notLoaded'].includes(header.status?.type) ||
+          !Array.isArray(turns) || turns.length !== intakeTurns.length + Number(includeContinuation) ||
+          !turns.every(t => t?.status === 'completed') ||
+          !matchesIntakes(intakeTurns, turns, targetThreadId, plan) ||
+          (includeContinuation && (last.id !== targetTurnId || nativeInput(last) !== continuationInput))) {
+        fail('TARGET_BASIS_CHANGED', 'receiver history differs from the reviewed turns', {
+          stage, transferId, reconciliationRequired: true});
+      }
+      checkOwnerBasis(stage);
+      targetRead = immutable({...read, thread: header});
+    }
     let continuationRevision;
     let nextIntakeInput = plan.handoffText;
     while (true) {
@@ -1335,6 +1379,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       targetTurnTerminal = true;
       requireCompleted(intakeTerminal, targetThreadId, intakeTurnId,
         'intake:terminal', transferId);
+      guardReceiver(intakeTerminal);
       intakeTerminals.push(immutable({threadId: targetThreadId, turnId: intakeTurnId,
         status: terminalView(intakeTerminal).status}));
 
@@ -1345,6 +1390,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       sourceReadAccepted = await request('thread/read', {threadId: plan.source.threadId},
         'accepted:source-read');
       observeSourceThread(sourceReadAccepted, stage);
+      await refreshReceiver();
       accepted = await verifyStage('accepted', {
         connectionId: transport.connectionId,
         hostVersion: transport.hostVersion,
@@ -1358,6 +1404,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         targetRead,
       });
       idleThread(sourceReadAccepted, stage, transferId);
+      await refreshReceiver();
       intakeVerificationSourceRefs.push(accepted.sourceRef);
       verificationSourceRefs[`accepted:${intakeTurns.length}`] = accepted.sourceRef;
       if (accepted.decision === 'allow') {
@@ -1410,6 +1457,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       targetRead,
       recordedWriter: recordState.writer,
     });
+    await refreshReceiver();
     await record({...recordState, phase: 'continuation-authorized',
       verification: {...recordState.verification, continue: continueVerdict.sourceRef},
       pendingEffect: {method: 'turn/start', threadId: targetThreadId,
@@ -1447,6 +1495,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     requireCompleted(continuationTerminal, targetThreadId, targetTurnId,
       'continuation:terminal', transferId);
 
+    guardReceiver(continuationTerminal);
     stage = 'continued';
     const continued = await verifyStage('continued', {
       connectionId: transport.connectionId,
@@ -1481,6 +1530,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       recordedWriter: recordState.writer,
     });
     idleThread(releaseSourceRead, stage, transferId);
+    await refreshReceiver(true);
     const normalReleaseAttempt = immutable({kind: 'verified-continuation-release',
       transferId, scopeRef: plan.scopeRef, sourceThreadId: plan.source.threadId,
       targetThreadId, connection: connectionBinding,

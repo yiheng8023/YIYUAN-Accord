@@ -1893,13 +1893,19 @@ function advanceCounters(prior, measured, reported, window) {
     rollback = prior.confirmed ?? (prior.window === window
       ? {threadCounts: prior.threadCounts, reported: prior.reported} : null);
   }
-  const basis = counterBasis(prior, measured, reported, window, rollback);
+  // Do not infer a new origin across a gap in the paired samples.
+  // Consecutive reports after a reconnect can establish a changed
+  // offset, but only when the thread accounted for each response.
+  const gap = prior?.gap ?? (prior?.confirmed && prior.reported &&
+    !sameIncrement(prior.threadCounts, threadCounts, measured.usage) ? prior.confirmed : null);
+  const basis = counterBasis(prior, measured, reported, window, rollback, gap);
   return {responseId, ...counts, window, counterBasis: basis,
     confirmed: basis === 'unconfirmed' ? prior?.confirmed : counts,
+    gap: basis === 'unconfirmed' ? gap : null,
     rollback: basis === 'unconfirmed' ? rollback : null};
 }
 
-function counterBasis(prior, measured, reported, window, rollback) {
+function counterBasis(prior, measured, reported, window, rollback, gap) {
   if (!completeCounts(reported)) return null;
   const equal = canonical(measured.threadCounts) === canonical(reported);
   if (!prior?.reported) return equal ? 'same-counters' : 'unconfirmed';
@@ -1911,15 +1917,16 @@ function counterBasis(prior, measured, reported, window, rollback) {
   if (!prior.responseId || prior.responseId === measured.responseId || measured.usage.total_tokens === 0 ||
       !sameIncrement(prior.threadCounts, measured.threadCounts, measured.usage) ||
       !sameIncrement(prior.reported, reported, measured.usage)) return 'unconfirmed';
-  if (rollback) {
-    // Aligned counters can independently corroborate a new pair. Otherwise
-    // both streams must have advanced together since the last safe reading.
-    if (measured.threadCounts.total_tokens <= rollback.threadCounts.total_tokens ||
-        reported.total_tokens <= rollback.reported.total_tokens ||
+  // Two equally delayed reports can agree with each other after a gap,
+  // even at absolute equality when the window originally started ahead.
+  const origin = gap ?? rollback;
+  if (origin) {
+    if (measured.threadCounts.total_tokens <= origin.threadCounts.total_tokens ||
+        reported.total_tokens <= origin.reported.total_tokens ||
         USAGE_FIELDS.some(key => {
-          const thread = measured.threadCounts[key] - rollback.threadCounts[key];
-          const report = reported[key] - rollback.reported[key];
-          return thread < 0 || report < 0 || (!equal && thread !== report);
+          const thread = measured.threadCounts[key] - origin.threadCounts[key];
+          const report = reported[key] - origin.reported[key];
+          return thread < 0 || report < 0 || ((gap || !equal) && thread !== report);
         })) return 'unconfirmed';
   }
   return equal ? 'same-counters' : 'matching-increments';

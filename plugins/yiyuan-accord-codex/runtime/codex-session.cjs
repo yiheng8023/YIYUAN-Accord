@@ -326,6 +326,7 @@ function createSession(options, restoreMode = false) {
     watchActivity: connection.watchActivity,
     proposalGuard: connection.proposalGuard,
     targetTurnState: connection.targetTurnState,
+    receiverGuard: connection.receiverGuard,
     respond: connection.respondRequest,
     replyContext: connection.replyContext,
     proposalChannel: connection.proposalChannel,
@@ -351,13 +352,17 @@ function createSession(options, restoreMode = false) {
   });
   const handoffTransport = Object.freeze({connectionId: bound.connectionId,
     hostVersion: bound.hostVersion, request: bound.request, waitTerminal: pumpHandoffTerminal,
+    receiverGuard(thread, terminal) {
+      ensureBindings();
+      return checkedGuard(Reflect.apply(bound.receiverGuard, undefined, [thread, terminal]));
+    },
     targetTurnState(thread, turn) {
       ensureBindings();
       return Reflect.apply(bound.targetTurnState, undefined, [thread, turn]);
     },
     waitStopped: bound.waitTerminal});
   function scopedRecorder(scope) {
-    if (typeof bound.watchActivity !== 'function' || typeof bound.targetTurnState !== 'function') {
+    if (typeof bound.receiverGuard !== 'function' || typeof bound.watchActivity !== 'function' || typeof bound.targetTurnState !== 'function') {
       throw new TypeError('source transfer requires live activity guards and exact target observation');
     }
     if (typeof bound.beginFromScope !== 'function') {
@@ -391,6 +396,7 @@ function createSession(options, restoreMode = false) {
         connection.transport.hostVersion !== bound.hostVersion ||
         connection.receiveTurnActivity !== bound.receive || connection.respondRequest !== bound.respond ||
         connection.watchActivity !== bound.watchActivity || connection.targetTurnState !== bound.targetTurnState ||
+        connection.receiverGuard !== bound.receiverGuard ||
         connection.proposalGuard !== bound.proposalGuard ||
         connection.replyContext !== bound.replyContext || connection.proposalChannel !== bound.proposalChannel ||
         recorder.readScope !== bound.readScope || recorder.bindScope !== bound.bindScope ||
