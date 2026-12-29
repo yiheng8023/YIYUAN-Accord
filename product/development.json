@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "be6bb8be39ecbf6ec12950ad1f5914e98cc61c2b8591727e82cda039690f1993",
+        "packageSha256": "d1f8f2e583ae1a8f2c7532cbfe4b70ee13d045b656925213f546d3af1473a71c",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -8578,7 +8578,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r378",
+    "revision": "r379",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

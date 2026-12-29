@@ -229,6 +229,10 @@ for(const [label,change] of Object.entries({
  repeated:r=>{const second=pair(2300)[0];second.payload.response_id=r[0].payload.response_id;r.push(second)},
  declining:r=>r.push(pair(900)[0]), twoPending:r=>r.push(pair()[0],pair()[0]),
  total:r=>r.at(-1).payload.info.total_token_usage={...counts(10001)},
+ reportModel:r=>r.at(-1).payload.model='other',
+ nestedModel:r=>r.at(-1).payload.info.model='other',
+ nestedRoot:r=>r.at(-1).payload.info.root_turn_id='other',
+ reportResponse:r=>r.at(-1).payload.response_id='other',
  pending:r=>r.push(...pair().slice(0,1).map(x=>({...x,payload:{...x.payload,model:'other'}}))),
  spoof:r=>r.push(record('event_msg',{type:'token_count',info:null,rate_limits:{}})),
 })) {const r=pair();change(r);negatives[label]=begin()(r)}

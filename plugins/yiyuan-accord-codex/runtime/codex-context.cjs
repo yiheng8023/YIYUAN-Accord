@@ -1859,6 +1859,15 @@ function nativeRootUsage(line, binding, turn, model, root = turn) {
     (!Object.hasOwn(line.payload, 'model') || line.payload.model === model);
 }
 
+// A count may omit identity fields. Every field it does declare, including
+// nested claims on info, must agree with the execution and its response.
+function windowOwnerMatches(payload, session, turn, root, model, responseId) {
+  return [payload, payload.info].every(part => part && typeof part === 'object' && !Array.isArray(part) &&
+    executionIdsMatch(part, session, turn, root) &&
+    (!Object.hasOwn(part, 'model') || part.model === model) &&
+    (!Object.hasOwn(part, 'response_id') || part.response_id === responseId));
+}
+
 // A composer can compact just after a tool returns. Carry the exact sample
 // across consecutive outputs only. Neither response ID may be recycled later
 // in the retained turn, including across the checkpoint cursor.
@@ -7649,7 +7658,7 @@ function toolWindowTransition(rows, binding, previous, now) {
       const info = p.info;
       if (report || !integer(info?.model_context_window) || !info.model_context_window ||
           ordinal <= (previous?.ordinal ?? -1)) return null;
-      report = {info, ordinal};
+      report = {payload: p, ordinal};
       continue;
     }
     if (line.type === 'token_usage_record') {
@@ -7659,7 +7668,8 @@ function toolWindowTransition(rows, binding, previous, now) {
         pending = p;
         continue;
       }
-      const {model_context_window: window, last_token_usage: last, total_token_usage: total} = report.info;
+      if (!windowOwnerMatches(report.payload, binding.sessionId, binding.turnId, binding.turnId, p.model, p.response_id)) return null;
+      const {model_context_window: window, last_token_usage: last, total_token_usage: total} = report.payload.info;
       if (!last || !total || canonical(last) !== canonical(p.usage) ||
           canonical(total) !== canonical(p.thread_token_usage) || last.total_tokens > window ||
           last.total_tokens > total.total_tokens || pending && (pending.model !== p.model ||
@@ -8179,6 +8189,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let targetContext = null;
   let latestToken = null;
   let typedUsage = null;
+  let requiresUsageModel = false;
+  let diagnosticPair = null;
   let requiresPairedUsage = Boolean(capacitySourceCursor || options.compactHook);
   let rebuildPending = false;
   let responseSpanBytes = 0;
@@ -8250,6 +8262,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       currentModel = payload.model;
       currentCwd = payload.cwd;
       currentRoot = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn;
+      requiresUsageModel = false;
+      diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
       rebuildPending = false;
@@ -8281,6 +8295,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // A report from before the input cannot be paired across that boundary.
     if ((inputItem || payloadType === 'user_message' || responseType === 'message' && line.payload.role === 'user') &&
         executionIdsMatch(line.payload, binding.sessionId, currentTurn, currentRoot)) {
+      diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
       const inputAt = Date.parse(line.timestamp);
@@ -8291,6 +8306,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
+      diagnosticPair = null;
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
         ? rebuiltSampleOffset(contextRows, index, binding, line) : null;
       if (!integer(rebuiltAt)) {
@@ -8317,6 +8333,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (payloadType === 'model_rerouted') {
       if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) continue;
+      diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
       rebuildPending = false;
@@ -8336,14 +8353,23 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (line.type === 'token_usage_record') {
       const at = Date.parse(line.timestamp);
-      const previousAt = typedUsage?.at ?? latestToken?.observedAtMs;
-      const spanStart = at >= previousAt ? typedUsage?.offset ?? latestToken.offset : row.offset;
+      const prior = latestToken ?? diagnosticPair;
+      const previousAt = typedUsage?.at ?? prior?.observedAtMs;
+      const spanStart = at >= previousAt ? typedUsage?.offset ?? prior.offset : row.offset;
       requiresPairedUsage = true;
-      typedUsage = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
-        (!latestToken || at >= latestToken.sampleAtMs) &&
-        nativeRootUsage(line, binding, binding.turnId, currentModel, currentRoot)
-        ? {at, spanStart, offset: row.offset, usage: line.payload.usage} : null;
-      if (!typedUsage) latestToken = null;
+      // Older streams omit the model throughout. Once the current execution
+      // names one, a response without a model can no longer disambiguate it.
+      const owned = boundedText(currentRoot, 200) && integer(at) && at >= targetContext.at && at <= now &&
+        (!prior || at >= prior.sampleAtMs) && nativeExecutionRecord(line, binding, currentTurn, currentRoot);
+      if (owned && Object.hasOwn(line.payload, 'model')) requiresUsageModel = true;
+      typedUsage = owned && (!requiresUsageModel || line.payload.model === currentModel)
+        ? {at, spanStart, offset: row.offset, usage: line.payload.usage, responseId: line.payload.response_id} : null;
+      if (!typedUsage) {
+        // Quarantine a fresh baseline only across a known, same-root model
+        // conflict. It may describe the past after the active model returns.
+        if (!owned || !boundedText(line.payload.model, 200)) diagnosticPair = null;
+        latestToken = null;
+      }
       pendingGeneration = 'native-response-usage-unmatched';
       continue;
     }
@@ -8351,14 +8377,22 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const responseUsage = typedUsage;
     typedUsage = null;
     if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) {
+      diagnosticPair = null;
       latestToken = null;
       pendingGeneration = 'token-count-execution-mismatch';
       continue;
     }
     const info = line.payload?.info;
     if (!info) {
+      diagnosticPair = null;
       latestToken = null;
       pendingGeneration = 'unknown-token-count';
+      continue;
+    }
+    if (!windowOwnerMatches(event, binding.sessionId, currentTurn, currentRoot, currentModel, responseUsage?.responseId)) {
+      diagnosticPair = null;
+      latestToken = null;
+      pendingGeneration = 'token-count-execution-mismatch';
       continue;
     }
     const last = info.last_token_usage?.total_tokens;
@@ -8367,6 +8401,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     const sampleAtMs = Date.parse(line.timestamp);
     if (!integer(last) || !integer(cumulative) || !integer(window) || window === 0 ||
         cumulative < last || last > window || !integer(sampleAtMs)) {
+      diagnosticPair = null;
       latestToken = null;
       pendingGeneration = 'invalid-token-count';
       continue;
@@ -8387,6 +8422,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (!beforeCompletion && requiresPairedUsage && (!responseUsage || responseUsage.at > sampleAtMs ||
         canonical(responseUsage.usage) !== canonical(info.last_token_usage))) {
+      if (responseUsage) diagnosticPair = null;
       latestToken = null;
       pendingGeneration = 'native-response-usage-unmatched';
       continue;
@@ -8396,6 +8432,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
       sampleAtMs, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
+    diagnosticPair = responseUsage && requiresUsageModel ? latestToken : null;
     pendingGeneration = null;
   }
 
@@ -8421,6 +8458,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
     ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
       sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`} : null;
+  // This path is diagnostic only. The caller must wait for the new window.
+  if (pendingUsage && !latestToken) latestToken = diagnosticPair;
   const unpaired = pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs);
   const sample = unpaired ? typedUsage : latestToken;
   if (!sample) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),

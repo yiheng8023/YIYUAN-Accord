@@ -6377,6 +6377,80 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
                     self.assert_unknown(inspection['context'], 'native-response-usage-unmatched')
         self.assert_unchanged(before)
 
+    def test_capacity_checks_declared_owners_on_both_parts_of_the_pair(self):
+        self.native_context(v2=True)
+        meta = self.turn_metadata
+        turn, model = meta['turn_id'], meta['model']
+        self.params['arguments']['contextAssessment'] = self.current_assessment()
+        before = self.state_snapshot()
+
+        def report(sequence, conflict=None, *, typed=True):
+            usage = self.response_usage_record(turn, 4000)
+            payload = usage['payload']
+            payload['response_id'] = 'response-' + str(sequence)
+            if typed:
+                payload['model'] = model
+            self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **usage})
+            claims = dict(model=model, response_id=payload['response_id'], turn_id=turn, root_turn_id=turn,
+                          thread_id=meta['thread_id'], session_id=meta['session_id'])
+            event = rollout_event('token_count', **claims, info=dict(
+                **claims, last_token_usage=payload['usage'], total_token_usage={'total_tokens': 600000},
+                model_context_window=12000))
+            if conflict:
+                part, key, value = conflict
+                target = event['payload']
+                (target['info'] if part == 'info' else target)[key] = value
+            self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **event})
+            return self.inspect()['value']['contextAssessment']
+
+        self.assertEqual(report(0)['decision'], 'continue-bounded')
+        conflicts = [('payload', 'model', 'other'), ('info', 'model', None),
+                     ('info', 'response_id', 'other'), ('payload', 'response_id', 'other'),
+                     ('info', 'root_turn_id', 'other'), ('info', 'turn_id', 'other'),
+                     ('info', 'thread_id', 'other'), ('info', 'session_id', 'other')]
+        for index, conflict in enumerate(conflicts, 1):
+            with self.subTest(conflict=conflict):
+                result = report(index, conflict)
+                self.assertEqual(result['decision'], 'reassess')
+                self.assertFalse(result['sourceReleaseAllowed'])
+        self.assertEqual(report(9, typed=False)['decision'], 'reassess')
+        self.assertEqual(report(10)['decision'], 'continue-bounded')
+        self.assert_unchanged(before)
+
+    def test_a_foreign_model_never_supplies_or_revives_current_capacity(self):
+        self.native_context(v2=True)
+        meta = self.turn_metadata
+        turn, model = meta['turn_id'], meta['model']
+
+        def respond(total, name, *, root=turn):
+            usage = self.response_usage_record(turn, total)
+            usage['payload'].update(model=name, root_turn_id=root)
+            self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **usage})
+            return usage['payload']['usage']
+
+        self.append_context_usage(4000, respond(4000, model))
+        self.params['arguments']['contextAssessment'] = self.current_assessment()
+        before = self.state_snapshot()
+        respond(2000, 'other-model')
+        conflict = self.inspect()['value']
+        self.assert_unknown(conflict['context'], 'native-response-usage-unmatched')
+        self.assertEqual(conflict['contextAssessment']['decision'], 'reassess')
+        latest = respond(9000, model)
+        pending = self.inspect()['value']
+        assert_fields(self, pending, {
+            'context.reason': 'previous-paired-response',
+            'context.lastResponseTokens': 4000, 'context.pendingUsage.totalTokens': 9000,
+            'contextAssessment.decision': 'reassess', 'contextAssessment.sourceReleaseAllowed': False,
+        })
+        self.append_context_usage(9000, latest)
+        self.assertEqual(self.inspect()['value']['contextAssessment']['decision'], 'prepare-handoff')
+        respond(2001, 'other-model', root='elsewhere')
+        respond(4500, model)
+        detached = self.inspect()['value']
+        self.assert_unknown(detached['context'], 'native-window-report-pending')
+        self.assertEqual(detached['contextAssessment']['decision'], 'reassess')
+        self.assert_unchanged(before)
+
     def test_context_assessment_separates_expected_input_from_existing_tail(self):
         self.native_context()
         assessment = self.current_assessment()
