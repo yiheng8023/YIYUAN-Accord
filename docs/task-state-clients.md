@@ -118,7 +118,7 @@ const next = await prompt.next(
 | --- | --- |
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
-| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。 |
+| 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。每次发出前仍核会话、模式和模型。活动回执已变时立即停下，不能等另一个窗口通知。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
@@ -226,6 +226,8 @@ const next = await prompt.next(
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
 从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。
 收到复核请求时，按请求编号核对原件并答复。还在核对接班历史时，界面可能仍显示上一阶段。没有新复核请求且 `busy` 为真时，继续查看同一操作。确认空闲且到了相应阶段，再发起交权或退出。不要重复提交。
+
+核对历史时，其他人仍可能保存同名文件。若受审文件已变，保留现场和当前写者，重新核实要交付的内容。转交后查询 Skill 时，接班窗口也可能先收到暂停。发出续作前再读该窗口历史，把后来收到的更正应用到下一步。
 
 接收意见指出需补的原件时，可在交权前用 `supplement-intake` 向同一目标补交。
 源端保持写权。图按原生入站项列出有效补交，观察数也随 `inspect` 更新。

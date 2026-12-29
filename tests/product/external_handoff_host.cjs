@@ -44,6 +44,12 @@ rl.on('line', line => {
     ]}));
     return send({id: request.id, result: {data, nextCursor:index+1<rows.length ? String(index+1) : null}});
   }
+  // Change a selected output only while the receiver is reading history.
+  if (mode === 'workspace-write' && request.method === 'thread/read' && request.params.includeTurns &&
+      fs.existsSync(logPath + '.drift')) {
+    fs.renameSync(logPath + '.drift', logPath + '.observed');
+    fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'), 'separate edit');
+  }
   if (request.method === 'thread/read') return send({id: request.id, result: {
     thread: {id: 'wire-target', ephemeral: false, status: {type: mode === 'target-still-active' ? 'active' : 'idle'},
       ...(paged ? {historyMode:'paginated',turns:[]} : request.params.includeTurns ? {turns: history()} : {})}}});

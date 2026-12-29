@@ -480,12 +480,19 @@ function createOwnedAppServerConnection(options) {
         prior.hostVersion !== hostVersion || prior.model !== binding.model ||
         (after.thread.model != null && after.thread.model !== binding.model) ||
         !(prior.remainingTokens === null || count(prior.remainingTokens))) return null;
+    // Watch the full request interval. A correction can precede the
+    // resume reply. Only an echo *after* that reply can attest to usage.
+    if (!count(binding.since) || !journal.length || journal[0].sequence > binding.since + 1) return null;
     let echo, goalCleared = false;
     for (const row of journal) {
-      if (row.sequence <= binding.record.sequence || row.sequence >= idle.sequence) continue;
+      if (row.sequence <= binding.since || row === binding.record || row.sequence >= idle.sequence) continue;
+      if (invalidatesSourceRpc(row, threadId)) return null;
       const {message} = row;
       if (message.params?.threadId !== threadId) continue;
-      if (Object.hasOwn(message, 'id')) return null;
+      if (row.sequence < binding.record.sequence) {
+        if (message.method === 'thread/status/changed' && message.params.status?.type === 'idle') continue;
+        return null;
+      }
       if (message.method === 'thread/tokenUsage/updated' && !echo) echo = row;
       else if (message.method === 'thread/goal/cleared' && !goalCleared) goalCleared = true;
       else if (message.method !== 'thread/status/changed' || message.params.status?.type !== 'idle') return null;

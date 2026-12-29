@@ -252,6 +252,7 @@ async function exercise(scenario, firstGrant=false) {
         }
         assert.equal(method,'session/prompt');
         assert.equal(p.sessionId,'successor');
+        if (level==='free') thought.currentValue='high';
         if (level===state.transfer.phase) {
           thought.currentValue='low';
           if (!claimDispatch(copy(state),p)) throw Error('not dispatched');
@@ -833,6 +834,7 @@ function respond(sessionId, onUpdate, text, used, size=100) {
 }
 async function scenario(mode, large=false) {
   const id = 'author';
+  const receiverChange = mode.match(/^queue-(model|mode|session)-(checking|working|continuing)$/);
   const revision = {turnId:'second', originalId:'b'};
   const input = large?'文'.repeat(43691):mode==='material'?'a'.repeat(131072):'Change 15:00 to 16:00. Keep other conditions.';
   const entry = {taskId:'team',sessionId:id,turnId:'first',originalId:'a',timeoutMs:10000};
@@ -987,9 +989,10 @@ async function scenario(mode, large=false) {
     async connect(){
       opened++;
       assert.equal(record.owner,null);
+      const session={sessionId:'new',modes:{currentModeId:'default'},models:{currentModelId:'fixed'}};
       return {async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
         if (method==='initialize') return {protocolVersion:1,agentInfo:{version:'1.6.4',name:'Antigravity ACP Server'}};
-        if (method==='session/new') return {sessionId:'new',modes:{currentModeId:'default'},models:{currentModelId:'fixed'}};
+        if (method==='session/new') return session;
         if (mode==='early-final-move' || mode.startsWith('queue-')) {
           assert.deepEqual(Object.keys(p).sort(),['prompt','sessionId']);
           const liveGuard=()=>({taskId:record.taskId,sourceId:id,turnId:record.turnId,
@@ -999,6 +1002,12 @@ async function scenario(mode, large=false) {
           assert.deepEqual(receiverGuard,liveGuard());
           // A queued transport must compare the local guard at its own send point.
           await Promise.resolve();
+          // The live reply can change before a separate notification reaches the adapter.
+          if (receiverChange && receiverChange[2]===record.transfer.phase) {
+            if (receiverChange[1]==='model') session.models.currentModelId='other';
+            if (receiverChange[1]==='mode') session.modes.currentModeId='other';
+            if (receiverChange[1]==='session') session.sessionId='other';
+          }
           if (mode==='queue-'+record.transfer.phase) {
             record.revision++;record.route.authorityRef='local only';
           }
@@ -1131,13 +1140,20 @@ async function scenario(mode, large=false) {
   if (mode.startsWith('queue-')) {
     const stale=mode.startsWith('queue-stale-');
     const modified=['queue-text','queue-paused'].includes(mode) || stale;
-    const phase=modified?'checking':mode.slice(6);
+    const phase=modified?'checking':receiverChange?.[2]??mode.slice(6);
     assert.equal(result.continuity.state,'hold');
     assert.equal(declined,true);
     assert.equal(result.continuity.reason,stale?'dispatch-conflict':'dispatch-declined');
     if (stale) assert.equal(receipts.length,0);
-    if (!modified) assert.equal(record.route.authorityRef,'local only');
-    assert.equal(record.transfer.phase,phase);
+    if (receiverChange) {
+      assert.equal(record.route.authorityRef,'internal drafts');
+      assert.equal(record.transfer.phase,'recheck');
+      assert.equal(record.transfer.observedPhase,phase);
+      assert.deepEqual(receipts,{checking:[],working:['check'],continuing:['check','next']}[phase]);
+    } else {
+      if (!modified) assert.equal(record.route.authorityRef,'local only');
+      assert.equal(record.transfer.phase,phase);
+    }
     assert.equal(sent.length,['checking','working','continuing'].indexOf(phase));
     assert.equal(record.owner,phase==='checking'?null:'new');
     assert.equal(exits,phase==='continuing'?1:0);
@@ -1245,6 +1261,7 @@ async function scenario(mode, large=false) {
     'early-final-stay','early-final-move','early-final-less','early-final-omit','early-final-stop',
     'early-final-change','early-final-local','early-final-replace','early-final-noop',
     'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
+    ...['model','mode','session'].flatMap(field=>['checking','working','continuing'].map(phase=>'queue-'+field+'-'+phase)),
     'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
     'skip-first','skip-checking','skip-working','skip-continuing',
     'unclaimed-answer','unclaimed-quiet','unclaimed-late','unclaimed-late-throw','unclaimed-error','unclaimed-throw',

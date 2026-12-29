@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r428 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r429 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**接班时谁先看到更正？** [接收端复核](../../research/evaluations/continuity-3325.md#receiver-review-3325)补查原端等待期间的变化。先看写权在哪一端，再核实际输入与未决效果。保留 `23b25e35` 的七项独审问题、旧版[三组对照](../../research/evaluations/continuity-3325.md#roles-and-counts-3325)和本地复验。再次冻结后，按同一候选复核指定推理强度、断线补报、执行人归属和图上进度。用真实任务继续验证两端能否自主发起并完成交接。
+**获准后，发出前又变了什么？** `0bbb2b3b` 四项独审的十条意见合并为[八个问题](../../research/evaluations/continuity-3325.md#approval-gap-3325)。沿用[接收端临时变化](../../research/evaluations/continuity-3325.md#receiver-review-3325)与[三组对照](../../research/evaluations/continuity-3325.md#roles-and-counts-3325)的原始结果。修订后先用同一份交付核对两边收到的更正与实际写者、排队中的模型选择、用量报告和执行人。再查真实任务能否自行接续。重新独审、托管验证和整版共审均待核。
 
 **从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 

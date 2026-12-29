@@ -1879,6 +1879,13 @@ function sameIncrement(previous, current, usage) {
   return completeCounts(previous) && completeCounts(current) &&
     USAGE_FIELDS.every(key => current[key] - previous[key] === usage[key]);
 }
+// One independently identified foreign response can explain a stationary
+// window when this model returns. It is never a source of remaining tokens.
+function markCounterConflict(prior, usage) {
+  if (!prior?.confirmed || prior.gap || prior.rollback) return prior;
+  return {...prior, intervening: prior.intervening === undefined ? usage : null};
+}
+
 // Keep only the adjacent observation, the last confirmed counts and, after
 // a regression, the reference to recover. A provisional spike or a change
 // in window size cannot replace an established pair.
@@ -1899,7 +1906,13 @@ function advanceCounters(prior, measured, reported, window) {
   const gap = prior?.gap ?? (prior?.confirmed && prior.reported &&
     !sameIncrement(prior.threadCounts, threadCounts, measured.usage) ? prior.confirmed : null);
   const basis = counterBasis(prior, measured, reported, window, rollback, gap);
-  return {responseId, ...counts, window, counterBasis: basis,
+  // A stationary report during a model conflict does not establish a new
+  // origin. If the thread caught up exactly, allow the next complete pair
+  // to corroborate it. A drop, missed pair or ambiguous increment cannot.
+  const realigned = prior?.intervening && prior.window === window && !gap &&
+    canonical(reported) === canonical(prior.reported) && canonical(reported) === canonical(threadCounts) &&
+    canonical(measured.usage) !== canonical(prior.intervening);
+  return {responseId, ...counts, window, counterBasis: basis, realigned,
     confirmed: basis === 'unconfirmed' ? prior?.confirmed : counts,
     gap: basis === 'unconfirmed' ? gap : null,
     rollback: basis === 'unconfirmed' ? rollback : null};
@@ -1920,13 +1933,15 @@ function counterBasis(prior, measured, reported, window, rollback, gap) {
   // Two equally delayed reports can agree with each other after a gap,
   // even at absolute equality when the window originally started ahead.
   const origin = gap ?? rollback;
+  // Enforce the confirmed offset across a rollback even at absolute equality.
+  const preserveOffset = gap || !equal || (prior.confirmed && !prior.realigned);
   if (origin) {
     if (measured.threadCounts.total_tokens <= origin.threadCounts.total_tokens ||
         reported.total_tokens <= origin.reported.total_tokens ||
         USAGE_FIELDS.some(key => {
           const thread = measured.threadCounts[key] - origin.threadCounts[key];
           const report = reported[key] - origin.reported[key];
-          return thread < 0 || report < 0 || ((gap || !equal) && thread !== report);
+          return thread < 0 || report < 0 || (preserveOffset && thread !== report);
         })) return 'unconfirmed';
   }
   return equal ? 'same-counters' : 'matching-increments';
@@ -7813,9 +7828,13 @@ function earlierToolCounters(rows, first, end, binding, model) {
     const line = parseRow(rows[i]), p = line?.payload;
     if (line?.type === 'token_usage_record') {
       measured = null;
-      if (p?.model !== model || !nativeRootUsage(line, binding, binding.turnId, model) ||
+      if (!boundedText(p?.model, 200) || !nativeRootUsage(line, binding, binding.turnId, p.model) ||
           responses.has(p.response_id)) continue;
       responses.add(p.response_id);
+      if (p.model !== model) {
+        prior = markCounterConflict(prior, p.usage);
+        continue;
+      }
       measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
     } else if (line && tokenCountEvent(line)) {
       const info = p.info;
@@ -8632,6 +8651,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       // identity still belongs to this execution and generation.
       if (owned) {
         if (typedUsage && responseIds.has(typedUsage.responseId)) typedUsage.repeated = true;
+        if (!typedUsage && boundedText(line.payload.model, 200) && !responseIds.has(line.payload.response_id)) {
+          counterReference = markCounterConflict(counterReference, line.payload.usage);
+        }
         responseIds.add(line.payload.response_id);
       }
       if (!typedUsage) {

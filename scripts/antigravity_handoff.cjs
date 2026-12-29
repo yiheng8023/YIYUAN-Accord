@@ -483,9 +483,9 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   }
   check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) && receiverCurrent(),
     'different-receiver-or-settings');
-  // Also check a live reply at the writer fence and on dequeue. Independent
-  // configuration notifications invalidate the transfer through the listeners.
-  if (pinned) observation.receiverCurrent = receiverCurrent;
+  // Recheck the live session, mode and model at the writer fence and on
+  // dequeue even without a thought-level pin. Notifications can arrive later.
+  observation.receiverCurrent = receiverCurrent;
   await move('checking', null, {receiverId}, messages);
 
   async function prompt(stage) {

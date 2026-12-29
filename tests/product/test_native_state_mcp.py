@@ -7196,6 +7196,43 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
                 case.assertIsNotNone(held['targetReconciliationBasis'])
                 case.assertFalse((case.work/'review.json').exists())
 
+    def check_execution_review_readback(self, changed_at):
+        call, op, _ = self.start_write_intake()
+        self.assert_mcp_success(call('commit', operationId=op))
+        for stage in ('write-prepare', 'commit', 'release', 'result'):
+            if stage == 'release':
+                self.execution_until(call, op, lambda v: v['phase'] == 'awaiting-release-review' and not v['busy'])
+                self.assert_mcp_success(call('release', operationId=op))
+            if stage == changed_at:
+                self.wait_for_execution_review(call, op, stage=stage)
+                (self.root/'native-wire.jsonl.drift').write_text(stage, encoding='utf-8')
+                self.execution_accept(call, op, stage)
+                break
+            self.execution_accept(call, op, stage)
+        seen = self.execution_until(call, op, lambda v: v['phase'] == 'held' or
+                                    v['reviewRequest'] is not None or not v['busy'])
+        self.assertTrue((self.root/'native-wire.jsonl.observed').is_file())
+        wire = self.execution_wire()
+        turns = [r for r in wire if r['method'] == 'turn/start']
+        self.assertEqual((seen['phase'], seen['writer'], len(turns), (self.work/'review.json').read_bytes()),
+                         ('held', 'source' if changed_at in ('commit', 'write-prepare') else 'target',
+                          {'commit': 1, 'write-prepare': 1, 'release': 2, 'result': 3}[changed_at], b'separate edit'))
+        self.assertEqual(seen['failure'], 'reviewed-write-outputs-changed')
+        if changed_at == 'write-prepare':
+            self.assertFalse(any(row['method'] == 'thread/resume' for row in wire))
+
+    def test_execution_output_drift_during_write_prepare_readback(self):
+        self.check_execution_review_readback('write-prepare')
+
+    def test_execution_output_drift_during_commit_readback(self):
+        self.check_execution_review_readback('commit')
+
+    def test_execution_output_drift_during_release_readback(self):
+        self.check_execution_review_readback('release')
+
+    def test_execution_output_drift_during_result_readback(self):
+        self.check_execution_review_readback('result')
+
     def test_execution_workspace_review_drift_holds_before_policy_transition(self):
         call, operation_id, _ = self.start_write_intake()
         call('commit', operationId=operation_id)
@@ -7380,6 +7417,51 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.assertEqual(missing['reason'], 'native-call-metadata-unavailable')
         self.assertNotIn('inventoryRead', missing)
         self.assertFalse(self.state.exists())
+
+    def check_pause_during_skill_refresh(self, stage):
+        contract = self.execution_contract()
+        fixture, request = self.execution_skill()
+        # The last catalog call follows approval. Another window inserts a
+        # pause then, without notifying this connection.
+        history = self.root/'native-wire.jsonl.turns.json'
+        marker = self.root/'pause-on-refresh'
+        fixture.write_text("""
+{
+  const fs = require('node:fs');
+  if (fs.existsSync(%s)) {
+    const file = %s;
+    const turns = JSON.parse(fs.readFileSync(file, 'utf8'));
+    turns.push({id: 'late', status: 'completed', items: [
+      {type: 'userMessage', id: 'late-input', content: [{type: 'text', text: 'Pause now.'}]}
+    ]});
+    fs.writeFileSync(file, JSON.stringify(turns));
+    fs.renameSync(%s, %s);
+  }
+}
+""" % tuple(json.dumps(str(p)) for p in (marker, history, marker, self.root/'paused'))
+                           + fixture.read_text(encoding='utf-8'), encoding='utf-8')
+        _, _, _, call = self.start_execution_wire(capability_cli=fixture)
+        op = self.execution_intake(call, {**contract, 'skillRequest': request})
+        self.assert_mcp_success(call('commit', operationId=op))
+        if stage == 'release':
+            self.execution_accept(call, op, 'commit')
+            self.execution_until(call, op, lambda v: v['phase'] == 'awaiting-release-review' and not v['busy'])
+            self.assert_mcp_success(call('release', operationId=op))
+        self.wait_for_execution_review(call, op, stage=stage)
+        marker.touch()
+        self.execution_accept(call, op, stage)
+        seen = self.execution_until(call, op, lambda v: v['phase'] == 'held' or
+                                    v['reviewRequest'] is not None or not v['busy'])
+        self.assertTrue((self.root/'paused').exists())
+        turns = sum(row['method'] == 'turn/start' for row in self.execution_wire())
+        self.assertEqual((seen['phase'], seen['writer'], seen['failure'], turns),
+                         ('held', 'target', 'TARGET_BASIS_CHANGED', 1 if stage == 'commit' else 2))
+
+    def test_execution_recipient_pause_during_commit_skill_refresh(self):
+        self.check_pause_during_skill_refresh('commit')
+
+    def test_execution_recipient_pause_during_release_skill_refresh(self):
+        self.check_pause_during_skill_refresh('release')
 
     def test_execution_skill_uses_exact_typed_path_after_intake(self):
         contract = self.execution_contract()

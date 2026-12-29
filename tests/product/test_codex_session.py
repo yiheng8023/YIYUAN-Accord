@@ -975,8 +975,12 @@ function restoredWire(connectionId){
     const thread={id:threadId,ephemeral:false,status:{type:'idle'},model:'restored-model'};
     if(method==='thread/read')publish({id,result:{thread}});
     else if(method==='thread/resume'){
-      ++resumeCalls;publish({id,result:{thread,model:thread.model}});
-      if(mode!=='forecast-no-event')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
+      ++resumeCalls;
+      if(mode==='forecast-queued')notify('thread/queue/changed',{});
+      if(mode==='forecast-peer')notify('thread/queue/changed',{threadId:'unrelated'});
+      if(mode==='forecast-early')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
+      publish({id,result:{thread,model:thread.model}});
+      if(!['forecast-no-event','forecast-early'].includes(mode))notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
       if(mode==='forecast-duplicate')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
       notify('thread/goal/cleared',{});
     }else if(method==='turn/start'){
@@ -2082,12 +2086,12 @@ for (const name of ['codex-connection', 'codex-session']) {
     def test_restore_forecast_checks_the_first_offer_before_native_dispatch(self):
         for origin in ("", "source-"):
             for case in ("room", "no-event", "no-history", "model", "mismatch", "turn",
-                         "large", "less", "paused", "drift", "duplicate"):
+                         "large", "less", "paused", "drift", "duplicate", "queued", "peer", "early"):
                 with self.subTest(origin=origin, case=case):
                     result = self.restore_case(origin + "forecast-" + case)
                     self.assertEqual(result["resumeCalls"], 1)
-                    self.assertEqual(result["restoredTurnStarts"], int(case == "room"))
-                    if case == "room":
+                    self.assertEqual(result["restoredTurnStarts"], int(case in ("room", "peer")))
+                    if case in ("room", "peer"):
                         self.assertEqual(result["turn"]["status"], "completed")
                         self.assertEqual(result["effects"][-2:], ["pending", "current"])
                     elif case == "drift":

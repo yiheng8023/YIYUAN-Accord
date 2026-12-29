@@ -1927,6 +1927,10 @@ function createNativeTaskExecution(options) {
         const slot = {id, dir, cwd: args.cwd, source, caller: source, bytes: 0, recorder,
           expected: {epoch: args.epoch, expectedRevision: args.expectedRevision, deadlineMs: args.deadlineMs},
           requestedDeadlineMs: args.deadlineMs, failure: null, review: null, guardCancellation: new AbortController()};
+        const checkReviewedOutputs = () => {
+          if (slot.outputReview && hash(JSON.stringify(outputHashes(outputFiles(args.cwd, args.writeScope.outputs)))) !==
+              slot.outputReview.hash) fail('reviewed-write-outputs-changed');
+        };
         const useSource = (now, stage, gateSignal, expectedUsage) => {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
           // Creating an empty target and sending it the intake have separate
@@ -1953,8 +1957,8 @@ function createNativeTaskExecution(options) {
                 hash(readFile(skill.realPath)) !== skill.sha256 ||
                 (fs.existsSync(policy) ? hash(readFile(policy)) : null) !== skill.policySha256) fail('skill-source-changed');
           }
-          if (slot.outputReview && (slot.review || stage === 'after-' + slot.outputReview.stage) &&
-              hash(JSON.stringify(outputHashes(outputFiles(args.cwd, args.writeScope.outputs)))) !== slot.outputReview.hash) fail('reviewed-write-outputs-changed');
+          if (slot.outputReview && (slot.review || stage === 'after-' + slot.outputReview.stage ||
+              stage === 'before-thread/resume' || stage === 'before-turn/start')) checkReviewedOutputs();
           return {...now.facts, quiescence: {noInFlightEffects: true, noOtherWriters: true,
             evidenceRef: 'root-reviewed-protected-source:' + row.path + ':' + row.current.sha256}};
         };
@@ -1974,7 +1978,7 @@ function createNativeTaskExecution(options) {
         slot.current = current;
         if (baseline) slot.baseline = {fingerprints: outputHashes(baseline),
           evidence: putEvidence(slot, {kind: 'selected-write-files', files: baseline})};
-        slot.engine = createExternalHandoff({source, recorder, current,
+        slot.engine = createExternalHandoff({source, recorder, current, checkReviewedOutputs,
           authoritySourceRef: args.authoritySourceRef, requestedScope: args.scopeRef,
           async prepareSkill(request) {
             await current('skill-source-prepare');

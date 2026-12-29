@@ -70,6 +70,9 @@ def _selected_role_entry(contract, role, *, executes=False):
     ):
         return False
     mode = role['profile'].get('mode')
+    # Even without a mode catalog, an explicit mode is a signed identifier.
+    if 'mode' in role['profile'] and not a._execution_id(mode):
+        return False
     modes = disposition.get('modes')
     if executes and a.entry_evidence_role(entry, mode) == 'communication':
         return False
@@ -88,7 +91,8 @@ def _executor_site(role):
 def selected_executor_site(contract, host, site):
     if not isinstance(site, dict) or not a._text(site.get('entry')):
         return False
-    role = {'entry': site['entry'], 'host': host, 'profile': {'mode': site.get('mode')}}
+    profile = {'mode': site['mode']} if 'mode' in site else {}
+    role = {'entry': site['entry'], 'host': host, 'profile': profile}
     return _selected_role_entry(contract, role, executes=True) and _executor_site(role) == site
 
 
@@ -144,7 +148,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
 
     for name, role in roles.items():
         require(isinstance(role, dict) and set(role) == {'actor', 'host', 'entry', 'profile'}
-                and all(a._text(role[k]) for k in ('actor', 'host', 'entry'))
+                and a._execution_id(role['actor']) and all(a._text(role[k]) for k in ('host', 'entry'))
                 and role['host'] == case['host'] and isinstance(role['profile'], dict) and bool(role['profile'])
                 and _selected_role_entry(contract, role, executes=name in ('source', 'executor')))
     if not managed:
@@ -369,8 +373,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
     bound, proposal, dispatch, delivery, release, use, cleanup = [node['facts'] for node in chain]
     identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
     writer = roles['executor']['actor']
-    require(all(a._execution_id(role['actor']) for role in roles.values())
-            and len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
+    require(len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
             and all(role['entry'] == roles['executor']['entry'] for role in roles.values()))
     require(set(proposal) == identity | {'sourceThreadId', 'turn', 'callId', 'origin', 'businessInputs',
             'windowTokens', 'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
@@ -559,8 +562,8 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     execution = witness['execution']
     require(isinstance(execution, dict) and set(execution) == {'loadedPackage', 'episodeId',
         'operationId', 'actor', 'host', 'entry', 'profile'}
-        and all(a._execution_id(execution[k]) for k in ('episodeId', 'operationId'))
-        and all(a._text(execution[k]) for k in ('actor', 'host', 'entry'))
+        and all(a._execution_id(execution[k]) for k in ('episodeId', 'operationId', 'actor'))
+        and all(a._text(execution[k]) for k in ('host', 'entry'))
         and isinstance(execution['profile'], dict) and bool(execution['profile']))
     loaded = execution['loadedPackage']
     require(isinstance(loaded, dict) and set(loaded) == {'sha256', 'sources', 'limits'}

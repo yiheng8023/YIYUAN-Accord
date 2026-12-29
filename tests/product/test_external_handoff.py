@@ -915,6 +915,29 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                         else:
                             case.assertIn('pairedUsageBinding', context)
 
+    def test_confirmed_lead_survives_replayed_reports_at_absolute_equality(self):
+        # Replaying the previous one or two window reports can make every
+        # delayed count equal the current thread total.
+        for offset in (1, 2):
+            case = type(self)()
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            case.conditional_plan()
+            for n, lead in enumerate((offset, offset, 0, 0, 0, 0, offset, offset)):
+                use = case.append_pending_usage(4100)
+                case.append_paired_report(use, reported={
+                    k: v + lead * use[k] for k, v in case.thread_counts.items()})
+                if n not in (1, 4, 5, 7):
+                    continue
+                current = case.inspect()['value']['context']
+                with case.subTest(offset=offset, step=n):
+                    if n in (1, 7):
+                        case.assertEqual(current.get('counterBasis'), 'matching-increments')
+                        case.assertIn('pairedUsageBinding', current)
+                    else:
+                        case.assertEqual(current.get('counterBasis'), 'unconfirmed')
+                        case.assertNotIn('pairedUsageBinding', current)
+
     def test_unconfirmed_high_does_not_replace_a_confirmed_origin(self):
         self.conditional_plan()
         for offset in (1, 1, 6, 1, 1):
@@ -1040,7 +1063,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
     def test_model_conflict_cannot_restore_a_window_or_hide_replayed_counters(self):
         from itertools import product
 
-        modes = product(('pending', 'replay', 'partial', 'next', 'mixed-repeat'), (False, True))
+        modes = product(('pending', 'replay', 'partial', 'next', 'mixed-repeat', 'same-usage'), (False, True))
         for mode, paired in (*modes, ('cold-partial', True), ('cold-full', True)):
             with self.subTest(mode=mode, paired=paired):
                 case = type(self)()
@@ -1053,7 +1076,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                     use = case.append_pending_usage(4100, model=model)
                     ahead = {k:v+use[k] for k,v in case.thread_counts.items()}
                     case.append_paired_report(use, reported=ahead)
-                other = case.response_usage_record(case.turn_metadata['turn_id'], 125)
+                other = case.response_usage_record(case.turn_metadata['turn_id'], 4100 if mode == 'same-usage' else 125)
                 other['payload']['model'] = 'other-model'
                 case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), **other})
                 if paired:
@@ -1068,10 +1091,10 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                     case.append_context_usage(4100, usage=use)
                 elif mode == 'cold-full':
                     case.append_paired_report(use)
-                elif mode in ('replay','next','mixed-repeat'):
+                elif mode in ('replay','next','mixed-repeat','same-usage'):
                     # The old cumulative report happens to match today's total.
                     case.append_paired_report(use, reported=ahead)
-                    if mode in ('next','mixed-repeat'):
+                    if mode in ('next','mixed-repeat','same-usage'):
                         reused = other['payload']['response_id'] if mode == 'mixed-repeat' else None
                         use = case.append_pending_usage(4100, model=model, response_id=reused)
                         case.append_paired_report(use)

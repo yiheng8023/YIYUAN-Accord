@@ -331,6 +331,16 @@ class ContemporaryContributionTests(unittest.TestCase):
                         execution['episodeId'] = 'another-episode'
                 elif damage == 'execution-roles':
                     execution['roles'] = None
+                elif damage in ('execution-same', 'execution-conflict', 'execution-wrapped'):
+                    other = {'entry': case['entry'], 'actor': 'Bob'}
+                    first['facts']['executor'] = other  # A different observation may have its own executor.
+                    execution['roles']['coordinator'] = other
+                    execution['roles']['executor']['actor'] = 'Alice'
+                    if damage == 'execution-wrapped':
+                        last['facts']['effect'] = {'episodeId': original['episodeId'],
+                            'value': {'confirmedExecutor': other, 'continuity': result}}
+                    else:
+                        execution['confirmedExecutor'] = other if damage == 'execution-conflict' else {'actor': 'Alice'}
                 if damage == 'execution-comparison':
                     result['comparison'] = {'execution': execution}
                 else:
@@ -367,9 +377,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             del row['currentOutcome']
 
         matches = ('matching', 'comparison', 'comparison-actor', 'legacy', 'execution-ok', 'execution-comparison',
-                   'flat-match', 'flat-comparison')
+                   'flat-match', 'flat-comparison', 'execution-same')
         mismatches = ('execution-other', 'execution-episode', 'execution-tree', 'execution-package',
-                      'execution-actor', 'execution-roles', 'flat-executor')
+                      'execution-actor', 'execution-roles', 'flat-executor', 'execution-conflict', 'execution-wrapped')
         for damage in (*matches, 'revision', 'tree', 'earlier', 'episode', 'decision', 'context',
                        'actor', 'malformed', 'foreign-host', 'earlier-actor', *mismatches):
             with self.subTest(original=damage):
@@ -392,7 +402,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                     active[damage + 'Sha256'] = '1' * 64
                 with self.assertRaises(ValueError):
                     replay(data)
-        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other', 'flat-executor'):
+        for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other', 'flat-executor',
+                       'execution-conflict'):
             with self.subTest(admission=damage):
                 actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
@@ -912,6 +923,40 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
                     self.assertEqual(key in actual['currentParentApplicability'][base]['derivedOutcomes'], valid)
 
+    @fixtures.with_fixture_history
+    def test_derived_worker_must_preserve_declared_execution_settings_on_admission_and_replay(self):
+        base = 'v33-environment-adaptation-current-capacity-02'
+        key = 'a06-changed-environment-actual-adaptation'
+        current, case, _, observe = self.derived_fixture(function_case=base, selected=key)
+        worker = case['conditions']['execution']['worker']
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+
+        def retain(item, settings):
+            row = item['contemporary']['derivedOutcomes'][0]
+            row['chain'][0]['facts']['execution'] = {'worker': {'entry': worker['entry'], **settings}}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(settings):
+            report = self.fixture.assess(current, self.mutate(observe, lambda item: retain(item, settings)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            return report
+
+        valid = assess({'reasoning': worker['reasoning']})
+        self.assertIn(key, valid['currentApplicability'][base]['derivedOutcomes'])
+        view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
+                'caseBindings': valid['caseBindings'], 'subject': valid['currentApplicability'][base]['current']['subject']}
+        development._check_case_bindings(current, packages, valid, view, pinned=True)
+        for settings in ({'reasoning': 'low'}, {'sandbox': 'danger-full-access'}):
+            with self.subTest(graph=settings):
+                data = copy.deepcopy(valid)
+                retain(data['currentApplicability'][base], settings)
+                with self.assertRaises(ValueError):
+                    development._check_case_bindings(current, packages, data, view, pinned=True)
+        invalid = assess({'reasoning': 'low'})
+        item = invalid['currentApplicability'][base]
+        self.assertNotIn(key, item['derivedOutcomes'])
+        self.assertIn(key, item.get('unsupportedOutcomes', []))
+
     def test_capacity_evidence_uses_the_declared_worker_and_observer_in_their_own_roles(self):
         policy = json.loads((Path(__file__).resolve().parents[2] / 'product/development.json')
                             .read_text(encoding='utf-8'))['acceptance']['admission']
@@ -927,10 +972,23 @@ class ContemporaryContributionTests(unittest.TestCase):
             self.assertEqual((observer, worker), ('cx-desktop', 'cx-sdk'))
             _, _, group, outcome = pointer.split('/')
             roles = {'observerEntry': observer, 'subjectEntry': worker}
+            actor = {'entry': worker, 'actor': 'Alice', 'profile': {'settings': {'local': True}}}
             for owner, valid in [
                 (roles, True), ({'execution': execution}, True), ({'conditions': {'execution': execution}}, True),
                 ({'execution': {'roles': {'coordinator': {'entry': observer}, 'executor': {'entry': worker}}}}, True),
                 ({'executor': {'entry': worker}}, True),
+                ({'execution': {'worker': {'entry': worker, 'reasoning': 'medium'}}}, True),
+                ({'execution': {'worker': {'entry': worker, 'reasoning': 'low'}}}, False),
+                ({'execution': {'worker': {'entry': worker, 'sandbox': 'danger-full-access'}}}, False),
+                ({'execution': {'worker': {'businessNetwork': 0}}}, False),
+                ({'execution': {'roles': {'executor': {'profile': {'approvalPolicy': 'always'}}}}}, False),
+                ({'confirmedExecutor': {'model': 'other'}}, False),
+                ({'confirmedExecutor': actor, 'executor': {'profile': {'settings': {'lang': 'fr'}}}}, True),
+                ({'confirmedExecutor': actor, 'executor': {'profile': {'settings': {'local': False}}}}, False),
+                ({'confirmedExecutor': actor, 'executor': {'actor': ''}}, False),
+                ({'worker': actor, 'conditions': {'execution': {'executor': {'actor': 'Bob'}}}}, False),
+                ({'worker': actor, 'comparison': {'executor': {'actor': 'Bob'}}}, True),
+                ({'comparison': {'execution': {'worker': {'reasoning': 'low'}}}}, True),
                 ({'executor': {'entry': observer}}, False),
                 ({'execution': {'worker': {'entry': worker, 'profile': {'mode': 'remote'}}}}, False),
                 ({'execution': {'roles': {'executor': {'entry': observer}}}}, False),
@@ -942,7 +1000,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ({'execution': {'worker': None}}, False),
                 ({'comparison': {'observerEntry': worker, 'subjectEntry': observer}}, True),
             ]:
-                with self.subTest(job=job, shape=list(owner), valid=valid):
+                with self.subTest(job=job, owner=owner, valid=valid):
                     facts = {'effect': {group: {outcome: True, **owner}}}
                     self.assertIs(admission._source_outcome(facts, pointer, original, case),
                                   True if valid else admission._FOREIGN_SOURCE)

@@ -135,9 +135,12 @@ function createExternalHandoff(options) {
   async function review(stage, supplied) {
     await guard('before-' + stage);
     const verdict = copy(await bounded(() => verify(stage, copy(supplied ?? null), inspect()), deadline));
+    // The last source and selected-output comparison has to follow all
+    // receiver reads. A denial must not trigger another target query.
+    const allowed = verdict?.decision === 'allow' && text(verdict.evidenceRef);
+    if (allowed && ['write-prepare', 'commit', 'release', 'result'].includes(stage)) await confirmReceiver();
     await guard('after-' + stage);
-    if (verdict?.decision !== 'allow' || !text(verdict.evidenceRef)) reject('VERIFICATION_DENIED');
-    if (['write-prepare', 'commit', 'release', 'result'].includes(stage)) await confirmReceiver();
+    if (!allowed) reject('VERIFICATION_DENIED');
     return verdict.evidenceRef;
   }
   async function request(method, params, mutating = false) {
@@ -150,6 +153,7 @@ function createExternalHandoff(options) {
       live();
       if (ref?.connectionId !== native.connectionId || ref.hostVersion !== native.hostVersion || ref.method !== method || !text(ref.requestId)) reject('REQUEST_REFERENCE_INVALID');
       checkReceiver();
+      options.checkReviewedOutputs?.();
       sentRef = copy(ref); record({pendingEffect: {...intent, requestRef: sentRef}});
       if (method === 'turn/start') receiver = null;
     } : undefined), deadline));
@@ -164,7 +168,11 @@ function createExternalHandoff(options) {
   async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
     const readOnlyIntake = purpose === 'intake' || purpose === 'supplement';
     if (!readOnlyIntake) await prepareSkill();
-    if (purpose === 'supplement') await confirmReceiver();
+    // Looking up a skill can cross a host process and outlive the review.
+    // The receiver can acquire another turn even without a notification.
+    if (purpose === 'supplement' || (!readOnlyIntake && (plan.skillRequests || plan.skillRequest))) {
+      await confirmReceiver();
+    }
     const skillInput = purpose === 'first-continuation'
       ? state.preparedSkills?.flatMap(item => item.nativeInput) ?? state.preparedSkill?.nativeInput ?? [] : [];
     const scopeInput = plan.writeScope ? [{type: 'text', text:

@@ -40,6 +40,11 @@ class ObligationEvidenceTests(unittest.TestCase):
         with patch.object(fixtures, 'datetime', FixtureClock), patch.object(a, 'datetime', FixtureClock):
             return fixtures.CurrentDevelopmentEvidenceTests.assess(self, contract, observer)
     IDS = ["a02-delegated-managed-selection", "a02-explicit-policy-native-adoption"]
+    REJECTED_EXECUTOR_MODES = (
+        ('chatgpt-mobile', 'remote'), ('chatgpt-desktop', 'remote'),
+        ('cx-desktop', 'remote'), ('cx-desktop', 'remote '),
+        ('cx-sdk', 'remote\u200b'), ('cx-sdk', 'remote\u3164'), ('cx-sdk', None),
+    )
 
     def revised_observer(self, base, state, change, *, refresh=False):
         def observer(request):
@@ -434,10 +439,10 @@ class ObligationEvidenceTests(unittest.TestCase):
     @with_fixture_history
     def test_remote_can_coordinate_but_cannot_supply_native_execution(self):
         contract, case, base, state = self.role_fixture()
-        for entry in ('chatgpt-mobile', 'chatgpt-desktop'):
-            with self.subTest(native=entry):
+        for entry, mode in self.REJECTED_EXECUTOR_MODES:
+            with self.subTest(native=entry, mode=mode):
                 def revise(w):
-                    changes = dict(entry=entry, profile={'mode': 'remote'})
+                    changes = dict(entry=entry, profile={'mode': mode})
                     w['execution']['roles']['executor'].update(changes)
                     w['chain'][0]['facts']['expectedRoles']['executor'].update(changes)
                     w['chain'][1]['facts']['confirmedExecutor'].update(changes)
@@ -448,11 +453,27 @@ class ObligationEvidenceTests(unittest.TestCase):
                 self.assertFalse(self.supplement(report).get('supportedObligations'))
 
     def test_remote_cannot_supply_independent_correction(self):
-        for entry in ('chatgpt-mobile', 'chatgpt-desktop'):
-            with self.subTest(correction=entry), self.history():
+        for entry, mode in self.REJECTED_EXECUTOR_MODES:
+            with self.subTest(correction=entry, mode=mode), self.history():
                 current, observer = self.correction_fixture(
-                    lambda w: w['execution'].update(entry=entry, profile={'mode': 'remote'}))
+                    lambda w: w['execution'].update(entry=entry, profile={'mode': mode}))
                 self.assert_correction_missing(self.assess(current, observer))
+
+    def test_independent_correction_checks_actor_before_projecting_the_site(self):
+        def revise(w):
+            w['execution'].update(actor=actor, entry='cx-sdk', profile={'mode': 'local'})
+            w['chain'][0]['facts']['oneWriter'] = actor
+            for node in w['chain']:
+                node['actor'] = actor
+        for actor, valid in (('local writer', True), ('local writer\u200b', False)):
+            with self.subTest(actor=actor), self.history():
+                contract, observer = self.correction_fixture(revise)
+                report = self.assess(contract, observer)
+                if valid:
+                    self.assertEqual(self.supplement(report).get('executor'), {'entry': 'cx-sdk'})
+                    self.check_links(contract, report, 'a04-actual-retroactive-correction', [], True)
+                else:
+                    self.assert_correction_missing(report)
 
     def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False,
                           suffix=''):
@@ -496,6 +517,8 @@ class ObligationEvidenceTests(unittest.TestCase):
         contract, case, base, state = self.role_fixture()
         for changes, accepted in (
             (dict(entry='cx-cli'), True),
+            (dict(actor='root-desktop\u3164'), False),
+            (dict(profile={'mode': None}), False),
             (dict(entry='cx-jetbrains'), False),
             (dict(host='claude-code'), False),
             (dict(entry='chatgpt-desktop'), False),
@@ -507,6 +530,7 @@ class ObligationEvidenceTests(unittest.TestCase):
                 def revise(w):
                     w['execution']['roles']['coordinator'].update(changes)
                     w['chain'][0]['facts']['expectedRoles']['coordinator'].update(changes)
+                    w['chain'][0]['facts']['oneWriter'] = w['execution']['roles']['coordinator']['actor']
                     for node in w['chain']:
                         if node['role'] == 'coordinator':
                             node['facts'].update(changes)

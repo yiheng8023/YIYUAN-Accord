@@ -243,7 +243,19 @@ def _remote_recipient(actor, case, identity):
             and _identity_matches(actor, {**identity, "entry": entry}))
 
 
-def _source_roles_match(value, case, identity, choices):
+def _merge_executor_fields(bound, declared):
+    """Bind only stated fields, keeping JSON types and partial profiles distinct."""
+    for key, value in declared.items():
+        if isinstance(value, dict):
+            prior = bound.setdefault(key, {})
+            if not isinstance(prior, dict) or not _merge_executor_fields(prior, value):
+                return False
+        elif _json(bound.setdefault(key, value)) != _json(value):
+            return False
+    return True
+
+
+def _source_roles_match(value, case, identity, choices, executor):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
     host, entry = case["host"], case["entry"]
@@ -260,8 +272,15 @@ def _source_roles_match(value, case, identity, choices):
         return _identity_matches(role, {**identity, "entry": expected})
 
     def executor_matches(actor):
-        return (any(matches(actor, candidate) for candidate in subjects)
-                and _narrow_executors(choices, actor, "entry"))
+        if (not any(matches(actor, candidate) for candidate in subjects)
+                or not _narrow_executors(choices, actor, "entry")
+                or "actor" in actor and not _execution_id(actor["actor"])):
+            return False
+        # Worker settings may survive directly or in the executor profile.
+        # Other receipt metadata and other roles do not identify this actor.
+        direct = {key: actor[key] for key in actor.keys() & (worker.keys() | {"actor"})}
+        return (_merge_executor_fields(executor, direct)
+                and _merge_executor_fields(executor, actor.get("profile", {})))
 
     # Execution bindings can be retained on their own or in a full case.
     for node in (value, value.get("conditions")):
@@ -304,9 +323,9 @@ def _source_roles_match(value, case, identity, choices):
     return True
 
 
-def _same_outcome_owner(value, identity, case, choices):
+def _same_outcome_owner(value, identity, case, choices, executor):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if not _source_roles_match(value, case, identity, choices):
+    if not _source_roles_match(value, case, identity, choices, executor):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -356,8 +375,12 @@ def _source_outcome(facts, pointer, original, case):
                if entry_evidence_role(entry, mode) != "communication"
                or pointer in _entry_obligation_pointers({entry: [mode]}).values()}
 
+    # One source may retain the same execution on several levels. A later
+    # independent observation starts again from the original worker settings.
+    executor = copy.deepcopy(worker) if isinstance(worker, dict) else {}
+
     def owner(value):
-        return _same_outcome_owner(value, identity, case, choices)
+        return _same_outcome_owner(value, identity, case, choices, executor)
 
     observations = []
     for source in (facts, facts.get("facts")):
