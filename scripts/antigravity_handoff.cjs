@@ -12,7 +12,7 @@ const count = n => Number.isSafeInteger(n) && n >= 0;
 // Whitespace, format controls and invisible padding do not make an answer visible.
 const visible = s => /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(s);
 const text = s => typeof s === 'string' && visible(s) && !s.includes('\0');
-const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}]/u.test(s);
+const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(s);
 const validWindow = u => count(u.used) && count(u.size) && u.size > 0 && u.used <= u.size;
 const hold = reason => ({state: 'hold', reason});
 const unpaused = record => record && (!Object.hasOwn(record, 'paused') || record.paused === false);

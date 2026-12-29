@@ -3,7 +3,7 @@
 'use strict';
 
 const nonblank = value => typeof value === 'string' && value.trim().length > 0;
-const exactId = value => nonblank(value) && !/[\s\p{C}\p{Z}]/u.test(value);
+const exactId = value => nonblank(value) && !/[\s\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value);
 
 // Space the checks out because injected steps can stay in the conversation.
 // Neither step counts nor input bytes tell us how many tokens are available.

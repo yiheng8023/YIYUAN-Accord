@@ -234,7 +234,7 @@ async function exercise(scenario) {
         }
         if (method==='session/new') {
           assert.deepEqual(p,{cwd:process.cwd(),mcpServers:[]});
-          const aliases={'alias':'current ',hidden:'current\u200b',peer:'lin',same:'current'};
+          const aliases={'alias':'current ',hidden:'current\u200b',joiner:'current\u034f',selector:'other\ufe0f',peer:'lin',same:'current'};
           return {sessionId:aliases[scenario]||'successor',
             modes:{currentModeId:'default'},models:{currentModelId:'test'}};
         }
@@ -594,7 +594,7 @@ async function exercise(scenario) {
       assert.equal(prompts,1);
       assert.equal(state.owner,null);
     }
-    if (['same','peer','hidden','alias'].includes(scenario)) assert.equal(prompts,0);
+    if (['same','peer','hidden','joiner','selector','alias'].includes(scenario)) assert.equal(prompts,0);
     if (['no-target-window','full-at-check','bad-target-usage','tight-target','initial-target-usage'].includes(scenario)) {
       assert.equal(prompts,1);assert.equal(state.owner,null);
     }
@@ -642,7 +642,7 @@ async function exercise(scenario) {
   'private','limited','full-at-check','full-at-next','tight-target','bad-target-usage','no-target-window',
   'entry-trimmed','entry-private-original','entry-private-id','entry-private-progress',
   'entry-private-next','entry-private-after','entry-denied-audience','entry-revoke-preview','late-private',
-  'old-release','different-release','alias','hidden','entry-normal','entry-replaced','entry-lost',
+  'old-release','different-release','alias','hidden','joiner','selector','entry-normal','entry-replaced','entry-lost',
   'entry-cancelled','initial-only','empty-source','initial-usage','initial-target-usage',
   'entry-room','entry-over','entry-quota','entry-quota-change','entry-spent','entry-prior','entry-cost',
   'entry-route','entry-revision','extra-cost','other-basis','other-role','other-grant','other-progress',
@@ -1670,13 +1670,21 @@ async function test(mode) {
             self.assertIn("authorized channel", delegated)
             self.assertNotIn("Return evidence or gaps to the source", delegated)
             for key in ("conversationId", "rootConversationId"):
-                for malformed in (" PRIVATE-c", "PRIVATE-c ", "PRIVATE-c\u200b", "PRIVATE-c\x00"):
+                for malformed in (" PRIVATE-c", "PRIVATE-c ", "PRIVATE-c\u200b", "PRIVATE-c\x00",
+                                      "PRIVATE-c\u034f", "PRIVATE-c\ufe0f"):
                     with self.subTest(n=n, key=key, malformed=malformed):
                         uncertain = advice(**{key: malformed}, invocationNum=n, **no_folder)
                         self.assertIn("unconfirmed", uncertain)
                         self.assertNotIn("authorized receiver", uncertain)
                         self.assertIn("no takeover", uncertain)
                         self.assertNotIn("PRIVATE", uncertain)
+            for ambiguous in ("PRIVATE-c\u034f", "PRIVATE-c\ufe0f", "PRIVATE-c\u2800"):
+                with self.subTest(n=n, both=ambiguous):
+                    response = advice(conversationId=ambiguous, rootConversationId=ambiguous,
+                                      invocationNum=n, **no_folder)
+                    self.assertIn("unconfirmed", response)
+                    self.assertIn("no takeover", response)
+                    self.assertNotIn("authorized receiver", response)
         self.assertNotIn("this conversation", advice(cwd="PRIVATE", workspacePaths=[], initialNumSteps=4))
         missing = dict(event)
         del missing["rootConversationId"]

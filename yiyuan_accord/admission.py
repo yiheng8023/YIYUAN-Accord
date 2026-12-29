@@ -1604,6 +1604,21 @@ def _evidence_review(witness, policy, subject, now, earliest, require):
     return digest
 
 
+def _context_sources(context, refs, require):
+    for key in ("host", "entry"):
+        require(refs(context[key]["sources"], "current-observation"))
+    require(all(refs(context[key], "current-observation")
+                for key in ("configuration", "authority", "helpers", "continuingState")))
+
+
+def _normative_sources(row, refs, require):
+    require(refs(row["sources"]))
+    require(refs(row["sources"], "source-analysis"), "source-analysis-reference-kind-mismatch")
+    require(refs(row["currentConsequences"]))
+    require(refs(row["currentConsequences"], "current-observation"),
+            "current-observation-reference-kind-mismatch")
+
+
 def _contemporary_review(section, original_contract, original, contract, differences, refs, require, *, derived=False):
     """Exact old effects under an explicit current source/impact judgment.
 
@@ -1640,11 +1655,7 @@ def _contemporary_review(section, original_contract, original, contract, differe
                 and isinstance(row["impact"], str) and row["impact"] in {
                     "original-observation-still-applies", "current-consequence-supported"}
                 and _text(row["basis"]))
-        require(refs(row["sources"]))
-        require(refs(row["sources"], "source-analysis"), "source-analysis-reference-kind-mismatch")
-        require(refs(row["currentConsequences"]))
-        require(refs(row["currentConsequences"], "current-observation"),
-                "current-observation-reference-kind-mismatch")
+        _normative_sources(row, refs, require)
         seen.add(pointer)
     source = section["sourceDelta"]
     require(isinstance(source, dict) and set(source) == {"sha256", "source"}
@@ -1757,23 +1768,32 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
         return False
     verdict = original["qualification"]
 
-    def retained(refs, kind=None):
-        # The report keeps the names. Only admission sees the source files
-        # needed to recheck their kinds and content.
-        return (isinstance(refs, list) and bool(refs) and all(_text(ref) for ref in refs)
-                and len(set(refs)) == len(refs))
+    # A local key identifies just one source in this material. The report
+    # omits the files, but references and derived pins must still agree.
+    kinds = {}
 
-    if (not retained(verdict["sources"]) or not retained(verdict["finalOutcomeSources"])
+    def retained(refs, kind=None):
+        if (not isinstance(refs, list) or not refs or not all(_text(ref) for ref in refs)
+                or len(set(refs)) != len(refs)):
+            return False
+        return kind is None or all(kinds.setdefault(ref, kind) == kind for ref in refs)
+
+    if (not retained(verdict["sources"], "original-qualification")
+            or not retained(verdict["finalOutcomeSources"], "original-final-outcome")
             or not _known_limits_match(verdict["knownFailuresAndLimits"], retained)
             or _fresh(verdict["qualifiedAt"], float("inf"), datetime.now(timezone.utc)) is None):
         return False
-    def require(condition):
+    def require(condition, *_codes):
         if not condition:
             raise ValueError("retained binding does not match the original")
 
     # The one allowed change of conditions retires the old local Work
     # entry. Rebuild just that ordered list from the retained pointers.
     try:
+        _context_sources(item["current"]["context"], retained, require)
+        for key, pin in item.get("derivedSourcePins", {}).items():
+            require(pin["kind"] in ("original-final-outcome", "current-observation")
+                    and retained([key], pin["kind"]))
         comparison = item["definitionComparison"]
         require(isinstance(comparison, dict) and set(comparison) == {"kind", "originalVersion", "currentVersion"}
                 and _text(comparison["originalVersion"])
@@ -1799,7 +1819,12 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
             conditions = old_case["conditions"]
         _condition_bindings(item, conditions, parent, retained, require)
         if contemporary:
-            require(_complete_contributions(item["contemporary"]["contributions"],
+            section = item["contemporary"]
+            require(retained([section["sourceDelta"]["source"]], "source-analysis"))
+            require(isinstance(section["normativeDifferences"], list))
+            for row in section["normativeDifferences"]:
+                _normative_sources(row, retained, require)
+            require(_complete_contributions(section["contributions"],
                                             _condition_leaves(case["expected"]), retained, require))
         if parent:
             _parent_bindings(item, None, case, retained, require, deferred_condition=deferred)
@@ -2005,11 +2030,7 @@ def _current_impact(root, material, record, original_contract, original, contrac
     require(qualified is not None and qualified >= _fresh(record["observedAt"], float("inf"), now))
     current = material["current"]
     require(current_applicability_matches(contract, case, current, subject, snapshots[1]["sha256"]))
-    context = current["context"]
-    for key in ("host", "entry"):
-        require(refs(context[key]["sources"], "current-observation"))
-    require(all(refs(context[key], "current-observation")
-                for key in ("configuration", "authority", "helpers", "continuingState")))
+    _context_sources(current["context"], refs, require)
     differences = material["differences"]
     if contemporary:
         expected = _impact_differences(root, revision, subject["revision"], packages,

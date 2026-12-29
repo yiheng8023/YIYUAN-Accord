@@ -36,6 +36,36 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
   const q=await c.receiveRequest(x=>x.id===9,until()); let got=[]; const ch=c.proposalChannel(q,()=>({scopeRef:'s',authorityRef:'a',stateRef:'z',writerThreadId:'t1'})); const clone=JSON.parse(JSON.stringify(q)); const stop=ch.subscribe(x=>got.push(x.method),clone);
   await ch.respond({jsonrpc:'2.0',id:9,result:{ok:true}},until()); emit({method:'item/completed',params:{threadId:'t1',turnId:'u1',item:{id:'x'}}}); emit({method:'turn/completed',params:{threadId:'t1',turn:{id:'u1',status:'completed'}}});
   const term=await c.transport.waitTerminal('t1','u1',until()); stop(); let duplicate=null; try{await ch.respond({id:9,result:{}},until())}catch(e){duplicate=e.message}; r={got,term,writes,duplicate,context};
+ } else if(process.argv[3]==='resume-context'){
+  const threadId='t1';
+  async function bind(method,model) {
+    const started=c.transport.request(method,method==='thread/resume'?{threadId}:{},until());
+    emit({id:JSON.parse(writes.at(-1)).id,result:{thread:{id:threadId},model}});
+    await started;
+  }
+  function usage(turnId,totalTokens) {
+    emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
+    emit({method:'thread/tokenUsage/updated',params:{threadId,turnId,
+      tokenUsage:{modelContextWindow:1000,last:{totalTokens}}}});
+  }
+  async function ask(id,turnId) {
+    emit({id,method:'item/tool/call',params:{threadId,turnId,callId:'call-'+id,
+      tool:CONTEXT_OBSERVATION_TOOL.name,arguments:{}}});
+    const q=await c.receiveRequest(v=>v.id===id,until());
+    return (await c.replyContext(q,until())).observation;
+  }
+  await bind('thread/start','m1');
+  usage('old',100);
+  r.before=c.context(threadId,'old',1000);
+  // Rejoin a thread without receiving the previous turn's terminal notification.
+  await bind('thread/resume','m2');
+  r.missing=c.context(threadId,'old',1000);
+  r.replyMissing=await ask(9,'old');
+  emit({method:'thread/settings/updated',params:{threadId,threadSettings:{model:'retired'}}});
+  await bind('thread/resume','m3');
+  usage('new',240);
+  r.current=c.context(threadId,'new',1000);
+  r.replyCurrent=await ask(10,'new');
  } else if(process.argv[3]==='timeout'){try{await c.receiveRequest(()=>true,until(5))}catch(e){r.timeout=e.message;r.timeoutCode=e.code}; out.end(); await new Promise(x=>setTimeout(x,5)); r.broken=c.context('x','y',5).reason;
  } else if(process.argv[3]==='bad'){out.write(Buffer.from('{bad}\n')); await new Promise(x=>setTimeout(x,5)); r={reason:c.context('x','y',5).reason};
  } else if(process.argv[3]==='context-missing'){emit({method:'turn/started',params:{threadId:'t1',turn:{id:'u1'}}}); emit({method:'thread/tokenUsage/updated',params:{threadId:'t1',turnId:'u1',tokenUsage:{modelContextWindow:1000,last:{totalTokens:2}}}}); r={reason:c.context('t1','u1',1000).reason};
@@ -315,6 +345,20 @@ class CodexConnectionTests(unittest.TestCase):
     def test_invalid_frame_breaks_connection(self):
         result = self.run_case('bad')
         self.assertEqual(result['reason'], 'native-connection-unavailable')
+
+    def test_resume_rebinds_live_context_and_tool_to_the_same_new_window(self):
+        result = self.run_case('resume-context')
+        self.assertNotIn('error', result)
+        self.assertEqual(result['before']['conditions']['model'], 'm1')
+        for key in ('missing', 'replyMissing'):
+            with self.subTest(read=key):
+                self.assertEqual(result[key]['state'], 'unknown')
+                self.assertFalse(result[key]['sourceReleaseAllowed'])
+        for key in ('current', 'replyCurrent'):
+            with self.subTest(read=key):
+                self.assertEqual(result[key]['state'], 'window-observed')
+                self.assertEqual(result[key]['conditions']['model'], 'm3')
+                self.assertFalse(result[key]['sourceReleaseAllowed'])
 
     def test_context_requires_an_unevicted_native_model_response(self):
         result = self.run_case('context-missing')

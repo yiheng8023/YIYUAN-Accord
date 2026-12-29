@@ -1235,6 +1235,13 @@ class ReleaseGraphTests(unittest.TestCase):
         policy = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())['acceptance']['admission']
         selected = [c for c in policy['cases'] if 'subjectEntries' in c['conditions']]
         self.assertEqual(len(selected), 3)
+        def selected_outcome(case, value, episode):
+            original = {'episodeId': episode, 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                        'packageSha256': '1' * 64, 'recordSha256': '2' * 64, 'definitionSha256': '3' * 64}
+            return admission._source_outcome({**value, 'effect': {'completed': True}},
+                                             '/effect/completed', original, case)
+
+        foreign = admission._FOREIGN_SOURCE
         for case in selected:
             observer = case['entry']
             conditions = case['conditions']
@@ -1243,14 +1250,16 @@ class ReleaseGraphTests(unittest.TestCase):
             for target in conditions['subjectEntries']:
                 roles = {'observerEntry': observer, 'subjectEntry': target}
                 with self.subTest(case=case['id'], target=target):
-                    self.assertTrue(admission._source_roles_match(roles, case, episode))
-                    self.assertTrue(admission._source_roles_match({'conditions': roles}, case, episode))
+                    self.assertIs(selected_outcome(case, roles, episode), True)
+                    self.assertIs(selected_outcome(case, {'conditions': roles}, episode), True)
+                    other_run = {**roles, 'execution': {'episodeId': episode + '-other'}}
+                    self.assertIs(selected_outcome(case, {'conditions': other_run}, episode), foreign)
                     if target != observer:
                         swapped = dict(observerEntry=target, subjectEntry=observer)
-                        self.assertFalse(admission._source_roles_match(swapped, case, episode))
-            self.assertFalse(admission._source_roles_match({'subjectEntry': 'cx-xcode'}, case, episode))
+                        self.assertIs(selected_outcome(case, swapped, episode), foreign)
+            self.assertIs(selected_outcome(case, {'subjectEntry': 'cx-xcode'}, episode), foreign)
         single = next(c for c in policy['cases'] if c['id'] == policy['supplementalContinuityEvidence']['baseCase'])
-        self.assertFalse(admission._source_roles_match({'subjectEntry': 'cx-sdk'}, single, 'ordinary'))
+        self.assertIs(selected_outcome(single, {'subjectEntry': 'cx-sdk'}, 'ordinary'), foreign)
 
     def test_eligibility_requires_every_scenario_duty(self):
         contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())

@@ -346,8 +346,11 @@ function createOwnedAppServerConnection(options) {
     if (!binding || !journal.includes(binding.record) ||
         terminalSequence != null && binding.record.sequence >= terminalSequence)
       return unknown('thread-model-response-unavailable');
-    const events = journal.filter(r => text(r.message.method) && !Object.hasOwn(r.message, 'id') &&
-      (terminalSequence == null || r.sequence > binding.record.sequence && r.sequence < terminalSequence))
+    // Both live and terminal samples start at the latest native binding.
+    // The journal may retain the previous model or an unfinished old turn.
+    const events = journal.filter(r => r.sequence > binding.record.sequence &&
+      (terminalSequence == null || r.sequence < terminalSequence) &&
+      text(r.message.method) && !Object.hasOwn(r.message, 'id'))
       .map(r => frozen({receivedAtMs: r.receivedAtMs, event: r.message}));
     const sample = observeContext({binding: {connectionId, threadId, hostVersion, model: binding.model},
       turnId, connected: true, maxAgeMs, events});

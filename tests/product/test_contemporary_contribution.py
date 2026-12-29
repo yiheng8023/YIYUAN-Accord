@@ -436,7 +436,18 @@ class ContemporaryContributionTests(unittest.TestCase):
             development._check_case_bindings(previous, packages, old, view, pinned=True)
         previous['delivery']['version'] = '3.3.24'
         old['currentApplicability'][base]['current']['definitionSha256'] = admission._definition(previous, case)
+        # The comparison and the report must agree before legacy event pins are allowed.
+        with self.assertRaises(ValueError):
+            development._check_case_bindings(previous, packages, old, view, pinned=True)
+        old['currentApplicability'][base]['definitionComparison']['currentVersion'] = '3.3.24'
         development._check_case_bindings(previous, packages, old, view, pinned=True)
+        # A retained source key cannot serve as both an observation and an earlier outcome.
+        crossed = copy.deepcopy(report)
+        item = crossed['currentApplicability'][base]
+        final = next(k for k, pin in item['derivedSourcePins'].items() if pin['kind'] == 'original-final-outcome')
+        item['current']['context']['configuration'] = [final]
+        with self.assertRaises(ValueError):
+            check(crossed)
         # A valid hash, a later local event or a matching independent
         # interpretation must not turn an SDK handoff into a desktop one.
         def change_origin(material, kind):
@@ -887,10 +898,22 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'obligationToCase': report.get('obligationToCase', {}),
                         'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
                 development._check_case_bindings(current, packages, report, view, pinned=True)
-                for damage in ('missing', 'downgrade', 'version', 'kind', 'direct'):
+                for damage in ('missing', 'downgrade', 'version', 'kind', 'direct',
+                               'outcome', 'context', 'qualification', 'analysis', 'source-delta'):
                     altered = copy.deepcopy(report)
                     item = altered['currentParentApplicability'][case['id']]
-                    if damage == 'direct':
+                    finding = item['contemporary']['contributions'][0]
+                    if damage == 'outcome':
+                        finding['currentSources'] = finding['originalSources']
+                    elif damage == 'context':
+                        item['current']['context']['authority'] = finding['originalSources']
+                    elif damage == 'qualification':
+                        item['original']['qualification']['sources'] = finding['currentSources']
+                    elif damage == 'analysis':
+                        item['contemporary']['normativeDifferences'][0]['sources'] = finding['currentSources']
+                    elif damage == 'source-delta':
+                        item['contemporary']['sourceDelta']['source'] = finding['currentSources'][0]
+                    elif damage == 'direct':
                         altered['currentApplicability'] = {case['id']: item}
                         del altered['currentParentApplicability'][case['id']]
                         for binding in item['conditionBindings']:
