@@ -582,8 +582,10 @@ function readTaskInput(params, recover = null) {
   if (!source) return rejected('native-call-metadata-unavailable');
   if (source.threadId !== source.sessionTreeId) return rejected('shared-session-scope-requires-reconciliation');
   const request = {op: args.reviewPage ? 'review-long-media-page' : 'read-native-input', session_id: source.sessionTreeId, cwd: args.cwd,
+    // A replacement receipt can be shorter. Check its epoch before resolving an old cursor.
+    ...(own(args, 'expectedReceiptEpoch') ? {expectedReceiptEpoch: args.expectedReceiptEpoch} : {}),
     ...(!args.sourcePart && !args.reviewPage ? {index: args.index} :
-      {...(args.sourcePart ? {sourcePart: args.sourcePart} : {reviewPage: args.reviewPage}), expectedReceiptEpoch: args.expectedReceiptEpoch,
+      {...(args.sourcePart ? {sourcePart: args.sourcePart} : {reviewPage: args.reviewPage}),
         ...(source.model && source.hostVersion ? {currentHost: {threadId: source.threadId, turnId: source.turnId,
           model: source.model, hostVersion: source.hostVersion, sourceRef: `codex-mcp-call:${source.callId}`}} : {})}),
     offset: args.offset, maxChars: args.maxChars};

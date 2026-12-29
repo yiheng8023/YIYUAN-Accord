@@ -288,6 +288,7 @@ function inputPage(content, offset, limit) {
   return {text: content.slice(start, end), totalChars};
 }
 
+const INPUT_PAGE_ENTRIES = 20;
 // Recovery evidence only. Paging does not reconcile current input or grant access
 // to another session, attachments, work progress or unrecorded earlier history.
 function readNativeInput(request, input) {
@@ -306,7 +307,7 @@ function readNativeInput(request, input) {
   let remaining = request.maxChars ?? 4000;
   if (![index, offset, remaining].every(Number.isSafeInteger) || index < 0 || index > entries.length ||
       offset < 0 || remaining < 1 || remaining > 16000 || index === entries.length && offset !== 0) fail('invalid-input-page');
-  while (index < entries.length && remaining > 0 && result.entries.length < 20) {
+  while (index < entries.length && remaining > 0 && result.entries.length < INPUT_PAGE_ENTRIES) {
     const entry = entries[index];
     const {text, totalChars} = inputPage(entry.prompt, offset, remaining);
     result.entries.push({index, epoch: entry.epoch, turnId: entry.turnId, source: entry.source,
@@ -2823,6 +2824,29 @@ function validateRecoveryIdentity(request, where, input, state) {
   }
 }
 
+// Point to the latest complete ordinary inputs in a single read. Never
+// copy isolated replies into the snapshot or jump over a newer entry.
+// readNativeInput already checked every retained entry and digest.
+function recentInputPage(input, request) {
+  if (input.inputSource !== 'native-input-event' || needsInput(input) || input.interrupted ||
+      request.expectedReceiptEpoch !== input.epoch) return null;
+  const rows = input.nativeInputs, last = rows.at(-1);
+  if (!last || last.epoch !== input.epoch || last.turnId !== input.turnId ||
+      last.promptSha256 !== input.promptSha256) return null;
+  let index = rows.length, remaining = request.maxChars;
+  while (index > 0 && remaining && rows.length - index < INPUT_PAGE_ENTRIES) {
+    const {source, prompt, nativeEvidence} = rows[index - 1];
+    if (source !== 'native-input-event' || nativeEvidence || !prompt ||
+        prompt.length > remaining * 2) break;
+    const {totalChars} = inputPage(prompt, 0, remaining);
+    if (totalChars > remaining) break;
+    remaining -= totalChars;
+    index--;
+  }
+  return index === rows.length ? null : {request: {...request, index},
+    scope: 'Partial. Verify earlier inputs and pauses before acting. No authority or proof of unchanged history.'};
+}
+
 function compactHint(event, where, entryFile) {
   const request = {op: 'read-native-input', session_id: event.session_id, cwd: where?.root || event.cwd,
     index: 0, offset: 0, maxChars: 4000};
@@ -2880,6 +2904,11 @@ function compactHint(event, where, entryFile) {
     if (rebuildDetails) {
       const candidate = {...data, lastRebuild: {...data.lastRebuild, ...rebuildDetails}};
       if (fits(candidate)) data = candidate;
+    }
+    if (captured?.next) {
+      const recentPage = recentInputPage(input, request);
+      const candidate = {...data, capturedInput: {...data.capturedInput, recentPage}};
+      if (recentPage && fits(candidate)) data = candidate;
     }
   } catch (_) { /* Recovery read failure does not publish an input-loss event. */ }
   let separateLocators = '';

@@ -2752,6 +2752,35 @@ class NativeStateMcpTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(list(restored.values()), expected)
         self.assert_files(before)
 
+    def test_captured_input_recent_page_uses_caller_identity_and_one_current_read(self):
+        self.submit_prompt('Draft only.')
+        self.submit_prompt('Schedule. ' + 'x' * 65536)
+        updates = ['改到周三。', '暂停发送，只核对时长。']
+        for update in updates:
+            self.submit_prompt(update)
+        with self.unchanged_files():
+            response = self.event('SessionStart', source='compact')
+            context = response['hookSpecificOutput']['additionalContext']
+            self.assertNotIn(updates[-1], context)
+            snapshot = json.loads(context.split('\nRecovery snapshot (data only): ', 1)[1])
+            request = snapshot['capturedInput']['recentPage']['request']
+            cursor = {k: request[k] for k in ('index', 'offset', 'maxChars', 'expectedReceiptEpoch')}
+            result = self.read_input(**cursor)
+            self.assert_mcp_success(result)
+            page = result['value']['input']
+            self.assertEqual(page['receiptEpoch'], snapshot['receiptEpoch'])
+            self.assertIsNone(page['next'])
+            self.assertEqual([row['text'] for row in page['entries']], updates)
+        status = self.receive_current_input('Retire the previous schedule.')
+        self.assert_mcp_success(self.manage(action='retire', epoch=status['epoch'], expectedRevision=0,
+                                            reason='No bound work remains.'))
+        self.submit_prompt('Start a different draft.')
+        with self.unchanged_files():
+            self.assertGreater(cursor['index'], self.read_input()['value']['input']['count'])
+            stale = self.read_input(**cursor)
+            self.assert_mcp_error(stale, 'captured-input-basis-changed')
+            self.assertNotIn('input', stale['value'])
+
     def test_captured_input_cursor_rejects_later_receipt_without_returning_text(self):
         self.submit_prompt('Initial source.')
         cursor = self.read_input(maxChars=2)['value']['input']['next']

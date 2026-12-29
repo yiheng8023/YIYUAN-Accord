@@ -1634,6 +1634,7 @@ process.stdout.write(JSON.stringify({hint:helper.hook(event),injected}));
             "for(const n of ['writeFileSync','writeSync','renameSync','unlinkSync','mkdirSync'])fs[n]=()=>{throw Error('write forbidden')};")
         data = self.compact_snapshot()
         self.assertTrue(data['capturedInput']['inline'])
+        self.assertNotIn('recentPage', data['capturedInput'])
         self.assertEqual([e['text'] for e in data['capturedInput']['value']['entries']][-2:], [goal, correction])
         self.assertIsNone(data['capturedInput']['value']['next'])
         self.assertEqual(data['checkpoint']['projection'], 'core-only')
@@ -1695,6 +1696,8 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
         self.assertFalse(data['capturedInput']['inline'])
         self.assertFalse(data['checkpoint']['inline'])
         self.assertNotIn('value', data['capturedInput'])
+        self.assertNotIn(correction, json.dumps(data))
+        self.assertNotIn('recentPage', data['capturedInput'])  # First page already covers the whole input.
         self.assertFalse(data['checkpoint']['canContinue'])
         checkpoint = Path(data['checkpoint']['path'])
         self.assertEqual(hashlib.sha256(checkpoint.read_bytes()).hexdigest(), data['checkpoint']['sha256'])
@@ -1723,12 +1726,114 @@ const output=runtime.hook(event);console.log(JSON.stringify({injected,output}));
         self.assertIn('captured-input-basis-changed', self.invoke(request, success=False))
         latest = self.compact_snapshot()
         self.assertNotEqual(latest['receiptEpoch'], snapshot['receiptEpoch'])
+        self.assertNotIn('recentPage', snapshot['capturedInput'])
+        self.assertFalse(latest['capturedInput']['inline'])
+        tail = latest['capturedInput']['recentPage']['request']
         fresh = latest['capturedInput']['firstPageRequest']
+        self.assertEqual(tail, {**fresh, 'index': latest['capturedInput']['count'] - 1})
+        self.assertNotIn('Pause publication.', json.dumps(latest))
         page = self.invoke(fresh)
         self.assertEqual(fresh['expectedReceiptEpoch'], page['receiptEpoch'])
         while page['next']:
             page = self.invoke({**fresh, **page['next']})
         self.assertEqual(page['entries'][-1]['text'], 'Pause publication. Continue the count.')
+        self.assertEqual(self.invoke(tail)['entries'], page['entries'][-1:])
+        self.assert_unchanged(before)
+        self.submit_prompt('Keep the pause.')
+        self.assertIn('captured-input-basis-changed', self.invoke(tail, success=False))
+
+    def test_compact_tail_preserves_order_without_displacing_pause_or_reviving_an_older_input(self):
+        self.submit_prompt('Prepare schedule. ' + 'x' * 4100)
+        updates = ['先别发送。改为周四。', '只剩核对「🧭」。\n保留分工。', '好的', '好的']
+        for i, message in enumerate(updates):
+            self.submit_prompt(message, turn_id=f'change-{i}')
+        self.bind(canContinue=False)
+        self.pause('Keep delivery on hold.')
+        before = self.state_snapshot()
+        snapshot = self.compact_snapshot()
+        self.assertFalse(snapshot['restorationComplete'])
+        self.assertTrue(snapshot['checkpoint']['inline'])
+        self.assertEqual(snapshot['checkpoint']['value']['mode'], 'paused')
+        self.assertFalse(snapshot['checkpoint']['value']['canContinue'])
+        stored = snapshot['capturedInput']
+        self.assertNotIn('value', stored)
+        self.assertFalse(stored['inline'])
+        self.assertNotIn('好的', json.dumps(snapshot, ensure_ascii=False))
+        request = stored['recentPage']['request']
+        self.assertEqual(request, {**stored['firstPageRequest'], 'index': stored['count'] - len(updates)})
+        page = self.invoke(request)
+        self.assertIsNone(page['next'])
+        self.assertEqual([row['text'] for row in page['entries']], updates)
+        self.assertEqual([row['turnId'] for row in page['entries']], [f'change-{i}' for i in range(len(updates))])
+        self.assertLessEqual(len(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).encode()), 6000)
+        self.assert_unchanged(before)
+        # Give the paused checkpoint the entire remaining snapshot budget.
+        del stored['recentPage']
+        slack = 6000 - len(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).encode())
+        state = self.read_checkpoint()
+        state['result'] += 'x' * slack
+        write_fixture_json(self.checkpoint_path(), state)
+        full = self.compact_snapshot()
+        self.assertEqual(full['checkpoint']['value']['result'], state['result'])
+        self.assertNotIn('recentPage', full['capturedInput'])
+        self.assertEqual(full['capturedInput']['firstPageRequest'], stored['firstPageRequest'])
+
+    def test_compact_tail_respects_both_page_limits_without_copying_the_text(self):
+        self.submit_prompt('Long material. ' + 'x' * 4096)
+        self.submit_prompt('🧭' * 3999)
+        self.submit_prompt('停')
+        stored = self.compact_snapshot()['capturedInput']
+        request = stored['recentPage']['request']
+        page = self.invoke(request)
+        self.assertIsNone(page['next'])
+        self.assertEqual([len(row['text']) for row in page['entries']], [3999, 1])
+        self.assertNotIn('停', json.dumps(stored, ensure_ascii=False))
+        for i in range(20):
+            self.submit_prompt(f'Test note {i}', turn_id=f'note-{i}')
+        stored = self.compact_snapshot()['capturedInput']
+        request = stored['recentPage']['request']
+        self.assertEqual(request['index'], stored['count'] - 20)
+        page = self.invoke(request)
+        self.assertIsNone(page['next'])
+        self.assertEqual([row['text'] for row in page['entries']], [f'Test note {i}' for i in range(20)])
+        self.submit_prompt('🧭' * 4001)
+        self.assertNotIn('recentPage', self.compact_snapshot()['capturedInput'])
+
+    def test_compact_tail_does_not_skip_a_gap_or_use_an_unverified_current_input(self):
+        self.submit_prompt('Old draft. ' + 'x' * 4100)
+        self.submit_prompt('Use the green cover.')
+        self.submit_prompt('Only check the count.')
+        receipt = self.read_receipt()
+        path = self.receipt_path()
+        for fields in ({'needsNativeReplay': True}, {'interrupted': True}, {'needsResumeReconciliation': True},
+                       {'inputSource': 'retained-native-replay'}, {'inputSource': 'quarantined-native-input'},
+                       {'inputSource': 'host-continuation'}, {'turnId': 'another-turn'},
+                       {'epoch': 'another-basis'}, {'promptSha256': '0' * 64}):
+            with self.subTest(fields=fields):
+                write_fixture_json(path, {**receipt, **fields})
+                before = self.state_snapshot()
+                self.assertNotIn('recentPage', self.compact_snapshot()['capturedInput'])
+                self.assert_unchanged(before)
+        receipt['nativeInputs'][-2]['source'] = 'retained-native-replay'
+        write_fixture_json(path, receipt)
+        request = self.compact_snapshot()['capturedInput']['recentPage']['request']
+        self.assertEqual([entry['text'] for entry in self.invoke(request)['entries']], ['Only check the count.'])
+
+    def test_compact_tail_leaves_a_short_assent_out_of_a_stale_checkpoint(self):
+        self.bind(canContinue=True)
+        self.submit_prompt('Hold the draft. ' + 'x' * 4001)
+        self.submit_prompt('好的')
+        before = self.state_snapshot()
+        snapshot = self.compact_snapshot()
+        self.assertFalse(snapshot['checkpointEpochMatchesReceipt'])
+        self.assertFalse(snapshot['restorationComplete'])
+        self.assertNotIn('好的', json.dumps(snapshot, ensure_ascii=False))
+        stored = snapshot['capturedInput']
+        self.assertIn('earlier', stored['recentPage']['scope'])
+        request = stored['recentPage']['request']
+        self.assertEqual(self.invoke(request)['entries'][0]['text'], '好的')
+        older = self.invoke({**request, 'index': request['index'] - 1})
+        self.assertTrue(older['entries'][0]['text'].startswith('Hold the draft.'))
         self.assert_unchanged(before)
 
     def test_compact_metadata_overflow_keeps_exact_retrieval_locators(self):
