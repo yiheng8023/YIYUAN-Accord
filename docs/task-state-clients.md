@@ -62,6 +62,8 @@ for (const call of watch.finish(result, handled)) {
 
 **收到下一条时先查什么？** 上一轮返回 `stay` 后，保留同一个 `prompt`。在同一条记录末尾追加一条原话，按需更新进度、`next` 和 `after`，递增版本。若原话在上一轮结束前已经追加，原样使用。此时仍保留上次的 `turnId` 和 `sourceRequest`。先核准更正，再由适配器决定交给谁。
 
+原端能否继续，先按有效余量和核过的词元估计判断，再核传输和宿主是否收下。128 KiB 限制适用于发给接班人的每一条完整消息，包含原话、进展和本轮指令。原端有余量时，不要按交接消息的字节数拒绝一条普通补充。确需换人而装不下时，保留原端和待发请求，不截断，也不重复投递。
+
 ```js
 const next = await prompt.next(
   {turnId: freshTurnId, originalId: appendedId},
@@ -284,6 +286,11 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 停止操作的两种复核入口也可以按当前检查点核长来源。同一控制器的恢复使用新的
 取消信号和截止时间，复核以原操作和作用域记录为依据。
 
+Codex 连接进行交接失败对账、接班首轮核回和收尾时，先按实际需要确定是否要读完整历史。自有连接识别 [宿主返回的历史模式](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/schema/typescript/v2/ThreadHistoryMode.ts)。自定义连接支持下列两种调用时，可在 `transport` 上声明 `paginatedHistory: true`。只允许原有 `thread/read` 的连接保留原读取范围。
+
+- 旧模式或旧版未声明模式时，用 `thread/read` 带 `includeTurns: true`。
+- 分页模式用 [`thread/turns/list`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/schema/typescript/v2/ThreadTurnsListParams.ts) 按升序每次取一轮完整内容，沿宿主游标读到明确结尾。再从头独立取一次，核对顺序、内容和前后线程状态。每次请求沿用原连接、原截止时间。单轮仍超限、游标异常或内容变化时留下待核状态。两遍相同只说明两次所见一致，还要另核原端已停、没有其他写者和实际效果。
+
 受限写入交接在冷恢复后检查宿主实际返回的沙箱策略。Windows 宿主若降为只读，
 本次写入交接停在交权前，源端仍是写者。已配置 MXC 的隔离实测允许目标在交权后
 写出指定文件，也保留了禁止网络和额外可写根的约束。
@@ -291,6 +298,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 桌面输入距离文件末尾较远时，读取器会用本任务收据的修改时间在同一个原生文件里寻址。它最多读取 64 KiB 的文件头和 32 个 64 KiB 数据页。只有同一轮的原生用户正文、相邻完成事件、当前时期和真实工作区的 Hook 收据全部匹配，才返回定位。收据曾被恢复、时间倒退或记录过长，都可能使定位保持未知。
 
 长任务可用 `includeContext: true` 同时查看模型用量和输入核验余量。已绑定来源时，`inputVerificationRemainingBytes` 以字节计数。宿主完整记录过本轮压缩重建时，`compaction.sourceBytes` 包含压缩标记、期间的宿主状态和完成事件。若余量已容不下同样大小的重建，评估会建议提前准备交接。输入核验超界时，开发候选仍可通过 `capacityObservation` 提供同一回合有据可查的近期用量，供安排下一步工作量。新用量先到时，`pendingUsage` 给出实际计数。上一份完整样本仍在有效期内时一并返回，保留原始时间和对应窗口。普通评估也等待当前窗口报告，再判断下一段工作是否可继续。余量用尽时源端保留恢复职责，通过宿主原件核对输入、暂停和待确认效果。只有核实接收方实际接续及唯一写者后才可交出责任。
+
+同一轮里，新增用户话语会让原先的可用空间失效。核对实时连接和回合结束报告时，用已知的累计数辨别顺序。不能让迟到或重复的报告刷新时效，累计数相同而本轮读数冲突时保留未知。已有累计依据时不能改用缺累计数的报告。当前占用仍取有效报告里的本次读数。
 
 在本地开发版里，压缩后的 `lastRebuild` 在快照预算允许时附带观察范围和 `earlierDistinctCompletionObserved`。它只反映有限记录内同一轮、同一模型和目录是否看到了另一个不同的完成事件。缺字段或值为假都不能证明整个线程从未压缩。只有能配对重建起止记录时才有 `sourceBytes`，单位是字节。可选信息不得挤掉已有的输入和检查点。
 

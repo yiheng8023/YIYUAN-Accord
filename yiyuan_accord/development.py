@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from .identity import (_bounded_git_bytes, _bounded_regular_bytes, _strict_json_object,
                        external_product_references_errors)
 from .guardrails import check_generated_projection, projection_package
-from .obligation_evidence import supplement_basis, _supplement_basis
+from .obligation_evidence import supplement_basis, _supplement_basis, selected_executor_site
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
@@ -1135,6 +1135,12 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                 or not historic and (not _execution_id(operation) or (episode, operation) in operations)
                 or historic and ("operationId" in row or episode in episodes)):
             raise ValueError("supplement lacks a distinct execution on this subject")
+        if prior == "3.3.25":
+            site = row.get("executor")
+            host = accepted[row["baseCase"]]["host"] if "baseCase" in row else entries[row["entry"]]
+            if (not selected_executor_site(contract, host, site)
+                    or "baseCase" not in row and row["entry"] != site["entry"]):
+                raise ValueError("supplement lacks a selected execution site")
         witnesses.add(digest)
         obligations.update(keys)
         operations.add((episode, operation))
@@ -1146,6 +1152,9 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             raise ValueError("invalid supplementary base")
         base = row["baseCase"]
         keys, current = row.get("supportedObligations"), row.get("current")
+        if (prior == "3.3.25" and base == policy["supplementalGoalEvidence"]["baseCase"]
+                and site["entry"] != cases[base]["entry"]):
+            raise ValueError("goal supplement must execute at its declared entry")
         if published_3324:
             _supplement_basis(contract, cases[base], keys, _PREVIOUS_CONTINUITY_POLICY)
         else:

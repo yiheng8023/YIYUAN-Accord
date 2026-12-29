@@ -1306,6 +1306,8 @@ function observeContext(request, now = Date.now()) {
   let turn = null, nextModel = b.model, model = b.model, generation = sha(canonical(b)), usage = null, observed = null;
   let remaining = null, remainingObserved = null;
   let remainingCalls = new Set();
+  let lastCounter = null, needsTotal = false;
+  const resetOrder = () => { lastCounter = null; needsTotal = false; };
   const startedTurns = new Set(), openCompactions = new Set(), openInputs = new Set();
   let active = false, lastTime = -1;
   const invalidate = (kind, identity) => {
@@ -1341,6 +1343,7 @@ function observeContext(request, now = Date.now()) {
       if (startedTurns.has(p.turn.id)) continue;
       startedTurns.add(p.turn.id);
       turn = p.turn.id; model = nextModel; active = true; openCompactions.clear(); openInputs.clear();
+      resetOrder();
       invalidate('turn-start', {turn, sequence});
     } else if (event.method === 'turn/completed' && p.turn?.id === turn) {
       active = false; invalidate('turn-completed', {turn, sequence});
@@ -1351,12 +1354,15 @@ function observeContext(request, now = Date.now()) {
         const item = text(p.item.id) ? p.item.id : null;
         if (event.method === 'item/started') openInputs.add(item);
         else if (item !== null) openInputs.delete(item);
+        if (usage || lastCounter) needsTotal = true;
         invalidate('user-input', sequence);
       } else if (event.method === 'rawResponseItem/completed' &&
           p.item?.type === 'message' && p.item.role === 'user') {
+        if (usage || lastCounter) needsTotal = true;
         invalidate('user-input', sequence);
       } else if (event.method === 'model/rerouted') {
         if (!text(p.toModel)) return unknown('unknown-rerouted-model');
+        if (model !== p.toModel) resetOrder();
         model = p.toModel; invalidate('model-rerouted', {model, sequence});
       } else if (['item/started', 'item/completed'].includes(event.method) && p.item?.type === 'contextCompaction') {
         // Completion alone can invalidate an old sample, but only a matching
@@ -1365,6 +1371,7 @@ function observeContext(request, now = Date.now()) {
         const item = text(p.item.id) ? p.item.id : null;
         if (item === null || event.method === 'item/started') openCompactions.add(item);
         else openCompactions.delete(item);
+        if (!openCompactions.size) resetOrder();
         invalidate(event.method, {item, sequence});
       } else if (event.method === 'item/completed' && p.item?.type === 'functionCallOutput' &&
           p.item.name === 'get_context_remaining' && p.item.namespace == null) {
@@ -1389,14 +1396,34 @@ function observeContext(request, now = Date.now()) {
           remainingCalls.delete(item.call_id);
         }
       } else if (event.method === 'thread/compacted') {
+        resetOrder();
         invalidate('legacy-compaction-notification', sequence);
-      } else if (event.method === 'thread/tokenUsage/updated' && !openCompactions.size && !openInputs.size) {
+      } else if (event.method === 'thread/tokenUsage/updated' && !openCompactions.size) {
         const window = p.tokenUsage?.modelContextWindow;
+        const boundary = p.tokenUsage?.last?.totalTokens;
+        const total = p.tokenUsage?.total?.totalTokens;
+        // Only compare cumulative counts within this turn, model and rebuild.
+        // They order notifications. They never measure the remaining window.
+        if (p.tokenUsage?.total != null && !integer(total)) {
+          invalidate('invalid-cumulative-usage', sequence); continue;
+        }
+        if (integer(total)) {
+          if (lastCounter && total < lastCounter.total) continue;
+          if (lastCounter && total === lastCounter.total) {
+            if (lastCounter.window !== window || lastCounter.boundary !== boundary)
+              invalidate('conflicting-usage', sequence);
+            continue;
+          }
+          lastCounter = {total, window, boundary};
+        } else if (needsTotal) {
+          invalidate('unordered-usage', sequence); continue;
+        }
+        // Even a reading received while a correction is open sets a lower
+        // bound. A delayed copy after completion cannot refresh its timestamp.
+        if (openInputs.size) { needsTotal = true; continue; }
         // A newer response boundary invalidates earlier remaining-budget evidence.
         remaining = null; remainingObserved = null; remainingCalls = new Set();
-        // Do not retain an earlier known capacity after a newer unknown value.
         if (!integer(window) || window === 0) { invalidate('unknown-capacity', sequence); continue; }
-        const boundary = p.tokenUsage?.last?.totalTokens;
         if (boundary != null && !integer(boundary)) return unknown('invalid-native-boundary-usage');
         usage = {method: event.method, params: {threadId: p.threadId, turnId: p.turnId,
           tokenUsage: {modelContextWindow: window, ...(boundary == null ? {} : {last: {totalTokens: boundary}})}}};

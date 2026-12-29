@@ -58,9 +58,22 @@ async function scenario(mode, recorder) {
   const turns = [], sent = [];
   let receipt, releases = 0, resumes = 0, guardCalls = 0;
   const sourceTurns = [{id:ownerDecision.turnId,status:'completed'}];
+  const paged = mode.startsWith('paged-');
+  let sourcePages = 0, targetPages = 0;
   const native = (id, includeTurns) => ({id, ephemeral:false, status:{type:'idle'},
+    ...(paged ? {historyMode:'paginated'} : {}),
     ...(includeTurns ? {turns:structuredClone(id==='target'?turns:sourceTurns)} : {})});
-  const transport = {...binding, async request(method, params) {
+  const transport = {...binding, paginatedHistory:paged, async request(method, params) {
+    if (paged && method==='thread/turns/list') {
+      const target = params.threadId==='target';
+      const index = Number(params.cursor||0);
+      if (target) targetPages++; else sourcePages++;
+      const rows=target?turns:sourceTurns;
+      const data=rows.slice(index,index+1).map(t=>({items:[],itemsView:'full',...structuredClone(t)}));
+      if (mode==='paged-changed' && targetPages===3) data[0].items[0].content[0].text='late edit';
+      return {data,nextCursor:index+1<rows.length?String(index+1):null};
+    }
+    if (paged && method==='thread/read') assert(!params.includeTurns);
     if (method==='thread/start') return {thread:native('target')};
     if (method==='thread/read') return {thread:native(params.threadId,params.includeTurns)};
     if (method==='thread/resume') { resumes++; return {thread:native(params.threadId)}; }
@@ -97,7 +110,7 @@ async function scenario(mode, recorder) {
       nativeStatus:mode==='not-loaded'?'notLoaded':mode==='confirmed'?'unsubscribed':'notSubscribed',
       ...(mode==='no-pending' ? {pendingInputSha256:null} : mode===stage ? {} : {pendingInputSha256})};
   };
-  if (mode==='failed-before-transfer' || mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
+  if (mode==='paged-failed' || mode==='failed-before-transfer' || mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
     await assert.rejects(core.handoff(plan, {transport,recorder:initial,
       verify:(stage,facts)=>({...verify(stage,facts),decision:stage==='accepted'?'hold':'allow'})},completedSource),
       {code:'VERIFICATION_DENIED'});
@@ -117,6 +130,7 @@ async function scenario(mode, recorder) {
     assert.deepEqual(read(),before);
     if (pause) return expectHeld(()=>resolve(pendingInputSha256),0,[plan.handoffText]);
     const resolved = await resolve(pendingInputSha256);
+    if (paged) assert(sourcePages>=4 && targetPages>=4);
     assert.equal(read().settled,true);
     assert.equal(read().state.writer,'source');
     assert.equal(releases,0);
@@ -166,6 +180,12 @@ async function scenario(mode, recorder) {
     assert.deepEqual(read(),first);
     return;
   }
+  if (mode==='paged-changed') {
+    await assert.rejects(reconcile, {code:'RECOVERY_NATIVE_MISMATCH'});
+    assert.deepEqual(read(),first);
+    assert.equal(releases,0);
+    return;
+  }
   if (mode==='continuation-source-moved') {
     sourceTurns.push({id:'later',status:'completed'});
     await assert.rejects(reconcile, {code:'RECOVERY_NATIVE_MISMATCH'});
@@ -213,6 +233,7 @@ async function scenario(mode, recorder) {
   if (pause) return expectHeld(finish,1,expected);
   const result = await finish();
   assert.equal(result.status,'finalized');
+  if (paged) assert(sourcePages>=4 && targetPages>=8);
   const {state,revision,lease} = read();
   assert.equal(state.subscriptionRelease.nativeStatus,recovery.transport!==transport ? null :
     mode==='not-loaded' ? 'notLoaded' : ['confirmed','observed-again'].includes(mode)?'unsubscribed':'notSubscribed');

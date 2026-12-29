@@ -337,6 +337,10 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assertEqual(report['obligationEvidence']['supplement-1']['supportedObligations'], self.IDS)
         self.check_links(contract, report, self.IDS[0], [case['id']], True)
+        for remote in ('chatgpt-mobile', 'chatgpt-desktop'):
+            with self.subTest(remote=remote), patch.dict(self.supplement(report),
+                                                         executor={'entry': remote, 'mode': 'remote'}):
+                self.check_links(contract, report, self.IDS[0], [case['id']], False)
         with patch.dict(self.supplement(report), baseRecordSha256='1' * 64):
             self.check_links(contract, report, self.IDS[0], [case['id']], False)
         with patch.dict(self.supplement(report), evidenceKind=a._INDEPENDENT_OBLIGATION_POLICY['type']):
@@ -426,6 +430,29 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assertEqual(self.supplement(report).get('supportedObligations'),
                          self.IDS, report.get('obligationEvidenceRejections'))
+
+    @with_fixture_history
+    def test_remote_can_coordinate_but_cannot_supply_native_execution(self):
+        contract, case, base, state = self.role_fixture()
+        for entry in ('chatgpt-mobile', 'chatgpt-desktop'):
+            with self.subTest(native=entry):
+                def revise(w):
+                    changes = dict(entry=entry, profile={'mode': 'remote'})
+                    w['execution']['roles']['executor'].update(changes)
+                    w['chain'][0]['facts']['expectedRoles']['executor'].update(changes)
+                    w['chain'][1]['facts']['confirmedExecutor'].update(changes)
+                    w['chain'][2]['facts'].update(changes)
+                observer = self.revised_observer(base, state, revise, refresh=True)
+                report = self.assess_base(contract, case, observer)
+                self.assertIn(case['id'], report['acceptedCases'])
+                self.assertFalse(self.supplement(report).get('supportedObligations'))
+
+    def test_remote_cannot_supply_independent_correction(self):
+        for entry in ('chatgpt-mobile', 'chatgpt-desktop'):
+            with self.subTest(correction=entry), self.history():
+                current, observer = self.correction_fixture(
+                    lambda w: w['execution'].update(entry=entry, profile={'mode': 'remote'}))
+                self.assert_correction_missing(self.assess(current, observer))
 
     def conflict_observer(self, base, state, *, renamed=False, invalid_bridge=False, operation_collision=False,
                           suffix=''):
@@ -806,6 +833,9 @@ class ObligationEvidenceTests(unittest.TestCase):
                 currentApplicability={cli: {'unsupportedOutcomes': [key]}}):
             check([cli], False)
         selection = report['entrySelection']
+        for remote in ('chatgpt-desktop', 'chatgpt-mobile'):
+            with self.subTest(remote=remote), patch.dict(leaf, entry=remote):
+                check([], False)
         with patch.dict(leaf, entry='cx-xcode'), patch.dict(selection, selected=selection['selected'] + ['cx-xcode']):
             check([], False)
         for changes in ({'entry': 'unknown'}, {'supportedObligations': [key, 'other']},

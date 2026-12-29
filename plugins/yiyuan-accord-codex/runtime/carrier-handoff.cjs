@@ -181,6 +181,73 @@ function matchesCompletedHistory(state, plan, turns, continuationId) {
     matchesReviewedInput(state, plan, nativeInput(turns.at(-1)));
 }
 
+// Recovery needs the ordered inputs, not a thread preview. Use one full
+// turn per frame and the caller's original deadline / connection guard.
+// Compare a second pass when the host has no usable snapshot guarantee.
+async function readRecoveryThread(threadId, request) {
+  const mismatch = () => fail('RECOVERY_NATIVE_MISMATCH', 'incomplete or changing native thread history');
+  async function header() {
+    const reply = immutable(await request('thread/read', {threadId}));
+    if (reply?.thread?.id !== threadId) mismatch();
+    return reply;
+  }
+  const first = await header(), mode = first.thread.historyMode;
+  if (mode === undefined || mode === 'legacy') {
+    const reply = immutable(await request('thread/read', {threadId, includeTurns: true}));
+    if (reply?.thread?.id !== threadId || reply.thread.historyMode !== mode) mismatch();
+    return reply;
+  }
+  if (mode !== 'paginated' || first.thread.ephemeral !== false ||
+      !['idle', 'notLoaded'].includes(first.thread.status?.type)) mismatch();
+  const turns = [];
+  let revision;
+  async function pass(compare) {
+    const seen = new Set(), cursors = new Set();
+    let cursor, index = 0;
+    for (;;) {
+      const page = immutable(await request('thread/turns/list', {
+        threadId, sortDirection: 'asc', itemsView: 'full', limit: 1, ...(cursor ? {cursor} : {}),
+      }));
+      if (!plainObject(page) || !Array.isArray(page.data) || page.data.length > 1) mismatch();
+      const rev = page.itemsRevision ?? null;
+      if (rev !== null && (typeof rev !== 'string' || !rev.trim())) mismatch();
+      if (revision === undefined) revision = rev;
+      if (revision !== rev) mismatch();
+      for (const item of page.data) {
+        if (!plainObject(item) || typeof item.id !== 'string' || !item.id.trim() || seen.has(item.id) ||
+            item.itemsView !== 'full' || !Array.isArray(item.items) ||
+            !['completed', 'interrupted', 'failed'].includes(item.status)) mismatch();
+        seen.add(item.id);
+        // The list method can additionally expose per-turn client metadata.
+        const turn = {...item};
+        if (turn.metadata === null) delete turn.metadata;
+        if (compare) {
+          if (index >= turns.length || canonical(turns[index]) !== canonical(turn)) mismatch();
+        } else turns.push(turn);
+        index++;
+      }
+      cursor = page.nextCursor;
+      if (cursor === null) break;
+      if (!page.data.length || typeof cursor !== 'string' || !cursor.trim() || cursors.has(cursor)) mismatch();
+      cursors.add(cursor);
+    }
+    if (index !== turns.length) mismatch();
+  }
+  await pass(false);
+  await pass(true);
+  const last = await header();
+  if (canonical(first.thread) !== canonical(last.thread)) mismatch();
+  return freezeDeep({...last, thread: {...last.thread, turns}});
+}
+
+// A custom transport may only allow the original thread/read exchange.
+function recoveryHistory(call, transport, deadline) {
+  const paginated = transport.paginatedHistory === true;
+  const request = (method, params) => call('request', [method, params, deadline]);
+  return threadId => paginated ? readRecoveryThread(threadId, request)
+    : request('thread/read', {threadId, includeTurns: true});
+}
+
 function matchesOwnerTerminal(owner, source) {
   if (!owner) return true;
   const turns = source.turns, expected = owner.decision.turnId;
@@ -1818,6 +1885,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
   const binding = immutable({connectionId: transport.connectionId, hostVersion: transport.hostVersion});
   const callbacks = {request: transport.request, read: recorder.read, scope: recorder.readScope,
     settle: recorder.settleFailedTransfer, verify};
+  const readHistory = recoveryHistory(call, transport, deadline);
   let commitInvoked = false;
   const reject = (code, message, details) => fail(code, message, {
     stage: 'failed-transfer-reconcile', transferId, reconciliationRequired: true, details});
@@ -1857,7 +1925,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       reject('FAILED_TRANSFER_UNRESOLVED', 'source writer, failure or native effects are unresolved');
     }
     text(state.failure.code, 'original failure code'); text(state.failure.stage, 'original failure stage');
-    const sourceRead = await call('request', ['thread/read', {threadId: sourceId, includeTurns: true}, deadline]);
+    const sourceRead = await readHistory(sourceId);
     const source = threadFrom(sourceRead, sourceId, 'failed-transfer-reconcile', transferId);
     const terminal = new Set(['completed', 'interrupted', 'failed']);
     if (source.ephemeral !== false || !matchesOwnerTerminal(owner, source) ||
@@ -1874,7 +1942,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     let targetRead = null;
     if (targetId !== null) {
       text(targetId, 'target thread');
-      targetRead = await call('request', ['thread/read', {threadId: targetId, includeTurns: true}, deadline]);
+      targetRead = await readHistory(targetId);
       const target = threadFrom(targetRead, targetId, 'failed-transfer-reconcile', transferId);
       if (target.ephemeral !== false || !['idle', 'notLoaded'].includes(target.status?.type) ||
           !Array.isArray(target.turns) || target.turns.length !== intakes.length ||
@@ -1899,9 +1967,8 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     for (const key of ['sourceRef', 'priorAttemptEvidenceRef', 'effectsEvidenceRef', 'sourceRecoveryEvidenceRef', 'targetEvidenceRef']) {
       text(verdict[key], `verdict.${key}`);
     }
-    const sourceAfter = await call('request', ['thread/read', {threadId: sourceId, includeTurns: true}, deadline]);
-    const targetAfter = targetId === null ? null : await call('request',
-      ['thread/read', {threadId: targetId, includeTurns: true}, deadline]);
+    const sourceAfter = await readHistory(sourceId);
+    const targetAfter = targetId === null ? null : await readHistory(targetId);
     if (canonical(sourceAfter) !== canonical(sourceRead) || canonical(targetAfter) !== canonical(targetRead)) {
       reject('RECOVERY_NATIVE_MISMATCH', 'native state changed during failed-transfer verification');
     }
@@ -1983,6 +2050,7 @@ async function reconcileContinuation(rawInput, dependencies) {
   const deadline = clock.monotonic + input.deadlineMs - clock.wall;
   const binding = immutable({connectionId: transport.connectionId, hostVersion: transport.hostVersion});
   const callbacks = {request: transport.request, read: recorder.read, cas: recorder.compareAndSet, verify};
+  const readHistory = recoveryHistory(call, transport, deadline);
   let commitAttempted = false;
   const reject = (code, message, details) => fail(code, message, {
     stage: 'continuation-reconcile', transferId, reconciliationRequired: true, details});
@@ -2083,13 +2151,12 @@ async function reconcileContinuation(rawInput, dependencies) {
       basis?.check();
       return result('already-reconciled', current);
     }
-    const sourceRead = owner ? await call('request', ['thread/read',
-      {threadId: plan.source.threadId, includeTurns: true}, deadline]) : null;
+    const sourceRead = owner ? await readHistory(plan.source.threadId) : null;
     if (owner && !matchesOwnerTerminal(owner, threadFrom(sourceRead, plan.source.threadId,
         'continuation-reconcile:source', transferId))) {
       reject('RECOVERY_NATIVE_MISMATCH', 'original owner turn is missing or superseded');
     }
-    const targetRead = await call('request', ['thread/read', {threadId: targetId, includeTurns: true}, deadline]);
+    const targetRead = await readHistory(targetId);
     const thread = threadFrom(targetRead, targetId, 'continuation-reconcile', transferId);
     if (!['idle', 'notLoaded'].includes(thread.status?.type) ||
         !matchesCompletedHistory(state, plan, thread.turns, turnId)) {
@@ -2212,6 +2279,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     hostVersion: transport.hostVersion});
   const callbacks = {request: transport.request, read: recorder.read,
     cas: recorder.compareAndSet, verify};
+  const readHistory = recoveryHistory(call, transport, deadline);
   let commitInFlight = false;
   const reject = (code, message, details = {}) => fail(code, message, {
     stage: 'reconciled-finalization', transferId: input.transferId,
@@ -2449,10 +2517,9 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       reject('FINALIZATION_EVIDENCE_CONFLICT',
         'stored release intent differs from this finalization basis');
     }
-    const sourceRead = await call('request', ['thread/read',
-      {threadId: sourceId, ...(owner ? {includeTurns: true} : {})}, deadline]);
-    const targetRead = await call('request', ['thread/read',
-      {threadId: targetId, includeTurns: true}, deadline]);
+    const sourceRead = owner ? await readHistory(sourceId)
+      : await call('request', ['thread/read', {threadId: sourceId}, deadline]);
+    const targetRead = await readHistory(targetId);
     const sourceThread = threadFrom(sourceRead, sourceId,
       'reconciled-finalization:source-read', input.transferId);
     if (!matchesOwnerTerminal(owner, sourceThread)) {
@@ -2712,4 +2779,4 @@ function errorData(error) {
 }
 
 module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
-  reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, CarrierHandoffError};
+  reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, readRecoveryThread, CarrierHandoffError};

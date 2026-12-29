@@ -132,7 +132,8 @@ async function runOwnedConnection(config) {
         throw Error('durable source snapshot differs from prior done');
       const remaining=Math.floor(deadline-performance.now());
       if(remaining<=0)throw Error('native release recovery deadline expired');
-      const recoveryTransport={...t,async request(method,params,limit){
+    // Preserve this older fixture's two authorized reads and exact wire evidence.
+      const recoveryTransport={...t,paginatedHistory:false,async request(method,params,limit){
         const source=params?.threadId===basis.state.source?.threadId;
         const target=params?.threadId===basis.state.target?.threadId;
         if(method!=='thread/read'||(!source&&!target))

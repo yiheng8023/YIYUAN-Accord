@@ -57,6 +57,33 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
   r.same=[check(()=>early),check(observe)];
   await bind(threadId,'thread/resume','m2');
   r.changed=[check(()=>early),check(observe)];
+  } else if(process.argv[3]==='late-usage'){
+    const threadId='t';
+    async function run(name,tail) {
+      const turnId=name;
+      const report=(last,total)=>emit({method:'thread/tokenUsage/updated',params:{threadId,turnId,tokenUsage:{
+        modelContextWindow:10000,last:{totalTokens:last},...(total===null?{}:{total:{totalTokens:total}})}}});
+      emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
+      report(4000,10000);report(9000,19000);
+      for (const method of ['item/started','item/completed']) {
+        emit({method,params:{threadId,turnId,item:{type:'userMessage',id:'changed'}}});
+        if(method==='item/started') report(1000,20000);
+      }
+      for(const pair of tail) report(...pair);
+      const sample=c.context(threadId,turnId,1000);
+      emit({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+      const end=await c.transport.waitTerminal(threadId,turnId,until());
+      r[name]=[sample,c.completedTurnContext(end,1000)].map(s=>[s.state,s.occupancy]);
+    }
+    const started=c.transport.request('thread/start',{},until());
+    emit({id:JSON.parse(writes.at(-1)).id,result:{thread:{id:threadId},model:'m1'}});
+    await started;
+    await run('earlier',[[4000,10000]]);
+    await run('repeated',[[1000,20000]]);
+    await run('missing',[[3000,null]]);
+    await run('advanced',[[3000,23000],[4000,10000]]);
+    await run('flat',[[1000,21000]]);
+    await run('conflict',[[3000,23000],[1000,23000]]);
  } else if(process.argv[3]==='resume-context'){
   const threadId='t1';
   async function bind(method,model) {
@@ -249,6 +276,66 @@ const terminal=(turnId='u')=>({method:'turn/completed',params:{threadId:'t',turn
 
 
 class CodexConnectionTests(unittest.TestCase):
+    def test_recovery_reads_complete_ordered_pages_and_rejects_changed_views(self):
+        test = r'''
+const assert = require('node:assert/strict');
+const {readRecoveryThread} = require(process.argv[1]);
+async function observe(which) {
+  const threadId = 'owned', turns = ['a', 'b', 'c'].map(id => ({
+    id, status:'completed', itemsView:'full',
+    items:[{type:'userMessage', content:[{type:'text',text:'\u7f8e'.repeat(120000)+id}]}],
+  }));
+  assert(Buffer.byteLength(JSON.stringify(turns)) > 1024*1024);
+  let pages=0, headers=0, passes=0;
+  const response = await readRecoveryThread(threadId, async (method, params) => {
+    assert.equal(params.threadId, threadId);
+    if (method === 'thread/read') {
+      headers++;
+      const thread = {id:threadId, ephemeral:false, status:{type:'idle'}, historyMode:'paginated', turns:[]};
+      if (which==='legacy') {
+        thread.historyMode = 'legacy';
+        if (params.includeTurns) thread.turns = turns;
+      } else assert.equal(params.includeTurns,undefined);
+      if (headers>1 && which==='moved') thread.status.type='active';
+      if (which==='foreign') thread.id='different';
+      if (which==='unknown') thread.historyMode='other';
+      return {thread};
+    }
+    assert.equal(method,'thread/turns/list');
+    assert.equal(params.itemsView,'full'); assert.equal(params.sortDirection,'asc'); assert.equal(params.limit,1);
+    assert(++pages<=6);
+    if (!params.cursor) passes++;
+    const i=Number(params.cursor||0);
+    const page={data:[structuredClone(turns[i])],nextCursor:i===2 ? null : String(i+1)};
+    if (which==='revision') page.itemsRevision=i===0?'r':'s';
+    if (i===1) {
+      if (which==='cycle') page.nextCursor='1';
+      if (which==='empty') page.data=[];
+      if (which==='no-end') delete page.nextCursor;
+      if (which==='duplicate') page.data[0].id='a';
+      if (which==='missing') delete page.data[0].items;
+      if (which==='partial') page.data[0].itemsView='summary';
+      if (which==='running') page.data[0].status='inProgress';
+      if (which==='changed' && passes===2) page.data[0].items[0].content[0].text='new';
+      if (which==='short' && passes===2) page.nextCursor=null;
+    }
+    return page;
+  });
+  assert.deepEqual(response.thread.turns,turns);
+  assert.equal(headers,2); assert.equal(pages,which==='legacy'?0:6);
+}
+(async()=>{
+  await observe('ok'); await observe('legacy');
+  for (const mode of ['foreign','unknown','moved','revision','cycle','empty','no-end','duplicate',
+                     'missing','partial','running','changed','short']) {
+    await assert.rejects(()=>observe(mode), {code:'RECOVERY_NATIVE_MISMATCH'}, mode);
+  }
+})().catch(e=>{console.error(e.message.slice(0,256));process.exitCode=1});
+'''
+        result = subprocess.run([shutil.which('node'), '-e', test, str(ROOT / 'runtime' / 'carrier-handoff.cjs')],
+                                capture_output=True, text=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def activity_case(self, mode):
         result = subprocess.run([shutil.which('node'), '-e', ACTIVITY_SCENARIO, str(MODULE), mode],
                                 capture_output=True, text=True, encoding='utf-8', timeout=5)
@@ -373,6 +460,15 @@ class CodexConnectionTests(unittest.TestCase):
                 reply = self.run_case(name)
                 self.assertEqual(reply['same'], [True, True])
                 self.assertEqual(reply['changed'], [False, False])
+
+    def test_late_pre_correction_usage_does_not_refresh_live_or_terminal_capacity(self):
+        result = self.run_case('late-usage')
+        self.assertNotIn('error', result)
+        for key in ('earlier', 'repeated', 'missing', 'conflict'):
+            with self.subTest(order=key):
+                self.assertEqual(result[key], [['unknown', None]] * 2)
+        self.assertEqual(result['advanced'], [['window-observed', 3000]] * 2)
+        self.assertEqual(result['flat'], [['window-observed', 1000]] * 2)
 
     def test_resume_rebinds_live_context_and_tool_to_the_same_new_window(self):
         result = self.run_case('resume-context')
@@ -530,7 +626,7 @@ const memfs={existsSync:p=>memory.has(p)||!(/\.(json|sqlite|tmp)$/.test(p)),real
 let nativeExports;
 const fakeEngine=()=>{let s={phase:'new',busy:false,writer:'source',sourceRecovery:'retained',turnStarts:0},done,id;return{inspect:()=>s,prepare(p){id=p.transferId;s={...s,phase:'awaiting-review',busy:true};return new Promise(r=>done=r);},async cancel(){cancelled.push(id);s={...s,phase:'cancelled-held',busy:false};done?.();}}};
 const forbid=()=>{throw Error('REAL_PROCESS_OR_NATIVE_FORBIDDEN');};
-const fakeRequire=n=>n==='node:fs'?memfs:n==='node:child_process'?{spawn:forbid,spawnSync:forbid}:n==='./task-checkpoint.cjs'?{}:n==='./codex-capabilities.cjs'?{}:n==='./external-handoff.cjs'?{createExternalHandoff:fakeEngine}:n==='./native-task-execution.cjs'?nativeExports:n==='./carrier-recorder.cjs'?{openCarrierRecorder:()=>({readScope(){throw Object.assign(Error('SCOPE_NOT_FOUND'),{code:'SCOPE_NOT_FOUND'});},read:forbid,close(){}})}:require(n);
+const fakeRequire=n=>n==='node:fs'?memfs:n==='node:child_process'?{spawn:forbid,spawnSync:forbid}:n==='./task-checkpoint.cjs'?{}:n==='./codex-capabilities.cjs'?{}:n==='./carrier-handoff.cjs'?{readRecoveryThread:forbid}:n==='./external-handoff.cjs'?{createExternalHandoff:fakeEngine}:n==='./native-task-execution.cjs'?nativeExports:n==='./carrier-recorder.cjs'?{openCarrierRecorder:()=>({readScope(){throw Object.assign(Error('SCOPE_NOT_FOUND'),{code:'SCOPE_NOT_FOUND'});},read:forbid,close(){}})}:require(n);
 function load(file){const raw=fs.readFileSync(file,'utf8'),box={module:{exports:{}},exports:{},require:fakeRequire,process:{platform:process.platform,env:{},pid:999},AbortController,Buffer,TextDecoder,Date,Map,Set,setTimeout,clearTimeout,__filename:file,__dirname:path.dirname(file)};vm.runInNewContext(raw,box,{filename:file});return {exports:box.module.exports,sha256:crypto.createHash('sha256').update(raw).digest('hex')};}
 const native=load(executionFile);nativeExports=native.exports;const bridge=load(mcpFile);
 const cwd=path.resolve('mock-request-id-work'),snapshot={epoch:'epoch',revision:1,mode:'active',checkpoint:{canContinue:true},inputReceipt:{present:true},hostObservationCurrent:true,currentInputReconciled:true,nativeInputEvidence:{state:'observed',latestInputReconciled:true,latestNativeInputsComplete:true,pendingInputs:[]},checkpointSource:{sha256:'a'.repeat(64)},inspection:{inputs:[{path:'q.json',current:{present:true,sha256:'a'.repeat(64)},unchanged:true,stable:true}]}};

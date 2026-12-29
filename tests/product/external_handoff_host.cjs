@@ -2,7 +2,8 @@
 // Fixed local protocol fixture. No model, network, credentials or user settings.
 const readline = require('node:readline');
 const fs = require('node:fs');
-const logPath = process.argv[2], mode = process.argv[3];
+const logPath = process.argv[2], paged = process.argv[3] === 'policy-readonly-paged';
+const mode = paged ? 'policy-readonly' : process.argv[3];
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
     {stdio: mode === 'exited-parent' ? ['ignore', process.stdout, process.stderr] : 'ignore', windowsHide: true, detached: true});
@@ -34,9 +35,16 @@ rl.on('line', line => {
     model: 'fixture', approvalPolicy: 'never', sandbox: mode === 'policy-missing' ? undefined : mode === 'policy-readonly' ? {type: 'readOnly'} :
       {type: 'workspaceWrite', writableRoots: mode === 'policy-extra-root' ? [require('node:path').dirname(process.cwd())] : [],
       networkAccess: mode === 'policy-network', excludeSlashTmp: true, excludeTmpdirEnvVar: true}}});
+  if (paged && request.method === 'thread/turns/list') {
+    const rows = history(), index = Number(request.params.cursor || 0);
+    const data = rows.slice(index, index + 1).map(row => ({...row, itemsView:'full', items:[
+      {type:'agentMessage',text:'x'.repeat(540000)},
+    ]}));
+    return send({id: request.id, result: {data, nextCursor:index+1<rows.length ? String(index+1) : null}});
+  }
   if (request.method === 'thread/read') return send({id: request.id, result: {
     thread: {id: 'wire-target', ephemeral: false, status: {type: mode === 'target-still-active' ? 'active' : 'idle'},
-      ...(request.params.includeTurns ? {turns: history()} : {})}}});
+      ...(paged ? {historyMode:'paginated',turns:[]} : request.params.includeTurns ? {turns: history()} : {})}}});
   if (request.method === 'turn/start') {
     if (mode === 'lost-turn-receipt') return; // Unknown dispatch, never a replay fixture.
     const turnId = 'wire-turn-' + (++turn);

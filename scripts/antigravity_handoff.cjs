@@ -858,7 +858,8 @@ function sourceFlow(source, client, io, watching) {
             (same(confirmed, record) || progressOnly(confirmed, record) ||
              correction({...confirmed, progress: record.progress}, record)),
             'recheck-latest-input');
-          check(Buffer.byteLength(last.text) <= 128 * 1024, 'material-too-large');
+        // The 128 KiB bound is for receiver messages. A local follow-up
+        // still needs an approved estimate and a live transport.
         },
         async stay(record, review, bounded) {
           check(review, 'correction-review-required');

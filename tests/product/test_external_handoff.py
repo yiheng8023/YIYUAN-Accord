@@ -1481,7 +1481,7 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
 
     def _reconcile_stopped_with_long_source(self, *, target):
         plan = self.execution_write_contract() if target else self.execution_contract()
-        _, _, _, call = self.start_execution_wire(peer_mode='policy-readonly' if target else None)
+        _, _, _, call = self.start_execution_wire(peer_mode='policy-readonly-paged' if target else None)
         if target:
             operation = self.execution_intake(call, plan)
             supplied = self._supplement_intake(call, operation)
@@ -1533,6 +1533,12 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         if target:
             self.assertEqual(final['targetRecoveryResource']['state'], 'closed')
             self.assertFalse((self.work/'review.json').exists())
+            wire = self.execution_wire()
+            pages = [row for row in wire if row['method'] == 'thread/turns/list']
+            self.assertEqual(len(pages), len(before) * 4)
+            self.assertTrue(all(row['params']['itemsView'] == 'full' for row in pages))
+            self.assertEqual(len({row['id'] for row in pages}), len(pages))
+            self.assertFalse(any(row['params'].get('includeTurns') for row in wire if row['method'] == 'thread/read'))
         self.assertEqual([r for r in self.execution_wire() if r['method'] == 'turn/start'], before)
         graph = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
         ledger = graph['sources']['recorder']['observation']

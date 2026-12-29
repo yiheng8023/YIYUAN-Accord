@@ -491,7 +491,7 @@ function createOwnedAppServerConnection(options) {
     return payload;
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
-  return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}),
+  return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal}),
     receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, proposalGuard,
     completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});

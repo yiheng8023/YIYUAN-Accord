@@ -2360,6 +2360,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
         emit("item/completed", item)
         self.assert_unknown_signals(signals)
         events.append(deepcopy(events[1]))
+        self.assert_unknown_signals(signals)
+        events.append(deepcopy(events[1]))
+        events[-1]["event"]["params"]["tokenUsage"]["total"]["totalTokens"] += 4000
         fresh = self.signals(signals)
         self.assertEqual(fresh["state"], "window-observed")
         self.assertIsNone(fresh["remainingTokens"])
@@ -2377,6 +2380,9 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                     method=method, params=dict(threadId="thread", turnId="turn", item=item))))
                 self.assert_unknown_signals(signals)
                 events.append(deepcopy(events[1]))
+                self.assert_unknown_signals(signals)
+                events.append(deepcopy(events[1]))
+                events[-1]["event"]["params"]["tokenUsage"]["total"]["totalTokens"] += 4000
                 self.assertEqual(self.signals(signals)["state"], "window-observed")
 
     def test_transcript_steer_cannot_reuse_an_old_estimate_after_usage_resumes(self):
@@ -3088,6 +3094,7 @@ console.log(JSON.stringify({context,locators,root,base,readError}));
                 else:
                     event = deepcopy(request["events"][1])
                     event["event"]["params"]["tokenUsage"]["last"]["totalTokens"] = 4500
+                    event["event"]["params"]["tokenUsage"]["total"]["totalTokens"] += 4500
                     request["events"].append(event)
                 result = self.signals(request)
                 self.assertEqual(result["state"], "window-observed")

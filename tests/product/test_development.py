@@ -1235,11 +1235,13 @@ class ReleaseGraphTests(unittest.TestCase):
         policy = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())['acceptance']['admission']
         selected = [c for c in policy['cases'] if 'subjectEntries' in c['conditions']]
         self.assertEqual(len(selected), 3)
-        def selected_outcome(case, value, episode):
+        def selected_outcome(case, value, episode, pointer='/effect/completed'):
             original = {'episodeId': episode, 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
                         'packageSha256': '1' * 64, 'recordSha256': '2' * 64, 'definitionSha256': '3' * 64}
-            return admission._source_outcome({**value, 'effect': {'completed': True}},
-                                             '/effect/completed', original, case)
+            effect = True
+            for part in reversed(pointer.split('/')[2:]):
+                effect = {part: effect}
+            return admission._source_outcome({**value, 'effect': effect}, pointer, original, case)
 
         foreign = admission._FOREIGN_SOURCE
         for case in selected:
@@ -1250,8 +1252,12 @@ class ReleaseGraphTests(unittest.TestCase):
             for target in conditions['subjectEntries']:
                 roles = {'observerEntry': observer, 'subjectEntry': target}
                 with self.subTest(case=case['id'], target=target):
-                    self.assertIs(selected_outcome(case, roles, episode), True)
-                    self.assertIs(selected_outcome(case, {'conditions': roles}, episode), True)
+                    remote = conditions['selectedModes'][target] == ['remote']
+                    for claim in (roles, {'conditions': roles}):
+                        self.assertIs(selected_outcome(case, claim, episode), foreign if remote else True)
+                        if remote:
+                            link = f'/effect/entryCapabilityCoverage/{target}/modes/remote/messageAndResultCorrelated'
+                            self.assertIs(selected_outcome(case, claim, episode, link), True)
                     other_run = {**roles, 'execution': {'episodeId': episode + '-other'}}
                     self.assertIs(selected_outcome(case, {'conditions': other_run}, episode), foreign)
                     if target != observer:
@@ -1376,6 +1382,7 @@ class ReleaseGraphTests(unittest.TestCase):
             bindings[base].update(episodeId=episode, recordSha256='5' * 64)
             witness = {'baseCase': base, 'episodeId': 'additional', 'operationId': 'first',
                        'baseEpisodeId': episode, 'baseRecordSha256': '5' * 64,
+                       'executor': {'entry': cases[base]['entry']},
                        'supportedObligations': sorted(keys),
                        'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
             # The SDK supplement cannot itself certify a desktop outcome.
@@ -1396,6 +1403,16 @@ class ReleaseGraphTests(unittest.TestCase):
                 development._check_case_bindings(contract, packages, report, view, True)
 
             check({'sample': witness})
+            for site in (None, {'entry': 'chatgpt-mobile', 'mode': 'remote'},
+                         {'entry': 'chatgpt-desktop', 'mode': 'remote'}, {'entry': 'cx-xcode'}):
+                sample = dict(witness, executor=site)
+                if site is None:
+                    sample.pop('executor')
+                with self.subTest(base=base, site=site), self.assertRaises(ValueError):
+                    check({'sample': sample})
+            if base == goal['baseCase']:
+                with self.assertRaises(ValueError):
+                    check({'sample': dict(witness, executor={'entry': 'cx-desktop'})})
             for mutation in ({'baseEpisodeId': 'wrong'}, {'baseRecordSha256': '4' * 64},
                              {'episodeId': episode}, {'evidenceSha256': '5' * 64}):
                 with self.subTest(base=base, mutation=mutation), self.assertRaises(ValueError):

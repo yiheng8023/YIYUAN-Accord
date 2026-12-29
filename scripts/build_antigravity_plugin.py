@@ -383,6 +383,10 @@ Reuse the live connection when available. Keep the old turn ID and `sourceReques
 the record until the adapter registers the new one. The deadline runs from
 the last usage report and includes registration and readback. Check the new
 input against that window before deciding which session receives it.
+A local follow-up uses the current window, a reviewed token estimate and the
+source transport's own limits. The 128 KiB limit applies to each complete
+message to a receiver. If it does not fit, retain the source and pending
+request. Do not truncate the user's words or send the request twice.
 On transfer, `pendingRequest` identifies the unsent input. Only the earlier
 request has an answer. A restarted controller cannot reconstruct a live window.
 If the new original arrived before the answer, record confirmed progress

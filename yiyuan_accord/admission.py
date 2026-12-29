@@ -305,12 +305,20 @@ def _source_outcome(facts, pointer, original, case):
                 "evaluatedTree": original["subject"]["tree"],
                 **{k: original[k] for k in ("packageSha256", "recordSha256", "definitionSha256")}}
 
-    modes = case["conditions"].get("selectedModes", {})
+    modes = case["conditions"].get("selectedModes")
+    if modes is None:
+        modes = {entry: [mode for mode, row in value.get("modes", {}).items() if row["status"] == "selected"]
+                 for entry, value in case["conditions"].get("entryDispositions", {}).items()}
     choices = {(entry, mode) for entry in _case_subject_entries(case)
                for mode in modes.get(entry) or (None,)}
     worker = case["conditions"].get("execution", {}).get("worker")
     if isinstance(worker, dict) and worker.get("entry"):
         choices = {(worker["entry"], None)}
+    # The remote client can attest its own communication. Installation,
+    # loading and use still belong to the computer running the task.
+    choices = {(entry, mode) for entry, mode in choices
+               if entry_evidence_role(entry, mode) != "communication"
+               or pointer in _entry_obligation_pointers({entry: [mode]}).values()}
 
     def owner(value):
         return _same_outcome_owner(value, identity, case, choices)

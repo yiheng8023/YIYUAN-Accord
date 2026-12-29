@@ -50,7 +50,7 @@ def _supplement_basis(contract, case, selected, continuity):
     return schema, criteria
 
 
-def _selected_role_entry(contract, role):
+def _selected_role_entry(contract, role, *, executes=False):
     scope = next(row for row in contract['acceptance']['admission']['scopes']
                  if row['id'] == 'v33-openai-entry-applicability')
     entry = role['entry']
@@ -62,7 +62,25 @@ def _selected_role_entry(contract, role):
         return False
     mode = role['profile'].get('mode')
     modes = disposition.get('modes')
+    if executes and a.entry_evidence_role(entry, mode) == 'communication':
+        return False
     return modes is None or isinstance(mode, str) and modes.get(mode, {}).get('status') == 'selected'
+
+
+def _executor_site(role):
+    # Carry only the location needed for graph readback, never a private profile.
+    entry = role['entry']
+    site = {'entry': entry}
+    if entry in a._ENTRY_MODES:
+        site['mode'] = role['profile']['mode']
+    return site
+
+
+def selected_executor_site(contract, host, site):
+    if not isinstance(site, dict) or not a._text(site.get('entry')):
+        return False
+    role = {'entry': site['entry'], 'host': host, 'profile': {'mode': site.get('mode')}}
+    return _selected_role_entry(contract, role, executes=True) and _executor_site(role) == site
 
 
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
@@ -115,11 +133,11 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         required_roles = {'coordinator', 'source', 'executor', 'cleanup'}
     require(isinstance(roles, dict) and set(roles) == required_roles)
 
-    for role in roles.values():
+    for name, role in roles.items():
         require(isinstance(role, dict) and set(role) == {'actor', 'host', 'entry', 'profile'}
                 and all(a._text(role[k]) for k in ('actor', 'host', 'entry'))
                 and role['host'] == case['host'] and isinstance(role['profile'], dict) and bool(role['profile'])
-                and _selected_role_entry(contract, role))
+                and _selected_role_entry(contract, role, executes=name in ('source', 'executor')))
     if not managed:
         require((continuity or roles['executor']['entry'] == case['entry'])
                 and execution['inputMode'] in {'ordinary-user', 'transparent-maintainer-evaluation'})
@@ -129,7 +147,8 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
         require(isinstance(execution['sourcePolicy'], dict) and set(execution['sourcePolicy']) == {'mode', 'sha256'})
     old_subject = execution['subject']
     revision, old_contract = _historical_contract(root, old_subject, subject, contract, require)
-    require(all(_selected_role_entry(old_contract, role) for role in roles.values()))
+    require(all(_selected_role_entry(old_contract, role, executes=name in ('source', 'executor'))
+                for name, role in roles.items()))
     old_projection = next(p for p in old_contract['delivery']['hostProjections'] if p['id'] == case['host'])
     projection = next(p for p in contract['delivery']['hostProjections'] if p['id'] == case['host'])
     old_package = a.projection_package(old_projection)
@@ -294,6 +313,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     earliest = max(candidate_time, previous_time.timestamp(), base_time.replace(microsecond=0).timestamp())
     digest = a._evidence_review(witness, policy, subject, now, earliest, require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
+            'executor': _executor_site(roles['executor']),
             'baseEpisodeId': record['episodeId'], 'baseRecordSha256': base['recordSha256'],
             'supportedObligations': sorted(supported), 'episodeId': execution['episodeId'],
             'operationId': execution['operationId']}
@@ -540,7 +560,7 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
             and refs(loaded['sources']) and a._text(loaded['limits']))
 
     def projection(source, rev, expected):
-        require(_selected_role_entry(source, execution))
+        require(_selected_role_entry(source, execution, executes=True))
         projection = next(p for p in source['delivery']['hostProjections'] if p['id'] == execution['host'])
         package = a.projection_package(projection)
         require(a._revision_package_snapshot(root, rev, package, budget)['sha256'] == expected == projection['packageSha256'])
@@ -622,7 +642,8 @@ def _correction(root, witness, contract, subject, budget, now, candidate_time):
     digest = a._evidence_review(witness, policy, subject, now, observed.timestamp(), require)
     return {'evidenceKind': witness['type'], 'evidenceSha256': digest, 'current': copy.deepcopy(current),
             'scope': obligation['scope'], 'claim': obligation['claim'], 'criterion': copy.deepcopy(obligation['source']),
-            'supportedObligations': [oid], 'episodeId': execution['episodeId'], 'operationId': execution['operationId'], 'entry': execution['entry']}
+            'supportedObligations': [oid], 'episodeId': execution['episodeId'], 'operationId': execution['operationId'],
+            'entry': execution['entry'], 'executor': _executor_site(execution)}
 
 
 def _quality(contract, quality, negatives, selected, refs, require):

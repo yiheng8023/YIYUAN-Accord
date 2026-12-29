@@ -794,15 +794,17 @@ const copy = structuredClone;
 const fields = ['goal', 'roles', 'order', 'changes', 'pauses', 'unresolved', 'next'];
 const params = (sessionId, text) => ({sessionId, prompt:[{type:'text', text}]});
 const update = (sessionId, used) => ({sessionId,update:{sessionUpdate:'usage_update',used,size:100}});
-function respond(sessionId, onUpdate, text, used) {
+function respond(sessionId, onUpdate, text, used, size=100) {
   onUpdate({sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text}}});
-  onUpdate(update(sessionId,used));
+  const event=update(sessionId,used);
+  event.update.size=size;
+  onUpdate(event);
   return {stopReason:'end_turn'};
 }
-async function scenario(mode) {
+async function scenario(mode, large=false) {
   const id = 'author';
   const revision = {turnId:'second', originalId:'b'};
-  const input = mode==='material'?'a'.repeat(131072):'Change 15:00 to 16:00. Keep other conditions.';
+  const input = large?'文'.repeat(43691):mode==='material'?'a'.repeat(131072):'Change 15:00 to 16:00. Keep other conditions.';
   const entry = {taskId:'team',sessionId:id,turnId:'first',originalId:'a',timeoutMs:10000};
   if (mode==='slow-claim'||mode==='slow-read') entry.timeoutMs=150;
   let record = {taskId:'team',sourceId:id,owner:id,turnId:'first',revision:1,transfer:null,
@@ -881,7 +883,7 @@ async function scenario(mode) {
     }
     if (sourceCalls===2 && mode==='stop-lost') {controller.abort();throw Error('no receipt')}
     if (sourceCalls===2 && mode==='lost') throw Error('no receipt');
-    return respond(id,onUpdate,'Draft only.',sourceCalls===1?60:50);
+    return respond(id,onUpdate,'Draft only.',sourceCalls===1?60:50,large?1048576:100);
   }};
   const receipt = () => ({taskId:record.taskId,sourceId:id,turnId:record.turnId,
     revision:record.revision,transferId:record.transfer?.id??null,
@@ -923,7 +925,7 @@ async function scenario(mode) {
         assert.equal(previousEstimate?.tokens,9);
       const proof={...receipt(),previousRevision:before.revision,authorityRef:record.route.authorityRef,
         paused:mode==='undecided',decision:'allow',inputEstimate:{
-          tokens:mode==='early-reprice' && reviewed===2?1:
+          tokens:large?(mode==='slack'?131073:1048500):mode==='early-reprice' && reviewed===2?1:
           mode==='third' && reviewed===2?20:
           mode.startsWith('early-') || mode.startsWith('unclaimed-') ||
           mode==='progress' || mode==='third' || mode==='stop-next' ||
@@ -1143,7 +1145,7 @@ async function scenario(mode) {
     assert.equal(record.sourceRequest.originalId,'b');assert.equal(record.turnId,'second');
     assert.equal(record.budget.anticipated,progressAfterAnswer?1:0);
     assert.equal(record.sourceRequest.previous.originalId,'a');
-    assert.equal(record.sourceRequest.inputReview.inputEstimate.tokens,progressAfterAnswer?8:9);
+    assert.equal(record.sourceRequest.inputReview.inputEstimate.tokens,large?131073:progressAfterAnswer?8:9);
     if (mode==='third') {
       assert.equal((await call()).continuity.state,'hold');
       assert.equal((await endpoint.next({...revision,turnId:'repeated'},msg)).continuity.state,'hold');
@@ -1169,7 +1171,10 @@ async function scenario(mode) {
     assert.equal(record.owner,'author');
     if (['pause','superseded','rebind','old-event','wrong','repeat'].includes(mode)) assert.equal(reviewed,0);
     if (mode==='too-big') assert.equal(result.continuity.reason,'shorter-work-span-needed');
-    if (mode==='material') assert.equal(result.continuity.reason,'material-too-large');
+    if (mode==='material') {
+      assert.equal(result.continuity.reason,'material-too-large');
+      assert.equal(reviewed,1);
+    }
     if (mode==='queued-expired') {
       assert.equal(declined,true);
       assert.equal(result.continuity.reason,'dispatch-declined');
@@ -1202,6 +1207,8 @@ async function scenario(mode) {
   assert.equal(sourceCalls,['slack','early-exact','early-final-stay','lost','stop-next','stop-lost','late-while-sending','guard'].includes(mode)?2:1);
 }
 (async()=>{
+  await scenario('slack',true);
+  await scenario('material',true);
   for(const mode of ['slack','equal','over','more','too-big','material','missing','pause','rebind',
     'undecided','superseded','newer','cancel','repeat','wrong','old-event','late-event',
     'lost','lost-claim','pause-claim','old-event-claim','third','expired','early-exact','early-reprice',

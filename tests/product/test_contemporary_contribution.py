@@ -852,7 +852,11 @@ class ContemporaryContributionTests(unittest.TestCase):
             effect = {'lifecycle': {'defaultAndCustomInstallTrustLoadUseObserved': True}}
             facts = {'subjectEntry': desktop, 'execution': {'roles': {'executor': executor}}, 'effect': effect,
                      'comparison': {'execution': {'roles': {'executor': {'entry': desktop, 'mode': 'work-local'}}}}}
-            if kind == 'local':
+            if kind == 'connected':
+                facts['subjectEntry'] = executor['entry'] = 'cx-desktop'
+                executor['profile'] = {'connection': 'local'}
+                facts['communication'] = {'entry': desktop, 'mode': 'remote'}
+            elif kind == 'local':
                 executor['profile']['mode'] = 'work-local'
             elif kind == 'conflicting':
                 executor['mode'] = 'chat'
@@ -880,8 +884,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': report['caseBindings'],
                 'subject': report['currentParentApplicability'][base]['current']['subject']}
-        for kind in ('remote', 'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
-            valid = kind in ('remote', 'legacy')
+        for kind in ('connected', 'remote', 'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
+            valid = kind == 'connected'
             with self.subTest(graph=kind):
                 data = copy.deepcopy(report)
                 change(data['currentParentApplicability'][base], kind)
@@ -890,7 +894,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         development._check_case_bindings(current, packages, data, view, pinned=True)
-            if kind in ('remote', 'local'):
+            if kind in ('connected', 'remote', 'local'):
                 with self.subTest(admission=kind):
                     actual = assess(kind)
                     self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])

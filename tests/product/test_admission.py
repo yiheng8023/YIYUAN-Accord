@@ -1642,7 +1642,13 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         proof = record['facts']['poststate']['recallEvidence']
                         proof['decision']['eventSha256'] = '4' * 64
 
-            for mutate, code in ((change, 'recall-evidence-invalid'), (duplicate, 'recall-decision-reused')):
+            def wrong_episode(data, _):
+                for record in data:
+                    if record['case'] in keys:
+                        record['facts']['poststate']['recallEvidence'] = recall_fixture(record['case'], 'other-business')
+
+            for mutate, code in ((change, 'recall-evidence-invalid'), (wrong_episode, 'recall-evidence-invalid'),
+                                 (duplicate, 'recall-decision-reused')):
                 report = self.assess(self.contract, self.replay(records(), mutate))
                 self.assertNotIn('recallEvidence', report)
                 for key in keys:
@@ -1676,6 +1682,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                     record["episodeId"] = 'other-business'
                     for fact in record["facts"].values():
                         fact["episodeId"] = record["episodeId"]
+                        if "recallEvidence" in fact:
+                            # Keep the nested receipts coherent with this other business too.
+                            fact["recallEvidence"] = recall_fixture(record["case"], record["episodeId"])
         with self.history():
             report = self.assess(self.contract, observer)
             self.assertEqual(set(report['caseRejections']), wrong)

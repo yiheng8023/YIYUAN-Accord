@@ -14,6 +14,7 @@ const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
 const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
+const {readRecoveryThread} = require('./carrier-handoff.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
 const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'prepare-if-needed', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
@@ -1229,16 +1230,27 @@ function createNativeTaskExecution(options) {
     const recovery = slot.recovery, state = recovery.original.record.state;
     const sameReader = () => ['connectionId', 'hostVersion'].every(key => recovery.reader?.[key] === recovery.nativeReader[key]);
     if (!sameReader()) fail('target-reader-identity-changed');
-    let readRequest = null;
-    const reply = await recovery.reader.request('thread/read', {threadId: state.target.threadId, includeTurns: true},
-      performance.now() + Math.max(1, recovery.deadlineMs - Date.now()), ref => {
-        if (!sameReader() || ref?.connectionId !== recovery.nativeReader.connectionId ||
-            ref.hostVersion !== recovery.nativeReader.hostVersion || ref.method !== 'thread/read' || !text(ref.requestId)) fail('target-reader-identity-changed');
-        readRequest = clone(ref); recovery.readRequest = readRequest;
-        slot.targetRecoveryResource.lastReadRequest = readRequest; save(slot);
+    const end = performance.now() + Math.max(1, recovery.deadlineMs - Date.now());
+    const reads = [], ids = new Set();
+    const reply = await readRecoveryThread(state.target.threadId, async (method, params) => {
+      if (closing || signal?.aborted) fail(cancellationCode(signal));
+      if (!sameReader()) fail('target-reader-identity-changed');
+      let armed = false;
+      const result = await recovery.reader.request(method, params, end, ref => {
+        if (armed || !sameReader() || ref?.connectionId !== recovery.nativeReader.connectionId ||
+            ref.hostVersion !== recovery.nativeReader.hostVersion || ref.method !== method ||
+            !text(ref.requestId) || ids.has(ref.requestId)) fail('target-reader-identity-changed');
+        armed = true;
+        ids.add(ref.requestId);
+        reads.push({...clone(ref), paramsSha256: hash(JSON.stringify(params))});
+        slot.targetRecoveryResource.lastReadRequest = clone(ref); save(slot);
       });
+      if (!armed || !sameReader()) fail('target-reader-identity-changed');
+      return result;
+    });
     await slot.current('after-target-recovery-read', {signal});
-    if (!readRequest || !sameReader()) fail('target-reader-identity-changed');
+    if (!reads.length || !sameReader()) fail('target-reader-identity-changed');
+    recovery.readRequest = {...reads.at(-1), sequence: putEvidence(slot, reads)};
     const thread = reply?.thread;
     if (thread?.id !== state.target.threadId || thread.ephemeral !== false ||
         !['idle', 'notLoaded'].includes(thread.status?.type) || !Array.isArray(thread.turns) ||

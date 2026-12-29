@@ -1182,6 +1182,7 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'reconciled-release-observed', 'confirmed', 'no-pending', 'not-loaded', 'observed-again',
                  'relabel-source', 'same-recovery-controller', 'retarget', 'undo-writer', 'changed-at-commit',
                  'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
+                 'paged-recovery', 'paged-failed', 'paged-changed',
                  'source-duplicated', 'unavailable-history',
                  'pause-read-failed-source-reconciled', 'pause-read-continuation-reconciled',
                  'pause-read-release-authorized', 'pause-read-source-subscription-released',
