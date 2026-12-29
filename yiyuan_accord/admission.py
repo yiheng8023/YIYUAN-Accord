@@ -1544,6 +1544,33 @@ def _condition_leaves(value, pointer=""):
     return {pointer: value}
 
 
+def _episode_matches(conditions, episode):
+    # An internally consistent record can still belong to a different job.
+    # Supplements have their own IDs. Check only explicit case bindings.
+    return all(isinstance(conditions[name], dict) and conditions[name].get("episodeId") == episode
+               for name in ("liveDevelopmentBinding", "currentDecisionBinding") if name in conditions)
+
+
+def _original_qualification_matches(case, original):
+    """Check the retained identity against the declaration as well as itself."""
+    if not isinstance(original, dict) or set(original) != {
+            "subject", "recordSha256", "definitionSha256", "packageSha256", "episodeId", "qualification"}:
+        return False
+    subject, qualification = original["subject"], original["qualification"]
+    return (isinstance(subject, dict) and set(subject) == {"revision", "tree"}
+            and all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40}", v) for v in subject.values())
+            and all(isinstance(original[k], str) and re.fullmatch(r"[0-9a-f]{64}", original[k])
+                    for k in ("recordSha256", "definitionSha256", "packageSha256"))
+            and _text(original["episodeId"]) and _episode_matches(case["conditions"], original["episodeId"])
+            and isinstance(qualification, dict) and set(qualification) == {
+                "case", "scope", "claim", "episodeId", "recordSha256", "subject", "decision",
+                "stage", "qualifiedAt", "sources", "finalOutcomeSources", "knownFailuresAndLimits"}
+            and qualification["case"] == case["id"] and qualification["scope"] == case["scope"]
+            and [qualification["claim"]] == case["claims"]
+            and all(qualification[k] == original[k] for k in ("subject", "recordSha256", "episodeId"))
+            and qualification["decision"] == "accepted" and qualification["stage"] == "final-case-qualification")
+
+
 def derived_findings(case, obligations, original, rows, sources):
     """Recompute the exact findings from retained evidence in both admission and graph readback.
 
@@ -1570,13 +1597,7 @@ def derived_findings(case, obligations, original, rows, sources):
 
     require(isinstance(sources, dict) and isinstance(original, dict))
     if rows:
-        qualification = original.get("qualification")
-        require(isinstance(qualification, dict) and qualification.get("case") == case["id"]
-                and qualification.get("scope") == case["scope"]
-                and _text(original.get("episodeId"))
-                and all(isinstance(original.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", original[k])
-                        for k in ("recordSha256", "packageSha256"))
-                and all(qualification.get(k) == original[k] for k in ("recordSha256", "episodeId")))
+        require(_original_qualification_matches(case, original))
     derived_outcomes, unsupported_outcomes, contradicted_outcomes = set(), set(), set()
     require(isinstance(rows, list))
     for row in rows:
@@ -1705,21 +1726,11 @@ def _current_impact(root, material, record, original_contract, original, contrac
                 and (kind is None or all(sources[value]["kind"] == kind for value in values)))
 
     old = material["original"]
-    require(isinstance(old, dict) and set(old) == {
-        "subject", "recordSha256", "definitionSha256", "packageSha256", "episodeId", "qualification"})
-    require(old["subject"] == original_subject and old["recordSha256"] == _hash(record)
+    require(_original_qualification_matches(case, old)
+            and old["subject"] == original_subject and old["recordSha256"] == _hash(record)
             and all(old[key] == record[key] for key in ("definitionSha256", "packageSha256", "episodeId")))
     qualification = old["qualification"]
-    require(isinstance(qualification, dict) and set(qualification) == {
-        "case", "scope", "claim", "episodeId", "recordSha256", "subject", "decision",
-        "stage", "qualifiedAt", "sources", "finalOutcomeSources", "knownFailuresAndLimits"})
-    require(qualification["case"] == case["id"] and qualification["scope"] == case["scope"]
-            and qualification["claim"] == (claim if parent else "function")
-            and qualification["subject"] == original_subject
-            and qualification["recordSha256"] == _hash(record)
-            and qualification["episodeId"] == record["episodeId"]
-            and qualification["decision"] == "accepted" and qualification["stage"] == "final-case-qualification"
-            and refs(qualification["sources"], "original-qualification")
+    require(refs(qualification["sources"], "original-qualification")
             and refs(qualification["finalOutcomeSources"], "original-final-outcome"))
     # The caller must disclose all known failures/limits, including orthogonal
     # episode closeout failures. An early PASS relabelled as final is insufficient.
@@ -2137,13 +2148,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     conditions = (original if key in parent_materials else case)["conditions"]
                     if _json(record["conditions"]) != _json(conditions):
                         unmet.append("execution-conditions-mismatch")
-                    # Internally consistent facets can still belong to a different
-                    # business episode. Supplements have their own execution IDs.
-                    for name in ("liveDevelopmentBinding", "currentDecisionBinding"):
-                        if name in conditions and (not isinstance(conditions[name], dict)
-                                or conditions[name].get("episodeId") != record["episodeId"]):
-                            unmet.append("execution-episode-mismatch")
-                            break
+                    if not _episode_matches(conditions, record["episodeId"]):
+                        unmet.append("execution-episode-mismatch")
                     if any(_json(facts[k]["value"]) != _json(v) for k, v in case["expected"].items()):
                         unmet.append("consequence-mismatch")
                     if unmet:

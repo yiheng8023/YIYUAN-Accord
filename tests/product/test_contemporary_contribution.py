@@ -303,22 +303,36 @@ class ContemporaryContributionTests(unittest.TestCase):
             development._check_case_bindings(current, packages, data, view, pinned=True)
 
         check(report)
+        self.assertEqual(case['conditions']['liveDevelopmentBinding']['episodeId'],
+                         report['currentApplicability'][base]['original']['episodeId'])
         for damage in ('summary', 'episode', 'chain-episode', 'record', 'package', 'order',
+                       'whole-episode', 'decision', 'stage', 'claim', 'subject', 'empty-subject',
                        'source-false', 'source-null', 'source-changed', 'current-false',
                        'current-foreign', 'current-hash', 'missing-current', 'duplicate', 'unresolved'):
             with self.subTest(damage=damage):
                 data = copy.deepcopy(report)
                 item = data['currentApplicability'][base]
+                old = item['original']
+                qualification = old['qualification']
                 rows = item['contemporary']['derivedOutcomes']
                 row = rows[0]
                 chain = row['chain']
                 current_facts = row['currentOutcome']['facts']
                 if damage == 'summary':
                     rows[0] = {k: row[k] for k in ('case', 'obligation', 'criterion')}
-                elif damage == 'episode':
+                elif damage in ('episode', 'whole-episode'):
                     row['episodeId'] = current_facts['episodeId'] = 'other-sdk'
                     for node in chain:
                         node['episodeId'] = 'other-sdk'
+                    if damage == 'whole-episode':
+                        old['episodeId'] = qualification['episodeId'] = 'other-sdk'
+                        bind_derived_chain({'sources': item['derivedSourcePins']}, row)
+                elif damage in ('decision', 'stage', 'claim'):
+                    qualification[damage] = dict(decision='rejected', stage='early-check', claim='other')[damage]
+                elif damage == 'subject':
+                    qualification['subject'] = {**old['subject'], 'revision': 'd' * 40}
+                elif damage == 'empty-subject':
+                    old['subject'] = qualification['subject'] = {}
                 elif damage == 'chain-episode':
                     chain[-1]['episodeId'] = 'other-sdk'
                 elif damage in ('record', 'package'):
