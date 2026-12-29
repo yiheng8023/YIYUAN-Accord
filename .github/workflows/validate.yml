@@ -118,10 +118,12 @@ jobs:
                   raise SystemExit("Generated Antigravity package differs from the checked-out delivery declaration")
               print(subject["revision"], package["packageVersion"], len(members), digest.hexdigest())
               archive = output / (package["packageId"] + "-" + package["packageVersion"] + ".zip")
-              expected = {"build.json", *((plugin / k).relative_to(output).as_posix() for k in members)}
+              expected = {package["packageId"] + "/" + k: plugin / k for k in members}
               with zipfile.ZipFile(archive) as bundle:
-                  if sorted(bundle.namelist()) != sorted(expected) or any(
-                          bundle.read(k) != (output / k).read_bytes() for k in expected):
+                  if bundle.comment != (output / "build.json").read_bytes():
+                      raise SystemExit("Antigravity ZIP lost its exact build record")
+                  if bundle.namelist() != sorted(expected) or any(
+                          bundle.read(k) != path.read_bytes() for k, path in expected.items()):
                       raise SystemExit("Antigravity release archive differs from the staged files")
               print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())
       - name: Check shared Skill sources against the Codex package

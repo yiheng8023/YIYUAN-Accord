@@ -209,8 +209,9 @@ checkout is verified after publication.
 
 For an invited first use, prepare the same frozen commit's README, guide and
 delivery files together. Keep the commit and checksums independently available.
-For Antigravity, compare the ZIP, its `build.json` and the extracted plugin
-members with the delivery build. For Codex, compare the local marketplace
+For Antigravity, compare the [whole ZIP, build record and plugin files](docs/architecture.md#build-the-antigravity-delivery-package)
+with the delivery build. Keep the original ZIP. In 3.3.25 the record stays in
+the archive comment after extraction. For Codex, compare the local marketplace
 manifest, its referenced directory and every plugin member with the frozen
 checkout. Keep the separate test environment free of competing copies and
 transition rules. The participant chooses the route, permissions and task.

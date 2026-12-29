@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from tests.product.git_fixture import owned_git_environment, scoped_environment
 from yiyuan_accord.guardrails import package_builder, projection_package
@@ -1482,6 +1483,12 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertEqual(record["subject"]["revision"], original)
                 self.assertEqual(record["packageSha256"], digest.hexdigest())
                 self.assertEqual(record["sources"], {k: hashlib.sha256(v).hexdigest() for k, v in sources.items()})
+                archive = root / "release" / f"{ag.PACKAGE}-{version}.zip"
+                with ZipFile(archive) as bundle:
+                    members = {f"{ag.PACKAGE}/{k}": v for k, v in files.items()}
+                    self.assertEqual(bundle.namelist(), sorted(members))
+                    self.assertEqual({k: bundle.read(k) for k in members}, members)
+                    self.assertEqual(bundle.comment, (root / "release/build.json").read_bytes())
             commit(ag.ENTRY_SOURCE)
             self.assertFalse(query_release_graph(root)["valid"])
             with patch.object(ag, "ROOT", root), self.assertRaises(ValueError):

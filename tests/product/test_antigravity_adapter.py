@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from scripts import accord_skill_sources as shared
 from scripts import build_antigravity_plugin as builder
@@ -66,6 +67,17 @@ class AntigravityAdapterTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="accord-antigravity-")))
         self.build_root = self.root / "build"
         self.package = builder.build(self.build_root)
+
+    def test_delivery_zip_preserves_the_whole_record_or_refuses_to_build(self):
+        files = {"plugin.json": b"{}", "rules/AGENTS.md": b"Example"}
+        record = b'{"note":"' + b"x" * (65535 - len(b'{"note":""}')) + b'"}'
+        data = builder._delivery_archive(files, record)
+        with ZipFile(io.BytesIO(data)) as bundle:
+            self.assertEqual(bundle.comment, record)
+            self.assertEqual(bundle.namelist(), [f"{builder.PACKAGE}/{k}" for k in sorted(files)])
+        self.assertEqual(data, builder._delivery_archive(dict(reversed(files.items())), record))
+        with self.assertRaisesRegex(ValueError, "build.json"):
+            builder._delivery_archive(files, record + b"\n")
 
     def test_build_records_shared_sources_without_codex_package_contamination(self):
         from tests.product.test_claude_code_adapter import check_preview

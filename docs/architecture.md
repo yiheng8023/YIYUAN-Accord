@@ -439,10 +439,18 @@ agy plugin validate ../accord-delivery/plugins/yiyuan-accord-antigravity --stric
 
 Compare the revision, `packageVersion` and `packageSha256` in the outer
 `build.json` with the intended revision and its Antigravity declaration.
-The versioned ZIP next to it contains the same record and package files.
-To check a release attachment, compare the ZIP digest to a local build
-from the same commit. Extract it into a new directory.
-Only `plugins/yiyuan-accord-antigravity` inside the output is installable.
+To check an attachment, rebuild from the same commit and compare the SHA-256
+of the entire ZIP. In the 3.3.25 build, the archive comment carries the exact
+bytes of `build.json`. Extraction leaves the record in the ZIP. Keep the original.
+For example, with Python's `zipfile.ZipFile` open as `bundle`, compare
+`bundle.comment` with the local record read as bytes. A missing or different
+record fails this check even if the host still recognizes the plugin.
+
+Antigravity CLI 1.6.5 can also check this ZIP with
+`agy plugin validate "<archive.zip>" --strict --json`. Extract to an empty
+directory for installation. Use only `yiyuan-accord-antigravity/` from that
+extraction. In the local build output and the published 3.3.24 extraction,
+the plugin is under `plugins/yiyuan-accord-antigravity/`.
 Its README covers installation and recovery. A GitHub source archive omits
 the generated package. Validation leaves the host unchanged. Check
 [each entry](operations/ACCEPTANCE-v3.3.md#r315-3322) separately.

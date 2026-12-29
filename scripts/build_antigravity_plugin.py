@@ -679,6 +679,23 @@ def delivery_projection(version, digest):
     }
 
 
+def _delivery_archive(files, record):
+    """Keep one extractable plugin folder and its build record outside the payload."""
+    # zipfile silently truncates oversized comments after a warning.
+    if len(record) > 65535:
+        raise ValueError("build.json exceeds the ZIP comment limit")
+    archive = BytesIO()
+    with ZipFile(archive, "w") as bundle:
+        bundle.comment = record
+        # Fixed member order, timestamps, platform and mode across build hosts.
+        for name, data in sorted(files.items()):
+            info = ZipInfo(f"{PACKAGE}/{name}")
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            bundle.writestr(info, data)
+    return archive.getvalue()
+
+
 def build(output, *, delivery=False):
     """Write a new build output directory containing build.json and the Antigravity plugin."""
     output = Path(output).absolute()
@@ -707,15 +724,7 @@ def build(output, *, delivery=False):
         }),
     }
     if delivery:
-        # Fixed member order, timestamps, platform and mode across build hosts.
-        archive = BytesIO()
-        with ZipFile(archive, "w") as bundle:
-            for name, data in sorted(written.items()):
-                info = ZipInfo(name)
-                info.create_system = 3
-                info.external_attr = 0o100644 << 16
-                bundle.writestr(info, data)
-        written[f"{PACKAGE}-{manifest['version']}.zip"] = archive.getvalue()
+        written[f"{PACKAGE}-{manifest['version']}.zip"] = _delivery_archive(files, written["build.json"])
     output.parent.mkdir(parents=True, exist_ok=True)
     write_new_package_directory(output, written)
     return output / "plugins" / PACKAGE
