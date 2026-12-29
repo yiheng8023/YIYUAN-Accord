@@ -476,9 +476,10 @@ other fields above before transfer. Retain `sourceRequest.inputReview.sourceOnly
 on later edits. If the work will not fit, keep the material local. Only
 when a new original expressly authorizes the recipient, disclosure and
 work may you return `decision: 'allow'` and set `transferAuthorizedBy` to
-that new original's ID. If it arrived during the prior answer, check
-permission again for the pending request and cite the same new ID in
-both decisions. A `stay` with a provisional grant keeps the source in
+that new original's ID. When it arrives during the answer, check the
+grant at the end and again on the pending request, citing the same ID.
+This also applies to a first turn without a previous restriction flag.
+A `stay` with a provisional grant keeps the source in
 charge even at its limit. Call the same prompt or observer's `next` once
 with the recorded original for that second check before opening a receiver.
 During read-only intake, check later edits against the same recipient

@@ -2594,7 +2594,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         _json(witness)
                         result = evaluate_obligation_evidence(root, witness, contract, cases, records_by_case,
                             admitted, subject, package_budget, now, candidate_time,
-                            package_snapshots=package_snapshots)
+                            base_materials=materials, package_snapshots=package_snapshots)
                         if "baseCase" in result:
                             base_key = result["baseCase"]
                             base_row = records_by_case[base_key]

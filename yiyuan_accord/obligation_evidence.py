@@ -66,7 +66,7 @@ def _selected_role_entry(contract, role):
 
 
 def evaluate(root, witness, contract, cases, records, admitted, subject, budget, now, candidate_time,
-             *, package_snapshots=None):
+             *, base_materials, package_snapshots=None):
     schema = witness.get('schema') if isinstance(witness, dict) else None
     if schema == 'yiyuan-accord-obligation-execution-evidence/v2':
         return _correction(root, witness, contract, subject, budget, now, candidate_time)
@@ -284,7 +284,15 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
                                     case['oracleFiles'], budget, complete=True)
     _differences(witness['differences'], changes, 'path', refs, require)
     _differences(witness['normativeDifferences'], a._normative_differences(old_contract, contract), 'pointer', refs, require)
-    digest = a._evidence_review(witness, policy, subject, now, max(candidate_time, previous_time.timestamp()), require)
+    # The base was admitted above. For a retained case its checked final
+    # qualification is at least as late as the observation. Match the
+    # whole-second precision of reviews without relaxing event order.
+    base_at = (base_materials[key]['original']['qualification']['qualifiedAt']
+               if key in base_materials else record['observedAt'])
+    base_time = a._fresh(base_at, float('inf'), now)
+    require(base_time is not None)
+    earliest = max(candidate_time, previous_time.timestamp(), base_time.replace(microsecond=0).timestamp())
+    digest = a._evidence_review(witness, policy, subject, now, earliest, require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
             'baseEpisodeId': record['episodeId'], 'baseRecordSha256': base['recordSha256'],
             'supportedObligations': sorted(supported), 'episodeId': execution['episodeId'],

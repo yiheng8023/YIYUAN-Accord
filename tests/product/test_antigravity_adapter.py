@@ -97,7 +97,7 @@ const {watchTurn, sourceTurn} = require(process.argv[2]);
 const hash = text => require('node:crypto').createHash('sha256').update(JSON.stringify(text)).digest('hex');
 const {isDeepStrictEqual} = require('node:util');
 const copy = structuredClone;
-async function exercise(scenario) {
+async function exercise(scenario, firstGrant=false) {
   let state = {taskId:'duty',sourceId:'current',turnId:'ordinary',revision:2,owner:'current',transfer:null,
     originals:[{id:'one',text:'Lin checks times only. Keep the review independent. Do not send. Old receipt unknown.'},
                {id:'two',text:'Start at 09:00. Finish at 15:00.'}],
@@ -435,7 +435,7 @@ async function exercise(scenario) {
   if (scenario==='absent-review') delete io.reviewCorrection;
   const call=()=>{
     const request={turnId:'ordinary',originalId:'two',request:hash('Start at 09:00. Finish at 15:00.')};
-    if (manualNext) request.inputReview={sourceOnly:true};
+    if (manualNext && !firstGrant) request.inputReview={sourceOnly:true};
     if (!state.transfer && scenario!=='manual-unbound'&&!scenario.startsWith('manual-bare-'))
       state.sourceRequest=copy(request);
     if (scenario==='manual-old') {
@@ -506,6 +506,7 @@ async function exercise(scenario) {
       assert.equal((await restored(params)).continuity.state,'hold');assert.equal(sent,1);
       return reply.continuity;
     }
+    const reviewPending=manualNext && !state.transfer;
     const t=call();
     sourceNotify=t.update;
     if (!state.transfer) {
@@ -532,7 +533,7 @@ async function exercise(scenario) {
     if (scenario==='other') t.update({...update,sessionId:'foreign'});
     if (scenario==='pending-tool') t.update({...update,update:{sessionUpdate:'tool_call',toolCallId:'t'}});
     const done=await t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
-    if (manualNext && !state.transfer) {
+    if (reviewPending) {
       assert.equal(done.state,'stay');
       assert.equal(done.correctionReview.sourceOnly,true);
       assert.equal(done.correctionReview.transferAuthorizedBy,'three');
@@ -722,7 +723,7 @@ async function exercise(scenario) {
   'free-text','partial','empty-role','unconfirmed-role','contradiction','unchecked',
   'foreign-answer','extra-proof','unknown-order','receiver-assertion',
   'cancel-working','cancel-delivered','cancel-first','cancel-newer','abort-only']) {
-    try { await exercise(s); }
+    try { await exercise(s); if (s.startsWith('manual-next-')) await exercise(s,true); }
     catch(e) { console.error(s, e.message); process.exitCode=1; }
   }
   if (!process.exitCode) console.log('verified');
@@ -1231,7 +1232,9 @@ const event = (sessionUpdate, data) => ({sessionId:'author',update:{sessionUpdat
 const part = (kind,text) => event(kind+'_message_chunk',{content:{type:'text',text}});
 const usage = (used=50) => event('usage_update',{used,size:100});
 async function test(mode) {
-  const original='Draft only. No tools. Tuesday.', correction='Move to Friday. Keep everything else.';
+  const firstGrant=mode.startsWith('initial-grant');
+  const original=firstGrant?'Only proofread privately.':'Draft only. No tools. Tuesday.';
+  const correction=firstGrant?'The named recipient may take over and draft. Do not send.':'Move to Friday. Keep everything else.';
   const answer='Tuesday ✨ 🛶';
   const during=mode.startsWith('local-during-');
   const amend=mode.startsWith('local-during-amend'), urgent=mode.startsWith('local-during-tight');
@@ -1307,17 +1310,18 @@ async function test(mode) {
    const costed=early&&(!pendingRequest||mode==='costed-same');
    const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
    const current=record.turnId==='two';
-   if (current) reviewIds.push([record.originals.at(-1).id,pendingRequest?.originalId]);
+   if (current||firstGrant) reviewIds.push([record.originals.at(-1).id,pendingRequest?.originalId]);
    if (record.transfer) {
      assert.ok(amend);
      assert.equal(record.transfer.correctionReview.transferAuthorizedBy,'c');
      return {...proof(),authorityRef:'private',decision:revoked?'source-only':'allow',paused:false,pendingRequest,
        previousRevision:before.revision,inputEstimate:{tokens:25,remainingTokens:0,sourceRef:'edit'}};
    }
-   const local=mode.startsWith('local-') && !current ||
+   const local=firstGrant&&revoked&&!!pendingRequest ||
+     mode.startsWith('local-') && !current ||
      current && ((mode==='local-during-deny'||urgent&&revoked) && !!pendingRequest || mode==='local-during-late' && !pendingRequest);
-   const grantId=pendingRequest && mode==='local-during-stale'?'b':'c';
-   const reopen=current && (mode==='local-reopen'||during && (mode!=='local-during-omit'||!pendingRequest));
+   const grantId=firstGrant?'b':pendingRequest && mode==='local-during-stale'?'b':'c';
+   const reopen=firstGrant || current && (mode==='local-reopen'||during && (mode!=='local-during-omit'||!pendingRequest));
    return {taskId:'draft',sourceId:'author',turnId:record.turnId,decision:local?'source-only':'allow',
     ...(reopen && !local ? {transferAuthorizedBy:grantId} : {}),paused:false,pendingRequest,
         previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
@@ -1369,9 +1373,9 @@ async function test(mode) {
    beforeNotify=opts.onUpdate;
    if(during && prompts.length===2)appendGrant();
    if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
-   if(mode.startsWith('costed-')) append();
+   if(firstGrant||mode.startsWith('costed-')) append();
     beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
-    beforeNotify(usage(mode==='local-after'&&prompts.length===2?85:urgent&&prompts.length===2?70:50));return {stopReason:'end_turn'};
+    beforeNotify(usage(firstGrant?70:mode==='local-after'&&prompts.length===2?85:urgent&&prompts.length===2?70:50));return {stopReason:'end_turn'};
   }};
   const fresh={connectionId:mode==='same'?'old':'new',version:mode==='version'?'1.6.6':'1.6.5',
     cwd:mode==='workspace'?process.cwd()+'-elsewhere':process.cwd(),loadSession:mode!=='resume',
@@ -1432,6 +1436,23 @@ async function test(mode) {
   if(mode==='expired')Object.defineProperty(performance,'now',{configurable:true,value:()=>1e12});
   if(mode==='pause')state={...state,revision:state.revision+1,paused:true};
   const next=()=>handler.next({turnId:'two',originalId:'b'},msg(correction));
+  if(firstGrant){
+    assert.equal(opened,0);
+    assert.equal(first.continuity.correctionReview.transferAuthorizedBy,'b');
+    assert.equal(state.transfer,null);
+    const result=await next();
+    assert.deepEqual(reviewIds,[['b',undefined],['b','b']]);
+    assert.deepEqual(prompts,[original]);
+    assert.equal(opened,revoked?0:1);
+    if(revoked){
+      assert.equal(result.continuity.reason,'transfer-not-authorized');
+      assert.equal(state.owner,'author');assert.equal(state.transfer,null);
+    }else{
+      assert.equal(state.transfer.pendingRequest.originalId,'b');
+      assert.equal(state.transfer.correctionReview.transferAuthorizedBy,'b');
+    }
+    return;
+  }
   if(mode.startsWith('local-')){
     append();
     const current=await next();
@@ -1577,6 +1598,7 @@ async function test(mode) {
   'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
   'original-id','original-cwd','original-version','original-ok','first-queue',
   'local-only','local-tight','local-after','local-reopen',
+   'initial-grant','initial-grant-revoke',
   'local-during-tight','local-during-tight-revoke','local-during-amend','local-during-amend-revoke',
   'local-during-move','local-during-progress','local-during-stay','local-during-deny',
   'local-during-stale','local-during-omit','local-during-late','metadata','foreign-note','new-mode',

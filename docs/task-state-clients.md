@@ -119,7 +119,7 @@ const next = await prompt.next(
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
-| `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。缺少复核能力时保留原件待核。 |
+| `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。绑定了 `origin` 的初连和重连都会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
 
@@ -127,7 +127,7 @@ const next = await prompt.next(
 
 只限原端的更正会在登记时写入 `sourceRequest.inputReview.sourceOnly`。普通改期会继承这一限制。原端余量不足时保留当前任务，禁止把细节发给接班人。
 
-只有用户后来的新原件明确允许分享全部待交内容、接班人和后续工作时，才可在复核该原件时用 `decision: 'allow'` 并把 `transferAuthorizedBy` 绑定到这条新原件的编号。若授权在上一轮答复期间到达，结束时和处理待发请求时各核一次。两次都须明确批准并指向同一条新原件。复核时仅进度变化，照样检查授权。若交接已在进行中，限制到达后暂停交接，核对已经发出的内容和写权，再继续仍获准的工作。`sourceCurrent()` 仅在当前一次提交或退出操作中有效。
+只有用户后来的新原件明确允许分享全部待交内容、接班人和后续工作时，才可在复核该原件时用 `decision: 'allow'` 并把 `transferAuthorizedBy` 绑定到这条新原件的编号。若授权在答复期间到达，结束时和处理待发请求时各核一次。首次答复前没有 `inputReview` 记录，也要做这两次核对。第二次核对完成前保持原端负责，先不开接班连接。两次都须明确批准并指向同一条新原件。复核时仅进度变化，照样检查授权。若交接已在进行中，限制到达后暂停交接，核对已经发出的内容和写权，再继续仍获准的工作。`sourceCurrent()` 仅在当前一次提交或退出操作中有效。
 
 若第一遍核准时原端余量已经不足，客户端仍可收到带初核记录的 `stay`。它保留原端责任，尚未开接班连接。针对已经登记的原件按接法调用一次 `prompt.next` 或 `observer.next` 做第二次核对，无须原模型再答一轮，也无须用户再给一次许可。接班人只读期间又收到普通改期时，原端须核这次改期是否仍在同一许可、接收人和工作范围内。仍在范围内就沿用原件，遇到撤回或无法确定范围就停下核实。
 
@@ -141,7 +141,7 @@ const next = await prompt.next(
 
 调用 `prompt.next` 或 `observer.next` 时，`pendingRequest` 带新回合的 `turnId`、`originalId` 与 `request` 原话摘要。核准三项后，复核回执须原样返回整个 `pendingRequest`。上一轮的许可不能替这次发送作决定。若当时已核过同一版本，保留两项估计的下限。有效期从末次用量报告到达时起算，包含本轮判断、登记和读回。若结果不明，核实实际版本与执行结果后再继续。
 
-允许转交更正时，`io.reviewCorrection` 同时返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。`claimed` 保留发送前的登记，`before` 是上次版本，`previousEstimate` 为前次估算，首次是 `null`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。追加原话时累计量须比上次大，不能只填本次增量。撤回与改序也会增加需读的输入。实际待做的工作则按生效要求重算。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
+`io.reviewCorrection` 选择 `allow` 或 `source-only` 时都要返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。`claimed` 保留发送前的登记，`before` 是上次版本，`previousEstimate` 为前次估算，首次是 `null`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。追加原话时累计量须比上次大，不能只填本次增量。撤回与改序也会增加需读的输入。实际待做的工作则按生效要求重算。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
 
 `cancellationObserved` 表示接到取消信号。取消后立即停止业务请求。在原期限内，若记录仍与刚才尝试提交的版本完全相符，可在同一授权记录中原子标明 `recheck` 并读回。保留实际写者、丢失的回执和更新的暂停。标记失败或超时，先核实际效果。调用已经结束后到达的通知由客户端继续处理，停止依赖旧判断的工作。
 

@@ -392,7 +392,10 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     // for this transfer. The new edit must still be allowed for this exact
     // receiver above. No prior grant can excuse a refusal or a different route.
     const granted = correctionReview?.transferAuthorizedBy;
-    const restricted = !granted && (latest.sourceRequest.inputReview?.sourceOnly || observation.sourceOnly);
+    // The first registered request has no inputReview. An explicit new
+    // grant still needs both checks even without a prior source-only flag.
+    const restricted = !granted && (latest.sourceRequest.inputReview?.sourceOnly ||
+      observation.sourceOnly || Object.hasOwn(proof, 'transferAuthorizedBy'));
     // A grant may arrive during the answer. Recheck it on the pending
     // request, even if progress advanced. A second look cannot turn a
     // prior refusal into permission to transfer the same original.

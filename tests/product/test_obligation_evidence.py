@@ -345,6 +345,25 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assertFalse(report['acceptanceRequirements']['A08']['complete'])
         self.assertFalse(report['candidateEligible'])
 
+    @with_fixture_history
+    def test_each_supplement_review_must_cover_the_base_record(self):
+        contract, case, base, state = self.fixture()
+        def early_review(w):
+            # Cleanup precedes every review, but one signer predates the
+            # observation whose digest is bound into the supplement.
+            for node in w['chain']:
+                at = datetime.fromisoformat(node['at']) - timedelta(milliseconds=500)
+                node['at'] = at.isoformat()
+            self.bind_first_selection(w)
+            row = w['reviewBundle']['reviews'][0]
+            prior = datetime.fromisoformat(row['reviewedAt'].replace('Z', '+00:00')) - timedelta(seconds=1)
+            self.assertLess(datetime.fromisoformat(w['chain'][-1]['at']), prior)
+            row['reviewedAt'] = prior.strftime('%Y-%m-%dT%H:%M:%SZ')
+        observer = self.revised_observer(base, state, early_review, refresh=True)
+        report = self.assess_base(contract, case, observer)
+        self.assert_supplement_rejected(report)
+        self.assertTrue(set(self.IDS) <= set(self.missing(report, 'A02')))
+
     def fixture(self):
         return self.role_fixture(split_roles=False)
 
