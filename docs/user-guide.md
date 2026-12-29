@@ -46,9 +46,9 @@ ChatGPT/Codex 从指定标签安装，Antigravity 使用发行页的 ZIP。若�
 **给协助者。** 先用单独确认的提交号和校验值核对说明及随附文件。解释要登记的来源、会保存的输入、运行的程序与还原办法，获准后只走约定的入口。
 
 - **Google Antigravity 桌面端。** 保留原 ZIP。[核对整包与 ZIP 注释中的 `build.json`](architecture.md#build-the-antigravity-delivery-package)，在空目录解压。只把唯一的 `yiyuan-accord-antigravity` 文件夹放到新项目的 [`.agents/plugins/yiyuan-accord-antigravity`](https://antigravity.google/docs/plugins/)，打开就应能看到 `plugin.json`。模型调用前会用 Node.js 运行 [`PreInvocation`](https://antigravity.google/docs/hooks/)。核对实际来源、文件和首轮提醒是否到达。
-- **ChatGPT/Codex 命令行。** [本地市场根目录](https://developers.openai.com/plugins/build/plugins)要同时包含 `.agents/plugins/marketplace.json` 和它引用的 `plugins/yiyuan-accord-codex/`。在隔离的 Codex 环境里，先用 `codex plugin marketplace list` 排查同名来源。用 `codex plugin marketplace add` 加上已核过的市场根目录绝对路径来登记，再查一次列表。只有路径相符且获准安装时，才运行 `codex plugin add yiyuan-accord-codex@yiyuan-accord`。
+- **ChatGPT/Codex 命令行。** [本地市场根目录](https://developers.openai.com/plugins/build/plugins)要同时包含 `.agents/plugins/marketplace.json` 和它引用的 `plugins/yiyuan-accord-codex/`。先隔离试用者的用户目录。若使用现有系统账户，给试用进程单独设置 `CODEX_HOME` 和 `YIYUAN_ACCORD_TASK_STATE_DIR`，各指向不同的专用空目录。只改前者时，任务输入仍可能写入日常用户目录。安装前核对进程实际使用的路径。用 `codex plugin marketplace list` 排查同名来源。用 `codex plugin marketplace add` 加上已核过的市场根目录绝对路径来登记，再查一次列表。只有路径相符且获准安装时，才运行 `codex plugin add yiyuan-accord-codex@yiyuan-accord`。
 
-在新对话核对加载路径和版本。Codex 再查生效副本的 `.codex-plugin/plugin.json` 和本次 Hook 是否执行。文件存在只能证明副本在场。无法核实的项目保留未知，不改用公开旧版。结束时核对试用环境已清理或还原。
+在新对话核对加载路径和版本。Codex 再查生效副本的 `.codex-plugin/plugin.json` 、本次 Hook 是否执行及 `status.storage` 所示的任务目录。文件存在只能证明副本在场。无法核实的项目保留未知，不改用公开旧版。发现目录不符就停下。结束时恢复原环境，核对日常目录和试用记录的去留。
 
 ### 首次安装与信任
 
@@ -278,9 +278,9 @@ Start with something you want to do. A facilitator can handle the files and comm
 **For the facilitator.** Check the guide and files against the commit and checksums confirmed separately. Explain what will be registered, which inputs will be saved, what will run and how to restore the setup. Proceed only with consent for the chosen entry.
 
 - **Google Antigravity desktop.** Keep the original ZIP. [Verify the whole archive and the `build.json` record in its comment](architecture.md#build-the-antigravity-delivery-package). Extract it into an empty directory. Place the single `yiyuan-accord-antigravity` folder at [`.agents/plugins/yiyuan-accord-antigravity`](https://antigravity.google/docs/plugins/) in the new project. It should contain `plugin.json` directly. The [`PreInvocation` hook](https://antigravity.google/docs/hooks/) uses Node.js before model calls. Verify the active source and files and whether the first reminder arrived.
-- **ChatGPT/Codex CLI.** The [local marketplace root](https://developers.openai.com/plugins/build/plugins) must contain both `.agents/plugins/marketplace.json` and the `plugins/yiyuan-accord-codex/` folder it references. In the isolated Codex environment, use `codex plugin marketplace list` to check for a name collision. Run `codex plugin marketplace add` with the verified absolute path of the marketplace root, then list the sources again. Run `codex plugin add yiyuan-accord-codex@yiyuan-accord` only if the path matches and installation is approved.
+- **ChatGPT/Codex CLI.** The [local marketplace root](https://developers.openai.com/plugins/build/plugins) must contain both `.agents/plugins/marketplace.json` and the `plugins/yiyuan-accord-codex/` folder it references. Use an isolated user profile. On a shared profile, set both `CODEX_HOME` and `YIYUAN_ACCORD_TASK_STATE_DIR` for the trial process, each pointing to its own empty directory. Setting only `CODEX_HOME` can leave task inputs in the everyday profile. Check the process paths before installation. Use `codex plugin marketplace list` to check for a name collision. Run `codex plugin marketplace add` with the verified absolute path of the marketplace root, then list the sources again. Run `codex plugin add yiyuan-accord-codex@yiyuan-accord` only if the path matches and installation is approved.
 
-Check the loaded path and version in a new conversation. For Codex, check the active copy's `.codex-plugin/plugin.json` and whether the Hook ran in that conversation. Files alone establish only presence. Keep unknowns explicit and leave older public builds out of the trial. Verify cleanup or restoration at the end.
+Check the loaded path and version in a new conversation. For Codex, check the active copy's `.codex-plugin/plugin.json` and whether the Hook ran in that conversation. Check the task directory in `status.storage` and stop on a mismatch. Files alone establish only presence. Keep unknowns explicit and leave older public builds out of the trial. Restore the prior environment and check the everyday profile and the agreed retention or removal of trial records.
 
 ### First installation and trust
 

@@ -410,6 +410,10 @@ original deadline. On a hold, reconcile unknown effects without resending.
 Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
+After a reload, call `options.sourceCurrent()` when supplied under that lock
+just before committing or stopping the source. Refuse a stale connection.
+In `io.release`, verify the live `connectionId` before stopping that client
+and return the verified ID with the exit receipt. Never target a replacement.
 At `opening`, read `options.receiverMessages` directly in `io.compareAndSet`
 for the exact `check`, `next` and `after` texts. Spreading options omits the
 preview. Cancellation, expiry or return ends access. Check disclosure of IDs,

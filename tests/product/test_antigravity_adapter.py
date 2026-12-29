@@ -1174,13 +1174,29 @@ async function test(mode) {
       ({category,currentValue:['writer','default','high'][i]}))};
   const origin={connectionId:'old',version:'1.6.5',cwd:process.cwd(),session};
   const entry={taskId:'draft',sessionId:'author',turnId:'one',originalId:'a',timeoutMs:5000,origin};
+  const drift=mode.startsWith('wire-'), delivered=[];
+  const proof=()=>({taskId:'draft',sourceId:'author',turnId:'one',revision:state.revision,
+    receiverId:'peer',transferId:state.transfer.id,evidence:'observed'});
   if(mode==='unbound')delete entry.origin;
   let beforeNotify, loadNotify, loads=0, prompts=[], checks=0, opened=0;
   const controller=new AbortController();
   const io={
     async read(){return state},
-    async compareAndSet(before,next) {
-      assert.deepEqual(before,state); state=next;
+    async compareAndSet(before,next,options) {
+      assert.deepEqual(before,state);
+      if (mode==='wire-precommit' && next.transfer?.phase==='opening') {
+        fresh.cwd+='-elsewhere';
+        assert.equal(options.sourceCurrent(),false);
+        assert.equal(options.receiverMessages,undefined);
+        return false;
+      }
+      state=next;
+      if (next.transfer?.phase==='opening' && ['wire-frozen','wire-void','wire-throw','wire-pause'].includes(mode)) {
+        fresh.version='other';
+        if (mode==='wire-void') return;
+        if (mode==='wire-throw') throw Error('uncertain commit');
+        if (mode==='wire-pause') state={...state,revision:state.revision+1,paused:true};
+      }
       if(mode==='after-cas' && state.turnId==='two') loadNotify(usage());
       return true;
     },
@@ -1204,6 +1220,9 @@ async function test(mode) {
         ...(stage==='after-load' && mode!=='no-current' ? {capacityRef:'current-accounting'}:{})};
     },
   async reviewCorrection({before,record,pendingRequest,previousEstimate}){
+   if (pendingRequest && mode==='wire-review') fresh.connectionId='changed';
+   if (pendingRequest && mode==='wire-getter') Object.defineProperty(fresh,'connectionId',{get(){throw Error('lost')}});
+   if (pendingRequest && mode==='wire-stay') fresh.version='changed';
    const progress=mode.startsWith('count-'), early=mode.startsWith('costed-');
    if ((progress||early) && pendingRequest) {
     assert.equal(previousEstimate.tokens,early?8:0);
@@ -1213,11 +1232,36 @@ async function test(mode) {
    const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
       return {taskId:'draft',sourceId:'author',turnId:'one',decision:'allow',paused:false,pendingRequest,
         previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
-    receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'?20:unpriced?0:
+    receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'||drift&&!['wire-stay','wire-terminal'].includes(mode)?20:unpriced?0:
      mode==='costed-less'&&pendingRequest?7:8,
      remainingTokens:unpriced?10:costed?1:0,sourceRef:'bound'}};
     },
-    async open(){ opened++;throw Error('controlled unavailable receiver'); }
+  async connect(){
+    opened++;
+    if(!drift) throw Error('controlled unavailable receiver');
+    return {async request(method,p,opts) {
+      if(method==='initialize') return {protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.5'}};
+      if(method==='session/new') return {sessionId:'peer',models:{currentModelId:'candidate'},modes:{currentModeId:'default'}};
+      const phase=state.transfer.phase;
+      if(mode==='wire-'+phase)fresh.connectionId='other';
+      if(!opts.claimDispatch(state,p))throw Error('declined');
+      delivered.push(phase);
+      const words=phase==='checking'?JSON.stringify(['Draft','Author','Then review','Friday','No tools','None','Draft.']):'Friday';
+      opts.onUpdate({...part('agent',words),sessionId:'peer'});
+      opts.onUpdate({...usage(20),sessionId:'peer'});
+      return {stopReason:'end_turn'};
+    }};
+  },
+  async review({stage,text}){
+    return {...proof(),decision:'allow',stage,
+      answer:require('node:crypto').createHash('sha256').update(JSON.stringify(text)).digest('hex'),
+      verified:Object.fromEntries(['goal','roles','order','changes','pauses','unresolved','next'].map(k=>[k,true]))};
+  },
+  async release({connectionId,sourceCurrent}){
+    assert.ok(sourceCurrent());assert.equal(connectionId,'new');
+    fresh.connectionId='closed';
+    return {...proof(),connectionId:mode==='wire-unproved'?'other':connectionId,stopped:true};
+  }
   };
   if(mode==='no-review')delete io.reviewReconnect;
   const old={connectionId:'old',async request(method,p,opts) {
@@ -1236,7 +1280,8 @@ async function test(mode) {
         assert.deepEqual(p,msg(correction));
         if(mode==='after-claim')beforeNotify(usage());
         if(!opts.claimDispatch(state,p))throw Error('declined');
-        prompts.push(p.prompt[0].text); opts.onUpdate(part('agent','Friday'));opts.onUpdate(usage(60));
+      prompts.push(p.prompt[0].text); opts.onUpdate(part('agent','Friday'));opts.onUpdate(usage(mode==='wire-terminal'?85:60));
+      if(mode==='wire-terminal')fresh.connectionId='other';
         return {stopReason:'end_turn'};
       }
       assert.equal(method,'session/load');
@@ -1294,7 +1339,7 @@ async function test(mode) {
     'old-late','pause','old-stopped','expired','outgoing','changed','early','rollback','sent',
     'multiple'].includes(mode))assert.equal(loads,0);
   if(mode==='multiple')assert.equal(checks,0);
-  const good=['ok','pending-correction','late','after-cas','after-claim','tight','replaced',
+  const good=drift||['ok','pending-correction','late','after-cas','after-claim','tight','replaced',
   'rewound','pending-progress','client-changed'].includes(mode)||mode.startsWith('costed-')||mode.startsWith('count-');
   assert.equal(restored.state,good?'restored':'hold',JSON.stringify(restored));
   if(good) {
@@ -1307,6 +1352,30 @@ async function test(mode) {
  if(mode.endsWith('-progress'))state={...state,revision:state.revision+1,progress:'Draft checked.'};
   if(mode==='client-changed')fresh.connectionId='unknown';
   const result=await next();
+  if(drift){
+    assert.equal(result.continuity.state,mode==='wire-release'?'continued':'hold',JSON.stringify(result));
+    if(mode==='wire-terminal'){
+      assert.deepEqual(prompts,[original,correction]);assert.equal(state.owner,'author');assert.equal(opened,0);
+      assert.equal(state.turnId,'two');assert.equal(state.transfer,null);
+      return;
+    }
+    assert.deepEqual(prompts,[original]);
+    if(['wire-review','wire-getter','wire-stay','wire-precommit'].includes(mode)){
+      assert.equal(state.owner,'author');assert.equal(state.turnId,'one');assert.equal(opened,0);
+    }else if(mode==='wire-release'){
+      assert.deepEqual(delivered,['checking','working','continuing']);assert.equal(state.owner,'peer');
+    }else if(mode==='wire-pause'){
+      assert.ok(state.paused);assert.equal(state.transfer.phase,'opening');assert.equal(opened,0);
+    }else{
+      const stage=mode==='wire-unproved'?'releasing':mode==='wire-working'?'working':mode==='wire-checking'?'checking':'opening';
+      assert.equal(state.transfer.phase,'recheck');assert.equal(state.transfer.observedPhase,stage);
+      assert.equal(state.owner,['releasing','working'].includes(stage)?'peer':null);
+      assert.deepEqual(delivered,stage==='releasing'?['checking','working']:stage==='working'?['checking']:[]);
+      assert.equal(opened,stage==='opening'?0:1);
+    }
+    return;
+  }
+  if(mode==='tight')assert.equal(opened,1);
  if(['ok','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
     assert.equal(result.continuity.state,'stay',JSON.stringify(result));
     assert.equal(state.sourceRequest.reconnect.connectionId,'new');
@@ -1328,6 +1397,8 @@ async function test(mode) {
     'tool','early-usage','no-ack','dupe-ack','late-content','foreign-event','no-usage','different','double-usage',
     'changed-ack','lost','abort','later-stop','no-current','mutate','late','after-cas','after-claim','tight',
   'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed',
+  'wire-review','wire-getter','wire-stay','wire-precommit','wire-frozen','wire-void','wire-throw','wire-pause',
+  'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
   'count-new','count-zero','count-new-progress','count-zero-progress','costed-same','costed-less','costed-remaining']){
     try{await test(m)}catch(e){console.error(m,e);process.exitCode=1}
   }

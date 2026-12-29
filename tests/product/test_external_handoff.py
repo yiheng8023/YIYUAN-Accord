@@ -827,7 +827,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.execution_review(call, op, review, 'deny', 'fixture-end')
         self.assert_no_native_wire()
 
-    def append_pending_usage(self, total, *, model=None):
+    def append_pending_usage(self, total, *, model=None, response_id=None):
         usage = self.response_usage_record(self.turn_metadata['turn_id'], total)
         body = usage['payload']
         if model is not None:
@@ -836,6 +836,8 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.thread_counts = {key:previous.get(key, 0)+value for key, value in body['usage'].items()}
         body.update(thread_token_usage=self.thread_counts, response_id='synthetic-response-'+str(
             self.thread_counts['total_tokens'])+'-'+str(total))
+        if response_id is not None:
+            body['response_id'] = response_id
         self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **usage})
         return body['usage']
 
@@ -928,6 +930,20 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                     if mode != 'pending':
                         case.assertEqual(check['reasons'], ['native-window-counters-unconfirmed'])
                 case.assert_no_native_wire()
+
+    def test_non_adjacent_response_reuse_cannot_supply_the_budget(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        for tag in ('first', 'second', 'first'):
+            usage = self.append_pending_usage(4000, response_id=tag)
+            self.append_paired_report(usage)
+        request = call('prepare-if-needed', **plan)
+        self.assert_mcp_success(request)
+        status = request['structuredContent']
+        self.assertEqual(status['phase'], 'not-started')
+        self.assertEqual(status['contextAssessment']['reasons'], ['native-window-counters-unconfirmed'])
+        self.assertNotIn('pairedUsageBinding', status['contextAssessment'])
+        self.assert_no_native_wire()
 
     def test_distinct_counter_origins_need_consecutive_matching_increments(self):
         plan = self.conditional_plan()

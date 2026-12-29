@@ -174,7 +174,7 @@ function watchTurn(source, io, claimed) {
   return observeSource(source, io, claimed);
 }
 
-function observeSource(source, io, claimed, keep, invalidated = new AbortController()) {
+function observeSource(source, io, claimed, keep, invalidated = new AbortController(), connection) {
   const {taskId, sessionId, turnId, timeoutMs, signal: cancelled} = source;
   const key = {taskId, sessionId, turnId};
   // A listener cannot reconstruct the dispatch basis from the state it
@@ -235,6 +235,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
     const window = {used, size};
     let retained;
     const decision = await decide(key, io, window, until, invalidated, cancelled, {
+      connection,
       stay(record) { retained = record; },
     });
     if (keep && decision.state === 'stay') {
@@ -287,15 +288,23 @@ async function decide(source, io, window, until, invalidated, cancelled, observa
 // under the original deadline. Do not retry a business effect or undo a grant.
 async function observedTransfer(source, io, window, deadline, current, invalidated, cancelled, observation) {
   const signal = AbortSignal.any([deadline, invalidated.signal, ...(cancelled ? [cancelled] : [])]);
-  let attempted;
+  let attempted, released = false;
+  // A previous load attests one connection. Keep checking it across
+  // asynchronous reads, commits and transport queues until a verified exit.
+  const active = () => {
+    if (!released && observation.connection && !observation.connection.live()) invalidated.abort();
+    return current() && !signal.aborted;
+  };
   try {
-    const result = await transfer(source, io, window, {signal, current, observation,
+    const result = await transfer(source, io, window, {signal, current: active, observation,
+      confirmExit: () => { released = true; },
       invalidate: () => invalidated.abort(), remember: next => { attempted = next; }});
-    check(!signal.aborted && current(), 'source-or-request-changed');
+    check(active(), 'source-or-request-changed');
     return result;
   } finally {
     // Cancellation ends all business work. Only reconciliation of a possibly
     // committed version may use the rest of the original time allowance.
+    active();
     if (signal.aborted && attempted?.transfer && current() && count(attempted.revision + 1)) {
       const actual = await io.read({signal: deadline});
       if (current() && same(actual, attempted)) {
@@ -309,7 +318,7 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
   }
 }
 
-async function transfer(source, io, window, {signal, current, invalidate, remember, observation}) {
+async function transfer(source, io, window, {signal, current, invalidate, remember, observation, confirmExit}) {
   const {sessionId: sourceId} = source;
   const matchesSource = proof => proof?.taskId === source.taskId &&
     proof.sourceId === sourceId && proof.turnId === source.turnId;
@@ -381,6 +390,7 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
       transfer: {...record.transfer, ...change, phase}};
     remember(next);
     const options = {signal};
+    if (observation.connection) options.sourceCurrent = current;
     // Only a direct read by the local writer can see this preview. Keep it
     // out of generic options logs and copies, and drop it on settlement.
     if (receiverMessages) Object.defineProperty(options, 'receiverMessages', {
@@ -497,10 +507,13 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   const first = await prompt('next');
   await move('releasing', receiverId, {first});
   ensure();
-  const release = await io.release({sourceId, receiverId, signal, record: structuredClone(record)});
+  const release = await io.release({sourceId, receiverId, signal, record: structuredClone(record),
+    ...(observation.connection ? {connectionId: observation.connection.id, sourceCurrent: current} : {})});
   check(matchesSource(release) && release.stopped === true && release.receiverId === receiverId &&
+    (!observation.connection || release.connectionId === observation.connection.id) &&
     release.revision === record.revision && release.transferId === record.transfer.id &&
     text(release.evidence), 'source-still-needed');
+  confirmExit();
   await move('continuing', receiverId, {released: release.evidence});
   const after = await prompt('after');
   await move('continued', receiverId, {after});
@@ -579,8 +592,15 @@ async function recoverSource(origin, old, fresh, prior, io, cancelled) {
   const settings = selected(origin.session);
   check(settings.sessionId === key.sessionId, 'source-changed');
   const connectionId = fresh.connectionId;
-  const connected = () => fresh.connectionId === connectionId && fresh.cwd === origin.cwd &&
-    fresh.version === origin.version;
+  const connected = () => {
+    if (invalidated.signal.aborted) return false;
+    try {
+      if (fresh.connectionId === connectionId && fresh.cwd === origin.cwd &&
+          fresh.version === origin.version) return !invalidated.signal.aborted;
+    } catch { /* An unreadable connection cannot prove continuing ownership. */ }
+    invalidated.abort();
+    return false;
+  };
   return withinWindow(until, async (deadline, current) => {
     const signal = AbortSignal.any([deadline, invalidated.signal, cancelled]);
     const active = () => current() && !signal.aborted && connected();
@@ -622,7 +642,7 @@ async function recoverSource(origin, old, fresh, prior, io, cancelled) {
     check(text(after.capacityRef), 'current-capacity-required');
     // The confirmed revision guards against rollback. The answer's record
     // still identifies the originals already covered by the last estimate.
-    return {connected, confirmed:record, reconnect:{connectionId, previousConnectionId:origin.connectionId,
+    return {connection:{id:connectionId, live:connected}, confirmed:record, reconnect:{connectionId, previousConnectionId:origin.connectionId,
       revision:record.revision, lineageRef:after.lineageRef, unanswered,
       before:before.evidence, after:after.evidence, capacityRef:after.capacityRef}};
   }, true);
@@ -655,7 +675,8 @@ function sourceTurn(source, client, io) {
 
   async function register({request}, before, signal, prior, inputReview) {
     const {turnId} = request;
-    const live = () => !signal?.aborted && (!prior || performance.now() < prior.until);
+    const live = () => !signal?.aborted && (!prior || performance.now() < prior.until) &&
+      (!prior?.connection || prior.connection.live());
     check(live() && count(before.revision) && count(before.revision + 1), 'unconfirmed-source');
     checkLimit(before, true);
     const sourceRequest = {...request};
@@ -673,7 +694,8 @@ function sourceTurn(source, client, io) {
     }
     const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest, budget};
     turns.add(turnId);
-    check(await io.compareAndSet(structuredClone(before), structuredClone(claimed), {signal}) === true &&
+    check(await io.compareAndSet(structuredClone(before), structuredClone(claimed),
+      {signal, ...(prior?.connection ? {sourceCurrent: live} : {})}) === true &&
       live(), 'ownership-unresolved');
     return claimed;
   }
@@ -685,7 +707,8 @@ function sourceTurn(source, client, io) {
     const {turnId, sourceRequest} = claimed;
     const observer = observeSource({taskId, sessionId, turnId, timeoutMs, sourceRequest, signal: cancelled,
       captureAnswer: !!origin && !prior && origin.connectionId === client.connectionId},
-      io, claimed, snapshot => { previous = {...snapshot, connected:prior?.connected}; }, prior?.invalidated);
+      io, claimed, snapshot => { previous = {...snapshot, connection:prior?.connection}; },
+      prior?.invalidated, prior?.connection);
     // Check after reservation cleanup and observer setup. The client must
     // use this revision in its local writer fence at the actual wire send.
     const sourceGuard = {taskId, sourceId: sessionId, turnId, revision: claimed.revision,
@@ -696,7 +719,7 @@ function sourceTurn(source, client, io) {
     check(same(claimed, live) && !signal?.aborted &&
       (!prior || performance.now() < prior.until), 'ownership-unresolved');
     const ready = () => !signal?.aborted && (!prior || performance.now() < prior.until) &&
-      (!prior?.connected || prior.connected());
+      (!prior?.connection || prior.connection.live());
     const result = await dispatch(client, msg, claimed, ready, {signal, sourceGuard, onUpdate(event) {
       observer.update(event);
       onUpdate?.(event);
@@ -730,7 +753,7 @@ function sourceTurn(source, client, io) {
       active = AbortSignal.any([signal, prior.cancelled].filter(Boolean));
       const receipt = await recoverSource(origin, client, fresh, prior, io, active);
       check(!active.aborted && !prior.invalidated.signal.aborted && performance.now() < prior.until &&
-        receipt.connected(), 'source-or-request-changed');
+        receipt.connection.live(), 'source-or-request-changed');
       client = fresh;
       previous = {...prior, ...receipt, cancelled:active};
       return {state:'restored'};
@@ -754,9 +777,10 @@ function sourceTurn(source, client, io) {
         previous === prior, 'unconfirmed-source');
       previous = undefined;
       active = AbortSignal.any([cancelled, signal].filter(Boolean));
-      check(!prior.connected || prior.connected(), 'source-changed');
+      check(!prior.connection || prior.connection.live(), 'source-changed');
       let ready;
       const pending = {
+        connection: prior.connection,
         request: data.request,
         ended, estimate: prior.estimate,
         verify(record) {

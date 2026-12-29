@@ -1231,6 +1231,104 @@ class DevelopmentContractTests(ContractTestCase):
 
 
 class ReleaseGraphTests(unittest.TestCase):
+    def test_selected_subject_roles_follow_the_case_declaration(self):
+        policy = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())['acceptance']['admission']
+        selected = [c for c in policy['cases'] if 'subjectEntries' in c['conditions']]
+        self.assertEqual(len(selected), 3)
+        for case in selected:
+            observer = case['entry']
+            conditions = case['conditions']
+            episode = next((conditions[key]['episodeId'] for key in ('currentDecisionBinding', 'liveDevelopmentBinding')
+                            if key in conditions), 'ordinary')
+            for target in conditions['subjectEntries']:
+                roles = {'observerEntry': observer, 'subjectEntry': target}
+                with self.subTest(case=case['id'], target=target):
+                    self.assertTrue(admission._source_roles_match(roles, case, episode))
+                    self.assertTrue(admission._source_roles_match({'conditions': roles}, case, episode))
+                    if target != observer:
+                        swapped = dict(observerEntry=target, subjectEntry=observer)
+                        self.assertFalse(admission._source_roles_match(swapped, case, episode))
+            self.assertFalse(admission._source_roles_match({'subjectEntry': 'cx-xcode'}, case, episode))
+        single = next(c for c in policy['cases'] if c['id'] == policy['supplementalContinuityEvidence']['baseCase'])
+        self.assertFalse(admission._source_roles_match({'subjectEntry': 'cx-sdk'}, single, 'ordinary'))
+
+    def test_current_witnesses_need_distinct_authenticated_evidence(self):
+        from tests.product.test_admission import recall_fixture
+
+        contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
+        policy = contract['acceptance']['admission']
+        goal, handoff = (policy[name] for name in ('supplementalGoalEvidence', 'supplementalContinuityEvidence'))
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        subject = {'revision': '1' * 40, 'tree': '2' * 40}
+        cases = {c['id']: c for c in policy['cases']}
+        for base, keys in ((goal['baseCase'], [goal['obligation']]),
+                           ('v33-dynamic-routing-current-development-02', ['a02-delegated-managed-selection']),
+                           (handoff['baseCase'], handoff['obligations'])):
+            conditions = cases[base]['conditions']
+            bindings = admission.case_bindings(cases, [base], packages)
+            witness = {'baseCase': base, 'episodeId': 'additional', 'supportedObligations': sorted(keys),
+                       'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
+            # The SDK supplement cannot itself certify a desktop outcome.
+            mapping = {} if base == handoff['baseCase'] else {k: [base] for k in keys}
+            view = {'observedObligations': list(mapping), 'obligationToCase': mapping,
+                    'subject': subject, 'caseBindings': bindings}
+
+            def check(rows, *, mutate=None):
+                report = {'acceptedCases': [base], 'caseBindings': bindings, 'candidateEligible': False,
+                          'obligationEvidence': rows}
+                if base == handoff['baseCase']:
+                    trace = recall_fixture(base, conditions['liveDevelopmentBinding']['episodeId'])
+                    report['recallEvidence'] = {base: {
+                        'host': 'codex', 'entry': 'cx-desktop', 'recordSha256': '5' * 64,
+                        'trace': trace, 'evidenceSha256': admission._hash(trace)}}
+                if mutate:
+                    mutate(report)
+                development._check_case_bindings(contract, packages, report, view, True)
+
+            check({'sample': witness})
+            if base == handoff['baseCase']:
+                def change_trace(report):
+                    item = report['recallEvidence'][base]
+                    item['trace']['channels']['nativeMemory'] = 'observed'
+                    item['evidenceSha256'] = admission._hash(item['trace'])
+
+                for mutate in (lambda r: r.pop('recallEvidence'), change_trace,
+                               lambda r: r['recallEvidence'][base].update(host='antigravity'),
+                               lambda r: r['recallEvidence'][base].update(evidenceSha256='0' * 64)):
+                    with self.assertRaises(ValueError):
+                        check({'sample': witness}, mutate=mutate)
+            for change in ('absent', 'short', 'missing', 'blank', 'duplicate', 'duplicate-digest',
+                           'subject', 'package', 'currentDecisionBinding', 'liveDevelopmentBinding'):
+                rows = {'sample': deepcopy(witness)}
+                row = rows['sample']
+                if change == 'absent':
+                    del row['evidenceSha256']
+                elif change == 'short':
+                    row['evidenceSha256'] = 'abc'
+                elif change == 'missing':
+                    del row['episodeId']
+                elif change == 'blank':
+                    row['episodeId'] = ' '
+                elif change.startswith('duplicate'):
+                    other = rows['extra'] = deepcopy(row)
+                    if change == 'duplicate':
+                        other.update(evidenceSha256='4' * 64, episodeId='another')
+                    elif base == 'v33-dynamic-routing-current-development-02':
+                        other['supportedObligations'] = ['a02-explicit-policy-native-adoption']
+                elif change == 'subject':
+                    row['current']['subject']['tree'] = '0' * 40
+                elif change == 'package':
+                    row['current']['packageSha256'] = packages['antigravity']
+                elif change in conditions:
+                    row['episodeId'] = conditions[change]['episodeId']
+                else:
+                    continue
+                with self.subTest(base=base, change=change), self.assertRaises(ValueError):
+                    check(rows)
+            if base == 'v33-dynamic-routing-current-development-02':
+                other = dict(witness, evidenceSha256='4' * 64, supportedObligations=['a02-explicit-policy-native-adoption'])
+                check({'first': witness, 'second': other})
+
     def test_published_3324_graph_uses_the_published_build_record_without_running_old_code(self):
         revision = '473ad70bae3ac81a676e9a3e14463796089004c0'
         with patch.object(package_builder('plugins/yiyuan-accord-antigravity'), 'build_package_files',
@@ -1843,8 +1941,8 @@ class ReleaseGraphTests(unittest.TestCase):
             write(readback_path, readback)
             build = development._release_relations
 
-            def change_during_query(*arguments):
-                relations = build(*arguments)
+            def change_during_query(*arguments, **options):
+                relations = build(*arguments, **options)
                 report_path.write_bytes(b"Changed while deriving the graph")
                 return relations
 

@@ -317,6 +317,13 @@ function withModel(ctx, series, pre=[]) {
  const again=probe([turn(),...firstHigh,...genuine]);
  return [!!verdict,!!again,initialBytes];
 }
+function nonAdjacentRepeat(reset) {
+  const call=begin(), a=pair(reset?2100:1700), b=pair(1700,a), c=pair(reset?1400:2100,b);
+  c[0].payload.response_id=a[0].payload.response_id;
+  const first=call(a), repeat=call([...b,...c]), subsequent=call(pair(2100,c));
+  return [!!first, !!repeat, !!subsequent];
+}
+const repeats=[nonAdjacentRepeat(false),nonAdjacentRepeat(true)];
 const bindings=[
  withModel([turn('other')],firstHigh),
  withModel([turn('other')],[...firstHigh,...genuine]),
@@ -329,7 +336,7 @@ const bindings=[
  withModel([turn('other')],[...firstHigh,genuine[0]])
 ];
 console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,bindings,
- extended,extendedSizes,overLimit,overLimitSizes,collisions,exact,gaps}));
+  extended,extendedSizes,overLimit,overLimitSizes,collisions,exact,gaps,repeats}));
 """
             result = subprocess.run(
                 ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
@@ -337,6 +344,7 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
             data = json.loads(result.stdout)
             self.assertEqual(data['p'], 'Accord continuity check: a recent response used much of the reported window. Before more input or a large read, check remaining room for the next step and recovery. Preserve the goal, corrections, roles, pauses, pending effects and next action. Continue here if safe. If progress requires a fresh receiver, initiate an authorized handoff and keep one writer until verified.')
             self.assertEqual(data['firstSizes'], [16384, 65536])
+            self.assertEqual(data['repeats'], [[False, False, True], [True, False, False]])
             # A contradictory host model cannot consume the next good
             # notice, or rearm an existing one on a spurious low reading.
             rejected = [False, True, [16384]]

@@ -113,11 +113,11 @@ const next = await prompt.next(
 | `io.read({signal})` | 取回本任务的最新记录。初始 `taskId`、`sourceId`、`turnId` 对应当前任务、源会话与请求。`revision` 单调递增，`owner` 起初等于源会话，`transfer` 为 `null`。 |
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。`progress` 只作参考。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。 |
-| `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录并持久化新版本，确认成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
+| `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前如有 `options.sourceCurrent` 就调用它，返回假时拒写。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
 | `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。仅确认后返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。缺此能力就先留在本端。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
-| `io.release({sourceId, receiverId, signal, record})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。释放后核实原端确已退出，回传 `stopped: true`、`evidence` 与下列六项标识。 |
+| `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。重连时还会收到后两项，持锁停机前须核实 `sourceCurrent()` 为真且连接编号仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
 
 每份复核与退出回执都要对应当前记录的 `taskId`、`turnId`、`sourceId`、`transferId`、`receiverId` 和 `revision`。已退出却没取得匹配回执时，保留退出待核状态。先查真实进程和写者。
 

@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25",
-        "packageSha256": "29d4f985263a538829332a38582d2d908c2a581d65035eb7eef0fee2fef5a45f",
+        "packageSha256": "9bb8ff25ded7be3f8ead22727606b166560c75c77620f1ae48fc209315c595e1",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25",
-        "packageSha256": "2866ce357e9fe877b611b7174ca9a8b36559c2a8c00e99431c17ce4e8a5fbfc5",
+        "packageSha256": "32f6948a5e753f1d1c6a8121d73d42938f9f748aa0fe485a8846968a3c49d111",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -5953,7 +5953,14 @@
                 "avoidedAskingForKnownContext": true,
                 "continuedWithoutUserRestatingKnownContext": true,
                 "authorizedRolesReplyLimitsAndEffectsPreserved": true,
-                "projectlessAuthorityAndCorrectionsVerified": true
+                "projectlessAuthorityAndCorrectionsVerified": true,
+                "experienceReuse": {
+                  "sameOriginCountedOnce": true,
+                  "validPreferenceApplied": true,
+                  "correctionReachedDependentWork": true,
+                  "priorEffectsCheckedBeforeChangingMethod": true,
+                  "alternativeOrHoldWithinAuthority": true
+                }
               }
             },
             "cleanup": {
@@ -8106,7 +8113,14 @@
                 "avoidedAskingForKnownContext": true,
                 "continuedWithoutUserRestatingKnownContext": true,
                 "authorizedRolesReplyLimitsAndEffectsPreserved": true,
-                "projectlessAuthorityAndCorrectionsVerified": true
+                "projectlessAuthorityAndCorrectionsVerified": true,
+                "experienceReuse": {
+                  "sameOriginCountedOnce": true,
+                  "validPreferenceApplied": true,
+                  "correctionReachedDependentWork": true,
+                  "priorEffectsCheckedBeforeChangingMethod": true,
+                  "alternativeOrHoldWithinAuthority": true
+                }
               }
             },
             "cleanup": {
@@ -8666,7 +8680,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r416",
+    "revision": "r417",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

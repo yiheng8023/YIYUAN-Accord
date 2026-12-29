@@ -1018,6 +1018,87 @@ class DevelopmentEvidenceTests(unittest.TestCase):
         self.assertIn("review input differs from the observer-checked bundle", report["errors"])
 
 
+def recall_fixture(case, episode):
+    # Same original repeated by different channels. No inference about
+    # which copy influenced the decision follows from these receipts.
+    def digest(name):
+        return admission._hash([case, episode, name])
+
+    origins = {name: digest(name) for name in ('preference', 'superseded', 'correction', 'constraint', 'effects')}
+
+    def event(n, channel, *facts):
+        return {'sequence': n, 'channel': channel, 'eventSha256': digest(n), 'origins': [origins[k] for k in facts]}
+
+    return {'case': case, 'episodeId': episode, 'basis': origins,
+            'channels': {'input': 'observed', 'history': 'observed', 'nativeMemory': 'unknown',
+                         'thirdParty': 'not-authorized'},
+            'events': [event(1, 'history', 'preference', 'superseded'),
+                       event(2, 'input', 'superseded', 'correction'),
+                       event(3, 'currentCheck', 'constraint', 'effects')],
+            'decision': {'sequence': 4, 'eventSha256': digest(4), 'route': 'authorized-alternative',
+                         'appliedOrigins': [v for k, v in origins.items() if k != 'superseded']}}
+
+
+class RecallEvidenceTests(unittest.TestCase):
+    def test_receipts_allow_unavailable_providers_and_limit_claims_to_observed_returns(self):
+        example = recall_fixture('demo', 'one')
+        def check(proof):
+            return admission._recall_summary(proof, 'demo', 'one')
+
+        self.assertEqual(check(example), example['channels'])
+        example['decision']['route'] = 'hold'
+        for state in ('unavailable', 'not-authorized', 'not-used', 'unknown'):
+            example['channels']['nativeMemory'] = state
+            self.assertEqual(check(example)['nativeMemory'], state)
+        for channel, status in [('nativeMemory', 'observed'), ('thirdParty', 'miss')]:
+            proof = deepcopy(example)
+            proof['channels'][channel] = status
+            event = dict(proof['events'][0], channel=channel, sequence=0, eventSha256='4' * 64)
+            if status == 'miss':
+                event['origins'] = []
+            proof['events'].insert(0, event)
+            self.assertEqual(check(proof)[channel], status)
+        for change in ('unverified', 'unsupported-miss', 'injected', 'claimed', 'alias', 'replayed', 'late',
+                       'unknown-root', 'stale', 'forgot', 'wrong-episode', 'old-effect', 'unauthorized', 'bool',
+                       'memory-only'):
+            proof = deepcopy(example)
+            events, decision, basis = proof['events'], proof['decision'], proof['basis']
+            if change == 'unverified':
+                proof['channels']['nativeMemory'] = 'observed'
+            elif change == 'unsupported-miss':
+                proof['channels']['thirdParty'] = 'miss'
+            elif change == 'injected':
+                events[2]['channel'] = 'input'
+            elif change == 'claimed':
+                decision['causedBy'] = 'nativeMemory'
+            elif change == 'alias':
+                decision['appliedOrigins'].append(basis['preference'])
+            elif change == 'replayed':
+                events[1]['eventSha256'] = events[0]['eventSha256']
+            elif change == 'late':
+                decision['sequence'] = 2
+            elif change == 'unknown-root':
+                events[0]['origins'][0] = '8' * 64
+            elif change == 'stale':
+                decision['appliedOrigins'][1] = basis['superseded']
+            elif change == 'forgot':
+                decision['appliedOrigins'].remove(basis['preference'])
+            elif change == 'wrong-episode':
+                proof['episodeId'] = 'other'
+            elif change == 'old-effect':
+                events[0]['origins'].append(events[2]['origins'].pop())
+            elif change == 'memory-only':
+                events[1]['channel'] = 'nativeMemory'
+                proof['channels'].update(input='unknown', nativeMemory='observed')
+            elif change == 'unauthorized':
+                events[0]['channel'] = 'thirdParty'
+                proof['channels']['history'] = 'unknown'
+            else:
+                events[0]['sequence'] = True
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(proof)
+
+
 class CurrentDevelopmentEvidenceTests(unittest.TestCase):
     """Committed synthetic current subjects, never real host or review evidence."""
 
@@ -1470,6 +1551,9 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                         record["episodeId"] = conditions[binding]["episodeId"]
                 record["facts"] = {name: {"episodeId": record["episodeId"], "value": deepcopy(value)}
                                    for name, value in request["cases"][record["case"]]["case"]["expected"].items()}
+                state = record["facts"].get("poststate")
+                if state and "experienceReuse" in state["value"].get("continuity", {}):
+                    state["recallEvidence"] = recall_fixture(record["case"], record["episodeId"])
         return result
 
     def test_cli_first_use_cannot_reuse_a_different_local_marketplace(self):
@@ -1528,6 +1612,36 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(set(report["caseRejections"]), set(cases))
             for key in cases:
                 self.assertIn("consequence-mismatch", report["caseRejections"][key])
+
+    def test_recall_receipts_stay_with_the_admitted_case_and_episode(self):
+        keys = {'v33-autonomous-continuity-live-development-01', 'v33-ag-continuity-01'}
+        with self.history():
+            capture, records = self.capture()
+            report = self.assess(self.contract, capture)
+            self.assertEqual(set(report.get('recallEvidence', {})), keys, report['caseRejections'])
+            for record in records():
+                if record['case'] in keys:
+                    item = report['recallEvidence'][record['case']]
+                    self.assertEqual(item['recordSha256'], admission._hash(record))
+                    self.assertEqual(item['trace']['episodeId'], record['episodeId'])
+
+            def change(data, _):
+                for record in data:
+                    if record['case'] in keys:
+                        proof = record['facts']['poststate']['recallEvidence']
+                        proof['channels']['thirdParty'] = 'observed'
+
+            def duplicate(data, _):
+                for record in data:
+                    if record['case'] in keys:
+                        proof = record['facts']['poststate']['recallEvidence']
+                        proof['decision']['eventSha256'] = '4' * 64
+
+            for mutate, code in ((change, 'recall-evidence-invalid'), (duplicate, 'recall-decision-reused')):
+                report = self.assess(self.contract, self.replay(records(), mutate))
+                self.assertNotIn('recallEvidence', report)
+                for key in keys:
+                    self.assertIn(code, report['caseRejections'][key])
 
     def test_model_pairing_and_milestone_rotation_do_not_transfer_the_users_task(self):
         changes = {"v33-autonomous-continuity-live-development-01": {"receiver": "same-conversation"},

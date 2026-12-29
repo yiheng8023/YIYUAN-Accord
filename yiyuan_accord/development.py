@@ -19,7 +19,7 @@ from .guardrails import check_generated_projection, projection_package
 from .obligation_evidence import supplement_basis, _supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
-                        _PREVIOUS_CONTINUITY_POLICY, _hash,
+                        _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _recall_summary, _requires_recall,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1005,6 +1005,24 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             or pinned and any(view.get("caseBindings") != accepted for view in (admission, readback))
             or admission["candidateEligible"] and {v["host"] for v in accepted.values()} != packages.keys()):
         raise ValueError("observed case differs from its declared host, entry or package")
+    traces = admission.get("recallEvidence", {})
+    required = {k for k in accepted if _requires_recall(cases[k])}
+    if not isinstance(traces, dict) or traces.keys() != required:
+        raise ValueError("recall receipts differ from the admitted transfer cases")
+    decisions = set()
+    for key, item in traces.items():
+        if (not isinstance(item, dict) or set(item) != {"host", "entry", "recordSha256", "evidenceSha256", "trace"}
+                or any(item[k] != accepted[key][k] for k in ("host", "entry"))
+                or not _graph_digest(item["recordSha256"]) or not isinstance(item["trace"], dict)
+                or item["evidenceSha256"] != _hash(item["trace"])):
+            raise ValueError("invalid recall receipt identity")
+        trace = item["trace"]
+        episode = trace.get("episodeId")
+        _recall_summary(trace, key, episode)
+        delivery = trace["decision"]["eventSha256"]
+        if not _episode_matches(cases[key]["conditions"], episode) or delivery in decisions:
+            raise ValueError("recall decision belongs to a different execution")
+        decisions.add(delivery)
     criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
     mapping = readback.get("obligationToCase")
     if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
@@ -1056,26 +1074,38 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     extra = admission.get("obligationEvidence", {})
     standalone = []
     reported = {}
-    episodes = set()
+    episodes, witnesses, obligations = set(), set(), set()
     for row in extra.values():
         if "baseCase" not in row:
             standalone.append(row)
-        elif "evidenceKind" in row or row["baseCase"] not in accepted:
+            continue
+        if "evidenceKind" in row or row["baseCase"] not in accepted:
             raise ValueError("invalid supplementary base")
-        elif published_3324:
-            base = row["baseCase"]
-            _supplement_basis(contract, cases[base], row["supportedObligations"], _PREVIOUS_CONTINUITY_POLICY)
-            if (row["current"]["subject"] != readback["subject"]
-                    or row["current"]["packageSha256"] != accepted[base]["packageSha256"]
-                    or not _text(row["episodeId"]) or not _graph_digest(row["evidenceSha256"])
-                    or row["episodeId"] in episodes
-                    or row["episodeId"] == facts.get(base, {}).get("original", {}).get("episodeId")):
-                raise ValueError("historical supplement lacks a distinct execution")
-            episodes.add(row["episodeId"])
-            for key in row["supportedObligations"]:
-                reported.setdefault(key, set()).add(base)
+        base = row["baseCase"]
+        keys, current = row.get("supportedObligations"), row.get("current")
+        if published_3324:
+            _supplement_basis(contract, cases[base], keys, _PREVIOUS_CONTINUITY_POLICY)
         else:
-            supplement_basis(contract, cases[row["baseCase"]], row.get("supportedObligations"))
+            supplement_basis(contract, cases[base], keys)
+        episode, digest = row.get("episodeId"), row.get("evidenceSha256")
+        declared = cases[base]["conditions"]
+        original = facts.get(base, {}).get("original", {})
+        # A report retains the digest and supported obligations, but not
+        # operation IDs. Two distinct operations can share an episode.
+        if (not isinstance(current, dict) or current.get("subject") != readback["subject"]
+                or current.get("packageSha256") != accepted[base]["packageSha256"]
+                or not _text(episode) or not _graph_digest(digest) or digest in witnesses
+                or digest == original.get("recordSha256") or obligations.intersection(keys)
+                or episode == original.get("episodeId") or published_3324 and episode in episodes
+                or any(episode == declared.get(k, {}).get("episodeId")
+                       for k in ("currentDecisionBinding", "liveDevelopmentBinding"))):
+            raise ValueError("supplement lacks a distinct execution on this subject")
+        witnesses.add(digest)
+        obligations.update(keys)
+        if published_3324:
+            episodes.add(episode)
+            for key in keys:
+                reported.setdefault(key, set()).add(base)
     if standalone:
         rule = _INDEPENDENT_OBLIGATION_POLICY
         declared = _entry_selection(policy, entries, surfaces.get("modeCatalog"))
@@ -1270,6 +1300,12 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         state = ("accepted" if key in accepted else "not-admitted") if admission else "unobserved"
         props = {"state": state}
         refs = [report_ref("acceptedCases")] if admission else []
+        if admission and key in admission.get("recallEvidence", {}):
+            item = admission["recallEvidence"][key]
+            props["recallEvidence"] = {"channels": item["trace"]["channels"],
+                                       "route": item["trace"]["decision"]["route"],
+                                       "recordSha256": item["recordSha256"], "evidenceSha256": item["evidenceSha256"]}
+            refs.append(report_ref(f"recallEvidence/{key}"))
         for section in ("currentApplicability", "currentParentApplicability"):
             if admission and key in admission.get(section, {}):
                 item = admission[section][key]

@@ -7728,9 +7728,14 @@ function toolNotice(value) {
 
 // A usage sample cannot override the model selected by the host. Only
 // consult declarations already in this read, within the same generation.
-function toolModelMatches(rows, before, binding, model) {
+function toolUsageMatches(rows, before, binding, model, responseId, pendingId) {
   for (let i = before - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
+    // Checking only the preceding pair misses A, B, A. Inspect the same
+    // bounded rows used for the model, without an extra transcript read.
+    if (line?.type === 'token_usage_record' &&
+        (p?.response_id === responseId || pendingId && p?.response_id === pendingId) &&
+        nativeRootUsage(line, binding, binding.turnId, model)) return false;
     if (line?.type === 'turn_context') {
       return p?.turn_id === binding.turnId && inputOwnerMatches(line, binding.sessionId, binding.turnId) &&
         (!Object.hasOwn(p, 'model') || p.model === model);
@@ -7796,7 +7801,7 @@ function toolWindowTransition(rows, binding, previous, now) {
         return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
       }
       if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window) ||
-          !toolModelMatches(rows, i, binding, p.model)) return null;
+          !toolUsageMatches(rows, i, binding, p.model, p.response_id, pending?.response_id)) return null;
       const transition = {ordinal: report.ordinal, high};
       // Even when both totals coincide, a visible preceding pair can
       // contradict this transition. Check before consuming or rearming it.
@@ -8336,6 +8341,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   let targetContext = null;
   let latestToken = null;
   let typedUsage = null;
+  const responseIds = new Set();
   let requiresUsageModel = false;
   let diagnosticPair = null;
   let requiresPairedUsage = Boolean(capacitySourceCursor || options.compactHook);
@@ -8409,6 +8415,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       currentModel = payload.model;
       currentCwd = payload.cwd;
       currentRoot = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn;
+      responseIds.clear();
       requiresUsageModel = false;
       diagnosticPair = null;
       latestToken = null;
@@ -8453,6 +8460,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (payloadType === 'context_compacted' || responseType === 'context_compaction' ||
         line.type === 'compacted' || completed) {
+      responseIds.clear();
       diagnosticPair = null;
       const rebuiltAt = completed && rebuildPending && latestToken && Date.parse(line.timestamp) <= now
         ? rebuiltSampleOffset(contextRows, index, binding, line) : null;
@@ -8480,6 +8488,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     if (payloadType === 'model_rerouted') {
       if (!executionIdsMatch(event, binding.sessionId, currentTurn, currentRoot)) continue;
+      responseIds.clear();
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
@@ -8514,6 +8523,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       typedUsage = owned && (!requiresUsageModel || line.payload.model === currentModel)
         ? {at, spanStart, offset: row.offset, usage: line.payload.usage, responseId: line.payload.response_id,
           threadCounts: line.payload.thread_token_usage, binding: row.offset + ':' + sha256(row.bytes)} : null;
+      if (typedUsage) {
+        if (responseIds.has(typedUsage.responseId)) typedUsage.repeated = true;
+        responseIds.add(typedUsage.responseId);
+      }
       if (!typedUsage) {
         // Quarantine a fresh baseline only across a known, same-root model
         // conflict. It may describe the past after the active model returns.
@@ -8582,7 +8595,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // A model conflict can quarantine the last pair. Keep its counters as
     // a check against repeats and lost detail when this model returns.
     const predecessor = latestToken ?? diagnosticPair;
-    const counters = responseUsage && completeCounts(info.total_token_usage) ? {
+    const counters = responseUsage?.repeated ? {counterBasis: 'unconfirmed'} :
+      responseUsage && completeCounts(info.total_token_usage) ? {
       counterBasis: counterBasis(predecessor, responseUsage, info.total_token_usage, window),
       responseId: responseUsage.responseId, threadCounts: responseUsage.threadCounts,
       reported: info.total_token_usage, usageBinding: responseUsage.binding}
@@ -8602,6 +8616,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   if (targetContext.model !== binding.model || currentModel !== binding.model) return empty('turn-model-mismatch');
   if (rebuildPending || openCompactions.size) return empty('compaction-in-progress');
   if (openInputs.size) return empty('user-input-in-progress');
+  if (typedUsage?.repeated) return {...empty('native-window-counters-unconfirmed'), counterBasis: 'unconfirmed'};
   // A cursor-backed diagnostic may still show the paired report. Its caller
   // keeps the input range failure and forbids source release.
   if (missingTurnPrefix && !capacitySourceCursor && (latestToken || typedUsage || options.compactHook)) {

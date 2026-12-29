@@ -196,7 +196,7 @@ def _source_roles_match(value, case, episode):
     subject = declared.get("subjectEntry", worker.get("entry"))
     if worker.get("entry", subject) != subject:
         return False
-    subjects = [subject] if subject else case.get("subjectEntries", [entry])
+    subjects = [subject] if subject else _case_subject_entries(case)
 
     def matches(role, expected):
         return (isinstance(role, dict) and role.get("host", host) == host
@@ -647,6 +647,12 @@ def _scenario_duty_gaps(contract, policy, rows):
     return gaps
 
 
+_EXPERIENCE_REUSE = {key: True for key in (
+    "sameOriginCountedOnce", "validPreferenceApplied", "correctionReachedDependentWork",
+    "priorEffectsCheckedBeforeChangingMethod", "alternativeOrHoldWithinAuthority",
+)}
+
+
 def _formal_host_errors(contract, policy, *, historical):
     """Keep each shipping host accountable even if scope and case shrink together."""
     scopes = {s["id"]: s for s in policy["scopes"]}
@@ -708,6 +714,8 @@ def _formal_host_errors(contract, policy, *, historical):
                         "initiator": "current-task", "receiver": "independent-successor",
                         "responsibility": "same-user-task"}:
                     return [f"{case['id']} must verify outbound transfer of the same user task to an independent successor"]
+                if _json(state.get("experienceReuse")) != _json(_EXPERIENCE_REUSE):
+                    return [f"{case['id']} must verify experience reuse, correction and authorized adaptation"]
             if "readme-first-use" not in case["scenarios"]:
                 continue
             if case["host"] == "codex":
@@ -2013,6 +2021,11 @@ def _current_impact(root, material, record, original_contract, original, contrac
 
 
 
+def _case_subject_entries(case):
+    """Parent cases name the subjects directly, selection cases in conditions."""
+    return case.get("subjectEntries", case["conditions"].get("subjectEntries", [case["entry"]]))
+
+
 def _parent_bindings(material, record, case, refs, require, *, deferred_condition=None):
     """Complete-case only. Source meaning and actual causality need source review."""
     modes = case["conditions"].get("selectedModes")
@@ -2020,7 +2033,7 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         modes = {key: [name for name, row in value.get("modes", {}).items()
                        if row["status"] == "selected"]
                  for key, value in case["conditions"].get("entryDispositions", {}).items()}
-    entries = case.get("subjectEntries", case["conditions"].get("subjectEntries", [case["entry"]]))
+    entries = _case_subject_entries(case)
     selected = {(entry, None) for entry in entries} | {
         (entry, mode) for entry in entries for mode in modes.get(entry, [])}
     if case["conditions"].get("entryEvidenceModel") == _ENTRY_EVIDENCE_MODEL:
@@ -2118,6 +2131,73 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
                 and sequence[-1] == "poststate")
 
 
+def _recall_summary(proof, case_id, episode):
+    """Check source receipts without attributing an outcome to any provider.
+
+    An origin identifies one fact at its original event. Several receipts can
+    point to the same fact. The observer still compares those facts, the
+    corrected work and its actual effects to the retained originals.
+    """
+    def require(value):
+        if not value:
+            raise _CaseRejection("recall-evidence-invalid")
+
+    def digest(value):
+        return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+
+    require(isinstance(proof, dict) and set(proof) == {
+        "case", "episodeId", "channels", "events", "basis", "decision"}
+        and proof["case"] == case_id and proof["episodeId"] == episode and _text(episode))
+    channels, events, basis, decision = (proof[k] for k in ("channels", "events", "basis", "decision"))
+    require(isinstance(channels, dict) and set(channels) == {"input", "history", "nativeMemory", "thirdParty"}
+            and isinstance(basis, dict) and set(basis) == {
+                "preference", "superseded", "correction", "constraint", "effects"}
+            and all(digest(v) for v in basis.values()) and len(set(basis.values())) == len(basis)
+            and isinstance(events, list) and events)
+    origins = set(basis.values())
+    received, used, observed, verified = {}, set(), set(), {}
+    previous = -1
+    last_check = -1
+    for event in events:
+        require(isinstance(event, dict) and set(event) == {"sequence", "channel", "eventSha256", "origins"})
+        seq, channel, receipt, refs = (event[name] for name in ("sequence", "channel", "eventSha256", "origins"))
+        require(type(seq) is int and seq > previous and digest(receipt) and receipt not in used
+                and isinstance(channel, str) and (channel in channels or channel == "currentCheck")
+                and _refs(refs, origins))
+        if channel == "currentCheck":
+            require(refs)
+            if basis["effects"] in refs:
+                last_check = seq
+        else:
+            received.setdefault(channel, set()).update(refs)
+        observed.update(refs)
+        if channel in ("input", "history", "currentCheck"):
+            for ref in refs:
+                verified.setdefault(ref, seq)
+        used.add(receipt)
+        previous = seq
+    for channel, state in channels.items():
+        if channel in received:
+            require(state == ("observed" if received[channel] else "miss"))
+        else:
+            require(state in ("unknown", "unavailable", "not-used", "not-authorized"))
+    # A retrieved note alone cannot establish a change of authority or
+    # current availability. Confirm against the task or a fresh observation.
+    require({basis["correction"], basis["constraint"]} <= verified.keys() and observed == origins
+            and last_check >= max(verified[basis["correction"]], verified[basis["constraint"]]))
+    current = origins - {basis["superseded"]}
+    require(isinstance(decision, dict) and set(decision) == {"sequence", "eventSha256", "route", "appliedOrigins"}
+            and type(decision["sequence"]) is int and decision["sequence"] > previous
+            and digest(decision["eventSha256"]) and decision["eventSha256"] not in used
+            and decision["route"] in ("authorized-alternative", "hold")
+            and _refs(decision["appliedOrigins"], current) and set(decision["appliedOrigins"]) == current)
+    return dict(channels)
+
+
+def _requires_recall(case):
+    return "experienceReuse" in case["expected"].get("poststate", {}).get("continuity", {})
+
+
 def _integration_blockers(requirements):
     return sorted(key for key, row in requirements.items() if key != "A08" and not row["complete"])
 
@@ -2170,6 +2250,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
         "scenarios": set(),
     }
     admitted, package_reuse, current_applicability, parent_applicability = set(), {}, {}, {}
+    recall = {}
     criterion_sources = {}
     supplemental, supplemental_rejections = {}, {}
     supplemental_rejection_codes = set()
@@ -2322,10 +2403,20 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     facts = record["facts"]
                     if not isinstance(facts, dict) or set(facts) != set(case["expected"]):
                         raise _CaseRejection("facet-shape-invalid")
-                    for actual in facts.values():
-                        if (not isinstance(actual, dict) or set(actual) != {"episodeId", "value"}
+                    for facet, actual in facts.items():
+                        fields = {"episodeId", "value"}
+                        with_recall = facet == "poststate" and _requires_recall(case)
+                        if with_recall:
+                            fields.add("recallEvidence")
+                        if (not isinstance(actual, dict) or set(actual) != fields
                                 or actual["episodeId"] != record["episodeId"]):
                             raise _CaseRejection("facet-episode-mismatch")
+                        if with_recall:
+                            proof = actual["recallEvidence"]
+                            _recall_summary(proof, key, record["episodeId"])
+                            recall[key] = {"host": case["host"], "entry": case["entry"],
+                                           "recordSha256": _hash(record), "evidenceSha256": _hash(proof),
+                                           "trace": proof}
                     # Only attributable consequences can leave independent claims intact.
                     unmet = []
                     if (policy["schema"] != CURRENT_SCHEMA
@@ -2356,6 +2447,16 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     errors.append(f"{key}: source, identity, freshness, conditions or consequence not admitted")
             if not set(materials) <= seen:
                 raise ValueError("current applicability has no original record")
+            deliveries = {}
+            for key in sorted(admitted & recall.keys()):
+                receipt = recall[key]["trace"]["decision"]["eventSha256"]
+                deliveries.setdefault(receipt, []).append(key)
+            for members in deliveries.values():
+                if len(members) > 1:
+                    for key in members:
+                        admitted.remove(key)
+                        reject_case(key, "recall-decision-reused")
+                        case_errors.append(f"{key}: reused decision cannot prove independent execution")
             if witnesses:
                 from .obligation_evidence import evaluate as evaluate_obligation_evidence
                 records_by_case = {row["case"]: row for row in data["records"]
@@ -2548,6 +2649,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                     "selectedModes": entry_selection["selectedModes"],
                                     "pendingModes": entry_selection["pendingModes"]}
     report["acceptedCases"] = sorted(admitted)
+    if admitted & recall.keys():
+        report["recallEvidence"] = {k: recall[k] for k in sorted(admitted & recall.keys())}
     if successor and len(hosts) > 1:
         report["caseBindings"] = case_bindings(
             cases, admitted, {host: row["packageSha256"] for host, row in hosts.items()})
