@@ -172,8 +172,9 @@ const record=(type, payload)=>({type,payload,timestamp:time});
 const counts=n=>({input_tokens:n-1,cached_input_tokens:0,cache_write_input_tokens:0,
     output_tokens:1,reasoning_output_tokens:0,total_tokens:n});
 let id=0;
-function pair(last=2000) {
-  const usage=counts(last),total=counts(10000);
+function pair(last=2000,prior) {
+  const usage=counts(last), before=prior?.[0].payload.thread_token_usage;
+  const total=before?Object.fromEntries(Object.keys(usage).map(k=>[k,before[k]+usage[k]])):counts(10000);
   return [
     record('token_usage_record',{thread_id,session_id:thread_id,turn_id,root_turn_id:turn_id,
       response_id:'response-'+(++id),model:'test-model',usage,turn_token_usage:total,thread_token_usage:total}),
@@ -208,15 +209,16 @@ function begin(){
   return response.result.structuredContent?.hookSpecificOutput?.additionalContext ?? null;
  };
 }
-const check=begin(), p=check(pair()), firstSizes=sizes, repeat=check(pair(2200)), repeatSizes=sizes;
-const reset=check(pair(1500)), next=check(pair(2001)), notices=begin();
+const firstHigh=pair(), repeatedHigh=pair(2200,firstHigh), recovered=pair(1500,repeatedHigh);
+const check=begin(), p=check(firstHigh), firstSizes=sizes, repeat=check(repeatedHigh), repeatSizes=sizes;
+const reset=check(recovered), next=check(pair(2001,recovered)), notices=begin();
 const failed=notices([...pair(),hard()]), after=notices([]);
 function recoveryWithFailure(used,conflict=false) {
-  const call=begin(), low=pair(used);
+  const call=begin(), high=pair(), low=pair(used,high);
   if(conflict) low.at(-1).payload.info.model='other';
   const failedCall=record('event_msg',{type:'item_completed',thread_id,turn_id,
     item:{type:'McpToolCall',id:'mcp-error',status:'failed'}});
-  return [call(pair()),call([...low,failedCall]),call(pair(2200)),call([])];
+  return [call(high),call([...low,failedCall]),call(pair(2200,low)),call([])];
 }
 const recovery=[recoveryWithFailure(1500),recoveryWithFailure(1501),recoveryWithFailure(1500,true)];
 const negatives={};
@@ -247,8 +249,27 @@ for(const [label,change] of Object.entries({
 negatives.below=begin()(pair(1999));
 negatives.unknown=begin()(pair(),{},{threadId:thread_id,callId:'fake'});
 negatives.other=begin()(pair(),{cwd:require('node:path').dirname(base.cwd)});
-const progress=begin()([...pair(),clock(),record('response_item',{type:'custom_tool_call'}),
-     ...pair(2300).slice(0,1)]);
+const progress=begin()([...firstHigh,clock(),record('response_item',{type:'custom_tool_call'}),
+     ...pair(2300,firstHigh).slice(0,1)]);
+// A stale total that started ahead can land exactly on today's thread count.
+// It must neither consume a high notice nor rearm it on a stale low.
+function collision(used) {
+  const call=begin(), older=pair(used,used<2000?firstHigh:undefined);
+  const current=pair(used,older), real=pair(2300,current);
+  const prior=used<2000 ? call(firstHigh) : null;
+  older.at(-1).payload.info.total_token_usage={...current[0].payload.thread_token_usage};
+  return [prior,call([...older,...current]),call(real),call([])];
+}
+const collisions=[collision(2001),collision(1400)];
+const genuine=pair(2100,firstHigh);
+const duplicate=structuredClone(genuine);
+duplicate[0].payload.response_id=firstHigh[0].payload.response_id;
+negatives.reusedResponse=begin()([...firstHigh,...duplicate]);
+negatives.replayedTyped=begin()([...firstHigh,pair(2100)[0]]);
+const altered=structuredClone(genuine);
+altered[0].payload.model='other';
+negatives.foreignModel=begin()([...firstHigh,...altered]);
+const exact=begin()([...firstHigh,...genuine]);
 const shifted=(a,b,alter=()=>{})=>{
   const first=pair(a), latest=pair(b);
   for (const [rows,total] of [[first,10000],[latest,10000+b]]) {
@@ -262,6 +283,25 @@ const shifted=(a,b,alter=()=>{})=>{
 };
 const extended = shifted(1750,2001,(a,b)=>a[2].payload.output='x'.repeat(20000)), extendedSizes=sizes;
 const overLimit = shifted(1750,2001,(a,b)=>a[2].payload.output='x'.repeat(72000)), overLimitSizes=sizes;
+// An in-flight typed response and the preceding window both cross the
+// threshold, but the preceding measurement can sit behind a long result.
+function separated(last,pending,bytes,alter=()=>{}) {
+  const a=pair(1700),b=pair(last,a),c=pair(pending,b)[0];
+  b[2].payload.output='x'.repeat(bytes);
+  alter(b,c);
+  const value=begin()([...a,...b,c]);
+  return [value,sizes];
+}
+const gaps=[
+  separated(2000,2001,20000),
+  separated(2000,2001,72000),
+  separated(1999,2001,20000),
+  separated(2000,1999,20000),
+  separated(2000,2001,20000,b=>b.at(-1).payload.info.model='other'),
+  separated(2000,2001,20000,b=>b.at(-1).payload.info.last_token_usage.output_tokens++),
+  separated(2000,2001,20000,b=>b.at(-1).payload.info.total_token_usage={total_tokens:12000}),
+  separated(2000,2001,20000,(b,c)=>b.at(-1).payload.response_id=c.payload.response_id),
+];
 const increments=[shifted(1750,2001),shifted(1750,2001,(a,b)=>b.at(-1).payload.info.total_token_usage.output_tokens++),
   shifted(2001,2001,(a,b)=>b.at(-1).payload.info.total_token_usage=a.at(-1).payload.info.total_token_usage),
   shifted(1750,2001,(a,b)=>b[0].payload.response_id=a[0].payload.response_id),
@@ -269,7 +309,7 @@ const increments=[shifted(1750,2001),shifted(1750,2001,(a,b)=>b.at(-1).payload.i
   shifted(1750,2001,(a,b)=>a.at(-1).payload.info.model_context_window=3500),
   shifted(1750,2001,(a,b)=>a.push(record('event_msg',{type:'context_compacted'})))];
 console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,after,negatives,progress,recovery,increments,
- extended,extendedSizes,overLimit,overLimitSizes}));
+ extended,extendedSizes,overLimit,overLimitSizes,collisions,exact,gaps}));
 """
             result = subprocess.run(
                 ['node', '-e', script, str(runtime)], input=json.dumps(event), capture_output=True,
@@ -287,11 +327,18 @@ console.log(JSON.stringify({p,firstSizes,repeat,repeatSizes,reset,next,failed,af
                 with self.subTest(recovery=i):
                     self.assertEqual(data['recovery'][i], [data['p'], data['failed'], expected, None])
             self.assertEqual(data['progress'], data['p'])
+            self.assertEqual(data['exact'], data['p'])
+            self.assertEqual(data['collisions'], [[None, None, data['p'], None],
+                                                   [data['p'], None, None, None]])
             self.assertEqual(data['increments'], [data['p'], None, None, None, None, None, None])
             self.assertEqual(data['extended'], data['p'])
             self.assertEqual(data['extendedSizes'], [16384, 49152, 65536])
             self.assertIsNone(data['overLimit'])
             self.assertEqual(data['overLimitSizes'], [16384, 49152])
+            single = [None, [16384]]
+            bounded = [None, [16384, 49152]]
+            self.assertEqual(data['gaps'], [[data['p'], [16384, 49152, 65536]], bounded,
+                                             single, single, single, bounded, single, single])
             self.assertEqual({k: v for k, v in data['negatives'].items() if v}, {})
 
     def test_live_handler_suppresses_repeated_failure_notices_until_new_failure(self):

@@ -7726,14 +7726,24 @@ function toolNotice(value) {
   return value === TOOL_RECOVERY_NOTICE || value === WINDOW_NOTICE;
 }
 
-// On the existing short tool read, use the last complete pair only. A new
+// On the existing short tool read, assess the last complete pair. A new
 // tool request can already have its own sample, without a window yet.
 // A reminder is advisory. It grants no basis for a capacity or handoff claim.
 function toolWindowTransition(rows, binding, previous, now) {
   let next, report, pending, candidate;
+  // Warn at two thirds, rearm at half. A pending sample must agree.
+  const high = !previous?.high;
+  const matches = (n, window) => high ? n >= window * (2 / 3) : n <= window / 2;
   for (let i = rows.length - 1; i >= 0; i--) {
     const line = parseRow(rows[i]), p = line?.payload;
     const at = Date.parse(line?.timestamp), ordinal = line?.ordinal;
+    // A complete absolute match can stand on its own at the start of
+    // a span. Do not cross a turn or rebuild to borrow a predecessor.
+    if (candidate?.exact && !report && (now - at > 60000 || p?.role === 'user' ||
+        ['compacted', 'session_meta', 'turn_context'].includes(line?.type) ||
+        line?.type === 'event_msg' && ['context_compacted', 'model_rerouted', 'task_started'].includes(p?.type))) {
+      return candidate.transition;
+    }
     if (!p || !integer(ordinal) || !integer(at) || at > now || now - at > 60000 ||
         !rolloutUtcTime(line.timestamp) || next && (ordinal + 1 !== next.ordinal || at > next.at) ||
         !inputOwnerMatches(line, binding.sessionId, binding.turnId)) return null;
@@ -7758,24 +7768,21 @@ function toolWindowTransition(rows, binding, previous, now) {
           last.total_tokens > window ||
           last.total_tokens > total.total_tokens || pending && (pending.model !== p.model ||
             pending.response_id === p.response_id || pending.usage.total_tokens > window ||
-            pending.thread_token_usage.total_tokens < p.thread_token_usage.total_tokens)) return null;
+            !pending.usage.total_tokens ||
+            !sameIncrement(p.thread_token_usage, pending.thread_token_usage, pending.usage))) return null;
       const measured = {responseId: p.response_id, usage: p.usage, threadCounts: p.thread_token_usage};
       if (candidate) {
+        if (p.model !== candidate.model || window !== candidate.window) return null;
         const prior = {...measured, window, reported: total};
-        return p.model === candidate.model &&
-          counterBasis(prior, candidate.measured, candidate.total, candidate.window) === 'matching-increments'
-          ? candidate.transition : null;
+        const basis = counterBasis(prior, candidate.measured, candidate.total, candidate.window);
+        return basis === 'matching-increments' || basis === 'same-counters' ? candidate.transition : null;
       }
-      // Start a check at two thirds, well before the full window. Rearm only
-      // after a bound low reading. A pending sample must agree on direction.
-      const high = !previous?.high;
-      const matches = n => high ? n >= window * (2 / 3) : n <= window / 2;
-      if (!matches(last.total_tokens) || pending && !matches(pending.usage.total_tokens)) return null;
+      if (!matches(last.total_tokens, window) || pending && !matches(pending.usage.total_tokens, window)) return null;
       const transition = {ordinal: report.ordinal, high};
-      if (counterBasis(null, measured, total, window) === 'same-counters') return transition;
-      // Check one older pair only when the absolute counters differ and
-      // the latest response could change the notice.
-      candidate = {model: p.model, measured, total, window, transition};
+      // Even when both totals coincide, a visible preceding pair can
+      // contradict this transition. Check before consuming or rearming it.
+      const exact = counterBasis(null, measured, total, window) === 'same-counters';
+      candidate = {model: p.model, measured, total, window, transition, exact};
       report = pending = null;
       continue;
     }
@@ -7784,6 +7791,23 @@ function toolWindowTransition(rows, binding, previous, now) {
         ['CommandExecution', 'McpToolCall', 'Reasoning', 'AgentMessage'].includes(p.item?.type)) continue;
     if (livePageStatus(rows[i], line, binding) === true) continue;
     if (line.type !== 'response_item' || !retryRecordIsBenign(rows[i], line)) return null;
+  }
+  if (candidate?.exact && !report) return candidate.transition;
+  // A long tool result can separate the window from its measurement.
+  // Only the existing bounded lookback may retrieve it. Both sides of
+  // the gap must already justify checking the same transition.
+  if (!candidate && report && pending) {
+    const {payload} = report;
+    const {model_context_window: window, last_token_usage: last, total_token_usage: total} = payload.info;
+    const id = payload.response_id ?? payload.info.response_id;
+    if (completeCounts(last) && completeCounts(total) &&
+        last.total_tokens <= total.total_tokens && last.total_tokens <= window &&
+        pending.usage.total_tokens > 0 && pending.usage.total_tokens <= window &&
+        matches(last.total_tokens, window) && matches(pending.usage.total_tokens, window) &&
+        id !== pending.response_id &&
+        windowOwnerMatches(payload, binding.sessionId, binding.turnId, binding.turnId, pending.model, id)) {
+      return {needPrior: true};
+    }
   }
   return candidate ? {needPrior: true} : null;
 }
@@ -8045,7 +8069,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
         toolWindowTransition(rows, binding, options.previousWindow, now);
       let failure = recentToolFailureState(rows, binding);
       // Share the single bounded lookback with failure detection. A conflict,
-      // a repeated warning or a missing current pair does not widen the read.
+      // a repeated warning or an isolated reading does not widen the read.
       if ((failure === null || windowTransition?.needPrior) && tailOffset > 0) {
         const expandedOffset = Math.max(0, size - 64 * 1024);
         tail = Buffer.concat([readSlice(fd, expandedOffset, tailOffset - expandedOffset), tail]);
