@@ -1281,6 +1281,24 @@ class ObligationEvidenceTests(unittest.TestCase):
                 w['sources'][name] = copy.deepcopy(w['sources'][value['source']])
                 value['source'] = name
         self.check_goal(aliases)
+        # The consumer may retain a separate copy of the same deliverable.
+        def other_copy(w):
+            aliases(w)
+            w['sources']['output-alias']['sourceRef'] = 'fixture://consumer/copy'
+        self.check_goal(other_copy)
+
+    def test_a01_v3_requirements_must_come_from_the_interpreted_source(self):
+        for step in (3, 4):
+            def other_source(w):
+                item = w['chain'][step]['facts']['requirements']
+                w['sources']['alternate'] = {**w['sources'][item['source']],
+                                             'sourceRef': 'fixture://another-business/requirements'}
+                item['source'] = 'alternate'
+            with self.subTest(step=step), self.history():
+                contract, case, observer, _ = self.goal_fixture(other_source)
+                report = self.assess_base(contract, case, observer)
+                self.assertFalse(report.get('obligationEvidence'))
+                self.assertIn('a01-ambiguous-goal-to-requirements', self.missing(report, 'A01'))
 
     def goal_deadline_failure(self, w):
         w['knownFailuresAndLimits'] = [{'kind': 'deadline-exceeded', 'sources': ['cleanup'],

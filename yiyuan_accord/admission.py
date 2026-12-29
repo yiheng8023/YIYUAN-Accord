@@ -203,11 +203,15 @@ def _outcome_value(expected, pointer, *, identity=None):
             return _MISSING_OUTCOME
 
 
-def _source_outcome(facts, pointer, episode, case):
+def _source_outcome(facts, pointer, original, case):
     """Read the exact consequence in flat facts, a retained facet, or a full record."""
     facet_name = _outcome_pointer(pointer)[0]
+    episode = original["episodeId"]
     identity = {"episodeId": episode, "actualPhaseEpisodeId": episode,
-                "case": case["id"], "host": case["host"], "entry": case["entry"]}
+                "case": case["id"], "host": case["host"], "entry": case["entry"],
+                "evaluatedRevision": original["subject"]["revision"],
+                "evaluatedTree": original["subject"]["tree"],
+                **{k: original[k] for k in ("packageSha256", "recordSha256", "definitionSha256")}}
 
     observations = []
     for source in (facts, facts.get("facts")):
@@ -1617,7 +1621,7 @@ def _original_qualification_matches(case, original):
             and qualification["decision"] == "accepted" and qualification["stage"] == "final-case-qualification")
 
 
-def derived_findings(case, obligations, original, rows, sources):
+def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=False):
     """Recompute the exact findings from retained evidence in both admission and graph readback.
 
     Source kinds and hashes bind the reviewed facts without exporting private
@@ -1627,7 +1631,7 @@ def derived_findings(case, obligations, original, rows, sources):
         if not condition:
             raise _CaseRejection("current-applicability-unsupported")
 
-    pins = {}
+    pins, events = {}, {}
 
     def refs(values, kind):
         if not isinstance(values, list) or not values or not all(map(_text, values)):
@@ -1639,6 +1643,18 @@ def derived_findings(case, obligations, original, rows, sources):
                     or not re.fullmatch(r"[0-9a-f]{64}", source["sha256"])):
                 return False
             pins[value] = {"kind": kind, "sha256": source["sha256"]}
+            if kind == "original-final-outcome" and not legacy_pins:
+                # Name an occurrence by its first local key. Aliases of the
+                # same observation share the name, without exporting a locator.
+                if "sourceRef" in source:
+                    if not _text(source["sourceRef"]):
+                        return False
+                    identity = (source["sourceRef"], source["sha256"])
+                else:
+                    identity = source.get("event")
+                    if not _text(identity):
+                        return False
+                pins[value]["event"] = events.setdefault(identity, value)
         return len(values) == len(set(values))
 
     require(isinstance(sources, dict) and isinstance(original, dict))
@@ -1664,6 +1680,7 @@ def derived_findings(case, obligations, original, rows, sources):
                 and refs(row["currentSources"], "current-observation"))
         chain = row["chain"]
         require(isinstance(chain, list) and bool(chain))
+        seen = set()
         previous = -1
         observed = _MISSING_OUTCOME
         for node in chain:
@@ -1673,8 +1690,13 @@ def derived_findings(case, obligations, original, rows, sources):
                     and node["sequence"] > previous and refs([node["source"]], "original-final-outcome")
                     and isinstance(node["facts"], dict) and bool(node["facts"])
                     and sources[node["source"]]["sha256"] == _hash(node["facts"]))
+            # Re-citing an earlier success is not another execution. Other
+            # obligations may still cite the same event in their own chains.
+            event = pins[node["source"]].get("event", node["source"])
+            require(event not in seen)
+            seen.add(event)
             previous = node["sequence"]
-            value = _source_outcome(node["facts"], obligation["pointer"], original["episodeId"], case)
+            value = _source_outcome(node["facts"], obligation["pointer"], original, case)
             # A later local result cannot bind a foreign source to this business.
             if observed is not _FOREIGN_SOURCE and value is not _MISSING_OUTCOME:
                 observed = value

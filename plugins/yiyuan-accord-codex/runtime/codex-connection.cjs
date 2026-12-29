@@ -1,5 +1,6 @@
 'use strict';
 const {performance} = require('node:perf_hooks');
+const {createHash} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
 const {sourceBasisChanged} = require('./carrier-handoff.cjs');
@@ -76,7 +77,14 @@ function createOwnedAppServerConnection(options) {
     const message = record.message, response = Object.hasOwn(message, 'id') && !Object.hasOwn(message, 'method') && (Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error'));
     if (response) {
       const entry = pending.get(String(message.id)); if (!entry) return fail('unmatched native JSON-RPC response'); pending.delete(String(message.id));
-      if (entry.method === 'thread/start' || entry.method === 'thread/resume') { const threadId = message.result?.thread?.id, model = modelFrom(message); if (text(threadId) && model) { threadModels.set(threadId, {model, record}); while (threadModels.size > maxEntries) threadModels.delete(threadModels.keys().next().value); } }
+      if (entry.method === 'thread/start' || entry.method === 'thread/resume') {
+        const threadId = message.result?.thread?.id, model = modelFrom(message);
+        if (text(threadId)) {
+          threadModels.delete(threadId);
+          if (model) threadModels.set(threadId, {model, record, method: entry.method});
+          while (threadModels.size > maxEntries) threadModels.delete(threadModels.keys().next().value);
+        }
+      }
       entry.finish(Object.hasOwn(message, 'error') ? new Error('native RPC returned an error') : null, message.result); return;
     }
     if (text(message.method) && Object.hasOwn(message, 'id')) return deliverRequest(record);
@@ -171,7 +179,9 @@ function createOwnedAppServerConnection(options) {
   }
   function completedTurnGuard(terminal, watchBudget = false) {
     const anchor = completedAnchor(terminal);
-    const {threadId} = terminal.params;
+    return sourceGuardSince(anchor, terminal.params.threadId, watchBudget, terminal);
+  }
+  function sourceGuardSince(anchor, threadId, watchBudget, terminal) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
@@ -188,7 +198,7 @@ function createOwnedAppServerConnection(options) {
             (Object.hasOwn(message, 'id') || message.method === 'turn/started' || sourceBasisChanged(message) ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
                /^(item|rawResponseItem)\//.test(message.method)) ||
-             message.method === 'turn/completed' && canonical(message.params) !== canonical(terminal.params))) {
+             message.method === 'turn/completed' && (!terminal || canonical(message.params) !== canonical(terminal.params)))) {
           throw new Error('source changed after its completed turn');
         }
         cursor = n;
@@ -288,6 +298,48 @@ function createOwnedAppServerConnection(options) {
     const {threadId, turn} = anchor.message.params;
     return readWindow(threadId, turn.id, maxAgeMs, anchor.sequence);
   }
+  // A resume may echo the last response usage without replaying a live turn.
+  // Require the exact RPC receipts, a unique echo and an independently checked
+  // previous boundary. Never manufacture turn/started or reset usage to zero.
+  function restoredTurnBoundary(resume, after, prior, maxAgeMs) {
+    assertLive();
+    const threadId = resume?.thread?.id, binding = threadModels.get(threadId);
+    const idle = journal.find(row => row.message.result === after);
+    const count = value => Number.isSafeInteger(value) && value >= 0;
+    if (!text(threadId) || !after || after.thread?.id !== threadId || after.thread.status?.type !== 'idle' ||
+        binding?.method !== 'thread/resume' || binding.record.message.result !== resume ||
+        !idle || idle.sequence <= binding.record.sequence || !count(maxAgeMs) || !maxAgeMs ||
+        !text(prior?.sourceRef) || !text(prior.turnId) || prior.threadId !== threadId ||
+        prior.hostVersion !== hostVersion || prior.model !== binding.model ||
+        (after.thread.model != null && after.thread.model !== binding.model) ||
+        !(prior.remainingTokens === null || count(prior.remainingTokens))) return null;
+    let echo, goalCleared = false;
+    for (const row of journal) {
+      if (row.sequence <= binding.record.sequence || row.sequence >= idle.sequence) continue;
+      const {message} = row;
+      if (message.params?.threadId !== threadId) continue;
+      if (Object.hasOwn(message, 'id')) return null;
+      if (message.method === 'thread/tokenUsage/updated' && !echo) echo = row;
+      else if (message.method === 'thread/goal/cleared' && !goalCleared) goalCleared = true;
+      else if (message.method !== 'thread/status/changed' || message.params.status?.type !== 'idle') return null;
+    }
+    const params = echo?.message.params, usage = params?.tokenUsage;
+    if (!usage || params.turnId !== prior.turnId || canonical(usage) !== canonical(prior.tokenUsage) ||
+        !count(usage.modelContextWindow) || !usage.modelContextWindow || !count(usage.last?.totalTokens)) return null;
+    const observedAtMs = echo.receivedAtMs, validUntilMs = observedAtMs + maxAgeMs, now = Date.now();
+    if (!count(validUntilMs) || now < observedAtMs || now >= validUntilMs) return null;
+    const guard = sourceGuardSince(idle, threadId, true);
+    guard();
+    const conditions = {hostVersion, threadId, turnId: prior.turnId, model: binding.model};
+    const observationId = createHash('sha256').update(canonical({connectionId, conditions,
+      resume: binding.record.sequence, echo: echo.sequence, idle: idle.sequence,
+      observedAtMs, goalCleared, prior})).digest('hex');
+    return frozen({guard, sample: {state: 'window-observed', conditions, observationId,
+      observedAtMs, validUntilMs, usageEvent: {method: echo.message.method, params},
+      windowTokens: usage.modelContextWindow, remainingTokens: prior.remainingTokens,
+      occupancy: usage.last.totalTokens, occupancyScope: 'last-response-boundary',
+      reason: 'reconciled-resume-echo', goalCleared, integrity: 'unknown', sourceReleaseAllowed: false}});
+  }
   async function replyContext(nativeRequest, deadline) {
     assertLive();
     const anchor = requestAnchor(nativeRequest), params = anchor?.message.params;
@@ -309,7 +361,7 @@ function createOwnedAppServerConnection(options) {
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
   return frozen({transport: frozen({connectionId, hostVersion, request, notify, waitTerminal}),
-    receiveRequest, receiveTurnActivity, completedTurnGuard, completedTurnContext, respondRequest,
+    receiveRequest, receiveTurnActivity, completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});
 }
 // The owner supplies an already-connected standard WebSocket. Its implementation
@@ -363,6 +415,15 @@ function createOwnedAppServerWebSocketConnection(options) {
   socket.addEventListener('close', onClose);
   socket.addEventListener('error', onError);
   return frozen({...connection,
+    restoredTurnBoundary(...args) {
+      if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+      const boundary = connection.restoredTurnBoundary(...args);
+      if (!boundary) return null;
+      return frozen({...boundary, guard() {
+        if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
+        boundary.guard();
+      }});
+    },
     completedTurnGuard(...args) {
       const check = connection.completedTurnGuard(...args);
       return () => {

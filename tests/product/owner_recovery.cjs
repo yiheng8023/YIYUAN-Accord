@@ -31,6 +31,29 @@ async function scenario(mode, recorder) {
   const scope = recorder.bindScope(refs.scopeRef, 'source').scope;
   const read = () => recorder.read(transferId, refs.scopeRef);
   const initial = {...recorder, begin:(...args) => recorder.beginFromScope(...args, scope)};
+  const pause = /^pause-(read|ack)-(.+)$/.exec(mode);
+  if (pause) {
+    const durable = recorder;
+    recorder = {...durable,
+      read(...args) {
+        const receipt = durable.read(...args);
+        if (receipt?.state?.phase === pause[2]) valid = pause[1] === 'ack';
+        return receipt;
+      },
+      compareAndSet(...args) {
+        const receipt = durable.compareAndSet(...args);
+        if (args[2].phase === pause[2] && pause[1] === 'ack') valid = false;
+        return receipt;
+      }};
+  }
+  async function expectHeld(action, count, messages) {
+    await assert.rejects(action, error => error.code === 'OWNER_BASIS_CHANGED' &&
+      error.reconciliationRequired && error.details.recordedPhase === pause[2] &&
+      error.details.recorderRevision === read().revision);
+    assert.equal(read().state.phase,pause[2]);
+    assert.equal(releases,count);
+    assert.deepEqual(sent,messages);
+  }
   const turns = [], sent = [];
   let receipt, releases = 0, resumes = 0, guardCalls = 0;
   const sourceTurns = [{id:ownerDecision.turnId,status:'completed'}];
@@ -73,7 +96,7 @@ async function scenario(mode, recorder) {
       nativeStatus:mode==='not-loaded'?'notLoaded':mode==='confirmed'?'unsubscribed':'notSubscribed',
       ...(mode===stage ? {} : {pendingInputSha256})};
   };
-  if (mode==='failed-before-transfer' || mode==='failed-source-missing') {
+  if (mode==='failed-before-transfer' || mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
     await assert.rejects(core.handoff(plan, {transport,recorder:initial,
       verify:(stage,facts)=>({...verify(stage,facts),decision:stage==='accepted'?'hold':'allow'})},completedSource),
       {code:'VERIFICATION_DENIED'});
@@ -91,6 +114,7 @@ async function scenario(mode, recorder) {
     }
     await assert.rejects(resolve('stale'), {code:'VERIFICATION_DENIED'});
     assert.deepEqual(read(),before);
+    if (pause) return expectHeld(()=>resolve(pendingInputSha256),0,[plan.handoffText]);
     const resolved = await resolve(pendingInputSha256);
     assert.equal(read().settled,true);
     assert.equal(read().state.writer,'source');
@@ -147,6 +171,7 @@ async function scenario(mode, recorder) {
     assert.deepEqual(read(),first);
     return;
   }
+  if (pause?.[2]==='continuation-reconciled') return expectHeld(reconcile,0,expected);
   if (receipt) await reconcile();
   const finish = () => {
     const {revision,lease,state} = read();
@@ -173,6 +198,7 @@ async function scenario(mode, recorder) {
     assert.equal(releases,1);
     return;
   }
+  if (pause?.[2]==='release-authorized') return expectHeld(finish,0,expected);
   if (receipt && mode!=='observed-again') await assert.rejects(finish, {code:'NATIVE_EFFECT_UNKNOWN'});
   const pending = read();
   if (mode!=='observed-again') assert.equal(pending.state.phase,'release-authorized');
@@ -183,6 +209,7 @@ async function scenario(mode, recorder) {
   }
   if (['new-controller','same-recovery-controller'].includes(mode))
     recovery.transport = {...transport,connectionId:'second'};
+  if (pause) return expectHeld(finish,1,expected);
   const result = await finish();
   assert.equal(result.status,'finalized');
   const {state,revision,lease} = read();

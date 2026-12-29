@@ -552,8 +552,23 @@ function bindRecoveryOwner(owner, state, plan, reject) {
     try { assertOwnerCurrent(owner.guard); }
     catch { reject('OWNER_BASIS_CHANGED', 'the original source basis is no longer current'); }
   }
+  // Once a write has been acknowledged, finish reading it back even if
+  // the owner pauses. Report the observed commit, never replay the effect.
+  function afterCommit() {
+    let changed = false;
+    const sample = () => {
+      try { assertOwnerCurrent(owner.guard); }
+      catch { changed = true; }
+    };
+    sample();
+    return observed => {
+      sample();
+      if (changed) reject('OWNER_BASIS_CHANGED', 'source changed during recovery commit', {
+        recorderRevision: observed.revision, recordedPhase: observed.state.phase});
+    };
+  }
   check();
-  return {check, verify(verdict) {
+  return {check, afterCommit, verify(verdict) {
     check();
     if (owner.decision.pendingInputSha256 && verdict?.pendingInputSha256 !== owner.decision.pendingInputSha256)
       reject('VERIFICATION_DENIED', 'recovery did not account for the pending input');
@@ -1744,8 +1759,8 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
   const callbacks = {request: transport.request, read: recorder.read, scope: recorder.readScope,
     settle: recorder.settleFailedTransfer, verify};
   let commitInvoked = false;
-  const reject = (code, message) => fail(code, message, {
-    stage: 'failed-transfer-reconcile', transferId, reconciliationRequired: true});
+  const reject = (code, message, details) => fail(code, message, {
+    stage: 'failed-transfer-reconcile', transferId, reconciliationRequired: true, details});
   const checkBinding = () => {
     if (transport.connectionId !== binding.connectionId || transport.hostVersion !== binding.hostVersion ||
         transport.request !== callbacks.request || recorder.read !== callbacks.read ||
@@ -1846,6 +1861,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       return Reflect.apply(callbacks.settle, undefined, [transferId, revision, lease, reconciliation,
         ...(basis ? [basis.check] : [])]);
     }, deadline, 'recorder.settleFailedTransfer'));
+    const confirmOwner = basis?.afterCommit();
     checkBinding(); before(deadline, 'failed settlement acknowledgement', transferId);
     if (committed.revision !== revision + 1 || committed.scope?.scopeRef !== input.scopeRef ||
         committed.scope.writerThreadId !== sourceId || committed.scope.activeTransferId !== null ||
@@ -1861,6 +1877,8 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
           writerThreadId: sourceId, token: scope.token}) || canonical(confirmed.state) !== canonical(expectedState)) {
       reject('RECORDER_READBACK_CHANGED', 'failed settlement post-state changed');
     }
+    commitInvoked = false;
+    confirmOwner?.(confirmed);
     return immutable({status: 'failed-transfer-reconciled', transferId, scopeRef: input.scopeRef,
       revision: confirmed.revision, scope, restore: {source: {threadId: sourceId,
         connectionId: state.connection.connectionId, authorityRef: input.authorityRef, stateRef: input.stateRef},
@@ -1906,7 +1924,8 @@ async function reconcileContinuation(rawInput, dependencies) {
   const binding = immutable({connectionId: transport.connectionId, hostVersion: transport.hostVersion});
   const callbacks = {request: transport.request, read: recorder.read, cas: recorder.compareAndSet, verify};
   let commitAttempted = false;
-  const reject = (code, message) => fail(code, message, {stage: 'continuation-reconcile', transferId, reconciliationRequired: true});
+  const reject = (code, message, details) => fail(code, message, {
+    stage: 'continuation-reconcile', transferId, reconciliationRequired: true, details});
   const checkBinding = () => {
     if (transport.connectionId !== binding.connectionId || transport.hostVersion !== binding.hostVersion ||
         transport.request !== callbacks.request || recorder.read !== callbacks.read ||
@@ -2001,6 +2020,7 @@ async function reconcileContinuation(rawInput, dependencies) {
         reject('RECOVERY_EVIDENCE_CONFLICT', 'stored reconciliation does not match this receipt');
       }
       text(saved.verificationSourceRef, 'stored verification source');
+      basis?.check();
       return result('already-reconciled', current);
     }
     const sourceRead = owner ? await call('request', ['thread/read',
@@ -2039,6 +2059,7 @@ async function reconcileContinuation(rawInput, dependencies) {
       commitAttempted = true;
       return Reflect.apply(callbacks.cas, undefined, [transferId, revision, next, lease, deadline]);
     }, deadline, 'cas'));
+    const confirmOwner = basis?.afterCommit();
     checkBinding(); before(deadline, 'reconciliation acknowledgement', transferId);
     if (!Number.isSafeInteger(committed.revision) || committed.revision <= revision || !plainObject(committed.lease) ||
         committed.lease.scopeRef !== input.scopeRef || committed.lease.transferId !== transferId ||
@@ -2048,6 +2069,8 @@ async function reconcileContinuation(rawInput, dependencies) {
     snapshot(confirmed);
     if (confirmed.revision !== committed.revision || canonical(confirmed.lease) !== canonical(committed.lease) ||
         canonical(confirmed.state) !== canonical(next)) reject('RECORDER_READBACK_CHANGED', 'committed reconciliation was not read back exactly');
+    commitAttempted = false;
+    confirmOwner?.(confirmed);
     return result('continuation-reconciled', confirmed);
   } catch (cause) {
     if (commitAttempted) throw new CarrierHandoffError('RECORDER_COMMIT_UNKNOWN', 'reconciliation commit requires a fresh read; do not replay', {
@@ -2174,7 +2197,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     text(value.lease.token, 'finalization lease token');
     return plan;
   }
-  async function commit(current, next, label, guard) {
+  async function commit(current, next, label, basis) {
     checkBinding(); before(deadline, label, input.transferId);
     const nextSnapshot = immutable({...next, expectedLease: current.lease,
       observedLease: current.lease});
@@ -2182,7 +2205,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
     let committed;
     try {
       committed = immutable(await bounded(() => {
-        guard?.();
+        basis?.check();
         checkBinding(); before(deadline, label, input.transferId);
         invoked = true;
         commitInFlight = true;
@@ -2194,6 +2217,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       if (!invoked) commitInFlight = false;
       throw error;
     }
+    const confirmOwner = basis?.afterCommit();
     if (!Number.isSafeInteger(committed?.revision) ||
         committed.revision <= current.revision || !plainObject(committed.lease) ||
         committed.lease.scopeRef !== input.scopeRef ||
@@ -2210,6 +2234,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       throw new TypeError(`${label} readback differs`);
     }
     commitInFlight = false;
+    confirmOwner?.(confirmed);
     return confirmed;
   }
   try {
@@ -2310,6 +2335,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         reject('FINALIZATION_EVIDENCE_CONFLICT',
           'stored released state differs from this finalization basis');
       }
+      basis?.check();
       return result('already-finalized', current);
     }
     const initial = state.phase === 'continuation-reconciled';
@@ -2463,7 +2489,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         pendingEffect: plannedEffect,
         releaseIntent: intent,
         verification: {...state.verification,
-          reconciledRelease: verdict.sourceRef}}, 'release authorization', basis?.check);
+          reconciledRelease: verdict.sourceRef}}, 'release authorization', basis);
     }
     let nativeStatus = null;
     let releaseEvidenceRef = intent.evidenceRef;
@@ -2595,7 +2621,8 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
       sourceRead: summarizeThread(sourceRead),
       verification: {...current.state.verification,
         release: releaseSourceRef}});
-    current = await commit(current, released, 'source subscription release', basis?.check);
+    current = await commit(current, released, 'source subscription release', basis);
+    basis?.check();
     return result('finalized', current);
   } catch (cause) {
     if (commitInFlight) {

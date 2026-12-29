@@ -455,7 +455,10 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     ensure();
     const answerDigest = digest(answer);
     const readback = stage === 'check' ? parseReadback(answer) : undefined;
-    const proof = await io.review({signal, stage, text: answer, record: structuredClone(record), readback});
+    // Check and commit the same receipt even if the adapter reuses its
+    // response object during the subsequent task read.
+    const proof = structuredClone(await io.review({signal, stage, text: answer,
+      record: structuredClone(record), readback}));
     check(matchesSource(proof) && proof.decision === 'allow' && proof.stage === stage && proof.receiverId === receiverId &&
       proof.transferId === record.transfer.id && proof.revision === record.revision &&
       text(proof.evidence), 'review-required');

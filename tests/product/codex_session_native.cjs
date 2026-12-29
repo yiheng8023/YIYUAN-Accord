@@ -241,16 +241,28 @@ async function runSourceStart(config, connection, recorder, mono, wall, verifier
   // Only the explicit fixture plan allows a single fresh receiver.
   const variant = config.sourceForecast, transfer = variant === 'transfer';
   const hold = !transfer && variant && variant !== 'room';
-  let adoptedId, originalId, followup;
+  let adoptedId, originalId, followup, pendingCheck;
   const trace = {variant, prepared: 0, estimates: 0};
   const options = variant ? {sourceForecast: {
     maxAgeMs: 30000,
-    estimate({sourceThreadId, turnId, scope, signal, observation}) {
+    estimate({sourceThreadId, turnId, scope, signal, observation, pending}) {
       if (signal.aborted || !scope.token || scope.writerThreadId !== sourceThreadId ||
           observation.conditions?.turnId !== turnId)
         throw new Error('completed forecast scope differs');
       if (adoptedId) {
         if (sourceThreadId !== adoptedId || followup) throw new Error('unexpected adopted turn');
+        if (pending) {
+          if (pendingCheck || pending.input.length !== 1 ||
+              pending.input[0].text !== 'Confirm the read-only continuation after release without tools or writes.')
+            throw new Error('adopted offer differs');
+          pendingCheck = {sourceThreadId, turnId, observationId: observation.observationId,
+            pendingInputSha256: pending.sha256};
+          return {...trace.basis, sourceRef: 'fixture:adopted-offer', observationId: observation.observationId,
+            pendingInputSha256: pending.sha256,
+            estimates: {...trace.basis.estimates, anticipatedInputTokens: 32, pendingInputTokens: 128}};
+        }
+        if (!pendingCheck?.current || turnId === pendingCheck.turnId)
+          throw new Error('adopted input was not checked before dispatch');
         followup = {...trace.basis, sourceRef: 'fixture:adopted', observationId: observation.observationId,
           estimates: {...trace.basis.estimates, anticipatedInputTokens: 32}};
         return followup;
@@ -295,7 +307,14 @@ async function runSourceStart(config, connection, recorder, mono, wall, verifier
     },
     current(context) {
       const scope = recorder.readScope(scopeRef);
+      if (context.pending) {
+        if (context.pending.sha256 !== pendingCheck?.pendingInputSha256 ||
+            context.sourceThreadId !== adoptedId || context.turnId !== pendingCheck.turnId ||
+            context.forecast.decision !== 'continue-bounded') throw new Error('unexpected pending owner check');
+        pendingCheck.current = true;
+      }
       return {scopeRef, authorityRef: source.authorityRef, stateRef: source.stateRef,
+        ...(context.pending ? {pendingInputSha256: context.pending.sha256} : {}),
         writerThreadId: scope.writerThreadId, paused: false};
     },
     ownerRequest() { throw new Error('unexpected ordinary source owner request'); }});
@@ -320,7 +339,8 @@ async function runSourceStart(config, connection, recorder, mono, wall, verifier
         targetHistory.thread.turns.some(turn => turn.status !== 'completed'))
       throw new Error('adopted continuation did not survive release');
     handoff = {forecast: beforeAdoption.forecast, ownerDecision: beforeAdoption.ownerDecision,
-      adopted, proof, targetHistory, verifyStages, followup, record: recorder.read('native-forecast-transfer', scopeRef)};
+      adopted, proof, targetHistory, verifyStages, followup, pendingCheck,
+      record: recorder.read('native-forecast-transfer', scopeRef)};
   }
   const history = await connection.transport.request('thread/read',
     {threadId, includeTurns: true}, mono());
@@ -397,7 +417,7 @@ async function runSourceRestore(config, connection, recorder, mono, wall, claimR
   }
   const proof = sourceOriginProof(priorRoot, priorSource, expectedScope, config.restore.sessionsRoot);
   const stages = [], evidence = {};
-  let historyBefore;
+  let historyBefore, pendingCheck;
   async function verify(stage, facts, deadline) {
     if (!Number.isFinite(deadline) || performance.now() >= deadline ||
         sha256(config.keepPath) !== config.keepSha256) throw new Error('source restore verifier boundary differs');
@@ -455,7 +475,19 @@ async function runSourceRestore(config, connection, recorder, mono, wall, claimR
         actual: {cwd: receipt.cwd, model: receipt.model,
           modelProvider: receipt.modelProvider, sandbox: receipt.sandbox.type,
           approvalPolicy: receipt.approvalPolicy}};
+      const old = historyBefore.thread.turns.at(-1);
+      const records = readJsonLines(path.join(priorRoot, 'native-stdout.jsonl'));
+      const last = records.findLast(row => row.method === 'thread/tokenUsage/updated' &&
+        row.params.threadId === threadId);
+      const end = records.findLast(row => row.method === 'turn/completed' &&
+        row.params.threadId === threadId);
+      if (old?.status !== 'completed' || last?.params.turnId !== old.id ||
+          end?.params.turn.id !== old.id || end.params.turn.status !== 'completed' ||
+          records.indexOf(last) >= records.indexOf(end)) throw new Error('original response boundary missing');
       return {...base, nativeToolEvidenceRef: `native-session-meta:${native.relativePath}`,
+        lastCompleted: {sourceRef: 'fixture:checked-original', threadId, turnId: old.id,
+          model: prior.history.thread.model, hostVersion: prior.binding.hostVersion,
+          tokenUsage: last.params.tokenUsage, remainingTokens: null},
         continuityToolsRestored: true, targetSettingsMatch: true,
         historyRetained: true, singleWriter: true, effectsVerified: true};
     }
@@ -463,10 +495,32 @@ async function runSourceRestore(config, connection, recorder, mono, wall, claimR
   }
   const options = {connection, recorder, scopeRef: config.restore.scopeRef,
     planResolver() { throw new Error('source restore must not create transfer'); }, verify,
-    current() {
+    sourceForecast: {maxAgeMs: 30000,
+      estimate({pending, turnId, sourceThreadId, observation, restoredFrom}) {
+        if (sourceThreadId !== threadId) throw new Error('restored thread changed');
+        if (pending) {
+          if (pendingCheck || restoredFrom !== 'fixture:checked-original' ||
+              turnId !== historyBefore.thread.turns.at(-1).id ||
+              observation.reason !== 'reconciled-resume-echo') throw new Error('unbound restored offer');
+          pendingCheck = {sourceThreadId, turnId, pendingInputSha256: pending.sha256,
+            observationId: observation.observationId, usage: observation.usageEvent.params.tokenUsage};
+        } else if (!pendingCheck?.current || turnId === pendingCheck.turnId) {
+          throw new Error('restored dispatch without first-offer check');
+        }
+        return {sourceRef: 'fixture:restored', observationId: observation.observationId,
+          paused: false, integrity: 'verified', authorityRef: source.authorityRef, stateRef: source.stateRef,
+          pendingInputSha256: pending?.sha256 ?? null,
+          estimates: {sourceRef: 'fixture:restored-estimates', contextTailUpperBoundTokens: 4096,
+            nextWorkTokens: 4096, handoffTokens: 2048, recoveryTokens: 2048, safetyMarginTokens: 512,
+            anticipatedInputTokens: 64, pendingInputTokens: 128}};
+      },
+      prepare() { throw new Error('no restored transfer expected'); }},
+    current({pending}) {
       const scope = recorder.readScope(config.restore.scopeRef);
+      if (pending && pendingCheck?.pendingInputSha256 === pending.sha256) pendingCheck.current = true;
       return {scopeRef: config.restore.scopeRef, authorityRef: source.authorityRef,
-        stateRef: source.stateRef, writerThreadId: scope.writerThreadId};
+        stateRef: source.stateRef, writerThreadId: scope.writerThreadId, paused: false,
+        pendingInputSha256: pending?.sha256 ?? null};
     },
     ownerRequest() { throw new Error('unexpected restored source owner request'); }};
   const scopeBefore = recorder.readScope(config.restore.scopeRef);
@@ -515,7 +569,7 @@ async function runSourceRestore(config, connection, recorder, mono, wall, claimR
   }
   return {schema: 'accord-codex-session-native-source-restore-result/v1', success: true,
     binding: config.binding, source, origin: proof, priorScope: expectedScope,
-    restoredState, run, historyBefore, historyAfter, scopeBefore, scopeAfter,
+    restoredState, run, historyBefore, historyAfter, scopeBefore, scopeAfter, pendingCheck,
     sessionState: state, verifyStages: stages, verifyEvidence: evidence,
     claimRequests, claimReceipts, staleBasisError, nativeSession: {path: native.path,
       relativePath: native.relativePath, tools: native.tools, rowCount: native.rowCount},
@@ -798,6 +852,7 @@ async function run(rawConfig) {
         bindScope: openedRecorder.bindScope, readScope: openedRecorder.readScope,
         readScopeTransfer: openedRecorder.readScopeTransfer,
         begin: openedRecorder.begin, compareAndSet: openedRecorder.compareAndSet,
+        beginFromScope: openedRecorder.beginFromScope, settleOwnerTransfer: openedRecorder.settleOwnerTransfer,
         read: openedRecorder.read, settle: openedRecorder.settle,
         claimScope(scopeRef, expectedScope) {
           claimRequests.push({scopeRef, expectedScope: clone(expectedScope)});

@@ -2040,6 +2040,13 @@ correction, changed next model or unsettled effect blocks the stale decision.
 Before the next source dispatch the same owner checks the actual input and any
 changed instructions. If the new input now requires a transfer, the durable
 owner decision and each independent check must identify that unsent original.
+After adoption, use the receiver's last completed turn and model for the
+first new offer. After a controller change, reconcile the usage echo from
+`thread/resume` with the original last response, the current model and the
+idle readback. Count changes in instructions, retained history and tool
+overhead in the estimate. Hold an unverified offer before dispatch and keep
+the original with the submitting client. A new controller's zero local turn
+count says nothing about occupancy.
 The [connection owner contract](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md)
 describes the evidence and recovery obligations. A client must actually connect
 this policy to its native source. Desktop use remains separately verifiable.

@@ -1802,6 +1802,14 @@ class SuccessorDevelopmentTests(ContractTestCase):
                 if target == '3.3.22' and not frozen:
                     self.assertEqual(errors, [])
                     self.assertEqual(direct, [])
+                    # The early one-host projection cannot inherit a later
+                    # Antigravity observation, even with the authentic ID.
+                    observations = candidate['capabilityMap']['localObservations']
+                    foreign = next(o for o in self.contract['capabilityMap']['localObservations']
+                                   if o['host'] == 'antigravity')
+                    self.assertNotIn(foreign, observations)
+                    observations.append(deepcopy(foreign))
+                    self.assertIn('capability observation identity is invalid', self.errors(candidate))
                 else:
                     self.assertIn('delivery hosts must match the authorized version scope', errors)
                     self.assertTrue(direct, 'direct admission must require both packages')

@@ -525,6 +525,12 @@ At each applicable review, check the offered original and return the matching
 `pendingInputSha256` if present. This includes release, observed or recovered
 release, settlement and both restore reviews.
 
+Keep checking that basis through the acknowledgement and readback of each
+recovery write. If it changes during a confirmed commit, reconcile the
+reported phase and revision before another effect. `OWNER_BASIS_CHANGED`
+preserves the committed position. Do not repeat the write or count a
+successful readback as permission to proceed.
+
 For an owner transfer also check the original source's native history.
 Its last turn must be the unique completed turn named in the decision.
 Compare every target intake and the first continuation with full native user
@@ -604,6 +610,12 @@ identity if another handoff is needed. Ambiguous settlement or failed readback
 locks the session for owner reconciliation and preserves receipts; it cannot be
 retried as another settlement. Full history stays in the recorder. Do not reopen
 a new source to evade an unresolved scope, missing receipt or retained pause.
+
+With `sourceForecast`, the next offer is checked against the adopted target's
+last completed turn, including its continuation when present. Keep that
+connection's journal available. Check the receiver's model and current
+instructions, account for tool changes and price the actual offered input
+before sending. A pause, stale sample or model change blocks that dispatch.
 Adoption keeps the target's native settings; it does not restore the former
 source's model, approval policy or sandbox implicitly. Bind any authorized next
 turn settings through `run.turn` and verify the effective environment as needed.
@@ -670,6 +682,29 @@ arbitrary external writes require their own reconciliation path.
 The resumed verdict requires matching references, `decision: "allow"`,
 `continuityToolsRestored`, `targetSettingsMatch`, `historyRetained`, `singleWriter`
 and `effectsVerified` all true, plus the nonempty native tool evidence reference.
+
+#### Check the first offer after either form of restoration
+
+For `sourceForecast`, return `lastCompleted` from the resumed verifier only
+after matching the last completed turn against independent native history.
+Supply its `sourceRef`, `threadId`, `turnId`, `hostVersion`, `model`, full
+`tokenUsage` from the final response and the tighter reliable
+`remainingTokens` if observed (otherwise `null`). Check for later compaction,
+edits and unresolved effects. Keep any restriction on external actions.
+
+The owned connection matches a single usage echo between the resume
+acknowledgement and idle readback. Its age measures the time since that echo.
+The usage still describes the previous response. The first estimate receives
+`terminal: null`, `restoredFrom` and `pending`. Reconcile any goal clear
+reported in `observation.goalCleared` with the original and current task.
+Charge the unreported tail, including changes to tools and instructions,
+before adding the pending input and expected work. Return current writer,
+pause, authority, state and pending digest as for any later offer.
+
+With no matching original, connection support or echo, the first `run` holds
+before sending. Retain the unsent original and prior task. Resolve the
+missing observation with the owner without asking for known task details
+again. Ordinary restoration without this policy retains its verifier duties.
 
 ### Restore an acknowledged source on an inactive scope
 

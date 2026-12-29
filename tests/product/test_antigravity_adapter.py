@@ -151,10 +151,14 @@ async function exercise(scenario) {
   if (blockedField==='original') state.originals[1].text+=' Reviewer only: retained-secret.';
   else if (blockedField==='id') state.originals[0].id='retained-secret';
   else if (blockedField) state[blockedField]+=' retained-secret';
-  let preview, refusedAt, lastOptions;
+  let preview, refusedAt, lastOptions, returnedReview;
   const inspected=[];
   const io={
     async read(){
+      if (returnedReview) {
+        returnedReview.roles=false;
+        returnedReview=undefined;
+      }
       if (scenario==='blocked'&&!calls.length) {
         const stop=performance.now()+25;
         while (performance.now()<stop) {}
@@ -364,6 +368,7 @@ async function exercise(scenario) {
         }
       }
       if (scenario==='unconfirmed-role') delete verified.roles;
+      if (stage==='check' && scenario==='ordinary') returnedReview=verified;
       if (scenario==='contradiction') verified.roles=readback.roles==='Lin checks times only. Independent review.';
       if (scenario==='extra-proof') verified.other=true;
       if (scenario==='unknown-order') verified.order='unknown';

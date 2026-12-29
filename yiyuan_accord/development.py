@@ -983,8 +983,11 @@ def _check_case_bindings(contract, packages, admission, readback, pinned):
         supplied = {name: item[name] for name in finding_fields & item.keys()}
         if not supplied and "derivedOutcomes" not in section:
             continue
+        # Older published projections retained local keys, not alias groups.
+        prior = contract.get("cycle", {}).get("targetVersion") in ("3.3.22", "3.3.23", "3.3.24")
         findings = derived_findings(cases[case], criteria, item.get("original"),
-                                    section.get("derivedOutcomes"), item.get("derivedSourcePins", {}))
+                                    section.get("derivedOutcomes"), item.get("derivedSourcePins", {}),
+                                    legacy_pins=prior)
         if supplied != findings:
             raise ValueError("derived obligation lacks a matching source")
     extra = admission.get("obligationEvidence", {})

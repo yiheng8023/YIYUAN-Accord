@@ -477,13 +477,20 @@ def _goal_chain(chain, execution, identity_fields, sources, refs, require):
 
     requirements = interpretation['requirements']
     require(artifact(requirements, interpretation_sources))
+
+    def same_requirements(value, supported):
+        # The consumer may use a copy of the output. A different business's
+        # identical wording cannot supply the interpreted requirements.
+        return (same_artifact(value, requirements, supported)
+                and _source_identity(sources, value['source']) == _source_identity(sources, requirements['source']))
+
     application_sources = support['requirements-applied']
     adoption_sources = support['useful-adoption']
     require(set(applied) == identity_fields | {'requirements', 'applicationSources', 'output'}
-            and same_artifact(applied['requirements'], requirements, application_sources)
+            and same_requirements(applied['requirements'], application_sources)
             and application_sources(applied['applicationSources']) and artifact(applied['output'], application_sources))
     require(set(adopted) == identity_fields | {'requirements', 'output', 'useSources', 'useful'}
-            and same_artifact(adopted['requirements'], requirements, adoption_sources)
+            and same_requirements(adopted['requirements'], adoption_sources)
             and same_artifact(adopted['output'], applied['output'], adoption_sources)
             and adoption_sources(adopted['useSources']) and adopted['useful'] is True)
     require(_released(cleanup, identity_fields, support['cleanup']))

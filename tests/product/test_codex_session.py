@@ -276,6 +276,13 @@ function handle(frame) {
       const id = `target-turn-${++targetTurn}`;
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
+        if (budgetMode.startsWith('adopt-')) {
+          const threadId=frame.params.threadId;
+          emit({method:'turn/started',params:{threadId, turn:{id}}});
+          if (budgetMode!=='adopt-unknown')
+            emit({method:'thread/tokenUsage/updated',params:{threadId,turnId:id,
+              tokenUsage:{modelContextWindow:1100,last:{totalTokens:150}}}});
+        }
         if (mode === 'adopt-chain' && frame.params.input?.[0]?.text === 'second source carrier') {
           serverRequest(300, 'item/tool/call', {threadId:frame.params.threadId, turnId:id,
             callId:'second-handoff-call', tool:'accord_request_handoff', namespace:null,
@@ -485,6 +492,18 @@ const budgetMode=mode.startsWith('after-budget-') ? mode.slice('after-budget-'.l
 const ownerOptions=budgetMode ? {sourceForecast:{
   maxAgeMs:['expired','next-expire','expire-prepare','expire-current','expire-final'].includes(budgetMode)?200:30000,
   async estimate({sourceThreadId,turnId,observation,scope,signal,pending}) {
+    if (budgetMode.startsWith('adopt-') && sourceThreadId==='target-1') {
+      if (turnId!=='target-turn-'+targetTurn || scope.writerThreadId!==sourceThreadId ||
+          observation.conditions.threadId!==sourceThreadId || observation.windowTokens!==1100 ||
+          (pending && pending.input[0].text!=='A new draft after adoption')) throw Error('wrong target basis');
+      forecasts.push({target:turnId,pending:pending?.sha256});
+      return {sourceRef:'owner:target',observationId:observation.observationId,
+        ...(pending?{pendingInputSha256:pending.sha256}:{}),integrity:'verified',paused:false,
+        authorityRef:'authority-1',stateRef:'state-1',estimates:{sourceRef:'new owner work',
+          contextTailUpperBoundTokens:40,nextWorkTokens:600,handoffTokens:80,recoveryTokens:60,
+          safetyMarginTokens:20,anticipatedInputTokens:0,...(pending ? {pendingInputTokens:
+            budgetMode==='adopt-over'?151:budgetMode==='adopt-equal'?150:149}: {})}};
+    }
     if (!signal || !scope.token || sourceThreadId!=='source-1' || turnId!=='source-turn-'+sourceTurn)
       throw Error('estimate lost source scope');
     forecasts.push({sample:observation,pending:pending?.sha256});
@@ -518,6 +537,7 @@ const ownerOptions=budgetMode ? {sourceForecast:{
   },
   async prepare(context) {
     forecasts.push({decision:context.forecast.decision});
+    if (budgetMode.startsWith('adopt-') && context.sourceThreadId==='target-1') return null;
     if (budgetMode==='next-prepare-entry') {
       const reentry=await session.run({input:'nested',deadlineMs:Date.now()+3000}).then(
         ()=>'unexpected-run',e=>e.code);
@@ -596,7 +616,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         assertCurrent:connection.completedTurnGuard(context.terminal,true)};
     const stale=budgetMode==='next-stale'||(budgetMode==='next-stale-final'&&context.ownerDecision);
     const facts={scopeRef:'fixture-scope', authorityRef:'authority-1',
-      ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'}:{}),
+      ...(budgetMode && budgetMode!=='missing-pause'?{paused:budgetMode==='pause-current'||
+        budgetMode==='adopt-paused' && !!context.pending}:{}),
       ...(context.pending?{pendingInputSha256:stale?null:context.pending.sha256}:{}),
       stateRef:mode === 'after-stale-current' ? 'stale' : 'state-1', writerThreadId:context.sourceThreadId};
     if (budgetMode==='expire-current'||(budgetMode==='expire-final'&&context.ownerDecision))
@@ -655,6 +676,11 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     } else if (budgetMode) {
       try {
         result.first = await session.run({input:'one ordinary turn',deadlineMs:Date.now()+20000});
+      if (budgetMode.startsWith('adopt-')) {
+        result.adopted=await session.adoptTarget({deadlineMs:Date.now()+5000});
+        if (budgetMode==='adopt-changed') lateNotice('queued','target-1');
+        result.later=await session.run({input:'A new draft after adoption',deadlineMs:Date.now()+20000});
+      }
         if (budgetMode.startsWith('next-')) {
           if (budgetMode==='next-gap') lateNotice('correction');
           if (budgetMode==='next-expire') await new Promise(resolve=>setTimeout(resolve,260));
@@ -824,7 +850,36 @@ const oldSession=createCodexSourceSession({connection:oldConnection,recorder,sco
   current(){const scope=recorder.readScope('fixture-scope');return {scopeRef:'fixture-scope',authorityRef:'authority-1',stateRef:'state-1',writerThreadId:scope.writerThreadId}},
   ownerRequest(){return {error:{code:-1,message:'unexpected'}}}});
 let resumeCalls=0,claimCalls=0,restoredTurnStarts=0,resumed=false,resumeParamsSeen=null,effects=[],restoreReadParams=[];
-function restoreConnection(id){return {transport:{connectionId:id,hostVersion:'fixture-host',
+const forecasting=mode.startsWith('forecast-'), previousId=sourceMode?'source-turn':'target-turn-2';
+const usage={modelContextWindow:4096,last:{totalTokens:1000},total:{totalTokens:12345}};
+let publish;
+function restoredWire(connectionId){
+  const {PassThrough,Writable}=require('node:stream');
+  const {createOwnedAppServerConnection}=require(require('node:path').join(require('node:path').dirname(process.argv[1]),'codex-connection.cjs'));
+  const stdout=new PassThrough();
+  publish=message=>stdout.write(JSON.stringify(message)+'\n');
+  const stdin=new Writable({write(chunk,_,done){
+    const {id,method,params:{threadId}}=JSON.parse(chunk);
+    const notify=(method,body)=>publish({method,params:{threadId,...body}});
+    const thread={id:threadId,ephemeral:false,status:{type:'idle'},model:'restored-model'};
+    if(method==='thread/read')publish({id,result:{thread}});
+    else if(method==='thread/resume'){
+      ++resumeCalls;publish({id,result:{thread,model:thread.model}});
+      if(mode!=='forecast-no-event')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
+      if(mode==='forecast-duplicate')notify('thread/tokenUsage/updated',{turnId:previousId,tokenUsage:usage});
+      notify('thread/goal/cleared',{});
+    }else if(method==='turn/start'){
+      ++restoredTurnStarts;
+      const turn={id:'restored-turn',status:'inProgress'};
+      publish({id,result:{turn}});notify('turn/started',{turn});
+      notify('thread/tokenUsage/updated',{turnId:turn.id,tokenUsage:usage});
+      notify('turn/completed',{turn:{...turn,status:'completed'}});
+    }else throw Error('unexpected restored RPC');
+    done();
+  }});
+  return createOwnedAppServerConnection({stdin,stdout,connectionId,hostVersion:'fixture-host'});
+}
+function restoreConnection(id){if(forecasting)return restoredWire(id);return {transport:{connectionId:id,hostVersion:'fixture-host',
   async request(method,params){
     if(method==='thread/read'){restoreReadParams.push(JSON.parse(JSON.stringify(params)));return {thread:{id:params.threadId,ephemeral:mode==='ephemeral',status:{type:mode==='native-active'?'active':resumed?'idle':'notLoaded'},
       cwd:'C:/restored',model:'restored-model',reasoningEffort:'high'}};}
@@ -846,13 +901,36 @@ function restoreVerifier(stage,facts){
     if(mode==='verifier-session-error')throw new CodexSourceSessionError('CALLBACK_FAILURE','restored effects unverified');
     if(mode==='scope-changed'){effects.push('verifier-claim');recorder.claimScope('fixture-scope',facts.claimedScope)}
     return {decision:'allow',scopeRef:facts.scopeRef,authorityRef:facts.authorityRef,stateRef:facts.stateRef,
+    ...(forecasting&&mode!=='forecast-no-history'?{lastCompleted:{
+      sourceRef:'fixture:checked-original',turnId:mode==='forecast-turn'?'else':previousId,
+      threadId:facts.target.threadId,hostVersion:'fixture-host',model:mode==='forecast-model'?'old':'restored-model',
+      tokenUsage:mode==='forecast-mismatch'?{...usage,last:{totalTokens:3}}:usage,
+      remainingTokens:mode==='forecast-less'?128:null}}:{}),
     sourceRef:'restore:resumed',nativeToolEvidenceRef:toolsOk?'fixture-persisted-native-metadata:tools':'',continuityToolsRestored:mode!=='tools-denied'&&toolsOk,
     targetSettingsMatch:facts.resumeParams.cwd==='C:/restored'&&facts.resumeParams.config.model_reasoning_effort==='high',
     historyRetained:persistedNativeEvidence.checkpointRef==='persisted-checkpoint',singleWriter:true,effectsVerified:true};}
   throw Error('unexpected restore verifier:'+stage);
 }
 function options(connection,rec=recorder){return {connection,recorder:rec,scopeRef:'fixture-scope',verify:restoreVerifier,
-  planResolver(){throw Error('unused plan')},current(){throw Error('unused current')},ownerRequest(){return {error:{code:-1,message:'unused'}}}};}
+  ...(forecasting?{sourceForecast:{maxAgeMs:30000,prepare(){effects.push('prepare');return null},
+    estimate({pending,sourceThreadId,turnId,observation,restoredFrom}){
+      if(pending){
+        if(restoredFrom!=='fixture:checked-original'||turnId!==previousId)throw Error('unbound recovered forecast');
+        effects.push('pending');
+        if(mode==='forecast-drift')publish({method:'thread/goal/updated',params:{threadId:sourceThreadId}});
+      }
+      return {sourceRef:'fixture:estimate',observationId:observation.observationId,integrity:'verified',
+        paused:false,authorityRef:'authority-1',stateRef:'state-1',pendingInputSha256:pending?.sha256||null,
+        estimates:{sourceRef:'fixture:bounded',contextTailUpperBoundTokens:64,nextWorkTokens:200,
+          handoffTokens:100,recoveryTokens:100,safetyMarginTokens:10,anticipatedInputTokens:150,
+          pendingInputTokens:mode==='forecast-large'?4096:50}};
+    }}}:{}),
+  planResolver(){throw Error('unused plan')},current({pending,sourceThreadId}){
+    if(!forecasting)throw Error('unused current');
+    if(pending)effects.push('current');
+    return {scopeRef:'fixture-scope',writerThreadId:sourceThreadId,authorityRef:'authority-1',
+      stateRef:'state-1',paused:mode==='forecast-paused',pendingInputSha256:pending?.sha256||null};
+  },ownerRequest(){return {error:{code:-1,message:'unused'}}}};}
 const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'foreign':'source-1',
   connectionId:mode==='same-connection'?'new-connection':'old-connection',authorityRef:'authority-1',stateRef:'state-1'}}:
   {transferId:'settled-transfer'},expectedScope:basis,deadlineMs:until(5000),
@@ -873,6 +951,7 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
       claimScope(...args){claimCalls++;effects.push('claim');const value=recorder.claimScope(...args);throw Error('claim ack lost')}};
     else restoreRecorder={bindScope:recorder.bindScope,readScope:recorder.readScope,begin:recorder.begin,
+      beginFromScope:recorder.beginFromScope,settleOwnerTransfer:recorder.settleOwnerTransfer,
       readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
       claimScope(...args){claimCalls++;effects.push('claim');return recorder.claimScope(...args)}};
@@ -880,11 +959,13 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
     if(mode==='ambiguous-origin')requestedRestore.transferId='settled-transfer';
     if(mode==='invalid-restore')delete requestedRestore.resume;
     if(mode==='expired-restore')requestedRestore.deadlineMs=Date.now()-1;
+    let restored;
     try{
-      const restored=await restoreCodexSourceSession(options(restoreConnection('new-connection'),restoreRecorder),requestedRestore);
+      restored=await restoreCodexSourceSession(options(restoreConnection('new-connection'),restoreRecorder),requestedRestore);
       out.restored=restored.snapshot();out.turn=await restored.run({input:'ordinary restored turn',deadlineMs:until(5000)});
-    }catch(e){out.error={code:e.code||e.name,rpcRequest:e.rpcRequest,state:e.state};out.failedSession=e.session.snapshot();
-      try{await e.session.run({input:'must stay failed',deadlineMs:until(1000)})}catch(locked){out.locked=locked.code}}
+    }catch(e){const failed=restored||e.session;if(!failed)throw e;
+      out.error={code:e.code||e.name,rpcRequest:e.rpcRequest,state:e.state};out.failedSession=failed.snapshot();
+      try{await failed.run({input:'must stay failed',deadlineMs:until(1000)})}catch(locked){out.locked=locked.code}}
     if(mode==='success'){
       const before=oldCalls.filter(x=>x.method==='turn/start').length;
       try{await oldSession.run({input:'old writer must fail',deadlineMs:until(1000)})}catch(e){out.oldWriter=e.code}
@@ -924,7 +1005,10 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'reconciled-release-observed', 'confirmed', 'not-loaded', 'observed-again',
                  'relabel-source', 'same-recovery-controller', 'retarget', 'undo-writer', 'changed-at-commit',
                  'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
-                 'source-duplicated', 'unavailable-history')
+                 'source-duplicated', 'unavailable-history',
+                 'pause-read-failed-source-reconciled', 'pause-read-continuation-reconciled',
+                 'pause-read-release-authorized', 'pause-read-source-subscription-released',
+                 'pause-ack-continuation-reconciled', 'pause-ack-source-subscription-released')
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run([shutil.which('node'), str(Path(__file__).with_name('owner_recovery.cjs')),
                                      directory, *modes], capture_output=True, text=True, encoding='utf-8', timeout=60)
@@ -1089,6 +1173,30 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     self.assertEqual(result['settleCalls'], 1)
                 self.assertEqual(sum(x.get('method') == 'turn/start' and x['params']['threadId'] == 'source-1'
                                      for x in result['sent']), 2 if case == 'run' else 1)
+
+    def test_hot_adoption_checks_pending_input_against_the_receivers_last_turn(self):
+        for case in ('fits', 'equal', 'over', 'paused', 'changed', 'unknown'):
+            with self.subTest(case=case):
+                result = self.run_case('after-budget-adopt-' + case)
+                self.assertEqual(result['adopted']['sourceThreadId'], 'target-1')
+                sent = [row['params']['input'][0]['text'] for row in result['sent']
+                        if row.get('method') == 'turn/start' and row['params']['threadId'] == 'target-1']
+                self.assertEqual(sent, ['Read the scoped material.', 'Continue.'] +
+                                 (['A new draft after adoption'] if case == 'fits' else []))
+                if case == 'changed':
+                    self.assertEqual(result['error']['phase'], 'pending-input-check')
+                    continue
+                if case == 'fits':
+                    self.assertEqual(result['later']['status'], 'completed')
+                else:
+                    self.assertEqual(result['later']['status'], 'held')
+                    self.assertFalse(result['later']['inputSentToSource'])
+                if case != 'unknown':
+                    before = next(x for x in result['forecasts'] if 'target' in x)
+                    self.assertEqual(before['target'], 'target-turn-2')
+                    self.assertEqual(len(before['pending']), 64)
+                    self.assertEqual(result['forecasts'].count({'decision': 'prepare-handoff'}),
+                                     2 if case in ('equal', 'over') else 1)
 
     def test_source_forecast_rechecks_the_actual_input_before_the_next_dispatch(self):
         for case in ('fits', 'grown', 'model', 'gap', 'change', 'paused', 'stale', 'mismatch',
@@ -1691,6 +1799,25 @@ for (const name of ['codex-connection', 'codex-session']) {
                 str(runtime / "codex-session.cjs")], capture_output=True, text=True,
                 encoding="utf-8", cwd=temp, timeout=5)
             self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_restore_forecast_checks_the_first_offer_before_native_dispatch(self):
+        for origin in ("", "source-"):
+            for case in ("room", "no-event", "no-history", "model", "mismatch", "turn",
+                         "large", "less", "paused", "drift", "duplicate"):
+                with self.subTest(origin=origin, case=case):
+                    result = self.restore_case(origin + "forecast-" + case)
+                    self.assertEqual(result["resumeCalls"], 1)
+                    self.assertEqual(result["restoredTurnStarts"], int(case == "room"))
+                    if case == "room":
+                        self.assertEqual(result["turn"]["status"], "completed")
+                        self.assertEqual(result["effects"][-2:], ["pending", "current"])
+                    elif case == "drift":
+                        self.assertRegex(result["failedSession"]["pendingInputSha256"], "^[0-9a-f]{64}$")
+                    else:
+                        self.assertEqual(result["turn"]["status"], "held")
+                        self.assertIs(result["turn"]["inputSentToSource"], False)
+                        self.assertRegex(result["turn"]["pendingInputSha256"], "^[0-9a-f]{64}$")
+                        self.assertEqual("pending" in result["effects"], case in ("large", "paused", "less"))
 
     def test_settled_transfer_restores_on_a_fresh_controller_and_fences_the_old_token(self):
         result = self.restore_case("success")

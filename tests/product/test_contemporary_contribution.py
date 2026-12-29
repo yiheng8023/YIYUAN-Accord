@@ -306,6 +306,16 @@ class ContemporaryContributionTests(unittest.TestCase):
         check(report)
         self.assertEqual(case['conditions']['liveDevelopmentBinding']['episodeId'],
                          report['currentApplicability'][base]['original']['episodeId'])
+        old = copy.deepcopy(report)
+        for pin in old['currentApplicability'][base]['derivedSourcePins'].values():
+            self.assertNotIn('sourceRef', pin)
+            if pin['kind'] == 'original-final-outcome':
+                pin.pop('event')
+        with self.assertRaises(ValueError):
+            check(old)
+        previous = copy.deepcopy(current)
+        previous['cycle']['targetVersion'] = '3.3.24'
+        development._check_case_bindings(previous, packages, old, view, pinned=True)
         # A valid hash, a later local event or a matching independent
         # interpretation must not turn an SDK handoff into a desktop one.
         def change_origin(material, kind):
@@ -325,12 +335,20 @@ class ContemporaryContributionTests(unittest.TestCase):
             elif kind == 'prior':
                 first['facts']['entry'] = 'cx-sdk'
             elif kind == 'sibling':
-                effect['other'] = {'entry': 'cx-sdk', 'host': 'codex'}
+                effect['other'] = {'entry': 'cx-sdk', 'host': 'codex', 'packageSha256': '0'*64}
+            elif kind == 'evaluatedRevision':
+                last['facts']['evaluatedRevision'] = '0'*40
+            elif kind in ('packageSha256', 'recordSha256', 'definitionSha256'):
+                effect['continuity'][kind] = '0'*64
+            elif kind == 'matching':
+                last['facts']['packageSha256'] = row['packageSha256']
+                effect['recordSha256'] = row['recordSha256']
             bind_derived_chain(material, row)
-            if kind in ('sdk', 'matching'):
+            if kind in ('sdk', 'matching', 'packageSha256', 'evaluatedRevision'):
                 del row['currentOutcome']
 
-        for kind in ('sdk', 'host', 'case', 'wrapped', 'prior', 'sibling', 'matching'):
+        for kind in ('sdk', 'host', 'case', 'wrapped', 'prior', 'sibling', 'matching',
+                     'packageSha256', 'evaluatedRevision', 'recordSha256', 'definitionSha256'):
             with self.subTest(origin=kind):
                 data = copy.deepcopy(report)
                 item = data['currentApplicability'][base]
@@ -345,6 +363,34 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
                 self.assertEqual(key in actual['currentApplicability'][base]['derivedOutcomes'],
                                  kind in ('sibling', 'matching'))
+
+        def retry(material, replay):
+            row = material['contemporary']['derivedOutcomes'][0]
+            first, _, last = row['chain']
+            for node, value in zip(row['chain'], (True, False, True)):
+                node['facts'] = {'effect': {'continuity': {'necessaryFreshTakeoverObserved': value}}}
+            if replay == 'key':
+                last['source'] = first['source']
+            elif replay == 'alias':
+                pool = material['sources']
+                pool[last['source']] = copy.deepcopy(pool[first['source']])
+            bind_derived_chain(material, row)
+            del row['currentOutcome']
+
+        for replay in ('key', 'alias', 'new-event'):
+            with self.subTest(replay=replay):
+                data = copy.deepcopy(report)
+                item = data['currentApplicability'][base]
+                retry({'sources': item['derivedSourcePins'], 'contemporary': item['contemporary']}, replay)
+                actual = self.fixture.assess(current, self.mutate(observe, lambda m: retry(m, replay)))
+                if replay == 'new-event':
+                    check(data)
+                    check(actual)
+                else:
+                    with self.assertRaises(ValueError):
+                        check(data)
+                    self.assertNotIn(base, actual['acceptedCases'])
+
         for damage in ('summary', 'episode', 'chain-episode', 'record', 'package', 'order',
                        'whole-episode', 'decision', 'stage', 'claim', 'subject', 'empty-subject',
                        'source-false', 'source-null', 'source-changed', 'current-false',

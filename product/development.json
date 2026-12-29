@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25",
-        "packageSha256": "99cfa7ed89573ba4523007f077c9992714e9cc3c4fdc20429862322e5bdd57be",
+        "packageSha256": "4d82b1b14fbe3e43c97ddbe70edadf10f4f16aec768074a1d676533311e6fb10",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25",
-        "packageSha256": "386cb42a47a0f2cc524c0d7deb51d3c5379efc407d15b58b69b1e889727ce6a7",
+        "packageSha256": "289640018ea22ebd3f644cf0ab28e48c1237c5ed03039fcf9e05e0a0e5a628c7",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1060,6 +1060,14 @@
         "method": "Compare the UTF-8 bytes received by the blind reviewer with the original assignment, the specific follow-up and both returns. Compare what later reviewers received with the stage originals.",
         "finding": "One assignment was cut after 49152 bytes including the wrapper. The reviewer requested only question six. The matching replacement restored the full prompt. Both returns arrived intact. Seven follow-up batches reached another reviewer but contained summaries. The coordinator later listed no background tasks or active subagents.",
         "claimLimit": "One observed route. No cross-host or ACP size limit inferred. Does not prove full review, secrecy, automatic succession or a product effect."
+      },
+      {
+        "id": "codex-resume-usage-20261229",
+        "host": "codex",
+        "subject": "Windows CLI 0.180.0 and the 0.180.0-alpha.5.1 executable supplied with the desktop app",
+        "method": "Run each app-server with isolated state and fixed local responses. Compare the last original usage, resume echo, idle and history reads, offered input, first new turn and writer. Also check an adopted receiver before a further turn.",
+        "finding": "Each resumed controller received the previous turn's token usage before the idle readback. Both checked the first offer against the original and continued on the same thread. The separate adoption probes checked the receiver's continuation before sending again.",
+        "claimLimit": "Controlled SDK observations only. No model inference, desktop UI action, natural pressure, automatic handoff qualification or release credit."
       }
     ],
     "native": [
@@ -1112,7 +1120,8 @@
         "conditions": "原生接口不等于接通自动交接。2026-09-05 官方文档区分归档与卸载：archive 可影响派生后代；unsubscribe 不保证立即卸载。核对实际入口、版本、所有权和依赖，保护目的端；新任务、历史分叉和同会话压缩用途不同。 2026-09-14已定位前身实际Agent自动续轮中的fork、目标核验、源停写和目标续作链，见PROCEDURE-v3.3.md#既有交接判断的回溯更正2026-09-14；该历史链不等于当前候选普通入口通过，也不证明由旧Hook因果触发或源进程卸载。",
         "localObservationIds": [
           "codex-cli-schema",
-          "codex-continuity-history-review"
+          "codex-continuity-history-review",
+          "codex-resume-usage-20261229"
         ],
         "currentEffect": "unverified",
         "layer": "host-runtime"
@@ -8656,7 +8665,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r413",
+    "revision": "r414",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

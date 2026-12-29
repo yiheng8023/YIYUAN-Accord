@@ -776,6 +776,15 @@ def _inspect_forecast_transfer(root, manifest, result, requests, received, start
             or proof.get("turnId") != turn_ids[-1] or proof.get("status") != "completed"):
         raise ValueError("forecast continuation did not survive release")
 
+    offered = {"input": [{"type": "text", "text": expected[-1]}], "turn": {}}
+    pending_hash = hashlib.sha256(json.dumps(offered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    pending = handoff.get("pendingCheck", {})
+    if (pending.get("sourceThreadId") != tid or pending.get("turnId") != turn_ids[2]
+            or pending.get("pendingInputSha256") != pending_hash or pending.get("current") is not True
+            or not pending.get("observationId") or pending["observationId"] in (
+                handoff["forecast"].get("observationId"), handoff["followup"].get("observationId"))):
+        raise ValueError("forecast first adopted input lacks a distinct receiver check")
+
     scopes, records = _read_retained_session_ledger(root, include_transfer_state=True)
     transfer_id = "native-forecast-transfer"
     if scopes != [("native-source-scope", tid, None, scope["token"])] or len(records) != 1:
@@ -961,6 +970,47 @@ def _inspect_source_context_exchange(root, thread_id, turn_id, count):
         raise ValueError("source provider context identity differs")
 
 
+def _inspect_restored_offer(prior_rows, requests, received, result, old_turn, thread_id, resume, start):
+    def reply_index(request):
+        rows = [n for n, row in enumerate(received)
+                if row.get("id") == request.get("id") and "result" in row and "method" not in row]
+        if len(rows) != 1:
+            raise ValueError("restored first offer RPC acknowledgement differs")
+        return rows[0]
+
+    reads = [row for row in requests[requests.index(resume) + 1:requests.index(start)]
+             if row.get("method") == "thread/read" and row.get("params", {}).get("threadId") == thread_id]
+    if len(reads) != 2 or reads[1]["params"].get("includeTurns") is not True:
+        raise ValueError("restored first offer lacks native readback")
+    first, idle, history, sent = map(reply_index, [resume, *reads, start])
+    if (not first < idle < history < sent or
+            received[first]["result"].get("model") != "fixture-no-model" or
+            received[idle]["result"].get("thread", {}).get("status", {}).get("type") != "idle" or
+            any(received[n]["result"].get("thread", {}).get("id") != thread_id for n in (first, idle, history)) or
+            received[history]["result"]["thread"].get("turns") != [old_turn]):
+        raise ValueError("restored first offer readback differs")
+    prior = [(n, row["params"]) for n, row in enumerate(prior_rows)
+             if row.get("method") == "thread/tokenUsage/updated" and row["params"]["threadId"] == thread_id]
+    completed = [n for n, row in enumerate(prior_rows) if row.get("method") == "turn/completed"
+                 and row["params"]["threadId"] == thread_id and row["params"]["turn"]["id"] == old_turn["id"]
+                 and row["params"]["turn"]["status"] == "completed"]
+    echoes = [(n, row["params"]) for n, row in enumerate(received) if first < n < sent
+              and row.get("method") == "thread/tokenUsage/updated" and row["params"]["threadId"] == thread_id]
+    offered = {"input": [{"type": "text", "text":
+                "Inspect current context once, then finish this restored ordinary source turn."}], "turn": {}}
+    digest = hashlib.sha256(json.dumps(offered, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    check = result.get("pendingCheck", {})
+    if (not prior or len(completed) != 1 or prior[-1][0] >= completed[0] or
+            len(echoes) != 1 or echoes[0][0] >= idle or echoes[0][1] != prior[-1][1] or
+            old_turn.get("status") != "completed" or prior[-1][1].get("turnId") != old_turn["id"] or
+            start.get("params") != {"threadId": thread_id, "input": offered["input"]} or
+            check.get("usage") != prior[-1][1].get("tokenUsage") or check.get("sourceThreadId") != thread_id or
+            check.get("turnId") != old_turn["id"] or check.get("pendingInputSha256") != digest or
+            check.get("current") is not True or not check.get("observationId") or
+            check["observationId"] == result["sessionState"].get("forecast", {}).get("observationId")):
+        raise ValueError("restored first offer lacks a matching original, echo or current input check")
+
+
 def _inspect_source_restore(root: Path, manifest: dict, post: dict,
                             envelope: dict, config: dict):
     if (_frozen_source_problem(root / "retained/executed-sources", manifest.get("sourceHashes"))
@@ -1070,6 +1120,8 @@ def _inspect_source_restore(root: Path, manifest: dict, post: dict,
             any(row.get("method") in {"thread/start", "thread/fork", "thread/archive",
                                       "thread/delete", "thread/unsubscribe"} for row in requests)):
         raise ValueError("restored source raw native resume sequence differs")
+    _inspect_restored_offer(_json_lines(portable / "native-stdout.jsonl"), requests, received,
+                            result, old_turns[0], thread_id, resumes[0], turns[0])
     turn_responses = [row for row in received if row.get("id") == turns[0].get("id")
                       and "method" not in row]
     turn_id = turn_responses[0].get("result", {}).get("turn", {}).get("id") if len(turn_responses) == 1 else None

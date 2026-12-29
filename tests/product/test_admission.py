@@ -1072,6 +1072,8 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         catalog = contract['capabilityMap']
         rows = catalog['entrySurfaces']['rows']
         rows[:] = [row for row in rows if row['host'] not in other_hosts]
+        catalog['localObservations'] = [
+            row for row in catalog['localObservations'] if row['host'] not in other_hosts]
         removed = {row['id'] for row in catalog['native'] if row['host'] in other_hosts}
         catalog['native'] = [row for row in catalog['native'] if row['id'] not in removed]
         for duty in catalog['accord']:

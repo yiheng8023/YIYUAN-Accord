@@ -328,6 +328,7 @@ function createSession(options, restoreMode = false) {
     afterSourceTurn: options.afterSourceTurn,
     estimate: forecast?.estimate, prepare: forecast?.prepare, maxAgeMs: forecast?.maxAgeMs,
     completedTurnContext: connection.completedTurnContext,
+    restoredTurnBoundary: connection.restoredTurnBoundary,
     completedTurnGuard: connection.completedTurnGuard,
     beginFromScope: recorder.beginFromScope,
     verify: options.verify,
@@ -344,6 +345,7 @@ function createSession(options, restoreMode = false) {
   let proposalGuard = null;
   let adoptionSourceGuard = null;
   let nextForecast = null;
+  let receiverTerminal = null;
   let state = {
     status: restoreMode ? 'restore-required' : 'new',
     phase: restoreMode ? 'restore-required' : 'new',
@@ -368,7 +370,8 @@ function createSession(options, restoreMode = false) {
         connection.completedTurnGuard !== bound.completedTurnGuard ||
         options.sourceForecast !== forecast ||
         forecast && (forecast.estimate !== bound.estimate || forecast.prepare !== bound.prepare ||
-          forecast.maxAgeMs !== bound.maxAgeMs || connection.completedTurnContext !== bound.completedTurnContext) ||
+          forecast.maxAgeMs !== bound.maxAgeMs || connection.completedTurnContext !== bound.completedTurnContext ||
+          connection.restoredTurnBoundary !== bound.restoredTurnBoundary) ||
         (bound.afterSourceTurn || forecast) && (recorder.beginFromScope !== bound.beginFromScope ||
           recorder.settleOwnerTransfer !== bound.settleOwnerTransfer) ||
         options.verify !== bound.verify || options.current !== bound.current ||
@@ -429,7 +432,11 @@ function createSession(options, restoreMode = false) {
       if (checkProposal) checkProposal();
       const activity = await receiveBoundActivity(threadId, turnId, deadline);
       if (checkProposal) checkProposal();
-      if (activity?.type === 'terminal') return immutable(activity.terminal);
+      if (activity?.type === 'terminal') {
+        const terminal = immutable(activity.terminal);
+        if (forecast && phase === 'handoff-target') receiverTerminal = terminal;
+        return terminal;
+      }
       if (activity?.type !== 'request' || !plainObject(activity.request)) {
         throw new Error('connection returned invalid handoff activity');
       }
@@ -579,6 +586,9 @@ function createSession(options, restoreMode = false) {
 
   function retainSourceGuard(terminal, watchBudget = false) {
     const guard = Reflect.apply(bound.completedTurnGuard, undefined, [terminal, watchBudget]);
+    return checkedGuard(guard);
+  }
+  function checkedGuard(guard) {
     return () => {
       ensureBindings();
       const result = guard();
@@ -589,9 +599,9 @@ function createSession(options, restoreMode = false) {
     };
   }
 
-  async function decideFromForecast(evidence, deadline, checkCurrent, requireFresh) {
+  async function decideFromForecast(evidence, deadline, checkCurrent, requireFresh, restored) {
     const {sourceThreadId, turnId, terminal} = evidence;
-    const sample = immutable(bound.completedTurnContext(terminal, bound.maxAgeMs));
+    const sample = restored ? restored.sample : immutable(bound.completedTurnContext(terminal, bound.maxAgeMs));
     const context = {...evidence, observation: sample};
     const observed = sample?.state === 'window-observed' && sample.sourceReleaseAllowed === false &&
       sample.conditions?.threadId === sourceThreadId && sample.conditions?.turnId === turnId &&
@@ -606,7 +616,7 @@ function createSession(options, restoreMode = false) {
     const assessment = immutable(forecastCompletedTurn(observed ? sample : null, basis, evidence.pending?.sha256));
     state = {...state, forecast: {...assessment, sourceThreadId, turnId}};
     const reason = assessment.reasons[0];
-    const sourceRef = basis?.sourceRef || 'turn/completed:' + turnId;
+    const sourceRef = basis?.sourceRef || (restored ? state.restoration.restoredSourceRef : 'turn/completed:' + turnId);
     if (!['continue-bounded', 'prepare-handoff'].includes(assessment.decision))
       return {decision: 'hold-source', sourceRef, reason};
     const facts = {...context, forecast: assessment, sourceRef};
@@ -625,13 +635,14 @@ function createSession(options, restoreMode = false) {
     return {decision: 'handoff', sourceRef, plan};
   }
 
-  async function afterTerminal(sourceThreadId, turnId, terminal, budget, completedModel, pending) {
+  async function afterTerminal(sourceThreadId, turnId, terminal, budget, completedModel, pending, restored) {
     const deadline = budget.monotonicDeadline;
     const scope = state.scope;
     const evidence = {sourceThreadId, turnId, terminal, scopeRef, scope,
+      ...(restored ? {restoredFrom: restored.sourceRef} : {}),
       ...(forecast && completedModel ? {completedModel} : {}), ...(pending ? {pending} : {}),
       deadlineMs: budget.wallDeadlineMs};
-    const nativeGuard = retainSourceGuard(terminal, Boolean(forecast));
+    const nativeGuard = restored ? restored.checkSample : retainSourceGuard(terminal, Boolean(forecast));
     let active = true, sample, expires;
     const checkSample = () => {
       nativeGuard();
@@ -651,7 +662,7 @@ function createSession(options, restoreMode = false) {
       checkCurrent();
       state = {...state, phase: 'completed-turn-decision'};
       const decision = immutable(forecast
-        ? await decideFromForecast(evidence, deadline, checkCurrent, requireFresh)
+        ? await decideFromForecast(evidence, deadline, checkCurrent, requireFresh, restored)
         : await callOwner(bound.afterSourceTurn, [{...evidence}], deadline, 'afterSourceTurn'));
       await requireWritableScope(sourceThreadId, deadline, 'source-scope-after-owner-decision');
       checkCurrent();
@@ -667,7 +678,7 @@ function createSession(options, restoreMode = false) {
         text(decision.reason, 'afterSourceTurn.reason');
         state = {...state, ownerDecision: {...observation, reason: decision.reason}};
         if (decision.decision === 'continue-source') {
-          if (forecast) nextForecast = {terminal, sourceThreadId, turnId, checkSample};
+          if (forecast) nextForecast = {terminal, sourceThreadId, turnId, completedModel, checkSample};
           return null;
         }
         state = {...state, status: 'held', phase: 'held', pendingRequest: null};
@@ -754,8 +765,8 @@ function createSession(options, restoreMode = false) {
         state = {...state, phase: 'pending-input-check', pendingInputSha256: sha256};
         prior.checkSample();
         if (prior.sourceThreadId !== sourceThreadId) throw new Error('forecast source differs');
-        const outcome = await afterTerminal(sourceThreadId, prior.turnId, prior.terminal, budget, null,
-          immutable({...offered, sha256}));
+        const outcome = await afterTerminal(sourceThreadId, prior.turnId, prior.terminal, budget, prior.completedModel,
+          immutable({...offered, sha256}), prior.restored);
         if (outcome) return immutable({...outcome, inputSentToSource: false, pendingInputSha256: sha256});
         prior.checkSample();
         nextForecast.checkSample();
@@ -965,6 +976,25 @@ function createSession(options, restoreMode = false) {
         throw Object.assign(new Error('target continuity tools are absent from the durable plan'),
           {code: 'TARGET_CONTINUITY_TOOLS_UNAVAILABLE'});
       }
+      // The receiver already has an intake and a continuation. Its first
+      // new input must use its own terminal and model, never the old source's.
+      let adoptedForecast;
+      if (forecast) {
+        const turnId = handoff.target.continuationTurnId;
+        if (!turnId || ledger.continuationTurn?.threadId !== targetThreadId ||
+            ledger.continuationTurn.turnId !== turnId || terminalStatus(receiverTerminal) !== 'completed' ||
+            receiverTerminal.params.threadId !== targetThreadId || receiverTerminal.params.turn.id !== turnId) {
+          throw Object.assign(new Error('receiver continuation terminal differs from the transfer'),
+            {code: 'TARGET_RECORD_STALE'});
+        }
+        adoptedForecast = {terminal: receiverTerminal, sourceThreadId: targetThreadId, turnId,
+          completedModel: plan.target.model, checkSample: retainSourceGuard(receiverTerminal, true)};
+        adoptedForecast.checkSample();
+      }
+      const checkAdoption = () => {
+        adoptionSourceGuard?.();
+        adoptedForecast?.checkSample();
+      };
       const targetRead = immutable(await Reflect.apply(bound.request, undefined,
         ['thread/read', {threadId: targetThreadId}, budget.monotonicDeadline]));
       ensureBindings();
@@ -996,14 +1026,14 @@ function createSession(options, restoreMode = false) {
         verificationSourceRef: verdict.sourceRef, targetRead, verdict}};
       const settled = immutable(await boundedOperation(() => {
         ensureBindings();
-        adoptionSourceGuard?.();
+        checkAdoption();
         if (ledger.ownerDecision) {
           settleInvoked = true;
           return Reflect.apply(bound.settleOwnerTransfer, undefined, [transferId, record.revision, record.lease,
             {ownerDecision: ledger.ownerDecision, connectionId: bound.connectionId,
               ...(ledger.ownerDecision.pendingInputSha256 ? {pendingInputSha256: verdict.pendingInputSha256} : {}),
               authorityRef: verdict.authorityRef, stateRef: verdict.stateRef, writerThreadId: targetThreadId,
-              sourceRef: verdict.sourceRef}, adoptionSourceGuard]);
+              sourceRef: verdict.sourceRef}, checkAdoption]);
         }
         settleInvoked = true;
         return Reflect.apply(bound.settle, undefined,
@@ -1011,7 +1041,7 @@ function createSession(options, restoreMode = false) {
       }, [], budget.monotonicDeadline, 'recorder.settle'));
       state = {...state, adoption: {...state.adoption, settleReceipt: settled}};
       ensureBindings();
-      adoptionSourceGuard?.();
+      checkAdoption();
       if (!Number.isSafeInteger(settled?.revision) || settled.revision <= record.revision ||
           settled.scope?.scopeRef !== scopeRef || settled.scope?.writerThreadId !== targetThreadId ||
           settled.scope?.activeTransferId !== null || typeof settled.scope?.token !== 'string' ||
@@ -1022,7 +1052,7 @@ function createSession(options, restoreMode = false) {
       const currentScope = immutable(await boundedOperation(bound.readScope, [scopeRef],
         budget.monotonicDeadline, 'recorder.readScope after settle'));
       ensureBindings();
-      adoptionSourceGuard?.();
+      checkAdoption();
       if (canonical(currentScope) !== canonical(settled.scope)) {
         throw Object.assign(new Error('settled scope readback differs'),
           {code: 'TARGET_SETTLE_UNKNOWN'});
@@ -1038,6 +1068,8 @@ function createSession(options, restoreMode = false) {
       state = {...rest, status: 'ready', phase: 'ready', sourceThreadId: targetThreadId,
         lastTurnId: null, transferCount: 0, pendingRequest: null, scope: currentScope,
         lastSafeReceipt: settled, transfers, adoptedFromTransferId: transferId};
+      nextForecast = adoptedForecast ?? null;
+      receiverTerminal = null;
       adoptionSourceGuard = null;
       return immutable({status: 'adopted', scopeRef, sourceThreadId: targetThreadId,
         transferId, settle: settled, scope: currentScope,
@@ -1210,10 +1242,11 @@ function createSession(options, restoreMode = false) {
         sourceThreadId: targetThreadId,
         restoration: {...state.restoration, claimedScope}};
       const resumeParams = immutable({threadId: targetThreadId, excludeTurns: true, ...input.params});
-      let resumed;
+      let resumed, resumeReceipt;
       try {
-        resumed = immutable(await Reflect.apply(bound.request, undefined,
-          ['thread/resume', resumeParams, budget.monotonicDeadline]));
+        resumeReceipt = await Reflect.apply(bound.request, undefined,
+          ['thread/resume', resumeParams, budget.monotonicDeadline]);
+        resumed = immutable(resumeReceipt);
       } catch (error) {
         return lockFailure('RESTORE_RESUME_UNKNOWN',
           'native thread resume outcome is unknown and must not be replayed', error,
@@ -1226,9 +1259,10 @@ function createSession(options, restoreMode = false) {
           'native thread resume acknowledgement has an invalid identity', null,
           {phase: 'restore-resume-unknown'});
       }
-      const after = immutable(await Reflect.apply(bound.request, undefined,
+      const idleReceipt = await Reflect.apply(bound.request, undefined,
         ['thread/read', {threadId: targetThreadId},
-          budget.monotonicDeadline]));
+          budget.monotonicDeadline]);
+      const after = immutable(idleReceipt);
       ensureBindings();
       if (after?.thread?.id !== targetThreadId || after.thread?.ephemeral !== false ||
           after.thread?.status?.type !== 'idle') {
@@ -1278,6 +1312,17 @@ function createSession(options, restoreMode = false) {
           claimedScope: finalScope, resumeParams, prepareSourceRef: prepared.sourceRef,
           restoredSourceRef: restored.sourceRef,
           nativeToolEvidenceRef: restored.nativeToolEvidenceRef})};
+      if (forecast) {
+        // The per-controller counter has reset, the native thread has not.
+        // A missing echo or original still binds the next offer to a hold.
+        const prior = restored.lastCompleted;
+        const boundary = bound.restoredTurnBoundary?.(resumeReceipt, idleReceipt, prior, bound.maxAgeMs);
+        const sample = boundary ? immutable(boundary.sample) : null;
+        const checkSample = boundary ? checkedGuard(boundary.guard) : ensureBindings;
+        nextForecast = {terminal: null, sourceThreadId: targetThreadId, checkSample,
+          turnId: sample?.conditions?.turnId ?? null, completedModel: resumed.model,
+          restored: {sample, checkSample, sourceRef: prior?.sourceRef ?? restored.sourceRef}};
+      }
       return immutable({status: 'restored', scopeRef, sourceThreadId: targetThreadId,
         transferId: input.transferId, scope: finalScope,
         claimLimit: input.source
