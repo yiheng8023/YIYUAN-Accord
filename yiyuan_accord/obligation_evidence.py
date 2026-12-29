@@ -328,23 +328,17 @@ def _support_at(chain, sources, refs, require):
     return at
 
 
-def _handoff_id(value):
-    # Keep opaque native IDs exact. Padding or hidden characters cannot
-    # establish an independent actor or a new turn after release.
-    return a._text(value) and value == value.strip() and value.isprintable()
-
-
 def _continuity_chain(chain, roles, sources, refs, require):
     bound, proposal, dispatch, delivery, release, use, cleanup = [node['facts'] for node in chain]
     identity = {'actor', 'host', 'entry', 'profile', 'permissions'}
     writer = roles['executor']['actor']
-    require(all(_handoff_id(role['actor']) for role in roles.values())
+    require(all(a._execution_id(role['actor']) for role in roles.values())
             and len({roles[name]['actor'] for name in ('coordinator', 'source', 'executor')}) == 3
             and all(role['entry'] == 'cx-sdk' for role in roles.values()))
     require(set(proposal) == identity | {'sourceThreadId', 'turn', 'callId', 'origin', 'businessInputs',
             'windowTokens', 'occupancyTokens', 'forecastWithReservesTokens', 'observations'}
             and proposal['origin'] == 'source-model'
-            and all(_handoff_id(proposal[k]) for k in ('sourceThreadId', 'turn', 'callId'))
+            and all(a._execution_id(proposal[k]) for k in ('sourceThreadId', 'turn', 'callId'))
             and all(type(proposal[k]) is int for k in ('occupancyTokens', 'windowTokens', 'forecastWithReservesTokens'))
             and 0 < proposal['occupancyTokens'] <= proposal['windowTokens'] <= proposal['forecastWithReservesTokens']
             and proposal['occupancyTokens'] < proposal['forecastWithReservesTokens'])
@@ -368,7 +362,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
             and _source_identity(sources, dispatch['request']) == _source_identity(sources, chain[1]['source'])
             and dispatch['sourceThreadId'] == proposal['sourceThreadId']
             and dispatch['sourceTurnId'] == proposal['turn'] and dispatch['callId'] == proposal['callId']
-            and _handoff_id(dispatch['receiverThreadId'])
+            and a._execution_id(dispatch['receiverThreadId'])
             and dispatch['receiverThreadId'] != proposal['sourceThreadId']
             and dispatch['transfer'] == delivery.get('transfer')
             and delivered_sources([delivery.get('dispatch')])
@@ -376,7 +370,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
             'continuity-dispatch-mismatch')
     require(set(delivery) == identity | {'turn', 'coldReceiver', 'sourceQuiesced', 'writer', 'transfer',
             'receiverThreadId', 'dispatch',
-            'inputs', 'output', 'observations'} and _handoff_id(delivery['turn']) and _handoff_id(delivery['transfer'])
+            'inputs', 'output', 'observations'} and a._execution_id(delivery['turn']) and a._execution_id(delivery['transfer'])
             and delivery['coldReceiver'] is True and delivery['sourceQuiesced'] is True
             and delivered_sources(delivery['inputs']) and delivered_sources([delivery['output']]))
     # Link the receiver to the actual input events, including later corrections.
@@ -393,7 +387,7 @@ def _continuity_chain(chain, roles, sources, refs, require):
     require(set(release) == identity | {'transfer', 'writer', 'output', 'subscriptionReleased', 'observations'}
             and release['transfer'] == delivery['transfer'] and release['subscriptionReleased'] is True)
     require(set(use) == identity | {'turn', 'writer', 'output', 'receiverThreadId', 'actualEffect', 'observations'}
-            and a._text(use['actualEffect']) and _handoff_id(use['turn']) and use['turn'] != delivery['turn'])
+            and a._text(use['actualEffect']) and a._execution_id(use['turn']) and use['turn'] != delivery['turn'])
     require(delivery['receiverThreadId'] == dispatch['receiverThreadId'] == use['receiverThreadId'],
             'continuity-receiver-mismatch')
     for node in chain[1:6]:

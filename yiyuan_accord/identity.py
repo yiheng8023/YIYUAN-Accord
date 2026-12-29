@@ -15,6 +15,21 @@ from unicodedata import normalize
 from urllib.parse import urlsplit
 
 
+# Unicode DerivedCoreProperties.txt, Default_Ignorable_Code_Point.
+# str.isprintable already rejects controls, format characters and unassigned
+# codes. The remaining marks and fillers must not split a single witness.
+_HIDDEN_ID = re.compile(
+    r"[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164"
+    r"\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def _visible_identifier(value, max_length):
+    """Compare original identifiers intact. Reject invisible padding."""
+    return (isinstance(value, str) and 0 < len(value) <= max_length
+            and value == value.strip() and value.isprintable() and not _HIDDEN_ID.search(value))
+
+
 _SEMVER_PRERELEASE = (
     r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
     r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*"

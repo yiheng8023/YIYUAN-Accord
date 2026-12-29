@@ -1279,6 +1279,18 @@ class ReleaseGraphTests(unittest.TestCase):
                   'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
         view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
         development._release_relations(contract, report, view)
+        # Keep eligibility false. A balanced counter cannot make the SDK
+        # lifecycle scope covered while its only required case is absent.
+        without = [k for k in report['acceptedCases'] if k != 'v33-codex-sdk-lifecycle-01']
+        with patch.dict(report, acceptedCases=without, candidateEligible=False, functionalCompletion=False), \
+                patch.dict(progress, casesAccepted=len(without)):
+            with self.assertRaisesRegex(ValueError, 'scope'):
+                development._release_relations(contract, report, view)
+            with patch.dict(verdicts['A06'], complete=False, missingScopes={
+                    **verdicts['A06']['missingScopes'], 'package-lifecycle': ['v33-codex-sdk-lifecycle']}), \
+                    patch.dict(progress, coverageVerified=count-1, requirementsComplete=len(verdicts)-2):
+                with patch.dict(verdicts['A08'], complete=False, blockedBy=admission._integration_blockers(verdicts)):
+                    development._release_relations(contract, report, view)
         for gap in ({'codex': {'scenario': ['missing']}}, [], None):
             with patch.dict(report, scenarioDutyGaps=gap), self.assertRaises(ValueError):
                 development._release_relations(contract, report, view)
@@ -1290,6 +1302,33 @@ class ReleaseGraphTests(unittest.TestCase):
         progress['requirementsComplete'] -= 1
         with self.assertRaises(ValueError):
             development._release_relations(contract, report, view)
+
+    def test_readback_checks_reuse_against_the_declared_case_and_current_package(self):
+        contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
+        cases = {c['id']: c for c in contract['acceptance']['admission']['cases']}
+        key = next(k for k, c in cases.items() if c.get('packageFiles'))
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        binding = admission.case_bindings(cases, [key], packages)
+        current = binding[key]['packageSha256']
+        row = {'evaluatedRevision': 'a' * 40, 'evaluatedPackageSha256': 'b' * 64,
+               'currentRevision': 'c' * 40, 'currentPackageSha256': current,
+               'packageFiles': sorted(cases[key]['packageFiles']),
+               'claimLimit': 'selected-files-unchanged-not-dependency-completeness'}
+        report = {'acceptedCases': [key], 'caseBindings': binding, 'packageReuse': {key: row},
+                  'candidateEligible': False}
+        view = {'caseBindings': deepcopy(binding), 'observedObligations': [], 'obligationToCase': {},
+                'subject': {'revision': 'c' * 40, 'tree': 'd' * 40}}
+
+        def check():
+            development._check_case_bindings(contract, packages, report, view, True)
+        check()
+        for field, value in [('currentRevision', 'e' * 40), ('currentPackageSha256', 'e' * 64),
+                             ('evaluatedRevision', 'c' * 40), ('evaluatedPackageSha256', current),
+                             ('packageFiles', row['packageFiles'][1:]), ('claimLimit', 'complete')]:
+            with self.subTest(field=field), patch.dict(row, {field: value}), self.assertRaises(ValueError):
+                check()
+        with patch.dict(report, packageReuse={'unrelated': row}), self.assertRaises(ValueError):
+            check()
 
     def test_direct_desktop_recall_matches_the_separately_pinned_episode_and_record(self):
         from tests.product.test_admission import recall_fixture

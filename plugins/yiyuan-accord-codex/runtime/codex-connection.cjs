@@ -37,6 +37,9 @@ function createOwnedAppServerConnection(options) {
   const journal = [], pending = new Map(), inbound = [], waiters = [], listeners = new Set(), threadModels = new Map(), answeredAnchors = new WeakSet(), timers = new Set(), aborters = new Set();
   const stopTimer = (timer) => { clearTimeout(timer); timers.delete(timer); };
   const guards = new Set(), startedTurns = new WeakMap();
+  // Rebinding is reported on an RPC reply, not necessarily a settings
+  // notification. Preserve that transition for the lifetime of its record.
+  const reboundThreads = new WeakMap();
   function fail(reason) {
     if (broken) return;
     broken = reason instanceof Error ? reason : new Error(reason);
@@ -82,6 +85,7 @@ function createOwnedAppServerConnection(options) {
       if (entry.method === 'thread/start' || entry.method === 'thread/resume') {
         const threadId = message.result?.thread?.id, model = modelFrom(message);
         if (text(threadId)) {
+          reboundThreads.set(record, threadId);
           threadModels.delete(threadId);
           if (model) threadModels.set(threadId, {model, record, method: entry.method});
           while (threadModels.size > maxEntries) threadModels.delete(threadModels.keys().next().value);
@@ -276,7 +280,9 @@ function createOwnedAppServerConnection(options) {
         throw new Error('source event history expired during owner decision');
       }
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
-        const {sequence: n, message} = journal[i];
+        const record = journal[i];
+        if (reboundThreads.get(record) === threadId) throw new Error('source binding changed after its anchor');
+        const {sequence: n, message} = record;
         if (message.params?.threadId === threadId &&
             (Object.hasOwn(message, 'id') && (!activeTurn || message.params.turnId != null &&
               message.params.turnId !== activeTurn) ||

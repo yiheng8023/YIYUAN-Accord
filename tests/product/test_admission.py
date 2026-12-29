@@ -984,7 +984,7 @@ class DevelopmentEvidenceTests(unittest.TestCase):
 
     def test_review_must_be_current_independent_and_observer_checked(self):
         for reason in ("missing", "subject", "stale", "not-independent", "recheck",
-                       "one-reviewer", "dependent-axes", "invisible-id", "legacy-schema"):
+                       "one-reviewer", "dependent-axes", "invisible-id", "selector", "legacy-schema"):
             with self.subTest(reason=reason):
                 def observer(request):
                     result = self.observer(request)
@@ -1005,6 +1005,8 @@ class DevelopmentEvidenceTests(unittest.TestCase):
                             review["reviews"][2]["reviewerId"] = review["reviews"][1]["reviewerId"]
                         elif reason == "invisible-id":
                             review["reviews"][2]["reviewerId"] = review["reviews"][1]["reviewerId"] + "\u200b"
+                        elif reason == "selector":
+                            review["reviews"][2]["reviewerId"] = review["reviews"][1]["reviewerId"] + "\ufe0f"
                         elif reason == "legacy-schema":
                             review["schema"] = "yiyuan-accord-external-review-bundle/v1"
                     elif reason == "recheck":

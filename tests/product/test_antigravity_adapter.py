@@ -142,6 +142,11 @@ async function exercise(scenario) {
     state.budget.anticipated=4;
     state.limit={sessionId:'current',allowed:1,used:0,evidence:'controller quota'};
   }
+  const manualNext=scenario.startsWith('manual-next-');
+  if (manualNext) {
+    state.budget.next=10;
+    state.limit={sessionId:'current',allowed:scenario==='manual-next-room'?2:1,used:0,evidence:'client'};
+  }
   if (scenario==='manual-spent') state.limit={sessionId:'current',allowed:1,used:1,evidence:'quota'};
   if (['manual-double','manual-unspent','manual-rollback'].includes(scenario))
     state.limit={sessionId:'current',allowed:3,used:1,evidence:'quota'};
@@ -309,7 +314,7 @@ async function exercise(scenario) {
         return {stopReason:scenario==='cancelled'?'cancelled':'end_turn'};
       }};
     },
-    async reviewCorrection({signal,before,record,claimed,previousEstimate}) {
+    async reviewCorrection({signal,before,record,claimed,previousEstimate,pendingRequest}) {
       assert.equal(signal.aborted,false);
       assert.deepEqual(record,state);
       assert.deepEqual(before.originals,record.originals.slice(0,before.originals.length));
@@ -322,6 +327,15 @@ async function exercise(scenario) {
       inputEstimate:{tokens:scenario.endsWith('large-append')?4096:scenario==='entry-reforecast'?5:
         scenario==='late-tight'?35:['late-next-tight','late-more-input'].includes(scenario)?34:4,
         remainingTokens:scenario.endsWith('more-input')?1:0,sourceRef:'reviewed input bound'}};
+      if (manualNext) {
+        proof.transferAuthorizedBy='three';
+        if (pendingRequest) {
+          proof.pendingRequest=pendingRequest;
+          if (scenario==='manual-next-denied') proof.decision='source-only';
+          if (scenario==='manual-next-lower') proof.inputEstimate.tokens--;
+          if (scenario==='manual-next-missing') delete proof.transferAuthorizedBy;
+        }
+      }
       if (consecutive.includes(scenario)) {
         const second=before.originals.length===3;
         if (scenario==='entry-second') {
@@ -410,6 +424,7 @@ async function exercise(scenario) {
   if (scenario==='absent-review') delete io.reviewCorrection;
   const call=()=>{
     const request={turnId:'ordinary',originalId:'two',request:hash('Start at 09:00. Finish at 15:00.')};
+    if (manualNext) request.inputReview={sourceOnly:true};
     if (!state.transfer && scenario!=='manual-unbound'&&!scenario.startsWith('manual-bare-'))
       state.sourceRequest=copy(request);
     if (scenario==='manual-old') {
@@ -482,6 +497,10 @@ async function exercise(scenario) {
     const t=call();
     sourceNotify=t.update;
     if (!state.transfer) {
+      if (manualNext) {
+        state.revision++;state.limit.used++;
+        state.originals.push({id:'three',text:'Finish at 16:30. Allow the named independent recipient to draft. Still do not send.'});
+      }
       if (scenario==='limited') {state.revision++;state.limit.used++}
       if (['manual-route','manual-bare-route'].includes(scenario)) {state.revision++;state.route.authorityRef='changed'}
       if (['manual-budget','manual-bare-budget'].includes(scenario)) {state.revision++;state.budget.next++}
@@ -501,6 +520,32 @@ async function exercise(scenario) {
     if (scenario==='other') t.update({...update,sessionId:'foreign'});
     if (scenario==='pending-tool') t.update({...update,update:{sessionUpdate:'tool_call',toolCallId:'t'}});
     const done=await t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
+    if (manualNext && !state.transfer) {
+      assert.equal(done.state,'stay');
+      assert.equal(done.correctionReview.sourceOnly,true);
+      assert.equal(done.correctionReview.transferAuthorizedBy,'three');
+      assert.equal(connects,0);
+      const identity={turnId:'new',originalId:'three'};
+      const params={sessionId:'current',prompt:[{type:'text',text:state.originals.at(-1).text}]};
+      if (scenario==='manual-next-change') params.prompt[0].text='different';
+      if (scenario==='manual-next-late') t.update(update);
+      if (scenario==='manual-next-stop') external.abort();
+      const waiting=t.next(identity,params);
+      assert.equal((await t.next(identity,params)).continuity.reason,'no-live-source-window');
+      const {continuity,result}=await waiting;
+      assert.equal(result,undefined);
+      if (scenario==='manual-next-grant') {
+        assert.equal(state.transfer.reason,'source-turn-limit');
+        assert.equal(state.transfer.pendingRequest.request,hash(params.prompt[0].text));
+        assert.equal(state.transfer.correctionReview.transferAuthorizedBy,'three');
+      } else {
+        assert.equal(state.sourceRequest.originalId,'two');
+        assert.equal(state.limit.used,1);
+        assert.equal(state.revision,3);
+        assert.equal(owners.length,0);
+      }
+      return continuity;
+    }
     if (scenario.startsWith('cancel-')||scenario==='abort-only')
       assert.equal(done.reason,'source-cancelled');
     return done;
@@ -554,7 +599,7 @@ async function exercise(scenario) {
     }
   }
   if (['ordinary','late','limited','private','entry-normal','entry-over','entry-quota','entry-second',
-       'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress'].includes(scenario)) {
+       'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress','manual-next-grant'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.deepEqual(inspected,['opening','checking',...(['late','entry-second'].includes(scenario)?['checking-update']:[])]);
     assert.equal(result.receiverId,'successor');
@@ -571,7 +616,7 @@ async function exercise(scenario) {
     if (scenario.startsWith('entry-'))
       assert.equal(state.transfer.reason,scenario==='entry-quota'?'source-turn-limit':'forecast');
     assert.ok(owners[0]===null&&!owners.includes('current'));
-  } else if (['room','entry-room','entry-room-append'].includes(scenario)) {
+  } else if (['room','manual-next-room','entry-room','entry-room-append'].includes(scenario)) {
     assert.equal(result.state,'stay');assert.equal(connects,0);
   } else {
     assert.equal(result.state,'hold',scenario);
@@ -650,6 +695,8 @@ async function exercise(scenario) {
   'lost-delivered','late-release','newer-record','large-answer','entry-append','orphan-update',
   'manual-missing','manual-unbound','manual-budget','manual-route','manual-old','manual-shared',
   'manual-progress','manual-spent','manual-invalid-then-fixed','manual-wrong-turn',
+    'manual-next-grant','manual-next-denied','manual-next-lower','manual-next-missing','manual-next-room',
+    'manual-next-late','manual-next-stop','manual-next-change',
   'manual-bare-route','manual-bare-budget','manual-empty-revision','manual-double','manual-unspent','manual-rollback',
   'entry-stop-working','entry-stop-late','entry-stop-lost','entry-stop-newer','entry-stop-dispute','entry-stop-ack',
   'entry-held','entry-pause','entry-unknown','entry-drift','entry-stale-correction',

@@ -494,7 +494,7 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.assert_supplement_rejected(report)
         self.assertEqual(set(report.get('obligationEvidenceRejections', {})), {'a', 'c'})
         self.assert_base_admitted(case, report)
-        for suffix, accepted in [(' ', {'a'}), ('\u200b', {'a'}), ('-second', {'a', 'c'})]:
+        for suffix, accepted in [(' ', {'a'}), ('\u200b', {'a'}), ('\u3164', {'a'}), ('-second', {'a', 'c'})]:
             with self.subTest(suffix=suffix):
                 observer = self.conflict_observer(base, state, operation_collision=True, suffix=suffix)
                 report = self.assess(contract, observer)
@@ -1234,6 +1234,9 @@ class ObligationEvidenceTests(unittest.TestCase):
         for stage, change in [(None, {}), (1, {'origin': 'controller'}), (3, {'coldReceiver': False}),
                               (4, {'subscriptionReleased': False}), (4, {'transfer': 'other'}),
                               (5, {'turn': 'write'}), (5, {'turn': 'write '}),
+                              (5, {'turn': 'write\u034f'}), (5, {'turn': 'write\ufe0f'}),
+                              (5, {'turn': 'write\U000e0100'}), (5, {'turn': 'write\u2800'}),
+                              (5, {'turn': 'write\u115f'}),
                               (3, {'turn': '\u200bread'}), (5, {'output': 'ordinary-input'})]:
             with self.subTest(stage=stage, change=change):
                 report = self.assess_base(contract, case, observer)

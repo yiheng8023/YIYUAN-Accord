@@ -869,6 +869,44 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             'payload':{'type':'token_count', 'info':{'last_token_usage':usage,
                 'total_token_usage':totals, 'model_context_window':12000}}})
 
+    def test_same_turn_input_invalidates_the_sample_but_keeps_counter_history(self):
+        for mode in ('stale', 'partial', 'advanced', 'same-context'):
+            with self.subTest(mode=mode):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.conditional_plan()
+                for _ in range(2):
+                    use = case.append_pending_usage(4100)
+                    ahead = {k: v + use[k] for k, v in case.thread_counts.items()}
+                    case.append_paired_report(use, reported=ahead)
+                prior = case.inspect()['value']['context']
+                case.assertEqual(prior['counterBasis'], 'matching-increments')
+                case.submit_native_text('Only change the time.', id='steering-item')
+                if mode == 'same-context':
+                    meta = case.turn_metadata
+                    same = case.turn_context_record(meta['turn_id'], meta['model'])
+                    case.append_rollout(case.rollout_path(), {'timestamp': utc_stamp(), **same})
+                pending = case.inspect()['value']['context']
+                case.assertNotIn('pairedUsageBinding', pending)
+                case.assertIsNone(pending.get('lastResponseTokens'))
+                use = case.append_pending_usage(4100)
+                case.assertEqual(case.thread_counts, ahead)
+                if mode == 'partial':
+                    case.append_context_usage(4100, usage=use)
+                else:
+                    totals = {k: v + use[k] for k, v in ahead.items()} if mode == 'advanced' else ahead
+                    case.append_paired_report(use, reported=totals)
+                latest = case.inspect()['value']['context']
+                case.assertIn('conditions', latest, latest.get('reason'))
+                case.assertNotEqual(prior['conditions']['contextGeneration'], latest['conditions']['contextGeneration'])
+                if mode == 'advanced':
+                    case.assertEqual(latest['counterBasis'], 'matching-increments')
+                    case.assertIn('pairedUsageBinding', latest)
+                else:
+                    case.assertEqual(latest.get('counterBasis'), 'unconfirmed')
+                    case.assertNotIn('pairedUsageBinding', latest)
+
     def test_late_equal_use_different_cumulative_cannot_answer_a_window_check(self):
         for stage in ('pending', 'review', 'coincidence', 'partial'):
             with self.subTest(stage=stage):

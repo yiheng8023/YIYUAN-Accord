@@ -9,6 +9,8 @@ Explicit impact reviews bind a caller-supplied digest, not its authenticity.
 from datetime import datetime
 import re
 
+from .identity import _visible_identifier
+
 
 REVIEW_AXES = (
     "product",
@@ -187,12 +189,7 @@ def evaluate_review_bundle(bundle, subject_revision, subject_tree, *, policy=Non
         if isinstance(axis, str):
             axes.append(axis)
         reviewer = review.get("reviewerId")
-        if (
-            isinstance(reviewer, str)
-            and reviewer == reviewer.strip()
-            and reviewer.isprintable()
-            and 0 < len(reviewer) <= 128
-        ):
+        if _visible_identifier(reviewer, 128):
             reviewers.append(reviewer)
         else:
             errors.append(f"{label}.reviewerId must be a non-empty printable external identifier")

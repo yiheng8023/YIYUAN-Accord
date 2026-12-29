@@ -20,7 +20,7 @@ from .obligation_evidence import supplement_basis, _supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
-                        _scenario_duty_gaps,
+                        _scenario_duty_gaps, _package_reuse, _sparse_package_files, _scope_cases_covered,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1054,6 +1054,23 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     if direct.keys() & parents.keys():
         raise ValueError("ambiguous applicability owner")
     facts = direct | parents
+    reuse = admission.get("packageReuse", {})
+    if not isinstance(reuse, dict) or not reuse.keys() <= accepted.keys():
+        raise ValueError("package reuse lacks an admitted case")
+    for key, item in reuse.items():
+        files = _sparse_package_files(contract, cases[key])
+        revision = readback["subject"]["revision"]
+        package = accepted[key]["packageSha256"]
+        if not files or not isinstance(item, dict):
+            raise ValueError("package reuse requires a declared file set")
+        old, prior = item.get("evaluatedRevision"), item.get("evaluatedPackageSha256")
+        if (not _graph_digest(old, 40) or not _graph_digest(prior) or old == revision or prior == package
+                or item != _package_reuse(old, prior, revision, package, files)):
+            raise ValueError("package reuse differs from the reviewed case or current package")
+        if key in facts:
+            original = facts[key]["original"]
+            if original["subject"]["revision"] != old or original["packageSha256"] != prior:
+                raise ValueError("package reuse contradicts the retained original")
     for key in (required | bases) & facts.keys():
         original = facts[key].get("original")
         if (not isinstance(original, dict)
@@ -1279,6 +1296,7 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         return {"source": "report", "pointer": "/evidenceAdmission/" + pointer}
 
     accepted = set(admission["acceptedCases"]) if admission else set()
+    cases_by_id = {row["id"]: row for row in policy["cases"]}
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
     if admission and contract.get("cycle", {}).get("targetVersion") == "3.3.25":
@@ -1291,7 +1309,7 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         or any(type(verdict["complete"]) is not bool for verdict in verdicts.values())
         or sum(verdict["complete"] for verdict in verdicts.values()) != admission["progress"]["requirementsComplete"]
         or ("A08" in verdicts and verdicts["A08"].get("blockedBy") != _integration_blockers(verdicts))
-        or not accepted <= {row["id"] for row in policy["cases"]}
+        or not accepted <= cases_by_id.keys()
         or len(admission["acceptedCases"]) != len(accepted)
         or len(accepted) != admission["progress"]["casesAccepted"]
         or readback and (len(observed) != len(readback["observedObligations"])
@@ -1395,6 +1413,8 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
             missing_pairs.update((claim, scope) for scope in missing_scopes)
             for offset, scope in enumerate(scopes):
                 state = ("missing" if scope in missing_scopes else "covered") if admission else "unobserved"
+                if state == "covered" and not _scope_cases_covered(cases_by_id, accepted, scope, claim, admission):
+                    raise ValueError(f"{key}: scope coverage lacks its required cases")
                 edge(requirement, "requires-scope", f"scope:{scope}",
                      f"{pointer}/requiredCoverage/{claim}/{offset}", {"claim": claim, "state": state},
                      evidence if admission else None)

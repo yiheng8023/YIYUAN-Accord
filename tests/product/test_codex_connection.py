@@ -36,6 +36,27 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
   const q=await c.receiveRequest(x=>x.id===9,until()); let got=[]; const ch=c.proposalChannel(q,()=>({scopeRef:'s',authorityRef:'a',stateRef:'z',writerThreadId:'t1'})); const clone=JSON.parse(JSON.stringify(q)); const stop=ch.subscribe(x=>got.push(x.method),clone);
   await ch.respond({jsonrpc:'2.0',id:9,result:{ok:true}},until()); emit({method:'item/completed',params:{threadId:'t1',turnId:'u1',item:{id:'x'}}}); emit({method:'turn/completed',params:{threadId:'t1',turn:{id:'u1',status:'completed'}}});
   const term=await c.transport.waitTerminal('t1','u1',until()); stop(); let duplicate=null; try{await ch.respond({id:9,result:{}},until())}catch(e){duplicate=e.message}; r={got,term,writes,duplicate,context};
+ } else if(process.argv[3].startsWith('guard-')){
+  const threadId='main',turnId='turn';
+  const proposal=process.argv[3]==='guard-proposal';
+  async function bind(id,method,model='m') {
+    const start=c.transport.request(method,{threadId:id},until());
+    emit({id:JSON.parse(writes.at(-1)).id,result:{thread:{id},model}});
+    await start;
+  }
+  await bind(threadId,'thread/start');
+  const event=proposal ? {id:5,method:'item/tool/call',params:{threadId,turnId,callId:'p'}} :
+    {method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}};
+  emit(event);
+  const anchor=proposal?await c.receiveRequest(v=>v.id===5,until()):event;
+  const observe=()=>proposal?c.proposalGuard(anchor):c.completedTurnGuard(anchor);
+  function check(make){try {make()();return true}catch {return false}}
+  const early=observe();
+  await bind('unrelated','thread/resume','m2');
+  await bind(threadId,'thread/read','m2');
+  r.same=[check(()=>early),check(observe)];
+  await bind(threadId,'thread/resume','m2');
+  r.changed=[check(()=>early),check(observe)];
  } else if(process.argv[3]==='resume-context'){
   const threadId='t1';
   async function bind(method,model) {
@@ -345,6 +366,13 @@ class CodexConnectionTests(unittest.TestCase):
     def test_invalid_frame_breaks_connection(self):
         result = self.run_case('bad')
         self.assertEqual(result['reason'], 'native-connection-unavailable')
+
+    def test_non_budget_guards_reject_rebinding_before_and_after_construction(self):
+        for name in ('guard-proposal', 'guard-complete'):
+            with self.subTest(name=name):
+                reply = self.run_case(name)
+                self.assertEqual(reply['same'], [True, True])
+                self.assertEqual(reply['changed'], [False, False])
 
     def test_resume_rebinds_live_context_and_tool_to_the_same_new_window(self):
         result = self.run_case('resume-context')

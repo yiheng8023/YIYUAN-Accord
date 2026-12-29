@@ -18,7 +18,7 @@ import re
 import subprocess
 from time import monotonic
 
-from .identity import RELEASE_RE, _bounded_git_bytes, _strict_json_object
+from .identity import RELEASE_RE, _bounded_git_bytes, _strict_json_object, _visible_identifier
 from .guardrails import clean_git_checkout, package_builder, package_content_sha256, projection_package
 from .reviews import evaluate_review_bundle, review_policy_errors
 
@@ -148,7 +148,7 @@ def _text(value):
 
 def _execution_id(value):
     """Keep the signed identity verbatim. Do not trim an invalid witness into a valid one."""
-    return _text(value) and value == value.strip() and value.isprintable()
+    return _visible_identifier(value, 4096)
 
 
 def _within_limit_ceiling(actual, maximum):
@@ -952,6 +952,31 @@ def admission_contract_errors(contract, *, historical=False):
     except (KeyError, TypeError, ValueError, RecursionError):
         return ["evidence admission dependencies or bounded JSON are invalid"]
     return []
+
+
+def _scope_cases(cases, scope, claim):
+    return {k for k, c in cases.items() if c["scope"] == scope and claim in c["claims"]}
+
+
+def _scope_cases_covered(cases, admitted, scope, claim, report):
+    relevant = _scope_cases(cases, scope, claim)
+    if (not relevant or not relevant <= admitted
+            or scope in report.get("unboundCoverage", {}).get(claim, [])
+            or scope in report.get("unjoinedCoverage", {}).get(claim, [])):
+        return False
+    # Older readbacks can omit dimensions. A recorded gap still binds.
+    # Each requirement checks its own outcome obligations separately.
+    if "openCoverage" in report:
+        gaps = report["openCoverage"][scope]["claims"][claim]
+        if any(values for dimension, values in gaps.items() if dimension != "outcomeObligations"):
+            return False
+    return True
+
+
+def _package_reuse(evaluated, prior_package, current, current_package, files):
+    return {"evaluatedRevision": evaluated, "evaluatedPackageSha256": prior_package,
+            "currentRevision": current, "currentPackageSha256": current_package,
+            "packageFiles": files, "claimLimit": "selected-files-unchanged-not-dependency-completeness"}
 
 
 def case_bindings(cases, admitted, packages):
@@ -2194,7 +2219,7 @@ def _parent_bindings(material, record, case, refs, require, *, deferred_conditio
         kinds.remove(edge["kind"])
     if joined:
         events = [edges[0]["fromEvent"], *(edge["toEvent"] for edge in edges)]
-        require(all(event == event.strip() and event.isprintable() for event in events)
+        require(all(_execution_id(event) for event in events)
                 and len(set(events)) == len(events))
         sequence = [edge["kind"] for edge in edges]
         before_action = set(sequence[:sequence.index("action")])
@@ -2443,14 +2468,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                                 raise _CaseRejection("selected-package-dependency-changed")
                             reuse_issues.append("selected-package-dependency-changed")
                         if selected_unchanged and record["packageSha256"] != bound["packageSha256"]:
-                            package_reuse[key] = {
-                                "evaluatedRevision": revision,
-                                "evaluatedPackageSha256": record["packageSha256"],
-                                "currentRevision": subject["revision"],
-                                "currentPackageSha256": bound["packageSha256"],
-                                "packageFiles": package_files,
-                                "claimLimit": "selected-files-unchanged-not-dependency-completeness",
-                            }
+                            package_reuse[key] = _package_reuse(
+                                revision, record["packageSha256"], subject["revision"], bound["packageSha256"],
+                                package_files)
                     # Current normative documents belong to the fresh candidate
                     # review. New prose alone does not require repeating execution;
                     # changed case/quality criteria still fail the definition check.
@@ -2779,7 +2799,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
             row["subjectEntries"] = copy.deepcopy(scope["subjectEntries"])
         report["openCoverage"][scope_id] = row
         for claim in scope["claims"]:
-            relevant = {key for key in cases if cases[key]["scope"] == scope_id and claim in cases[key]["claims"]}
+            relevant = _scope_cases(cases, scope_id, claim)
             covered = {k: set() for k in required}
             for key in admitted & relevant:
                 for field in covered:
@@ -2855,12 +2875,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                 if row["id"] in missing_obligations.get(requirement["id"], [])}
             for claim, ids in requirement["requiredCoverage"].items():
                 missing[claim] = [scope_id for scope_id in ids if scope_id not in bound[claim]
-                    or not (relevant := {key for key, case in cases.items()
-                                         if case["scope"] == scope_id and claim in case["claims"]})
-                    or not relevant <= admitted
-                    or scope_id in report["unjoinedCoverage"].get(claim, [])
-                    or any(values for dimension, values in report["openCoverage"][scope_id]["claims"][claim].items()
-                           if dimension != "outcomeObligations")
+                    or not _scope_cases_covered(cases, admitted, scope_id, claim, report)
                     or (claim, scope_id) in obligation_gaps]
             report["acceptanceRequirements"][requirement["id"]] = {
                 "complete": not global_errors and not any(missing.values()), "missingScopes": missing}

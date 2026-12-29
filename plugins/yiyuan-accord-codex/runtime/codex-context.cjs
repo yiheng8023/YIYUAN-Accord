@@ -8415,18 +8415,19 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       if (!payload || !text(payload.turn_id) || !text(payload.cwd) || !text(payload.model)) {
         return empty('invalid-turn-context');
       }
-      if (currentTurn !== payload.turn_id || currentModel !== payload.model ||
+      const root = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : payload.turn_id;
+      if (currentTurn !== payload.turn_id || currentRoot !== root || currentModel !== payload.model ||
           !currentCwd || !samePath(currentCwd, payload.cwd)) {
         lastCompactionId = null;
         sawEarlierCompaction = false;
+        responseIds.clear();
+        requiresUsageModel = false;
+        counterReference = null;
       }
       currentTurn = payload.turn_id;
       currentModel = payload.model;
       currentCwd = payload.cwd;
-      currentRoot = Object.hasOwn(payload, 'root_turn_id') ? payload.root_turn_id : currentTurn;
-      responseIds.clear();
-      requiresUsageModel = false;
-      counterReference = null;
+      currentRoot = root;
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
@@ -8459,7 +8460,8 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     // A report from before the input cannot be paired across that boundary.
     if ((inputItem || payloadType === 'user_message' || responseType === 'message' && line.payload.role === 'user') &&
         executionIdsMatch(line.payload, binding.sessionId, currentTurn, currentRoot)) {
-      counterReference = null;
+      // Keep the same execution's cumulative baseline for comparison only.
+      // Neither this input nor repeated context metadata resets the counter.
       diagnosticPair = null;
       latestToken = null;
       typedUsage = null;
