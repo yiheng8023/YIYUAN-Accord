@@ -149,11 +149,14 @@ no Desktop/IDE control. Discovery is read-only. Messages and shared service
 startup require authority. Protect other clients.
 
 Keep the bound checkout unless transfer is authorized. Pause transferred writes.
-Rebind authority, paths and state at the exact destination. In desktop chat,
-follow the receiver through its first useful action or necessary hold. Check
-originals, pauses, pending effects and the writer. Use existing authority to
-recover omissions and verify again. Keep recovery until takeover is verified.
-A receipt alone is insufficient. Independent work may continue. Parent release
-may terminate descendants. Check that the receiver and its support survive.
+Rebind authority, paths and state at the exact destination. In desktop chat
+verify read-only intake against originals, pauses and pending effects. Recover
+omissions and check again. When ready, stop the old writer. If still needed
+and explicitly authorized, use `send_message_to_thread` once to give the same
+receiver sole responsibility and the next task. Check outstanding sends first.
+Follow that receiver through its first useful action or necessary hold. Keep
+recovery until takeover is verified. A receipt alone is insufficient.
+Independent work may continue. Parent release may terminate descendants.
+Check the same receiver's next result and support after release.
 Reconcile effects before rollback to avoid duplicates. Both sides must honor
 user budgets and pauses. Handoff grants no archiving authority.

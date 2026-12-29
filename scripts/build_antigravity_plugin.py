@@ -167,6 +167,11 @@ Silence or a stopped model loop does not release a writer.
 Start with read-only evidence. Use `invoke_subagent` for a permitted fresh
 check and `send_message` to correct the same assignment. A workflow can stop
 with its parent.
+Preserve the reporting channel and each exception when delegating. If an
+internal reply is allowed, keep it distinct from any ban on other tools or
+external sends. Check whether an idle notice can relay the whole answer before
+choosing this route. If a revision belongs to the same author, use the
+original conversation ID. A matching name alone is insufficient.
 Transfer only to an authorized receiver that can continue independently.
 Check the receiver's first useful result or required pause
 against the originals. Verify exclusive ownership before releasing responsibility.
@@ -215,6 +220,23 @@ source remains recoverable. Installation alone connects no active session.
 Late notifications can stop an active handoff even after ownership changes.
 Recheck the recorded writer, original instructions and actual effects.
 Keep new pauses. Never infer that cancellation undid an earlier write.
+
+Compare a `CHECKPOINT` with the original wording before passing on a change.
+Carry its scope, duration and exceptions forward. A cancellation stays closed
+until the user changes it. Never turn it into a permanent ban.
+
+A local subagent can receive a direct user input while the parent is idle.
+An idle notice may relay the entire answer to the parent without a tool call.
+If that audience is excluded, withhold the content and explain the limit
+without disclosing it. Avoid a second report. Do not echo a restricted reply
+that already arrived. A notice alone gives no authority to apply a change.
+
+When the change matters to this task, check the linked author's original
+instruction within existing access. Match the conversation ID, direct user
+input, order and scope. If permission covers one entry, use a view limited
+to it. Never read a whole conversation on that basis. Check for later changes
+and truncation. Keep unrelated work moving. If the change belongs only to
+the author, leave it there. Resolve verified changes without asking again.
 
 Use the correction from a verified handoff, quote or direct chat reference.
 Permission to apply it grants no history search.

@@ -28,11 +28,25 @@ This module performs the bounded transfer after those conditions are established
 
 ## App task input compatibility
 
-For an authorized Desktop chat transfer, preserve the source record and stop its
-transferred writes. Give the receiver the original evidence, roles, reporting
+For an authorized Desktop chat transfer, preserve the source record. Give
+the receiver the original evidence, roles, reporting
 route, pauses, pending effects, unfinished work and any bound checkout. A
 text-only task needs no project files. Reuse the user's grant within the scope
-of each app tool. Do not create a file just to enable transfer.
+of each app tool. Honor any requirement for an explicit user request to create
+a thread or send a message. Do not create a file just to enable transfer.
+
+Keep one writer during the read-only check. Trace corrections to their
+originals, including any received while waiting. Check the receiver's
+understanding of the work order, reporting route and pauses. Resolve gaps
+with that same receiver. Verify the route and any required checkpoint below
+before changing ownership.
+
+When ready, stop the source writes in scope and verify quiescence, including
+queued actions. If the receiver stopped at intake and dispatch is authorized,
+assign the remaining work and next concrete action to the same receiver as
+sole writer with one `send_message_to_thread`. Do not resend on silence,
+unknown delivery or work already under way. Inspect the receiving activity
+and actual effects first. Keep a review-only assignment read-only.
 
 When recovering an assignment, check the correct receiver and turn. With an
 existing input receipt, inspect `nativeInputEvidence.controls` for
@@ -47,14 +61,19 @@ item to the incoming `codex_app` output of `create_thread` or
 that original when available. A local send acknowledgement, a quotation or a
 sender's summary cannot replace it. No message grants new user authority.
 
-At the source, follow the target through the app's activity query. Check its
-first useful result or necessary hold against the originals. For a draft or
+At the source, follow the exact target and turn with `read_thread` or the
+available app activity query. Check its first useful result or necessary
+hold against the originals. For a draft or
 calculation, verify the actual text. For an external change, check the target.
 A receiver can repeat the goal and commit while losing a release pause or
 treating an unacknowledged write as safe to repeat. Either discrepancy keeps
 source recovery open and blocks only the affected work. Reconcile the missing
 fact and writer before reporting takeover. A safe read can prove continuation
 without granting a second writer. Verify the single writer separately.
+When work remains after release, verify the same receiver can continue.
+Check the next actual result or required pause. For a later correction, verify
+the affected outputs and the unchanged constraints. Report the result and any
+unresolved work to the user through the agreed route.
 
 Before choosing app `create_thread` or `send_message_to_thread` for a transfer,
 check the selected route's input support. The native task-state reader recognizes

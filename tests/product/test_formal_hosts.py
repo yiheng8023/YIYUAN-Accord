@@ -459,3 +459,36 @@ class FormalHostTests(unittest.TestCase):
         self.assertIn("text-only task needs no project files", route)
         self.assertNotIn("first useful tool result", route)
         self.assertIn("keep the original writer and use supported in-place recovery", route)
+
+    def test_desktop_transfer_continues_with_the_verified_receiver(self):
+        base = ROOT / "plugins/yiyuan-accord-codex/skills"
+        skill = (base / "maintain-task-continuity/SKILL.md").read_text(encoding="utf-8")
+        guide = base / "deliver-demand-driven-outcome/references/native-handoff.md"
+        route = guide.read_text(encoding="utf-8").split("## App task input compatibility", 1)[1]
+        desktop = " ".join(route.split("## Ordinary root task", 1)[0].split())
+        live = " ".join(skill.split())
+        for text in (live, desktop):
+            self.assertIn("same receiver", text)
+            self.assertIn("send_message_to_thread", text)
+            self.assertIn("after release", text)
+        order = [desktop.index(item) for item in (
+            "read-only check", "stop the source writes", "assign the remaining work",
+            "Do not resend", "read_thread", "after release")]
+        self.assertEqual(order, sorted(order))
+        for term in ("explicit user request", "unknown delivery", "necessary hold"):
+            self.assertIn(term, desktop)
+
+    def test_direct_correction_keeps_idle_notices_separate_from_user_instructions(self):
+        for delivery in (False, True):
+            files = antigravity.build_package_files(delivery=delivery)[-1]
+            skill = " ".join(files[antigravity.CONTINUITY_SKILL].decode().split())
+            native = " ".join(files[
+                "skills/coordinate-capabilities/references/native-capabilities.md"
+            ].decode().split())
+            with self.subTest(delivery=delivery):
+                for term in ("idle notice", "without a tool call", "withhold the content",
+                             "direct user input", "one entry", "whole conversation",
+                             "Do not echo", "permanent ban"):
+                    self.assertIn(term, skill)
+                for term in ("reporting channel", "idle notice", "exception", "same author"):
+                    self.assertIn(term, native)

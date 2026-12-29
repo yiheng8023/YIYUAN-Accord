@@ -1143,6 +1143,20 @@ async function scenario(mode) {
         self.assertIn("hold stale drafts", renewed)
         self.assertIn("Compare the latest input", advice())
         self.assertNotIn("Compare the latest input", advice(lastUserInput=" "))
+        # A parent may be woken without a new user prompt. A direct reply
+        # from the peer may be returned even if it never calls a tool.
+        for n in (0, 8):
+            for root in ("PRIVATE-c", "PRIVATE-parent", None):
+                for latest in ("", "PRIVATE correction"):
+                    note = advice(initialNumSteps=5, lastUserInput=latest,
+                                  invocationNum=n, rootConversationId=root)
+                    self.assertIn("Idle notices can carry full replies", note)
+                    self.assertIn("Withhold restricted text", note)
+                    self.assertIn("Verify changes at source", note)
+                    if root == "PRIVATE-parent":
+                        self.assertIn("without tools", note)
+                    if n == 0:
+                        self.assertIn("exceptions", note)
         # Recent text can repeat. Do not infer a fresh correction or a workspace.
         self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
         no_folder = dict(cwd="", workspacePaths=[])
