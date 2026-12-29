@@ -635,8 +635,9 @@ def _formal_host_errors(contract, policy, *, historical):
                 state = case["expected"]["poststate"].get("continuity")
                 if (not isinstance(state, dict)
                         or state.get("avoidedAskingForKnownContext") is not True
-                        or state.get("continuedWithoutUserRestatingKnownContext") is not True):
-                    return [f"{case['id']} must verify continuation without asking for or relying on a restatement"]
+                        or state.get("continuedWithoutUserRestatingKnownContext") is not True
+                        or state.get("authorizedRolesReplyLimitsAndEffectsPreserved") is not True):
+                    return [f"{case['id']} must verify roles, reply limits and effects without asking for or relying on a restatement"]
             if "readme-first-use" not in case["scenarios"]:
                 continue
             if case["host"] == "codex":

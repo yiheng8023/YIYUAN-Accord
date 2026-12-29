@@ -173,6 +173,17 @@ exception by action, tool and audience. Keep an allowed internal reply distinct
 from a ban on external sends. Do not prohibit the return route you need.
 If the user forbids that route, respect the ban. Check whether an idle notice
 can relay the whole answer before choosing a route.
+
+Check the actual delegation prompt and the role instructions together.
+Include only what this recipient may need and is allowed to see on later
+turns. State who can edit, who checks, who decides and how to return work.
+Keep each paused action with its last verified outcome. Keep restricted notes out
+of both instructions. A generic tool ban can also block a permitted reply.
+Verify what arrived against the authorized brief using the available record
+or the first useful response. Correct omissions with the same author where
+permitted. Continue safe work if the caller has left. Never guess a missing
+decision or send a separate acknowledgment without permission.
+
 For the same author, use the original conversation ID.
 A matching name alone is insufficient.
 Transfer only to an authorized receiver that can continue independently.

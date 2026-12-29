@@ -1158,8 +1158,20 @@ async function scenario(mode) {
                     self.assertIn("Honor reply permissions", note)
                     if root == "PRIVATE-parent":
                         self.assertIn("without tools", note)
+                        self.assertIn("prior outcomes distinct across turns", note)
+                    if root == "PRIVATE-c":
+                        self.assertIn("delegation prompt", note)
+                        self.assertIn("reply tools", note)
                     if n == 0:
                         self.assertIn("exceptions", note)
+        # The first outbound task can be the only context the author gets.
+        # A direct correction need not arrive while the caller is still running.
+        first = advice()
+        for phrase in ("delegation prompt", "only permitted context needed later",
+                       "role limits, holds, each prior outcome", "allowed reply tools",
+                       "Distinguish failures from unknowns", "Verify the actual brief"):
+            self.assertIn(phrase, first)
+        self.assertEqual(first, advice(lastUserInput="completely different"))
         # Recent text can repeat. Do not infer a fresh correction or a workspace.
         self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
         no_folder = dict(cwd="", workspacePaths=[])
@@ -1234,6 +1246,8 @@ async function scenario(mode) {
             self.assertEqual(run({**event, "invocationNum": n}), {})
         for n in (0, 8, 32, 128):
             big = advice(invocationNum=n, initialNumSteps=3, lastUserInput="换" * 21846, **no_folder)
+            for hint in ("delegation prompt", "permitted roles", "outcomes", "reply tools"):
+                self.assertIn(hint, big)
             for hint in ("Large input", "window", "next", "reserve", "authorized receiver", "sole writer"):
                 self.assertIn(hint, big)
             self.assertNotIn("Large input", advice(invocationNum=n, lastUserInput="a" * 65535))
@@ -1324,6 +1338,10 @@ async function scenario(mode) {
                 reference = files["skills/coordinate-capabilities/references/native-capabilities.md"]
                 self.require(" ".join(reference.decode().split()),
                              "Name who decides and who may edit.",
+                             "Check the actual delegation prompt",
+                             "Keep restricted notes out",
+                             "Verify what arrived",
+                             "Continue safe work if the caller has left.",
                              "A reviewer cannot rewrite a draft reserved for its author.",
                              "Keep an allowed internal reply distinct from a ban on external sends.",
                              "Do not prohibit the return route you need.")

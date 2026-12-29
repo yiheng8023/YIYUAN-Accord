@@ -37,35 +37,46 @@ function guidance(event) {
       lines.push('Check roles, order, corrections, pauses and exceptions in authorized originals.');
     }
     if (nonblank(event.lastUserInput)) {
-      lines.push('Compare the latest input to open work and hold stale drafts.');
+      lines.push('Compare the latest input and hold stale drafts.');
     }
-    lines.push('Check pending writes at target before retry. New approval cannot settle old effects. Honor refusals.');
+    lines.push('Check pending writes at target before retry despite approval. Honor refusals.');
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
-    lines.push('Recheck latest input and pauses. A repeated prompt grants no new authority. Hold stale drafts. Resolve unknown effects before retry.');
+    lines.push('Recheck progress, latest input and pauses. A repeated prompt grants no new authority. Hold stale drafts. Resolve unknown effects before retry.');
   }
   if (large) lines.push('Large input. Check gaps.');
-  lines.push('Continue independent work. Name who decides. Keep unknowns open. Honor reply permissions.');
-  if (noWorkspace) lines.push('Assume no workspace. Use only explicitly authorized history.');
+  lines.push('Continue independent work. Keep unknowns open. Honor reply permissions.');
+  if (noWorkspace) lines.push('No workspace. Only explicitly authorized history.');
   else lines.push('A default folder grants no authority.');
 
   // A direct follow-up can reach a peer after the parent stopped. Its final
   // text may be delivered to the parent even when the peer sends no message.
   lines.push('Idle notices can carry full replies. Withhold restricted text unless isolated. Verify changes at source.');
   if (!rootKnown) {
-    lines.push('Source role unconfirmed. Preserve evidence and verify responsibility first. Assume no takeover.');
+    lines.push('Name who decides. Source role unconfirmed. Preserve evidence and verify responsibility first. Assume no takeover.');
   } else if (delegated) {
-    lines.push('Check your current assignment and delegated scope. Report only through an authorized channel.' +
-      ' Your parent may receive your reply even without tools. Delegation grants no takeover.');
+    lines.push('Name who decides. Check your current assignment and delegated scope.' +
+      ' Keep roles, holds and prior outcomes distinct across turns.' +
+      ' Report only through an authorized channel. Your parent may receive replies without tools.' +
+      ' Delegation grants no takeover.');
   } else {
     if (large || priorSteps || !opening) {
-      lines.push('Check native window for next input, work, recovery reserve.');
+      lines.push('Check native window, next input and reserve.');
     }
     const location = noWorkspace
       ? ' in this conversation without files' : '';
-    lines.push('Before loss, preserve goal, authority, roles, pauses, pending effects and next step' + location +
-      '. If needed, hand off to an authorized receiver. Verify read-back, work and sole writer before release. Recheck progress.');
+    lines.push('Before loss preserve goal, roles, authority, pauses, pending effects and next step' + location + '.');
+    // A delegated author can get a direct correction after the reviewer exits.
+    // Use the space on a short opening turn to spell out the outbound check.
+    if (opening && !large && !priorSteps) {
+      lines.push('In the delegation prompt include only permitted context needed later. Name who decides.' +
+        ' Pass role limits, holds, each prior outcome and allowed reply tools.' +
+        ' Distinguish failures from unknowns. Verify the actual brief.');
+    } else {
+      lines.push('In delegation prompts pass only needed, permitted roles, holds, outcomes and reply tools. Name who decides.');
+    }
+    lines.push('If needed use an authorized receiver. Verify read-back, work and sole writer before release.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

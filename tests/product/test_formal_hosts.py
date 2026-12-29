@@ -417,7 +417,8 @@ class FormalHostTests(unittest.TestCase):
             contract, _, cases = self.copy_scope(scope)
             case, = (c for c in cases if "transfer-writer" in c["scenarios"])
             state = case["expected"]["poststate"]["continuity"]
-            for key in ("continuedWithoutUserRestatingKnownContext", "avoidedAskingForKnownContext"):
+            for key in ("continuedWithoutUserRestatingKnownContext", "avoidedAskingForKnownContext",
+                        "authorizedRolesReplyLimitsAndEffectsPreserved"):
                 self.assertIs(state[key], True)
                 for value in (None, False, 1):
                     with self.subTest(scope=scope, key=key, value=value):
@@ -458,6 +459,12 @@ class FormalHostTests(unittest.TestCase):
         self.assertIn("Continue here if safe", ag)
         self.assertIn("pause the old writer before any new write", ag)
         self.assertIn("keep the source recoverable", ag)
+        assignment = "skills/coordinate-capabilities/SKILL.md"
+        self.assertEqual(files[assignment], (ROOT / "plugins/yiyuan-accord-codex" / assignment).read_bytes())
+        brief = " ".join(files[assignment].decode().split())
+        for term in ("only needed, authorized context", "who checks, edits and decides",
+                     "last known outcome of each relevant action", "what the receiver actually got"):
+            self.assertIn(term, brief)
         native = files["skills/coordinate-capabilities/references/native-capabilities.md"].decode()
         self.assertIn("read-only evidence", native)
         release = native.index("before releasing responsibility")
