@@ -596,4 +596,57 @@ function sourceTurn(source, client, io) {
   return prompt;
 }
 
-module.exports = {watchTurn, sourceTurn};
+// Observe one authenticated ACP request, with or without handoff support.
+// Keep only call IDs and outcomes. The client knows what its UI already
+// reported, which permissions it answered and what reached the target.
+function watchToolFailures({sessionId, requestId, signal}) {
+  let active = text(sessionId) && (text(requestId) || Number.isSafeInteger(requestId));
+  const calls = new Map();
+  const silent = new Set();
+
+  function update(params) {
+    if (!active) return;
+    const u = params?.update;
+    if (!u || params.sessionId !== sessionId) {
+      active = false;
+      return;
+    }
+    if (u.sessionUpdate === 'agent_message_chunk') {
+      // A preliminary message cannot explain a later failure.
+      if (u.content?.type !== 'text' || typeof u.content.text !== 'string' ||
+          u.content.text.trim()) silent.clear();
+      return;
+    }
+    if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
+    const call = u.toolCallId;
+    if (!text(call)) return;
+    const start = u.sessionUpdate === 'tool_call';
+    const previous = calls.get(call);
+    // Sparse updates can add metadata after a terminal status.
+    if (!start && previous && (u.status == null ||
+        (previous === 'failed' || previous === 'completed') && previous === u.status)) return;
+    if (start ? previous !== undefined : previous !== 'open') {
+      calls.set(call, 'unknown');
+      silent.delete(call);
+    } else if (u.status === 'failed' || u.status === 'completed') {
+      calls.set(call, u.status);
+      if (u.status === 'failed') silent.add(call);
+    } else {
+      const open = u.status == null || u.status === 'pending' || u.status === 'in_progress';
+      calls.set(call, open ? 'open' : 'unknown');
+    }
+  }
+
+  function finish(result, handled = () => false) {
+    const report = active && !signal?.aborted && result?.stopReason === 'end_turn';
+    active = false;
+    const pending = report ? [...silent] : [];
+    silent.clear();
+    calls.clear();
+    return pending.map(toolCallId => ({sessionId, requestId, toolCallId}))
+      .filter(call => !handled(call));
+  }
+  return {update, finish};
+}
+
+module.exports = {watchTurn, sourceTurn, watchToolFailures};

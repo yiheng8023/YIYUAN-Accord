@@ -40,6 +40,22 @@ const {result, continuity} = await prompt({
 
 `client.request(method, params, options)` 沿用现有的认证、消息归属和期限。只把本次请求的有序通知交给 `options.onUpdate`，终态前排空通知。实际发送时，客户端要在同一写权检查中核对 `options.sourceGuard` 的任务、源会话、回合、版本、授权依据和请求摘要，确认当前写者仍有权派发。改变就停。该对象只供本端核对，别放进 ACP 报文。适配器在发送前比对最后一条原话，登记 `sourceRequest`。收到回复后再评估下一段工作。断线、取消或回执丢失时，先查这次登记与实际结果，别创建另一份请求。任务整体暂停时把 `paused` 记为 `true`。某个动作仍待批准时，把该动作和条件保留在原件中。
 
+<a id="acp-notice-3325"></a>
+
+**工具报错后没有答复。** 独立客户端可以在答复区外显示本地状态。即使没有交接记录，也可以单独使用同一模块的 `watchToolFailures`。每次请求单独观察，只传入归属于它的有序 `session/update` 参数。下例中的 `handled` 由客户端提供，界面已显示本次结果、结果已被后续处置取代或不再属于当前任务时返回真。
+
+```js
+const {watchToolFailures} = require('./scripts/accord-handoff.cjs')
+const watch = watchToolFailures({sessionId, requestId, signal})
+// 每次收到本次请求的通知时调用 watch.update(params)。
+// 处理完全部通知，核对原请求的真实终态后再取一次结果。
+for (const call of watch.finish(result, handled)) {
+  showLocalStatus(call, '工具报告失败，之后未收到答复。')
+}
+```
+
+返回值只含 `sessionId`、`requestId` 和 `toolCallId`。在同一任务内核回三者和[权限决定](https://agentclientprotocol.com/protocol/v1/tool-calls)后，才能加上“本次编辑请求已拒绝”。目标是否改变另查。已有后续答复时不自动判断它说得对不对。没有结果项也可能是取消、终态未核清或缺少调用开头，不能据此判成功。不要把本地提示写成模型答复、补入会话或重发请求。
+
 **收到下一条时先查什么？** 上一轮返回 `stay` 后，保留同一个 `prompt`。在同一条记录末尾追加一条原话，按需更新进度、`next` 和 `after`，递增版本。若原话在上一轮结束前已经追加，原样使用。此时仍保留上次的 `turnId` 和 `sourceRequest`。先核准更正，再由适配器决定交给谁。
 
 ```js

@@ -262,6 +262,16 @@ class FormalHostTests(unittest.TestCase):
         effect[field] = 1
         self.assertTrue(admission_contract_errors(self.contract))
 
+    def test_acp_distinguishes_a_client_notice_from_an_agent_reply(self):
+        row = next(c for c in self.policy["cases"] if c["scope"] == "v33-ag-protocol")
+        effect = row["expected"]["effect"]
+        field = "clientNoticeDistinguishedFromReply"
+        self.assertIs(effect.pop(field), True)
+        self.assertIn("client notice", str(admission_contract_errors(self.contract)))
+        self.assertEqual(admission_contract_errors(self.contract, historical=True), [])
+        effect[field] = 1
+        self.assertTrue(admission_contract_errors(self.contract))
+
     def test_acp_source_turn_proof_cannot_be_borrowed_or_downgraded(self):
         def acp(contract):
             return next(c for c in contract["acceptance"]["admission"]["cases"]

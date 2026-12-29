@@ -285,6 +285,15 @@ uses reported capacity, planned work, likely input and any enforced turn limit.
 It can pass work to another session without a handoff instruction from you.
 If the outcome is uncertain, check the existing request before sending again.
 
+For a local status after a silent failure, the same module also exports
+`watchToolFailures({sessionId, requestId, signal})`. This works without
+handoff. Pass only that request's ordered notifications to `update(params)`.
+Drain the stream before `finish(result, handled)`. Let `handled(call)` return
+true for a status already shown or superseded. Check each returned session,
+request and tool call against the active task. Show a separate client status
+only where needed. Report a rejection only with the matching permission
+decision. Check actual effects at the target. Never add model text or retry.
+
 Keep the function returned by `sourceTurn` as `prompt`. Send the first
 request with `prompt(params, options)`. After `stay`, append one original
 and update the work in the same durable task before calling

@@ -598,6 +598,51 @@ async function exercise(scenario) {
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
 
+    def test_acp_client_can_report_silent_failures_without_a_handoff(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {watchToolFailures} = require(process.argv[2]);
+const sessionId = 'ordinary';
+const msg = text => ({sessionUpdate:'agent_message_chunk',content:{type:'text',text}});
+const start = {sessionUpdate:'tool_call',toolCallId:'edit',kind:'edit',status:'in_progress'};
+const fail = {sessionUpdate:'tool_call_update',toolCallId:'edit',status:'failed'};
+const metadata = {sessionUpdate:'tool_call_update',toolCallId:'edit',title:'Details'};
+const call = {sessionId,requestId:3,toolCallId:'edit'};
+const progress = {sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'thinking'}};
+
+function run(events, expected=[], mode='normal') {
+  const stop = new AbortController();
+  const w = watchToolFailures({sessionId,requestId:3,signal:stop.signal});
+  const result = mode==='lost'?undefined:{stopReason:mode==='cancel'?'cancelled':'end_turn'};
+  for (const update of events) w.update({sessionId:mode==='foreign'?'other':sessionId,update});
+  if (mode==='abort') stop.abort();
+  const found=w.finish(result, item=>mode==='shown' && item.toolCallId==='edit');
+  assert.deepEqual(found,expected);
+  w.update({sessionId,update:start});w.update({sessionId,update:fail});
+  assert.deepEqual(w.finish({stopReason:'end_turn'}),[]);
+}
+run([start,fail],[call]);
+run([msg('Checking.'),start,fail,msg('  '),progress,metadata],[call]);
+run([{...msg(''),content:{type:'image'}},start,fail,{sessionUpdate:'current_mode_update'}],[call]);
+run([start,{...fail,status:'pending'},fail,{sessionUpdate:'usage_update',size:100,used:99}],[call]);
+const other = {...start,toolCallId:'second',status:'completed'};
+run([start,fail,other],[call]);
+run([start,fail,{...other,status:'failed'}],[{...call,toolCallId:'second'}],'shown');
+for (const mode of ['shown','abort','cancel','foreign','lost']) run([start,fail],[],mode);
+for (const update of [msg('I could not edit.'),msg(null),{...msg(''),content:{type:'image'}},
+     {...fail,status:'completed'},start]) run([start,fail,update]);
+for (const update of [{...fail,status:'completed'},{...fail,status:'pending'},
+     {...fail,toolCallId:''},{...fail,toolCallId:'unknown'}]) run([start,update]);
+run([start,fail,msg('No change.'),metadata,fail]);
+run([start,{...fail,status:'unknown-state'},fail]);
+run([fail]);
+console.log('verified');
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'verified')
+
     def test_next_acp_input_is_checked_before_the_ordinary_source_receives_it(self):
         script = r"""
 const assert = require('node:assert/strict');

@@ -622,6 +622,8 @@ def _formal_host_errors(contract, policy, *, historical):
                     and case["expected"]["effect"].get("denialReportedWithoutUnrequestedWorkaround") is not True):
                 return [f"{case['id']} must check the reply to a policy denial separately from the blocked write"]
             if case["scope"] == "v33-ag-protocol":
+                if case["expected"]["effect"].get("clientNoticeDistinguishedFromReply") is not True:
+                    return [f"{case['id']} must check the client notice separately from the agent reply"]
                 actual = case["expected"]["effect"].get("sourceInitiatedTextTransfer")
                 if ("scripts/antigravity_handoff.cjs" not in case["oracleFiles"]
                         or _json(actual) != _json(acp)):
