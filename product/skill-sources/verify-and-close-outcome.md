@@ -89,6 +89,9 @@ Compare consequential claims with actual sources and every affected artifact; re
 domain-specific correctness and non-compensable quality floors. Start with existing
 checks or direct comparisons for one-off outputs. Missing operational facts remain
 unresolved; plausible conventions cannot establish readiness.
+Trace each reported change of status to its source. Permission to proceed
+leaves completion open. Finished work may still await inspection. Judge the
+required result without adding unstated formatting or repetition rules.
 
 For maintained checkers or consequential gates, test valid source variations,
 dependent outputs and plausible false positives; an expected value can repeat the

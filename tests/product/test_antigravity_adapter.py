@@ -1211,6 +1211,8 @@ async function scenario(mode) {
                     if root == "PRIVATE-parent":
                         self.assertIn("without tools", note)
                         self.assertIn("prior outcomes distinct across turns", note)
+                        self.assertIn("If cut short, hold affected work", note)
+                        self.assertIn("missing part from the sender", note)
                     if root == "PRIVATE-c":
                         self.assertIn("delegation prompt", note)
                         self.assertIn("reply tools", note)
@@ -1224,6 +1226,18 @@ async function scenario(mode) {
                        "Distinguish failures from unknowns", "Verify the actual brief"):
             self.assertIn(phrase, first)
         self.assertEqual(first, advice(lastUserInput="completely different"))
+        # A worker's assignment is a separate message. The latest user input
+        # may be absent, short or quoting a truncation notice as plain text.
+        peer = dict(rootConversationId="PRIVATE-parent", cwd="", workspacePaths=[])
+        for n in (0, 8):
+            baseline = advice(**peer, invocationNum=n, lastUserInput="PRIVATE")
+            self.assertEqual(baseline, advice(**peer, invocationNum=n,
+                                              lastUserInput="<truncated 4225 bytes>"))
+            for value in (None, "PRIVATE", "长" * 21846):
+                limited = advice(**peer, invocationNum=n, lastUserInput=value)
+                self.assertIn("If cut short, hold affected work", limited)
+                self.assertIn("no takeover", limited)
+        self.assertNotIn("missing part from the sender", first)
         # Recent text can repeat. Do not infer a fresh correction or a workspace.
         self.assertEqual(renewed, advice(initialNumSteps=4, lastUserInput="other short input"))
         no_folder = dict(cwd="", workspacePaths=[])
@@ -1395,6 +1409,10 @@ async function scenario(mode) {
                              "Use the exact workspace and identifiers returned by the host.",
                              "Never construct a path from conversation IDs.",
                              "Keep answers and private notes out of a blind reviewer's first assignment.",
+                             "Send limits first and number long parts.",
+                             "check later changes and holds before taking action.",
+                             "A complete set of summaries can still omit original evidence.",
+                             "Check the last instruction before acting on earlier parts.",
                              "Name who decides and who may edit.",
                              "Check the actual delegation prompt",
                              "Keep restricted notes out",

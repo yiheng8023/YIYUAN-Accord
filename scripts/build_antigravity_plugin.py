@@ -109,6 +109,14 @@ Never construct a path from conversation IDs. If a write is denied, leave
 that path alone. Where permitted, return the brief in the conversation.
 Keep answers and private notes out of a blind reviewer's first assignment.
 Check what the reviewer actually received before counting it as blind.
+Send limits first and number long parts. Give the expected count and send
+urgent pauses separately. Check the last instruction before acting on earlier
+parts. A missing ending could pause the whole assignment. Even with all parts
+present, check later changes and holds before taking action.
+Use the permitted channel to recover only the missing unit from the sender.
+Compare overlapping text before resuming. Never repeat an action just
+because its report was cut. A complete set of
+summaries can still omit original evidence. State what was actually reviewed.
 
 Under this host's current binary limit, leave `disable-model-invocation: true` Skills to the user.
 Only the user's explicit `/<name>` can start one. A form or tool grant cannot replace it.

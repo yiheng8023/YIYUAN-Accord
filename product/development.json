@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "af3b2994c4b86790d5a2009675283f1776cd6785fd82f1e958b91f452c4e6448",
+        "packageSha256": "6c906dc16ff438d7c6f551d4f3042418aa326c422090d833e62a98f3cb45dd68",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "11c73a9fbc8c712efc9d16baef32e0f1ac18fa31ef8ce25ec753d20f8ea92a9f",
+        "packageSha256": "49330486bcb09a65b5be5c6321214f82cbbd5d3a3453caad5f2bb3736c5b7d12",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1051,6 +1051,14 @@
         "method": "Match the parent, coordinator, interviewer, project orchestrator and first author by native receipts. Compare the approved text, scoped files, a queued correction and subsequent task queries.",
         "finding": "Two draft writes used a mixed conversation identifier and were denied. The interview continued in chat. The revised brief and approval reached the coordinator and project orchestrator. Later edit checks failed. The coordinator canceled its scheduled check by the original task ID and then listed zero background tasks. The first author received a text-only assignment.",
         "claimLimit": "Bounded observation of interview, project start and one cancellation. Does not prove blind review, project completion, milestone transfer, automatic succession, hard isolation or any Accord release effect."
+      },
+      {
+        "id": "ag-team-cut-20261229",
+        "host": "antigravity",
+        "subject": "Windows App 2.43.1, continuation of the same synthetic project after cancellation of its scheduled check",
+        "method": "Compare the UTF-8 bytes received by the blind reviewer with the original assignment, the specific follow-up and both returns. Compare what later reviewers received with the stage originals.",
+        "finding": "One assignment was cut after 49152 bytes including the wrapper. The reviewer requested only question six. The matching replacement restored the full prompt. Both returns arrived intact. Seven follow-up batches reached another reviewer but contained summaries. The coordinator later listed no background tasks or active subagents.",
+        "claimLimit": "One observed route. No cross-host or ACP size limit inferred. Does not prove full review, secrecy, automatic succession or a product effect."
       }
     ],
     "native": [
@@ -1343,7 +1351,8 @@
         "conditions": "核付费方案、入口、获准目录和任务书。复用宿主原始标识与更正。查到实际执行者收件，取消后核对当前任务和在途写入。核实交出的是哪项工作，不能用团队内部换人证明用户任务已经转交。",
         "localObservationIds": [
           "ag-teams-20261229",
-          "ag-team-app-20261229"
+          "ag-team-app-20261229",
+          "ag-team-cut-20261229"
         ],
         "currentEffect": "unverified",
         "layer": "host-runtime"
@@ -8646,7 +8655,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r407",
+    "revision": "r408",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

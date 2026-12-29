@@ -477,6 +477,14 @@ class FormalHostTests(unittest.TestCase):
         self.assertIn("keep the source recoverable", ag)
         assignment = "skills/coordinate-capabilities/SKILL.md"
         self.assertEqual(files[assignment], (ROOT / "plugins/yiyuan-accord-codex" / assignment).read_bytes())
+        closure = "skills/verify-and-close-outcome/SKILL.md"
+        shared = (ROOT / "product/skill-sources/verify-and-close-outcome.md").read_bytes()
+        self.assertEqual(files[closure], shared)
+        self.assertEqual((ROOT / "plugins/yiyuan-accord-codex" / closure).read_bytes(), shared)
+        rule = " ".join(shared.decode().split())
+        self.assertIn("Permission to proceed leaves completion open", rule)
+        self.assertIn("Finished work may still await inspection", rule)
+        self.assertIn("without adding unstated formatting or repetition rules", rule)
         brief = " ".join(files[assignment].decode().split())
         for term in ("only needed, authorized context", "who checks, edits and decides",
                      "last known outcome of each relevant action", "what the receiver actually got"):
