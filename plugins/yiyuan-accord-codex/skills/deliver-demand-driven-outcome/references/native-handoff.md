@@ -137,8 +137,10 @@ current MCP identity or write ownership.
    Explain at its `sourceRef` whether compaction or same-task recovery suffices.
    Set `inPlaceRecovery` to `sufficient`, `unknown` or `insufficient`. Only the
    last can enter review, with verified pressure and room for transfer.
-   A host may publish its window only after each tool returns. If the schema
-   offers `waitForWindow`, set it to true for that timing. On `awaiting-window`,
+   A host may publish its window only after each tool returns. This version
+   briefly waits for that exact report by default when the prior pair and
+   recovery checks permit it. Set `waitForWindow` to false to skip the wait
+   during preparation and subsequent checks. On `awaiting-window`,
    keep the same `operationId` and use `inspect` or `cancel`. The source still
    owns the task. This brief wait ends with the connection. It grants no
    lease, approval or capacity. Inspect the resulting review or hold before
@@ -148,6 +150,11 @@ current MCP identity or write ownership.
    Reassess on new evidence. Never use `prepare` to bypass
    a hold. Review the forecast against the original, including later input.
    The runtime rechecks it before creating the target and sending the intake.
+   A read-only `pendingSpan` estimates the window this plan would need.
+   `previousWindowTokens` belongs to the earlier response. Neither field
+   proves present capacity. Shorten the next step if demand exceeds that
+   window. Keep progress, roles, holds and pending effects in existing
+   state while the current window is unknown.
    If stopped after creation, inspect the target and reconcile verified effects
    before reusing the scope. An empty target can still have a recorded lease.
 3. Retain the returned `operationId`. Preparation, `supplement-intake`, `commit` and `release` proceed asynchronously;

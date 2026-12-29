@@ -4765,7 +4765,10 @@ fs.readSync = function(fd, buffer, offset, size, position) {
             self.assertNotIn('recoveryAdvice', roomy['context'])
             if pending == 'first':
                 self.assertIsNone(roomy['context']['windowTokens'])
-                assess(self.context_assessment(roomy), 'reassess', 'native-window-report-pending')
+                fresh = assess(self.context_assessment(roomy), 'reassess', 'native-window-report-pending')
+                self.assertEqual(fresh['pendingSpan']['minimumWindowTokens'], 7801)
+                self.assertNotIn('previousWindowTokens', fresh['pendingSpan'])
+                self.assertNotIn('pendingUsageBinding', fresh)
             fill_to(1)
             near = inspect()
             self.assertEqual(near['context']['inputVerificationRemainingBytes'], 1)
@@ -4778,6 +4781,7 @@ fs.readSync = function(fd, buffer, offset, size, position) {
                 reason = 'previous-paired-response' if pending == 'paired' else 'native-window-report-pending'
                 self.assertEqual(near['context']['reason'], reason)
                 self.assertEqual(forecast['capacityFit'], 'unknown')
+                self.assertNotIn('pendingSpan', forecast)
                 for change, reason in (({'contextGeneration': '0' * 64}, 'native-transcript-observation-changed-or-unavailable'),
                                        ({'validUntilMs': 0}, 'assessment-expired-or-invalid-time')):
                     assess(basis, 'reassess', reason, **change)
@@ -6238,15 +6242,107 @@ process.stdout.write(JSON.stringify({originalVersion,before,after,expectedDiagno
         # assessment itself; the caller does not need an observe/assess retry loop.
         usage = self.response_usage_record(self.turn_metadata['turn_id'], 9000)
         self.append_rollout(self.rollout_path(), {'timestamp': utc_stamp(), **usage})
+        # The legacy report had no matching use. A pending-only generation
+        # cannot borrow its window or reuse its assessment.
+        self.include_context()
+        changed = self.inspect()['value']
+        self.assert_unknown(changed['context'], 'native-window-report-pending')
+        self.assertIsNone(changed['context']['windowTokens'])
+        self.assertNotIn('pendingSpan', changed['contextAssessment'])
+        assert_fields(self, changed, {'contextAssessment.decision':'reassess',
+            'contextAssessment.reasons':['native-transcript-observation-changed-or-unavailable']})
+        self.params['arguments']['contextAssessment'] = self.context_assessment(changed)
         pending = self.inspect()['value']['contextAssessment']
-        assert_fields(self, pending, {'reasons': ['native-window-report-pending'], 'decision': 'reassess'})
+        assert_fields(self, pending, {'reasons': ['native-window-report-pending'], 'decision': 'reassess',
+            'pendingSpan.minimumWindowTokens':12001, 'capacityFit':'unknown',
+            'windowTokens':None, 'remainingAfterReserves':None, 'sourceReleaseAllowed':False})
+        self.assertNotIn('previousWindowTokens', pending['pendingSpan'])
+        self.assertNotIn('pendingUsageBinding', pending)
         self.assertIn('independent', pending['recoveryAdvice'])
         self.append_context_usage(9000, usage['payload']['usage'])
+        restored = self.inspect()['value']['contextAssessment']
+        self.assertEqual(restored['decision'], 'reassess')
+        self.assertNotIn('pendingSpan', restored)
+        self.params['arguments']['contextAssessment'] = assessment
         grown = self.inspect()['value']['contextAssessment']
         assert_fields(self, grown, {'decision': 'prepare-handoff', 'capacityFit': 'does-not-fit'})
+        self.assertNotIn('pendingSpan', grown)
         self.assertNotEqual(grown['observationId'], observation['observationId'])
         self.assertFalse(grown['sourceReleaseAllowed'])
         self.assert_unchanged(state_before)
+
+    def test_pending_span_prices_current_work_without_borrowing_a_window(self):
+        self.native_context(v2=True)
+        assessment = self.current_assessment()
+        self.params['arguments']['contextAssessment'] = assessment
+        before = self.state_snapshot()
+        last = self.response_usage_record(self.turn_metadata['turn_id'], 4000)
+        prior = last['payload']['usage']
+        self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **last})
+        self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **rollout_event('token_count', info={
+            'last_token_usage':prior, 'total_token_usage':prior, 'model_context_window':12000})})
+        start = self.rollout_path().stat().st_size
+        usage = self.response_usage_record(self.turn_metadata['turn_id'], 8200)
+        self.append_rollout(self.rollout_path(), {'timestamp':utc_stamp(), **usage})
+        for extra in (799, 800, 801):
+            with self.subTest(anticipated=extra):
+                assessment['estimates']['anticipatedInputTokens'] = extra
+                hint = self.inspect()['value']['contextAssessment']
+                assert_fields(self, hint, {'decision':'reassess', 'capacityFit':'unknown',
+                    'remainingAfterReserves':None, 'sourceReleaseAllowed':False, 'windowTokens':None,
+                    'pendingSpan.minimumWindowTokens':11201+extra, 'pendingSpan.previousWindowTokens':12000})
+                self.assertTrue(hint['pendingSpan']['usageSourceRef'].endswith('#byte='+str(start)))
+                self.assertNotEqual(hint['pendingSpan']['usageSourceRef'], hint['nativeSourceRef'])
+                self.assertEqual('Shorten' in hint['recoveryAdvice'], extra>=800)
+                self.assertIn('independent', hint['recoveryAdvice'])
+        # Advice cannot survive stale inputs, damaged inheritance, or an unsafe sum.
+        for changes in ({'validUntilMs':0}, {'contextGeneration':'0'*64}, {'integrity':'degraded'},
+                        {'estimates':dict(assessment['estimates'], anticipatedInputTokens=2**53-1)},
+                        {'estimates':dict(assessment['estimates'], anticipatedInputTokens=2**53-11201)}):
+            self.params['arguments']['contextAssessment'] = {**assessment, **changes}
+            observed = self.inspect()['value']['contextAssessment']
+            self.assertNotIn('pendingSpan', observed)
+            self.assertFalse(observed['sourceReleaseAllowed'])
+        self.assert_unchanged(before)
+
+    def test_interrupt_during_window_read_withdraws_forecast_and_advice(self):
+        script = r"""
+const context = require(process.argv[1]), observe = context.observeNativeTranscript;
+context.observeNativeTranscript = (binding, options) => {
+  const result = observe(binding, options);
+  checkpoint.hook({hook_event_name:'Interrupt', session_id:binding.sessionId, cwd:binding.cwd});
+  return result;
+};
+const checkpoint = require(process.argv[2]), mcp = require(process.argv[3]);
+const params = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(mcp.inspectNativeState(params)));
+"""
+        for pending in (True, False):
+            with self.subTest(pending=pending):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.native_context(v2=True)
+                usage = case.response_usage_record(case.turn_metadata['turn_id'], 9100)
+                case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), **usage})
+                if not pending:
+                    case.append_context_usage(9100, usage['payload']['usage'])
+                assessment = case.current_assessment()
+                case.params['arguments'] = {'cwd':str(case.work), 'contextAssessment':assessment}
+                original = case.inspect()['value']['contextAssessment']
+                if pending:
+                    case.assertEqual(original['pendingSpan']['minimumWindowTokens'], 12101)
+                else:
+                    case.assertEqual(original['decision'], 'prepare-handoff')
+                process = case.run_node_json(['-e', script, str(BRIDGE.with_name('codex-context.cjs')),
+                    str(CHECKPOINT), str(BRIDGE)], case.params)
+                changed = case.json_output(process)['value']['contextAssessment']
+                case.assertTrue(case.read_receipt()['interrupted'])
+                assert_fields(case, changed, {'reasons':['input-changed-during-assessment'], 'decision':'reassess',
+                    'capacityFit':'unknown', 'remainingAfterReserves':None, 'windowTokens':None,
+                    'sourceReleaseAllowed':False})
+                for key in ('recoveryAdvice','pendingUsageBinding','pairedUsageBinding','pendingSpan'):
+                    case.assertNotIn(key, changed)
 
     def test_assessment_only_pairs_usage_from_the_current_model(self):
         self.native_context(v2=True)

@@ -723,7 +723,7 @@ function skillRequestSchema(...requiredHashes) {
 const HANDOFF_GUIDANCE = Object.freeze({
   action: 'prepare',
   conditionalAction: 'prepare-if-needed',
-  delayedWindow: 'Set waitForWindow for a window published after tool return. Inspect the same operationId. The root retains responsibility.',
+  delayedWindow: 'For prepare-if-needed, inspect or cancel the same operationId on awaiting-window. The root retains responsibility. Use waitForWindow: false to skip the brief wait.',
   when: 'An independent task needs to retain responsibility after this root releases its scope.',
   beforePrepare: 'Inspect the native input and checkpoint. Bind the authorized scope and actual quiescence evidence before preparing a successor.',
   authority: 'An output-file grant covers that output. System scheduling and persistent services require separate authorization.',
@@ -738,7 +738,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     action: {type: 'string', enum: ACTIONS}, cwd: string,
     contextAssessment: CONTEXT_ASSESSMENT, contextMaxAgeMs: CONTEXT_MAX_AGE,
     waitForWindow: {type: 'boolean',
-      description: 'For prepare-if-needed, allow one brief check after return for the exact pending token window. Inspect or cancel by operationId. No authorization to start a target.'},
+      description: 'Only prepare-if-needed waits briefly by default for an exact delayed window, including on review. Set false for an immediate decision. Inspect or cancel by operationId. The wait grants no target authority.'},
     inPlaceRecovery: {enum: ['sufficient', 'insufficient', 'unknown'],
       description: 'For prepare-if-needed only. Explain the adequacy of local recovery at contextAssessment.sourceRef.'},
     skillQuery, semanticOffset,
@@ -1839,6 +1839,9 @@ function createNativeTaskExecution(options) {
         // A conditional request cannot fall through to unconditional preparation.
         // A fit, an unresolved forecast, or usable local recovery leaves no slot,
         // scope, writer lease or target. The source still owns the next decision.
+        const waitForWindow = args.action === 'prepare-if-needed' &&
+          (!Object.hasOwn(args, 'waitForWindow') || args.waitForWindow === true);
+        const quiescence = observed.snapshot.inspection.inputs.find(row => row.path === args.quiescenceSourceRef && row.current.present === true);
         let forecast;
         if (args.action === 'prepare-if-needed') {
           const input = args.contextAssessment;
@@ -1846,8 +1849,9 @@ function createNativeTaskExecution(options) {
           const result = assessNativeSpan(source, args.cwd, input, maxAgeMs);
           const inPlaceRecovery = args.inPlaceRecovery;
           if (ticket && result.pairedUsageBinding !== ticket.usage) fail('handoff-forecast-changed');
-          if (!ticket && args.waitForWindow && result.pendingUsageBinding && inPlaceRecovery === 'insufficient' &&
+          if (!ticket && waitForWindow && result.pendingUsageBinding && inPlaceRecovery === 'insufficient' &&
               (result.reasons[0] === 'native-window-report-pending' || result.decision === 'prepare-handoff')) {
+            if (!quiescence) fail('quiescence-protected-source-required');
             checkSourceRead(args.deadlineMs, signal);
             return deferWindow(source, args, requestId, result, observed);
           }
@@ -1861,7 +1865,6 @@ function createNativeTaskExecution(options) {
         if (slots.size >= 16) reclaimFinishedSlots();
         if (slots.size >= 16) fail('execution-operation-limit');
         const baseline = writeBaseline(args, observed);
-        const quiescence = observed.snapshot.inspection.inputs.find(row => row.path === args.quiescenceSourceRef && row.current.present === true);
         if (!quiescence) fail('quiescence-protected-source-required');
         const storeRoot = path.resolve(options.storageRoot || process.env.YIYUAN_ACCORD_TASK_STATE_DIR || path.join(os.homedir(), '.yiyuan-accord', 'task-state'));
         const checkpointCwdHints = collectWorkspaceCwdHints(observed?.snapshot?.checkpointSource, source, args.cwd, storeRoot);
@@ -1919,7 +1922,7 @@ function createNativeTaskExecution(options) {
           if (forecast && (['review-prepare', 'after-prepare', 'before-thread/start'].includes(stage) ||
               stage === 'before-turn/start' && slot.engine.inspect().turnStarts === 0)) {
             const latest = assessNativeSpan(slot.caller, slot.cwd, forecast.input, forecast.maxAgeMs);
-            if (!expectedUsage && args.waitForWindow && latest.pendingUsageBinding) {
+            if (!expectedUsage && waitForWindow && latest.pendingUsageBinding) {
               const binding = latest.pendingUsageBinding;
               return awaitPair(slot.caller, args, binding, gateSignal).then(() =>
                 current(stage, {signal: gateSignal, expectedUsage: binding}));

@@ -1533,7 +1533,21 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
       result.pendingUsageBinding = transcript.pendingUsage.binding;
     }
     const pressure = inputWindowPressure(transcript);
-    return pressure ? stop('prepare-handoff', pressure) : stop('reassess', 'native-window-report-pending');
+    if (pressure) return stop('prepare-handoff', pressure);
+    // Price this span without granting it the old window. Even a first
+    // response after compaction can carry a scoped use but no prior pair.
+    const cost = workSpanCost(assessment.estimates);
+    const tail = assessment.estimates?.contextTailUpperBoundTokens;
+    const use = transcript.pendingUsage;
+    if (!cost.error && tokenCount(tail) && tokenCount(use.totalTokens) && text(use.sourceRef)) {
+      // A fit requires strictly more room than the span and reserves.
+      const minimumWindowTokens = use.totalTokens + tail + cost.nextSpan + cost.transferReserve + 1;
+      if (Number.isSafeInteger(minimumWindowTokens)) {
+        result.pendingSpan = {minimumWindowTokens, usageSourceRef: use.sourceRef};
+        if (result.pendingUsageBinding) result.pendingSpan.previousWindowTokens = transcript.windowTokens;
+      }
+    }
+    return stop('reassess', 'native-window-report-pending');
   }
   if (transcript?.counterBasis === 'unconfirmed') return stop('reassess', 'native-window-counters-unconfirmed');
   if (transcript?.pairedUsageBinding) {
@@ -1543,20 +1557,37 @@ function assessContext(request, prior, input, now = Date.now(), transcriptObserv
   return assessWorkSpan(result, scope, assessment, nativeRemaining, transcript);
 }
 
+function tokenCount(n) { return Number.isSafeInteger(n) && n >= 0; }
+
+function workSpanCost(estimate) {
+  const common = ['nextWorkTokens', 'handoffTokens', 'recoveryTokens', 'safetyMarginTokens'];
+  if (!estimate || !text(estimate.sourceRef) || !common.every(key => tokenCount(estimate[key])) ||
+      estimate.handoffTokens === 0 || estimate.recoveryTokens === 0 || estimate.safetyMarginTokens === 0) {
+    return {error: 'sourced-work-transfer-recovery-estimates-required'};
+  }
+  // Expected input belongs to the next span. Count arrived input in the
+  // response or its unobserved tail instead.
+  const anticipated = Object.hasOwn(estimate, 'anticipatedInputTokens') ? estimate.anticipatedInputTokens : 0;
+  if (!tokenCount(anticipated)) return {error: 'invalid-anticipated-input-estimate'};
+  const nextSpan = estimate.nextWorkTokens + anticipated;
+  const transferReserve = estimate.handoffTokens + estimate.recoveryTokens + estimate.safetyMarginTokens;
+  if (!Number.isSafeInteger(transferReserve + nextSpan)) return {error: 'forecast-overflow'};
+  return {nextSpan, transferReserve};
+}
+
 function assessWorkSpan(result, scope, assessment, nativeRemaining, transcript) {
   const stop = (decision, reason) => ({...result, decision, reasons: [reason]});
   const native = assessment.usageEvent;
   if (!transcript && (native?.method !== 'thread/tokenUsage/updated' || native.params?.threadId !== scope.threadId ||
       native.params?.turnId !== scope.turnId)) return stop('unknown', 'matching-native-usage-unavailable');
-  const count = (n) => Number.isSafeInteger(n) && n >= 0;
   const window = transcript ? transcript.windowTokens : native.params.tokenUsage?.modelContextWindow;
-  if (!count(window) || window === 0) return stop('unknown', 'native-window-unknown');
+  if (!tokenCount(window) || window === 0) return stop('unknown', 'native-window-unknown');
   result.windowTokens = window;
   // total is cumulative. last is the native response-boundary context basis,
   // while get_context_remaining includes the tighter native compaction/window budget.
   let estimate = assessment.estimates;
   if (transcript) {
-    if (!count(estimate?.contextTailUpperBoundTokens) || !count(transcript.lastResponseTokens) ||
+    if (!tokenCount(estimate?.contextTailUpperBoundTokens) || !tokenCount(transcript.lastResponseTokens) ||
         !Number.isSafeInteger(transcript.lastResponseTokens + estimate.contextTailUpperBoundTokens)) {
       return stop('unknown', 'sourced-unaccounted-context-tail-required');
     }
@@ -1564,20 +1595,10 @@ function assessWorkSpan(result, scope, assessment, nativeRemaining, transcript) 
     // grow last usage; consume fresh counters rather than repeatedly reject it.
     estimate = {...estimate, contextUpperBoundTokens: transcript.lastResponseTokens + estimate.contextTailUpperBoundTokens};
   }
-  const common = ['nextWorkTokens', 'handoffTokens', 'recoveryTokens', 'safetyMarginTokens'];
-  if (!estimate || !text(estimate.sourceRef) || !common.every((key) => count(estimate[key])) ||
-      estimate.handoffTokens === 0 || estimate.recoveryTokens === 0 || estimate.safetyMarginTokens === 0) {
-    return stop('unknown', 'sourced-work-transfer-recovery-estimates-required');
-  }
-  // Input expected before the next safe stop belongs to that span, never to
-  // the protected transfer reserve or the already-arrived context tail.
-  const anticipated = Object.hasOwn(estimate, 'anticipatedInputTokens') ? estimate.anticipatedInputTokens : 0;
-  if (!count(anticipated)) return stop('unknown', 'invalid-anticipated-input-estimate');
-  const nextSpan = estimate.nextWorkTokens + anticipated;
-  const transferReserve = estimate.handoffTokens + estimate.recoveryTokens + estimate.safetyMarginTokens;
-  if (!Number.isSafeInteger(transferReserve + nextSpan)) return stop('unknown', 'forecast-overflow');
+  const {nextSpan, transferReserve, error} = workSpanCost(estimate);
+  if (error) return stop('unknown', error);
   const efficiency = estimate.efficiencyCeilingTokens;
-  if (efficiency != null && (!count(efficiency) || efficiency === 0 || !text(estimate.efficiencySourceRef))) {
+  if (efficiency != null && (!tokenCount(efficiency) || efficiency === 0 || !text(estimate.efficiencySourceRef))) {
     return stop('unknown', 'efficiency-range-not-evidenced');
   }
   result.efficiencyCeilingTokens = efficiency ?? null;
@@ -1588,12 +1609,12 @@ function assessWorkSpan(result, scope, assessment, nativeRemaining, transcript) 
   const hasUpper = Object.hasOwn(estimate, 'contextUpperBoundTokens');
   const upper = hasUpper ? estimate.contextUpperBoundTokens : null;
   if (nativeRemaining == null || efficiency != null || hasUpper) {
-    if (!count(upper)) {
+    if (!tokenCount(upper)) {
       if (nativeRemaining == null) return stop('unknown', 'sourced-context-upper-bound-required-without-native-remaining-budget');
       if (efficiency != null) return stop('unknown', 'sourced-context-upper-bound-required-for-efficiency-range');
       return stop('unknown', 'invalid-supplied-context-upper-bound');
     }
-    if (count(responseBasis) && upper < responseBasis) {
+    if (tokenCount(responseBasis) && upper < responseBasis) {
       return stop('reassess', 'context-forecast-below-observed-response-basis');
     }
     if (!Number.isSafeInteger(upper + transferReserve + nextSpan)) return stop('unknown', 'forecast-overflow');
@@ -2499,9 +2520,9 @@ function operate(request, inspectionOptions) {
       const result = assessContext(request, prior, currentInput, Date.now(), observation);
       const after = inputLocked(where, () => readInput(where));
       if (canonical(after) !== canonical(currentInput)) {
-        delete result.pendingUsageBinding;
-        delete result.pairedUsageBinding;
-        return {...result, decision: 'reassess', sourceReleaseAllowed: false, reasons: ['input-changed-during-assessment']};
+        // The prior forecast belongs to a different input, even if the
+        // report was complete. Do not expose a capacity or ticket for it.
+        return {...emptyAssessment(), decision: 'reassess', reasons: ['input-changed-during-assessment']};
       }
       // Describe the next safe move only after checking for a concurrent
       // input change. A forecast cannot confer permission or a writer lease.
@@ -2510,7 +2531,11 @@ function operate(request, inspectionOptions) {
           'A root MCP transfer requires a current checkpoint with real outputs and independent review. ' +
           'Use supported native state for fileless work. Verify sole ownership and keep source recovery until takeover.';
       } else if (result.reasons[0] === 'native-window-report-pending') {
-        result.recoveryAdvice = 'Keep the verified progress, pauses, effects and writer. Take one short step with an independent basis or prepare recovery. Reassess on a new paired report or material change.';
+        const span = result.pendingSpan;
+        const warning = span?.minimumWindowTokens > span?.previousWindowTokens
+          ? 'Shorten the planned span. It would exceed the previous window. ' : '';
+        result.recoveryAdvice = warning + 'Preserve the goal, roles, progress, pauses, pending effects and writer in existing state. ' +
+          'Take only a short step with an independent basis. Reassess on a new paired report or material change.';
       }
       return result;
     }

@@ -8536,11 +8536,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     }
     rebuildPending ||= beforeCompletion;
     responseSpanBytes = row.offset - (responseUsage?.spanStart ?? latestToken?.offset ?? row.offset);
+    // A model conflict can quarantine the last pair. Keep its counters as
+    // a check against repeats and lost detail when this model returns.
+    const predecessor = latestToken ?? diagnosticPair;
     const counters = responseUsage && completeCounts(info.total_token_usage) ? {
-      counterBasis: counterBasis(latestToken, responseUsage, info.total_token_usage, window),
+      counterBasis: counterBasis(predecessor, responseUsage, info.total_token_usage, window),
       responseId: responseUsage.responseId, threadCounts: responseUsage.threadCounts,
       reported: info.total_token_usage, usageBinding: responseUsage.binding}
-      : responseUsage && latestToken?.counterBasis ? {counterBasis: 'unconfirmed'} : {};
+      : responseUsage && predecessor?.counterBasis ? {counterBasis: 'unconfirmed'} : {};
     latestToken = {last, cumulative, window, observedAtMs: responseUsage?.at ?? sampleAtMs, offset: row.offset,
       sampleAtMs, ...counters, ...(responseUsage ? {typedUsageOffset: responseUsage.offset} : {}),
       ordinal: integer(line.ordinal) ? line.ordinal : null};
@@ -8570,8 +8573,10 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
   const pendingUsage = typedUsage && now - typedUsage.at < maxAgeMs
     ? {totalTokens: typedUsage.usage.total_tokens, observedAtMs: typedUsage.at,
       sourceRef: `${rolloutRef}#byte=${typedUsage.offset}`, binding: typedUsage.binding} : null;
-  // This path is diagnostic only. The caller must wait for the new window.
-  if (pendingUsage && !latestToken) latestToken = diagnosticPair;
+  // Display the old pair for diagnosis only. It cannot bind a delayed
+  // check or supply a reference window across a model conflict.
+  const diagnosticOnly = pendingUsage && !latestToken && diagnosticPair;
+  if (diagnosticOnly) latestToken = diagnosticPair;
   const unpaired = pendingUsage && (latestToken?.typedUsageOffset === undefined || now - latestToken.observedAtMs >= maxAgeMs);
   const sample = unpaired ? typedUsage : latestToken;
   if (!sample) return {...empty(pendingGeneration || 'current-turn-token-count-unavailable'),
@@ -8608,7 +8613,9 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     ...(retainedOrigin ? {inputVerificationRemainingBytes: remainingBytes,
       responseSpanSourceBytes: Math.max(pendingUsage ? typedUsage.offset - typedUsage.spanStart : responseSpanBytes,
         tailOffset + tail.length - (pendingUsage ? typedUsage.offset : latestToken.offset))} : {})};
-  if (unpaired) return finish({...empty('native-window-report-pending'), pendingUsage, ...(retainedOrigin ? basis : {})});
+  // Even fileless work can size its next span against the scoped use.
+  // A null window has its own generation. Never promote it to a pair.
+  if (unpaired) return finish({...empty('native-window-report-pending'), pendingUsage, ...basis});
   return finish({
     ...basis, state: 'observed', reason: pendingUsage ? 'previous-paired-response' : 'native-last-response-boundary',
     lastResponseTokens: latestToken.last,
@@ -8618,7 +8625,7 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
     windowTokens: latestToken.window, sampleAgeMs: now - observedAtMs, recordedHostVersion: meta.cli_version,
     ...(latestToken.typedUsageOffset !== undefined ? {typedUsageSourceRef: `${rolloutRef}#byte=${latestToken.typedUsageOffset}`} : {}),
     ...(latestToken.counterBasis ? {counterBasis: latestToken.counterBasis,
-      ...(latestToken.counterBasis !== 'unconfirmed' ? {pairedUsageBinding: latestToken.usageBinding} : {})} : {}),
+      ...(!diagnosticOnly && latestToken.counterBasis !== 'unconfirmed' ? {pairedUsageBinding: latestToken.usageBinding} : {})} : {}),
     hostSourceRef: liveHost.host?.sourceRef ?? null,
     ...(association ? {turnAssociation: association} : {}),
   });

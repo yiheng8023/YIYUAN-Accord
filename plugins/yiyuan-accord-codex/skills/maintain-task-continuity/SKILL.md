@@ -126,11 +126,11 @@ Compare `inputVerificationRemainingBytes` with the observed response span
 `compaction.sourceBytes` would consume the reserve, or rebuilds stall progress,
 preserve pauses and effects and prepare an authorized fresh carrier. At the
 limit, use a fresh `capacityObservation` to size the next recovery step. When
-`pendingUsage` appears, its window report may arrive after the tool returns. Keep
-the earlier pair's own time and window. Preserve verified progress and take a
-short step with an independent basis or prepare recovery. Reassess on a new
-paired report or material change. Reconcile inputs, pauses and effects from
-original host records. Keep the source until verified takeover.
+`pendingUsage` precedes its window, `pendingSpan` estimates demand only.
+Shorten work if it exceeds the prior window. Keep roles, pauses and effects
+in existing state. Take only an independently justified short step. Reassess
+on a new pair or material change. Check original inputs and effects. Keep
+the source until verified takeover.
 
 Across CLI, app and IDE, prefer same-task resume or compaction when sufficient.
 A client switch alone needs no transfer. Check thread, settings, pauses,
@@ -140,8 +140,8 @@ For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
 before effects. An ordinary root MCP transfer requires current input, scoped
 quiescence and independent review. For pressure, use `prepare-if-needed`
-when offered and authorized. For a delayed window, set `waitForWindow` if
-available. Inspect the same operation while the source retains responsibility.
+when offered and authorized. On `awaiting-window`, inspect the same operation.
+The source retains responsibility.
 Reassess on a hold. On an owned App Server, use
 `accord_request_handoff` when an eligible successor must take the sole-writer role.
 A helper has no lease. Denials follow the task. The owner binds transport,

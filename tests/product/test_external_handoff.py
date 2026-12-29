@@ -662,6 +662,9 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         tools = {t['name']: t['inputSchema']['properties'] for t in reply['result']['tools']}
         schema = tools['coordinate_task_execution']
         self.assertIn('prepare-if-needed', schema['action']['enum'])
+        # A schema-wide default would inject a foreign field into other actions.
+        self.assertIn('by default', schema['waitForWindow']['description'])
+        self.assertNotIn('default', schema['waitForWindow'])
         self.assertEqual(schema['contextAssessment'], tools['inspect_task_state']['contextAssessment'])
         self.assertEqual(schema['contextMaxAgeMs'], tools['inspect_task_state']['contextMaxAgeMs'])
         self.assertIn('insufficient', schema['inPlaceRecovery']['enum'])
@@ -824,9 +827,11 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.execution_review(call, op, review, 'deny', 'fixture-end')
         self.assert_no_native_wire()
 
-    def append_pending_usage(self, total):
+    def append_pending_usage(self, total, *, model=None):
         usage = self.response_usage_record(self.turn_metadata['turn_id'], total)
         body = usage['payload']
+        if model is not None:
+            body['model'] = model
         previous = getattr(self, 'thread_counts', {'input_tokens':1000, 'total_tokens':1000})
         self.thread_counts = {key:previous.get(key, 0)+value for key, value in body['usage'].items()}
         body.update(thread_token_usage=self.thread_counts, response_id='synthetic-response-'+str(
@@ -882,6 +887,48 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 case.assertEqual(held['writer'], 'source')
                 case.assert_no_native_wire()
 
+    def test_model_conflict_cannot_restore_a_window_or_hide_replayed_counters(self):
+        for mode in ('pending', 'replay', 'partial', 'next'):
+            with self.subTest(mode=mode):
+                case = type(self)()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                plan = case.conditional_plan()
+                _, _, _, call = case.start_execution_wire()
+                model = case.turn_metadata['model']
+                for _ in range(2):
+                    use = case.append_pending_usage(4100, model=model)
+                    ahead = {k:v+use[k] for k,v in case.thread_counts.items()}
+                    case.append_paired_report(use, reported=ahead)
+                other = case.response_usage_record(case.turn_metadata['turn_id'], 125)
+                other['payload']['model'] = 'other-model'
+                case.append_rollout(case.rollout_path(), {'timestamp':utc_stamp(), **other})
+                use = case.append_pending_usage(4100, model=model)
+                case.assertEqual(ahead, case.thread_counts)
+                if mode == 'partial':
+                    case.append_context_usage(4100, usage=use)
+                elif mode in ('replay','next'):
+                    # The old cumulative report happens to match today's total.
+                    case.append_paired_report(use, reported=ahead)
+                    if mode == 'next':
+                        use = case.append_pending_usage(4100, model=model)
+                        case.append_paired_report(use)
+                request = call('prepare-if-needed', **plan)
+                case.assert_mcp_success(request)
+                status = request['structuredContent']
+                if mode == 'next':
+                    op = status['operationId']
+                    review = case.wait_for_execution_review(call, op, stage='prepare')['reviewRequest']
+                    case.execution_review(call, op, review, 'deny', 'end-fixture')
+                else:
+                    case.assertEqual(status['phase'], 'not-started')
+                    check = status['contextAssessment']
+                    case.assertNotIn('pendingUsageBinding', check)
+                    case.assertNotIn('previousWindowTokens', check.get('pendingSpan', {}))
+                    if mode != 'pending':
+                        case.assertEqual(check['reasons'], ['native-window-counters-unconfirmed'])
+                case.assert_no_native_wire()
+
     def test_distinct_counter_origins_need_consecutive_matching_increments(self):
         plan = self.conditional_plan()
         _, _, _, call = self.start_execution_wire()
@@ -906,17 +953,18 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         _, _, _, call = self.start_execution_wire()
         self.append_paired_report(self.append_pending_usage(4000))
         # When the host always publishes this response's window after the
-        # tool result, another ordinary call can see another unmatched use.
+        # tool result, synchronous retries can keep finding an unmatched use.
         for total in (4001, 4002, 4003):
             usage = self.append_pending_usage(total)
-            reply = call('prepare-if-needed', **plan)
+            reply = call('prepare-if-needed', waitForWindow=False, **plan)
             self.assert_mcp_success(reply)
             assert_fields(self, reply['structuredContent'], {'phase':'not-started',
                 'contextAssessment.reasons':['native-window-report-pending']})
             self.append_paired_report(usage)
         self.assert_no_native_wire()
         usage = self.append_pending_usage(4004)
-        reply = call('prepare-if-needed', waitForWindow=True, **plan)
+        # Omission must also cover the fresh checks after each review.
+        reply = call('prepare-if-needed', **plan)
         self.assert_mcp_success(reply)
         waiting = reply['structuredContent']
         assert_fields(self, waiting, {'phase':'awaiting-window', 'writer':'source',
@@ -971,7 +1019,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                     duplicate = call('prepare-if-needed', waitForWindow=True, **plan)
                     case.assertTrue(duplicate['isError'])
                     case.assertEqual(duplicate['structuredContent']['reason'], 'operation-busy')
-                    independent = call('prepare-if-needed', **{**plan, 'scopeRef':'other-scope'})
+                    independent = call('prepare-if-needed', waitForWindow=False, **{**plan, 'scopeRef':'other-scope'})
                     case.assert_mcp_success(independent)
                     case.assertEqual(independent['structuredContent']['phase'], 'not-started')
                     stopped = call('cancel', operationId=op, reason='Keep this work here.')
@@ -1085,6 +1133,38 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertNotEqual(new, old)
         review = self.wait_for_execution_review(fresh, new, stage='prepare')['reviewRequest']
         self.execution_review(fresh, new, review, 'deny', 'end-fixture')
+        self.assert_no_native_wire()
+
+    def test_conditional_delay_requires_recovery_need_and_protected_quiescence(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        self.append_paired_report(self.append_pending_usage(4000))
+        self.append_pending_usage(4100)
+        before = self.state_snapshot()
+        for recovery in ('sufficient', 'unknown'):
+            reply = call('prepare-if-needed', **{**plan, 'inPlaceRecovery':recovery})
+            self.assert_mcp_success(reply)
+            self.assertEqual(reply['structuredContent']['phase'], 'not-started')
+            self.assertNotIn('operationId', reply['structuredContent'])
+        bad = call('prepare-if-needed', **{**plan, 'quiescenceSourceRef':'unknown'})
+        self.assertTrue(bad['isError'])
+        self.assertEqual(bad['structuredContent']['reason'], 'quiescence-protected-source-required')
+        self.assert_unchanged(before)
+        self.assert_no_native_wire()
+
+    def test_disabled_wait_cannot_resume_on_a_report_after_review(self):
+        plan = self.conditional_plan()
+        _, _, _, call = self.start_execution_wire()
+        self.append_paired_report(self.append_pending_usage(4000))
+        started = call('prepare-if-needed', waitForWindow=False, **plan)
+        self.assert_mcp_success(started)
+        op = started['structuredContent']['operationId']
+        review = self.wait_for_execution_review(call, op, stage='prepare')['reviewRequest']
+        usage = self.append_pending_usage(4100)
+        self.assert_mcp_success(self.execution_review(call, op, review, 'allow', 'independent-review'))
+        held = self.execution_at_phase(call, op, 'held', 'cancelled-held')
+        self.assertEqual(held['writer'], 'source')
+        self.append_paired_report(usage)
         self.assert_no_native_wire()
 
     def test_window_during_review_cannot_commit_an_earlier_decision(self):
