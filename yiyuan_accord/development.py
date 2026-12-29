@@ -217,6 +217,10 @@ def delivery_adapter_contract(adapter_id, package_id, *, development_schema=None
                     },
                     "limits": "no-identity-storage-or-arbitrary-operation-override; no-input-replay-or-lock-recovery-tool; no-authority-or-whole-completion-claim; no-source-GUI-control-or-automatic-transfer",
                 })
+                if package_baseline == "3.3.25":
+                    contract["nativeTaskStateMcp"]["execution"]["conditionalPreparation"] = (
+                        "prepare-if-needed uses the current native window, sourced forecast and in-place recovery "
+                        "judgment. A verified reserve and independent review precede delivery. No automatic release.")
         if carrier_handoff:
             contract["optionalCarrierHandoff"] = {
                 "entry": "runtime/carrier-handoff.cjs",

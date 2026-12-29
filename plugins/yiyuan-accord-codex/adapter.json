@@ -80,6 +80,7 @@
       "entry": "runtime/native-task-execution.cjs",
       "capabilityEntry": "runtime/codex-capabilities.cjs",
       "handoffEntry": "runtime/external-handoff.cjs",
+      "conditionalPreparation": "prepare-if-needed uses the current native window, sourced forecast and in-place recovery judgment. A verified reserve and independent review precede delivery. No automatic release.",
       "prerequisites": "root-native-metadata; current-active-checkpoint-and-complete-input-for-transfer; authorized-local-cli-and-task-owned-storage; available-node-built-in-sqlite-for-transfer; protected-quiescence-source; root-reviewed-exact-observations",
       "capabilities": "bounded-native-skill-inventory-and-provenance-preserving-input-preparation; optional-exact-typed-skill-in-first-continuation-with-fresh-enabled-source-policy-check; no-configuration-change-or-model-turn-from-inventory",
       "metadataQueryWindow": "10-second-query-plus-at-most-three-5-second-cleanup-windows; 30-second-host-tool-budget-preserves-natural-exit-and-recovery-margin",

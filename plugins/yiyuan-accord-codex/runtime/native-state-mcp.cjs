@@ -8,7 +8,8 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const {TextDecoder} = require('node:util');
 const {operate, recoverLongInput, loadedFunctionSha256, nativeInputDiagnostic, needsRecoveryScan, toolRecoveryNotice} = require('./task-checkpoint.cjs');
-const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints} = require('./native-task-execution.cjs');
+const {TOOL: EXECUTION_TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints,
+  TOKEN_BOUND, SHA256_SCHEMA, CONTEXT_MAX_AGE, CONTEXT_ASSESSMENT, validContextAssessment, assessNativeSpan} = require('./native-task-execution.cjs');
 
 const PROTOCOL = '2025-06-18';
 const MAX_FRAME = 128 * 1024;
@@ -16,8 +17,6 @@ const MAX_RESULT = 128 * 1024;
 const MAX_BIND_RECOVERY_SCOPES = 64;
 const MAX_GRAPH_RESULT = 32 * 1024;
 const MAX_GRAPH_TEXT_PREVIEW = 256; // JSON-encoded bytes, including quoting.
-const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
-const SHA256_SCHEMA = Object.freeze({type: 'string', pattern: '^[a-f0-9]{64}$'});
 const CURSOR_SCHEMA = {type: 'object', properties: {
   sourceId: {type: 'string'}, headSha256: SHA256_SCHEMA,
   anchorOffset: TOKEN_BOUND, endOffset: TOKEN_BOUND,
@@ -30,40 +29,6 @@ function validCursor(cursor) {
     Number.isSafeInteger(cursor.endOffset) && cursor.endOffset >= cursor.anchorOffset &&
     ['headSha256', 'prefixSha256', 'signalsSha256'].every(key => /^[a-f0-9]{64}$/.test(cursor[key]));
 }
-const CONTEXT_ASSESSMENT = Object.freeze({
-  type: 'object',
-  description: 'Assess one bounded next work span against a previously observed receipt epoch and context generation. Identity comes only from current native call metadata. Times and sourced estimates are caller evidence and are not refreshed by the adapter.',
-  properties: {
-    epoch: {type: 'string', minLength: 1, maxLength: 256,
-      description: 'Exact receipt epoch returned by the prior inspection; a later input requires reassessment.'},
-    expectedRevision: {...TOKEN_BOUND,
-      description: 'Exact checkpoint revision returned by the same prior inspection; a later revision requires reassessment.'},
-    contextGeneration: {...SHA256_SCHEMA,
-      description: 'Exact context generation returned by the prior native context observation. Input, turn, model, host and compaction changes invalidate it.'},
-    observedAtMs: {...TOKEN_BOUND, description: 'Original observation time for the caller evidence; never restamped.'},
-    validUntilMs: {...TOKEN_BOUND, description: 'Original exclusive expiry for the caller evidence; never extended.'},
-    sourceRef: {type: 'string', minLength: 1, maxLength: 2048,
-      description: 'Inspectible source for the integrity and time claims.'},
-    integrity: {type: 'string', enum: ['verified', 'degraded', 'unknown'],
-      description: 'Inheritance completeness under the bound receipt and context conditions.'},
-    estimates: {type: 'object', properties: {
-      sourceRef: {type: 'string', minLength: 1, maxLength: 2048,
-        description: 'Inspectible source or derivation for every token estimate below.'},
-      contextTailUpperBoundTokens: {...TOKEN_BOUND,
-        description: 'Upper bound for unaccounted context after the latest native response boundary.'},
-      nextWorkTokens: {...TOKEN_BOUND, description: 'Upper bound for work until the next safe stop, excluding separately forecast input.'},
-      anticipatedInputTokens: {...TOKEN_BOUND, description: 'Additional likely input before that stop. Count once and replace the forecast on arrival.'},
-      handoffTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
-        description: 'Reserve for handoff preparation and takeover verification.'},
-      recoveryTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
-        description: 'Reserve for failure recovery.'},
-      safetyMarginTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
-        description: 'Additional uncertainty margin.'},
-    }, required: ['sourceRef', 'contextTailUpperBoundTokens', 'nextWorkTokens', 'handoffTokens',
-      'recoveryTokens', 'safetyMarginTokens'], additionalProperties: false},
-  }, required: ['epoch', 'expectedRevision', 'contextGeneration', 'observedAtMs', 'validUntilMs', 'sourceRef',
-    'integrity', 'estimates'], additionalProperties: false,
-});
 const OBSERVATION_EFFECT = 'The shared MCP handler may stop an existing owned execution and retain operation evidence when its source becomes invalid.';
 const TOOL = Object.freeze({
   name: 'inspect_task_state',
@@ -74,8 +39,7 @@ const TOOL = Object.freeze({
     includeNativeInputs: {type: 'boolean', description: 'Read bounded source evidence for captured-input coverage and pending native inputs; no receipt mutation.'},
     applicationGraph: {type: 'boolean', description: 'Show the reconciled task, files, open items and applicable next step. Previews can repeat. Check fileDetails for omissions and use ordinary inspection for full text.'},
     applicationGraphFocus: {type: 'string', minLength: 1, maxLength: 4096, description: 'With applicationGraph, use an exact saved workspace-relative path. This view shows task-level file links and omits open items.'},
-    contextMaxAgeMs: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
-      description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'},
+    contextMaxAgeMs: CONTEXT_MAX_AGE,
     contextAssessment: CONTEXT_ASSESSMENT},
     required: ['cwd'], additionalProperties: false},
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false},
@@ -161,26 +125,6 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const text = (value, max = 200) => typeof value === 'string' && value.trim().length > 0
   && value.length <= max && !/[\u0000-\u001f\u007f]/u.test(value);
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
-
-function validContextAssessment(value) {
-  const keys = ['contextGeneration', 'epoch', 'estimates', 'expectedRevision', 'integrity', 'observedAtMs', 'sourceRef', 'validUntilMs'];
-  const estimateKeys = ['contextTailUpperBoundTokens', 'handoffTokens', 'nextWorkTokens',
-    'recoveryTokens', 'safetyMarginTokens', 'sourceRef'];
-  const count = n => Number.isSafeInteger(n) && n >= 0;
-  const estimates = value?.estimates;
-  if (record(estimates) && own(estimates, 'anticipatedInputTokens')) {
-    if (!count(estimates.anticipatedInputTokens)) return false;
-    estimateKeys.unshift('anticipatedInputTokens');
-  }
-  return record(value) && Object.keys(value).sort().join(',') === keys.join(',')
-    && text(value.epoch, 256) && /^[a-f0-9]{64}$/.test(value.contextGeneration)
-    && count(value.expectedRevision) && count(value.observedAtMs) && count(value.validUntilMs)
-    && text(value.sourceRef, 2048) && ['verified', 'degraded', 'unknown'].includes(value.integrity)
-    && record(estimates) && Object.keys(estimates).sort().join(',') === estimateKeys.join(',')
-    && text(estimates.sourceRef, 2048)
-    && ['contextTailUpperBoundTokens', 'nextWorkTokens'].every(key => count(estimates[key]))
-    && ['handoffTokens', 'recoveryTokens', 'safetyMarginTokens'].every(key => count(estimates[key]) && estimates[key] > 0);
-}
 
 function unavailableAssessment(reason, decision = 'unknown') {
   return {decision, capacityFit: 'unknown', sourceReleaseAllowed: false,
@@ -454,17 +398,9 @@ function inspectNativeState(params, serverVersion = null, recover = null, storag
     if (checkpoint.state !== 'observed') {
       value.contextAssessment = unavailableAssessment(checkpoint.reason);
     } else {
-      const conditions = currentHost ? {threadId: currentHost.threadId, turnId: currentHost.turnId,
-        hostVersion: currentHost.hostVersion, model: currentHost.model,
-        contextGeneration: supplied.contextGeneration} : null;
       try {
-        value.contextAssessment = operate({op: 'assess-context', session_id: source.sessionTreeId,
-          cwd: params.arguments.cwd, epoch: supplied.epoch,
-          expectedRevision: supplied.expectedRevision, conditions, nativeContext: true,
-          ...(currentHost ? {currentHost} : {}), maxAgeMs: params.arguments.contextMaxAgeMs ?? 30000,
-          assessment: {conditions, epoch: supplied.epoch, observedAtMs: supplied.observedAtMs,
-            validUntilMs: supplied.validUntilMs, sourceRef: supplied.sourceRef,
-            integrity: supplied.integrity, estimates: supplied.estimates}});
+        value.contextAssessment = assessNativeSpan(source, params.arguments.cwd, supplied,
+          params.arguments.contextMaxAgeMs);
       } catch (error) {
         value.contextAssessment = unavailableAssessment(inspectionReason(error));
       }

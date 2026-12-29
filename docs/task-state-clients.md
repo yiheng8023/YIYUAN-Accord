@@ -104,6 +104,20 @@ const {result, continuity} = await prompt({
 文件关系表示它们属于同一任务，不能据此断定某一输入只影响某一输出。[同一检查点的三种读法](../research/evaluations/accord-toggle-v1.md#focused-read-3321)
 图的读取沿用共享 MCP 处理器的执行观察。受管执行的来源失效时，处理器可能停止当前任务中已有的受管执行并保留操作证据。[图格式与查询](architecture.md#querying-the-local-views)。
 
+<a id="conditional-prepare-3325"></a>
+
+**Codex 什么时候需要接班？** 3.3.25 开发候选的根任务可在工具确实列出 `prepare-if-needed` 时，沿用
+[交接所需的授权、停写证据和分工](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#ordinary-root-task-through-the-mcp-execution-interface)。
+把同一份带来源的 `contextAssessment` 和原地恢复判断 `inPlaceRecovery` 交给 `coordinate_task_execution`。
+只有确认原地恢复不足、下一段会耗尽余量或影响输入核验、还能安全交接时，才进入独立复核。
+记录预计新输入，已收到的按实际用量和未计入的尾部重算，避免重复计算。
+
+返回 `not-started` 时按 `reason` 查原因。只因记录过长而预警，尚未核实交接余量时，
+即使评估建议准备，执行仍返回 `transfer-reserve-unverified`。原端保留责任，不得改用 `prepare` 绕过。
+复核中创建了空目标又停下时，检查原操作、目标和连接。核实确未派发且资源已释放后，
+按原操作的 `reconciliationBasis` 独立复核并对账。进程退出后也可能仍有占用。
+这个入口依赖有权使用的工作区、有效检查点和实际调用，不能替无项目桌面自动开会话。
+
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
 从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。

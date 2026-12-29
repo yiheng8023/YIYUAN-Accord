@@ -15,7 +15,7 @@ const {createExternalHandoff, createOwnedNativeRunner} = require('./external-han
 const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
-const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
+const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'prepare-if-needed', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
 const TARGET_WRITE_PHASES = new Set(['writer-transferred', 'first-continuation-running',
   'external-source-duty-released', 'post-release-running']);
 const text = (v, n = 4096) => typeof v === 'string' && v.trim() && v.length <= n && !v.includes('\0');
@@ -608,6 +608,93 @@ async function launcherVersion(launch, cwd, signal) {
   }
   return output.trim();
 }
+// Use the same native observation, conditions and estimates for advice and
+// for a conditional handoff. A caller cannot choose a different task or clock.
+const TOKEN_BOUND = {type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER};
+const SHA256_SCHEMA = Object.freeze({type: 'string', pattern: '^[a-f0-9]{64}$'});
+const CONTEXT_MAX_AGE = Object.freeze({type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+  description: 'Requires includeContext or contextAssessment. Caller-selected age limit for the native response boundary; defaults to 30000 ms and does not extend caller evidence.'});
+const CONTEXT_ASSESSMENT = Object.freeze({
+  type: 'object',
+  description: 'Assess one bounded next work span against a previously observed receipt epoch and context generation. Identity comes only from current native call metadata. Times and sourced estimates are caller evidence and are not refreshed by the adapter.',
+  properties: {
+    epoch: {type: 'string', minLength: 1, maxLength: 256,
+      description: 'Exact receipt epoch returned by the prior inspection; a later input requires reassessment.'},
+    expectedRevision: {...TOKEN_BOUND,
+      description: 'Exact checkpoint revision returned by the same prior inspection; a later revision requires reassessment.'},
+    contextGeneration: {...SHA256_SCHEMA,
+      description: 'Exact context generation returned by the prior native context observation. Input, turn, model, host and compaction changes invalidate it.'},
+    observedAtMs: {...TOKEN_BOUND, description: 'Original observation time for the caller evidence; never restamped.'},
+    validUntilMs: {...TOKEN_BOUND, description: 'Original exclusive expiry for the caller evidence; never extended.'},
+    sourceRef: {type: 'string', minLength: 1, maxLength: 2048,
+      description: 'Inspectible source for the integrity and time claims.'},
+    integrity: {type: 'string', enum: ['verified', 'degraded', 'unknown'],
+      description: 'Inheritance completeness under the bound receipt and context conditions.'},
+    estimates: {type: 'object', properties: {
+      sourceRef: {type: 'string', minLength: 1, maxLength: 2048,
+        description: 'Inspectible source or derivation for every token estimate below.'},
+      contextTailUpperBoundTokens: {...TOKEN_BOUND,
+        description: 'Upper bound for unaccounted context after the latest native response boundary.'},
+      nextWorkTokens: {...TOKEN_BOUND, description: 'Upper bound for work until the next safe stop, excluding separately forecast input.'},
+      anticipatedInputTokens: {...TOKEN_BOUND, description: 'Additional likely input before that stop. Count once and replace the forecast on arrival.'},
+      handoffTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+        description: 'Reserve for handoff preparation and takeover verification.'},
+      recoveryTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+        description: 'Reserve for failure recovery.'},
+      safetyMarginTokens: {type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER,
+        description: 'Additional uncertainty margin.'},
+    }, required: ['sourceRef', 'contextTailUpperBoundTokens', 'nextWorkTokens', 'handoffTokens',
+      'recoveryTokens', 'safetyMarginTokens'], additionalProperties: false},
+  }, required: ['epoch', 'expectedRevision', 'contextGeneration', 'observedAtMs', 'validUntilMs', 'sourceRef',
+    'integrity', 'estimates'], additionalProperties: false,
+});
+function validContextAssessment(value) {
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const field = (value, limit) => text(value, limit) && !/[\u0000-\u001f\u007f]/u.test(value);
+  const keys = ['contextGeneration', 'epoch', 'estimates', 'expectedRevision', 'integrity', 'observedAtMs', 'sourceRef', 'validUntilMs'];
+  const estimateKeys = ['contextTailUpperBoundTokens', 'handoffTokens', 'nextWorkTokens',
+    'recoveryTokens', 'safetyMarginTokens', 'sourceRef'];
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const estimates = value?.estimates;
+  if (record(estimates) && Object.hasOwn(estimates, 'anticipatedInputTokens')) {
+    if (!count(estimates.anticipatedInputTokens)) return false;
+    estimateKeys.unshift('anticipatedInputTokens');
+  }
+  return record(value) && Object.keys(value).sort().join(',') === keys.join(',')
+    && field(value.epoch, 256) && typeof value.contextGeneration === 'string' && /^[a-f0-9]{64}$/.test(value.contextGeneration)
+    && count(value.expectedRevision) && count(value.observedAtMs) && count(value.validUntilMs)
+    && field(value.sourceRef, 2048) && ['verified', 'degraded', 'unknown'].includes(value.integrity)
+    && record(estimates) && Object.keys(estimates).sort().join(',') === estimateKeys.join(',')
+    && field(estimates.sourceRef, 2048)
+    && ['contextTailUpperBoundTokens', 'nextWorkTokens'].every(key => count(estimates[key]))
+    && ['handoffTokens', 'recoveryTokens', 'safetyMarginTokens'].every(key => count(estimates[key]) && estimates[key] > 0);
+}
+function assessNativeSpan(source, cwd, supplied, maxAgeMs = 30000) {
+  const currentHost = source.model && source.hostVersion ? {
+    threadId: source.threadId, turnId: source.turnId, model: source.model,
+    hostVersion: source.hostVersion, sourceRef: 'codex-mcp-call:' + source.callId,
+  } : null;
+  const conditions = currentHost ? {threadId: currentHost.threadId, turnId: currentHost.turnId,
+    hostVersion: currentHost.hostVersion, model: currentHost.model,
+    contextGeneration: supplied.contextGeneration} : null;
+  return operate({op: 'assess-context', session_id: source.sessionTreeId, cwd,
+    epoch: supplied.epoch, expectedRevision: supplied.expectedRevision, conditions, nativeContext: true,
+    ...(currentHost ? {currentHost} : {}), maxAgeMs,
+    assessment: {conditions, epoch: supplied.epoch, observedAtMs: supplied.observedAtMs,
+      validUntilMs: supplied.validUntilMs, sourceRef: supplied.sourceRef,
+      integrity: supplied.integrity, estimates: supplied.estimates}});
+}
+
+function preparationHold(result, inPlaceRecovery) {
+  if (result.decision !== 'prepare-handoff') return result.decision;
+  // Byte pressure may justify a warning before the usage and window are
+  // paired. Do not start a target on that warning alone.
+  if (!Number.isSafeInteger(result.remainingAfterReserves) || result.remainingAfterReserves <= 0) {
+    return 'transfer-reserve-unverified';
+  }
+  return inPlaceRecovery === 'insufficient' ? null : 'in-place-recovery-' + inPlaceRecovery;
+}
+
 const string = {type: 'string', minLength: 1, maxLength: 4096};
 const semanticOffset = {type: 'integer', minimum: 0, maximum: 4095};
 const skillQuery = {anyOf: [{...string, maxLength: 160},
@@ -634,6 +721,7 @@ function skillRequestSchema(...requiredHashes) {
 }
 const HANDOFF_GUIDANCE = Object.freeze({
   action: 'prepare',
+  conditionalAction: 'prepare-if-needed',
   when: 'An independent task needs to retain responsibility after this root releases its scope.',
   beforePrepare: 'Inspect the native input and checkpoint. Bind the authorized scope and actual quiescence evidence before preparing a successor.',
   authority: 'An output-file grant covers that output. System scheduling and persistent services require separate authorization.',
@@ -642,10 +730,13 @@ const HANDOFF_GUIDANCE = Object.freeze({
 });
 
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'For an independent task handoff, start with action prepare. Inventory discovers Skills and returns the handoff entry. For standalone workflow discovery use search_skill_catalog. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
+  description: 'For an independent task handoff, use prepare or prepare-if-needed. The latter needs the same plan plus contextAssessment and inPlaceRecovery. Only verified pressure with insufficient local recovery enters review. Inventory discovers Skills and returns the handoff entry. For standalone workflow discovery use search_skill_catalog. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
+    contextAssessment: CONTEXT_ASSESSMENT, contextMaxAgeMs: CONTEXT_MAX_AGE,
+    inPlaceRecovery: {enum: ['sufficient', 'insufficient', 'unknown'],
+      description: 'For prepare-if-needed only. Explain the adequacy of local recovery at contextAssessment.sourceRef.'},
     skillQuery, semanticOffset,
     epoch: string, expectedRevision: {type: 'integer', minimum: 0}, scopeRef: string,
     model: string, effort: string, intake: {...string, maxLength: 32768},
@@ -1388,10 +1479,16 @@ function createNativeTaskExecution(options) {
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
     };
+    fields['prepare-if-needed'] = [...fields.prepare, 'contextAssessment', 'contextMaxAgeMs', 'inPlaceRecovery'];
     if (!args || !ACTIONS.includes(args.action) || !text(args.cwd) || !path.isAbsolute(args.cwd) ||
         (Object.hasOwn(args, 'applicationGraph') && typeof args.applicationGraph !== 'boolean') ||
         Object.keys(args).some(key => !common.includes(key) && !fields[args.action].includes(key)) ||
         Buffer.byteLength(JSON.stringify(args)) > 128 * 1024) fail('invalid-task-execution-request');
+    if (args.action === 'prepare-if-needed' &&
+        (!validContextAssessment(args.contextAssessment) ||
+         Object.hasOwn(args, 'contextMaxAgeMs') && (!Number.isSafeInteger(args.contextMaxAgeMs) || args.contextMaxAgeMs <= 0) ||
+         args.contextAssessment.epoch !== args.epoch || args.contextAssessment.expectedRevision !== args.expectedRevision ||
+         !['sufficient', 'insufficient', 'unknown'].includes(args.inPlaceRecovery))) fail('invalid-task-execution-request');
     if (Object.hasOwn(args, 'skillRequests') && (Object.hasOwn(args, 'skillRequest') ||
         !Array.isArray(args.skillRequests) || !args.skillRequests.length ||
         args.skillRequests.length > capabilities.MAX_REVIEWED_SKILLS)) fail('invalid-task-execution-request');
@@ -1608,7 +1705,9 @@ function createNativeTaskExecution(options) {
     };
     try {
       if (closing) fail('execution-transport-closing');
-      const args = params.arguments; validate(args);
+      validate(params.arguments);
+      // Pin the validated plan across asynchronous reads of the source.
+      const args = params.arguments.action === 'prepare-if-needed' ? clone(params.arguments) : params.arguments;
       const source = sourceOf(params);
       let phrases = [];
       if (Object.hasOwn(args, 'skillQuery')) {
@@ -1635,7 +1734,7 @@ function createNativeTaskExecution(options) {
         const result = args.action === 'inventory' ? {handoff: HANDOFF_GUIDANCE, ...value} : value;
         return {isError: false, value: capabilities.boundResult(result)};
       }
-      if (args.action === 'prepare') {
+      if (args.action === 'prepare' || args.action === 'prepare-if-needed') {
         if (slots.size >= 16) reclaimFinishedSlots();
         if (slots.size >= 16) fail('execution-operation-limit');
         if (!['epoch', 'scopeRef', 'model', 'intake', 'continuation', 'postRelease', 'authoritySourceRef', 'quiescenceSourceRef'].every(k => text(args[k], k === 'intake' || k === 'continuation' || k === 'postRelease' ? 32768 : 4096)) ||
@@ -1646,6 +1745,22 @@ function createNativeTaskExecution(options) {
         const checked = currentState(source, args.cwd, args, 'prepare-entry', {memo, signal});
         const observed = checked?.then ? await checked : checked;
         if (checked?.then) checkSourceRead(args.deadlineMs, signal);
+        // A conditional request cannot fall through to unconditional preparation.
+        // A fit, an unresolved forecast, or usable local recovery leaves no slot,
+        // scope, writer lease or target. The source still owns the next decision.
+        let forecast;
+        if (args.action === 'prepare-if-needed') {
+          const input = args.contextAssessment;
+          const maxAgeMs = args.contextMaxAgeMs ?? 30000;
+          const result = assessNativeSpan(source, args.cwd, input, maxAgeMs);
+          const inPlaceRecovery = args.inPlaceRecovery;
+          const reason = preparationHold(result, inPlaceRecovery);
+          if (reason) {
+            return {isError: false, value: {phase: 'not-started', reason, inPlaceRecovery, contextAssessment: result}};
+          }
+          forecast = {input, result, inPlaceRecovery, maxAgeMs};
+          checkSourceRead(args.deadlineMs, signal);
+        }
         if (slots.size >= 16) reclaimFinishedSlots();
         if (slots.size >= 16) fail('execution-operation-limit');
         const baseline = writeBaseline(args, observed);
@@ -1702,6 +1817,15 @@ function createNativeTaskExecution(options) {
           requestedDeadlineMs: args.deadlineMs, failure: null, review: null, guardCancellation: new AbortController()};
         const useSource = (now, stage) => {
           if (!sameHost(slot.caller, source)) fail('source-host-or-turn-changed');
+          // Creating an empty target and sending it the intake have separate
+          // reviews. Stop using the original forecast after the intake starts.
+          if (forecast && (['review-prepare', 'after-prepare', 'before-thread/start'].includes(stage) ||
+              stage === 'before-turn/start' && slot.engine.inspect().turnStarts === 0)) {
+            const latest = assessNativeSpan(slot.caller, slot.cwd, forecast.input, forecast.maxAgeMs);
+            if (preparationHold(latest, forecast.inPlaceRecovery) || latest.reasons[0] !== forecast.result.reasons[0]) {
+              fail('handoff-forecast-changed');
+            }
+          }
           const row = now.snapshot.inspection.inputs.find(x => x.path === args.quiescenceSourceRef && x.current.present === true);
           if (!row || row.current.sha256 !== quiescence.current.sha256) fail('quiescence-source-changed');
           for (const skill of slot.skillSources || []) {
@@ -1764,6 +1888,7 @@ function createNativeTaskExecution(options) {
                 claimLimit: 'These are selected-file bytes and hashes, not a workspace-wide effect or OS allowlist proof. Root independently verifies authorized diffs, outside-scope effects, native policy and result quality.'};
             }
             const evidence = putEvidence(slot, {stage, supplied, state,
+              ...(stage === 'prepare' && forecast ? {forecast} : {}),
               writes,
               requestedScope: args.scopeRef,
               sourceBasis: observed.facts, checkpoint: observed.snapshot.checkpoint,
@@ -1887,4 +2012,5 @@ function createNativeTaskExecution(options) {
   return Object.freeze({call, close, observe, cancelRequest, searchCatalog});
 }
 function safeCode(error) { return /^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(error?.code || error?.message || '') ? error.code || error.message : 'task-execution-unavailable'; }
-module.exports = {TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints};
+module.exports = {TOOL, CATALOG_TOOL, createNativeTaskExecution, inspectExecutionOwnership, collectWorkspaceCwdHints,
+  TOKEN_BOUND, SHA256_SCHEMA, CONTEXT_MAX_AGE, CONTEXT_ASSESSMENT, validContextAssessment, assessNativeSpan};

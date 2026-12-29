@@ -83,7 +83,9 @@ current MCP identity or write ownership.
    and the current checkpoint and authority are established, use its current
    epoch and revision for `prepare`. The execution entry verifies the retained
    source and protected files before it records a scope or starts a target.
-2. Call `prepare` with the inspected `epoch`/`expectedRevision`, bounded `scopeRef`,
+2. Use `prepare-if-needed` for capacity pressure when the loaded tool offers it.
+   Use `prepare` for an independently established transfer. Both require the
+   inspected `epoch`/`expectedRevision`, bounded `scopeRef`,
    actual `authoritySourceRef` and protected `quiescenceSourceRef`, selected supported
    `model`/optional `effort`, absolute UTC-millisecond `deadlineMs`, and three inputs:
    `intake`, `continuation` and `postRelease`. Intake carries goal, authority, pauses,
@@ -94,7 +96,18 @@ current MCP identity or write ownership.
    with no automatic permission escalation or credential copying. Transfer also requires
    the runtime's available built-in `node:sqlite` recorder; its absence holds that
    route while sufficient native continuation or other permitted work can proceed.
-3. Retain `operationId`. `prepare`, `supplement-intake`, `commit` and `release` proceed asynchronously;
+   For conditional preparation, also supply the same sourced `contextAssessment`
+   and age limit (`contextMaxAgeMs`, default 30000) as for `inspect_task_state`.
+   Explain at its `sourceRef` whether compaction or same-task recovery suffices.
+   Set `inPlaceRecovery` to `sufficient`, `unknown` or `insufficient`. Only the
+   last can enter review, with verified pressure and room for transfer.
+   For `phase: not-started`, inspect the reason and preserve the source. There is
+   no operation to resume. Reassess on new evidence. Never use `prepare` to bypass
+   a hold. Review the forecast against the original, including later input.
+   The runtime rechecks it before creating the target and sending the intake.
+   If stopped after creation, inspect the target and reconcile verified effects
+   before reusing the scope. An empty target can still have a recorded lease.
+3. Retain the returned `operationId`. Preparation, `supplement-intake`, `commit` and `release` proceed asynchronously;
    use `inspect` for a changed phase or `read-evidence` for the exact hash-bound
    observation and its pagination. For each `reviewRequest`, independently inspect
    original sources and native effects, then call `review` with that `reviewId`,

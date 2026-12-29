@@ -131,15 +131,15 @@ short step with an independent basis or prepare recovery. Reassess on a new
 paired report or material change. Reconcile inputs, pauses and effects from
 original host records. Keep the source until verified takeover.
 
-Local CLI, app and IDE clients share a Codex foundation. Prefer same-task
-resume or compaction when sufficient. A client switch alone needs no transfer.
-Check thread, settings, pauses, pending effects and writer. Reuse proven
-behavior. Shared history grants no rights.
+Across CLI, app and IDE, prefer same-task resume or compaction when sufficient.
+A client switch alone needs no transfer. Check thread, settings, pauses,
+pending effects and writer. Shared history grants no rights.
 
 For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
 before effects. An ordinary root MCP transfer requires current input, scoped
-quiescence and independent review. On an owned App Server, use the registered
+quiescence and independent review. For pressure, use `prepare-if-needed`
+when offered and authorized. Reassess on a hold. On an owned App Server, use
 `accord_request_handoff` when an eligible successor must take the sole-writer role.
 A helper has no lease. Denials follow the task. The owner binds transport,
 timing and recovery and drives preparation, reviewed commit and release.

@@ -389,6 +389,19 @@ class SkillReferencePackageTests(unittest.TestCase):
         })
         self.assertEqual(current['behaviorEvidenceState'], 'unverified')
 
+    def test_conditional_handoff_requires_the_current_adapter(self):
+        def execution(version):
+            return delivery_adapter_contract('codex', 'yiyuan-accord-codex',
+                development_schema=V5_SCHEMA, native_state_mcp=True,
+                package_version=version)['nativeTaskStateMcp']['execution']
+        previous = execution('3.3.24')
+        self.assertNotIn('conditionalPreparation', previous)
+        for version in ('3.3.25-dev.1', '3.3.25'):
+            with self.subTest(version=version):
+                current = execution(version)
+                self.assertIn('prepare-if-needed', current.pop('conditionalPreparation'))
+                self.assertEqual(previous, current)
+
     def test_v332_mcp_query_window_and_existing_cli_selection_are_declared(self):
         configuration = json.loads((ROOT / 'plugins/yiyuan-accord-codex/.mcp.json').read_text(
             encoding='utf-8'))['mcpServers']['accord-state']
