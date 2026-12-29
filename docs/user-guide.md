@@ -37,6 +37,17 @@ ChatGPT/Codex 从指定标签安装，Antigravity 使用发行页的 ZIP。若�
 - 优先复用合适的已有运行时；缺少依赖时，由执行者说明并在必要授权内准备。普通入口不需要 Python、第三方 npm 包、额外模型部署、评估模型账号或第三方 Skill/MCP 服务；具体任务可能另需工具或访问条件。
 - 有限范围转移与可选 SDK 记录器需要 Node 内建的 `node:sqlite.DatabaseSync`；入口加载、状态读取和 Skill 库存不打开该记录器。共用解释器的其它组件须同时满足双方要求。
 
+<a id="invited-copy-zh"></a>
+
+### 受邀试用的版本还没发布，怎么核对？
+
+只在你同意的独立测试环境中使用随邀请收到的冻结候选。你可以拒绝安装或随时退出。可以请 agent 或协助者对照另行确认的提交号和校验值，核对说明与文件是否来自同一版。材料不全、已有同名插件或可能影响日常设置时，先停下，保留原状。
+
+- **Google Antigravity 桌面端**使用随附的插件 ZIP。由协助者核对文件，说明新项目中的插件何时运行、会做什么。你同意后，才可以在该项目使用解压后的插件目录。
+- **ChatGPT/Codex 命令行**使用随附的本地插件市场目录。请协助者先说明会登记什么来源、保存什么输入，再由你决定是否继续。
+
+启用和信任由你自己选。请协助者在新对话中核实真正加载的副本。若只能确认文件存在，先保留这个结论。不要换用公开旧版继续这次试用。结束时请协助者核对测试环境的清理或还原情况。
+
 ### 首次安装与信任
 
 <a id="ag-install-zh"></a>
@@ -253,6 +264,17 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 - Maintained Node 24 is the tested recommendation. CI uses Node 24; bounded local checks cover 24.19.0 and 24.21.0. The minimum version, other majors and every 24.x patch are not uniformly verified. See the [runtime assessment](../research/reviews/2026-10-09-node-runtime-compatibility.md).
 - Reuse a suitable runtime. If missing, the executor prepares the dependency within the necessary authority. Ordinary use needs no Python, third-party npm packages, separate model deployment, evaluation-model account or extra third-party Skill/MCP service; individual tasks may need other tools or access.
 - Scoped transfer and the optional SDK recorder require Node's built-in `node:sqlite.DatabaseSync`. Entry loading, state reads and Skill inventory do not open that recorder. Components sharing an interpreter must meet both sets of requirements.
+
+<a id="invited-copy"></a>
+
+### How do I check a build I was invited to try before release?
+
+Use the supplied frozen candidate only in an isolated test environment you agreed to use. You can decline installation or stop at any time. You can ask your agent or the facilitator to check the guide and files against the commit and checksums confirmed separately. If anything is missing, a plugin with the same name is present, or the test could affect your everyday settings, stop before changing anything.
+
+- **Google Antigravity desktop** uses the supplied plugin ZIP. Ask the facilitator to check it and explain when the plugin runs and what it does in a new project. Only after you agree may the facilitator use the extracted plugin directory in that project.
+- **ChatGPT/Codex CLI** uses the supplied local plugin marketplace directory. Ask the facilitator to explain which source will be registered and what input will be saved. Then decide whether to continue.
+
+You choose what to enable and trust. Ask the facilitator to verify which copy actually loaded in a new conversation. If only the files are visible, leave loading unconfirmed. Keep older public builds out of this trial. Ask the facilitator to check cleanup or restoration of the test environment at the end.
 
 ### First installation and trust
 

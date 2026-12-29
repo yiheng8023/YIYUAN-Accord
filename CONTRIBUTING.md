@@ -207,6 +207,17 @@ tag from its trusted origin. Development examples use the published tag. An
 approved frozen candidate prepares examples for its own tag, whose public
 checkout is verified after publication.
 
+For an invited first use, prepare the same frozen commit's README, guide and
+delivery files together. Keep the commit and checksums independently available.
+For Antigravity, compare the ZIP, its `build.json` and the extracted plugin
+members with the delivery build. For Codex, compare the local marketplace
+manifest, its referenced directory and every plugin member with the frozen
+checkout. Keep the separate test environment free of competing copies and
+transition rules. The participant chooses the route, permissions and task.
+Do not rehearse the task or steer around a refusal. Verify the effective
+source in that entry and preserve any mismatch. A local test cannot establish
+public availability. Verify the published sources separately after release.
+
 After editing the Codex package, run
 `python -B -m yiyuan_accord host-check --adapter codex --root . --json`.
 For a readable package, `details.identity.packageSha256` gives the computed

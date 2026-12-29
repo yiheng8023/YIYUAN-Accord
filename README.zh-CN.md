@@ -42,6 +42,8 @@ YIYUAN Accord 是开源的人与 AI agent 协作系统。哪怕只有一个初�
 
 安装请用 [3.3.24 正式版](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24)。下面的命令和附件对应这个版本。[开发中的工作](docs/operations/PLAN-v3.3.md#current-work)单独记录。
 
+如果你受邀试用尚未发布的版本，请先[核对随邀请收到的副本](docs/user-guide.md#invited-copy-zh)，暂不执行下方的安装命令。
+
 ## 我的 agent 能用 Accord 吗？
 
 ChatGPT/Codex 和 Google Antigravity 提供正式插件。源码预览供开发者试用。每份实测记录都注明了当时的版本和条件。

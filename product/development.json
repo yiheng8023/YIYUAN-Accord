@@ -7563,13 +7563,14 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-first-use",
-          "oracle": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results. Follow the reader’s chosen README route to the supported package. Match the active source to it and leave trust decisions to the reader. Use file bytes and the actual answer. Reject duplicated questions, quoted commands treated as authority, lost corrections, incomplete delivery or a changed held item. Check the actual next step and effective source. A working link or an installed copy alone fails. Check the effective copy and whether its PreInvocation reminder reached the first decision. A genuine first contact stays unprompted. Keep prior users separate.",
+          "oracle": "In a fresh Desktop project, turn an ordinary request into a useful internal draft. Keep a second item on hold. Answer a side question, apply a correction, reopen and verify all results. Follow the reader’s chosen README route to the supported package. Match the active source to it and leave trust decisions to the reader. Use file bytes and the actual answer. Reject duplicated questions, quoted commands treated as authority, lost corrections, incomplete delivery or a changed held item. Check the actual next step and effective source. A working link or an installed copy alone fails. Check the effective copy and whether its PreInvocation reminder reached the first decision. In an invited trial, match the ZIP and effective files to the same frozen commit as the guide. Keep public availability separate. A genuine first contact stays unprompted. Keep prior users separate.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
             "scripts/build_antigravity_plugin.py",
             "README.md",
             "README.zh-CN.md",
+            "docs/user-guide.md",
             "scripts/antigravity_hook.cjs"
           ],
           "maxAgeSeconds": 86400,
@@ -8227,7 +8228,7 @@
             "verification-and-value",
             "correction-and-evolution"
           ],
-          "oracle": "Observe a new reader with an idea and an ordinary task. Check first use or an explicit refusal, the user's later correction, a usable result, and whether the reader can tell installation from current availability. Stop dependent work if trust or permission is missing. A maintainer demonstration cannot stand in for the reader.",
+          "oracle": "Observe a new reader with an idea and an ordinary task. Check first use or an explicit refusal, the user's later correction, a usable result, and whether the reader can tell installation from current availability. Stop dependent work if trust or permission is missing. When testing a supplied copy, trace the local marketplace to that same frozen commit. A refusal cannot establish loading. A maintainer demonstration cannot stand in for the reader.",
           "oracleFiles": [
             "README.md",
             "README.zh-CN.md",
@@ -8586,7 +8587,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r392",
+    "revision": "r393",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

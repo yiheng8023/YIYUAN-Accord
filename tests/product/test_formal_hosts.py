@@ -185,6 +185,20 @@ class FormalHostTests(unittest.TestCase):
                 gap = summary["caseBindingGaps"][scope][case["claims"][0]]
                 self.assertEqual(gap["missingDimensions"]["scenarios"], [scenario])
 
+    def test_first_readers_can_check_the_invited_copy_without_following_a_future_tag(self):
+        guide = 'docs/user-guide.md'
+        routes = {'README.md': 'invited-copy', 'README.zh-CN.md': 'invited-copy-zh'}
+        text = (ROOT / guide).read_text(encoding='utf-8')
+        for readme, anchor in routes.items():
+            with self.subTest(readme=readme):
+                self.assertEqual((ROOT / readme).read_text(encoding='utf-8').count(f']({guide}#{anchor})'), 1)
+                self.assertEqual(text.count(f'<a id="{anchor}"></a>'), 1)
+        cases = [c for c in self.policy['cases'] if 'readme-first-use' in c['scenarios']]
+        self.assertEqual({c['entry'] for c in cases}, {'ag-desktop', 'cx-cli'})
+        for case in cases:
+            with self.subTest(entry=case['entry']):
+                self.assertFalse({guide, *routes} - set(case['oracleFiles']))
+
     def test_first_contact_requires_a_new_reader_at_the_actual_entry(self):
         for scope, entry, other in (("v33-codex-cli-ordinary-delivery", "cx-cli", "cx-desktop"),
                                     ("v33-ag-first-use", "ag-desktop", "ag-cli")):

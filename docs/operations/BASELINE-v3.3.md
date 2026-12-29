@@ -6,6 +6,8 @@
 
 分别核对 ChatGPT/Codex 和 Google Antigravity 的实际入口。Claude Code、Pi 仍是预览，DeepSeek Harness 保持观察。按[本期验收](ACCEPTANCE-v3.3.md#checks-3325)记录宿主、版本、实际来源、权限与效果。相同文件只能支持与这些文件相关的判断。
 
+发布前的[受邀试用](../user-guide.md#invited-copy-zh)只核已冻结的同版说明、交付文件和实际使用。公开标签、下载及原范围安装另在发布后核对。试用说明本身没有授予安装或信任权限。
+
 本轮逐项对照下文 [F01–F08](#统一结果编号)、[分宿主验收](ACCEPTANCE-v3.3.md#formal-hosts-3325)及[正式交付的原始定义](https://github.com/yiheng8023/YIYUAN-Accord/blob/473ad70bae3ac81a676e9a3e14463796089004c0/product/development.json)。原有任务条件与结果留在原版。新增的必验条件不能追认给旧样本。
 
 <a id="baseline-3324"></a>

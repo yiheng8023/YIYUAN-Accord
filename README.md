@@ -42,6 +42,8 @@ Choose [ChatGPT/Codex](#install-codex) or [Google Antigravity](#install-antigrav
 
 Use the [3.3.24 release](https://github.com/yiheng8023/YIYUAN-Accord/releases/tag/v3.3.24) for the commands and downloads below. See the [current plan](docs/operations/PLAN-v3.3.md#current-work) for work in development.
 
+Invited to try a specific build before release? [Check the copy you received](docs/user-guide.md#invited-copy) before using any installation commands.
+
 ## Where can I use Accord?
 
 ChatGPT/Codex and Google Antigravity have released plugins. Source previews are for developers. Each report covers the versions and conditions tested. Most reports are in Chinese.
