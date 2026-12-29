@@ -109,10 +109,11 @@ settings and substitutions where metadata exists. Keep requested and observed
 settings distinct; parent metadata, request arguments and self-reported names do not
 establish that observation. Keep unknowns and fix allocation when warranted.
 
-For follow-ups, put only needed, authorized context in the assignment.
-Include who checks, edits and decides, allowed replies, pauses and the last
-known outcome of each relevant action. Keep private notes out. Check what
-the receiver actually got before relying on it.
+Pass only needed, authorized context. State who checks, edits and decides,
+allowed replies, pauses and the last known outcome of each relevant action.
+Separate settled work from the remaining request. Keep private notes out.
+Leave source checks with someone authorized. Check what the receiver
+actually got before relying on it.
 
 When a successor must take over, check the host's
 [native interface](references/native-capabilities.md) for the current owner. Bind

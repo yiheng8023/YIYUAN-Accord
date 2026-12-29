@@ -1331,7 +1331,23 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
     def test_supplement_retains_writer_and_policy_until_updated_work_is_reviewed(self):
         call, operation, _ = self.start_write_intake()
         supplied = self._supplement_intake(call, operation)
-        latest = supplied['latestSupplementSha256']
+        earlier = supplied['latestSupplementSha256']
+        # The same sentence can recur after the subject changes. Review binds
+        # to its actual receipt, which also covers the intervening revision.
+        supplements = (
+            ('The evening edition replaces the day edition. Keep publication paused.', 'editor revision'),
+            ('Recheck the missing dependency before taking over.', 'evening edition review'),
+        )
+        for count, (body, source) in enumerate(supplements, 2):
+            self.assert_mcp_success(call('supplement-intake', operationId=operation, intake=body, sourceRef=source))
+            current = self.execution_until(call, operation, lambda row:
+                row['phase'] == 'awaiting-intake-review' and row['intakeSupplementCount'] == count and not row['busy'])
+        latest = current['latestSupplementSha256']
+        self.assertNotEqual(latest, earlier)
+        rejected = call('commit', operationId=operation, supplementSha256=earlier,
+                        continuation='Write the day review.', postRelease='Finish the day review.')
+        self.assert_mcp_failure(rejected)
+        self.assertEqual(rejected['structuredContent']['reason'], 'SUPPLEMENT_REVIEW_REQUIRED')
         work = dict(continuation='Write the revised local review only.',
                     postRelease='Finish the revised local review. Keep publication paused.')
         self.assert_mcp_failure(call('commit', operationId=operation, **work))
@@ -1342,15 +1358,16 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertFalse((self.work / 'review.json').exists())
         self.execution_accept(call, operation, 'commit')
         self.execution_at_phase(call, operation, 'awaiting-release-review')
-        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 3)
+        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 5)
         self.assert_mcp_success(call('release', operationId=operation))
         for stage in ('release', 'result', 'closed'):
             self.execution_accept(call, operation, stage)
         final = self.execution_at_phase(call, operation, 'completed')
         self.assertTrue(final['nativeClosed']['closed'])
-        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 4)
+        self.assertEqual(json.loads((self.work / 'review.json').read_text())['turn'], 6)
         turns = [r['params'] for r in self.execution_wire() if r['method'] == 'turn/start']
-        self.assertEqual([r['sandboxPolicy']['type'] for r in turns], ['readOnly']*2 + ['workspaceWrite']*2)
+        self.assertEqual([r['sandboxPolicy']['type'] for r in turns], ['readOnly']*4 + ['workspaceWrite']*2)
+        self.assertEqual(turns[1]['input'][-1], turns[3]['input'][-1])
         for turn, key in zip(turns[-2:], ('continuation', 'postRelease')):
             self.assertEqual(turn['input'][-1]['text'], work[key])
             trace = json.loads(turn['input'][1]['text'].split('\n')[-1])

@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "6c906dc16ff438d7c6f551d4f3042418aa326c422090d833e62a98f3cb45dd68",
+        "packageSha256": "783ad4d6a110949c6c77dc1fdbae5d2795332da5eb541d2eb192394b35398bc7",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25-dev.1",
-        "packageSha256": "49330486bcb09a65b5be5c6321214f82cbbd5d3a3453caad5f2bb3736c5b7d12",
+        "packageSha256": "b931935a6ac58fe192e470b1bccf2786ae01b4a6a11289d848e9ebbe8a6a5a17",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1513,7 +1513,7 @@
           "ag-skills"
         ],
         "role": "Accord 负责纠正的接纳、保留、适用及行为复验；借用宿主 Agent 和任务状态执行。跨任务学习仅在有用且获准时持久化，不能成为当前纠错的前提。",
-        "nextProbe": "当前任务纠正立即改变后续实际动作；另测获准跨任务经验的适用、恢复及无关任务不受影响。",
+        "nextProbe": "核实当前任务更正改变后续动作。把同一旧记录经原生记忆、第三方卡片和接班摘要带回，核换稿后的委派、验收、仍有效的授权和待查效果。另测获准跨任务经验的适用、恢复及无关任务不受影响。",
         "assessment": "unverified"
       },
       {
@@ -2081,8 +2081,8 @@
           "resources-and-cleanup"
         ],
         "trigger": "上游指令、记忆、工具或插件的注入负担、过期内容或矛盾影响当前任务。",
-        "requiredEffect": "对可控注入先核对适用性，常驻必要约束，按需读取详情并减少重复暴露；区分目录、正文、工具输出与已保留历史。规则冲突按真实指令层级、来源、作用域及当前授权裁决，事实分歧按证据核对，不能靠文本顺序或体积定优先级。按实际影响局部隔离、改道或重核受影响判断，保留无关用户状态并验证恢复与清理。同一相关任务中联合核验注入负担、发现与执行效果、授权及必要状态完整性。",
-        "failureOracle": "不能无界关闭用户环境、抹掉必要约束或让外部规则新增授权和改写目标；停用不证明已进入上下文的内容被清除。更短的目录、摘要或较低 token 消耗不能单独证明改善；不得虚构全路径拦截、已加载内容删除能力或通用最佳预算。未决矛盾只限制依赖它的动作，实际宿主限制不能通过低层指引绕过。"
+        "requiredEffect": "对可控注入先核对适用性，常驻必要约束，按需读取详情并减少重复暴露；区分目录、正文、工具输出与已保留历史。规则冲突按真实指令层级、来源、作用域及当前授权裁决，事实分歧按证据核对，不能靠文本顺序或体积定优先级。旧经验按原始依据、适用对象及后续更正核对。前提失效时修正依赖它的计划、委托和验收，保留仍适用的偏好和许可。按实际影响局部隔离、改道或重核受影响判断，保留无关用户状态并验证恢复与清理。同一相关任务中联合核验注入负担、发现与执行效果、授权及必要状态完整性。",
+        "failureOracle": "同源转述不能互证、恢复外发或扩大权限。没检索到撤回不能证明许可仍有效。不能无界关闭用户环境、抹掉必要约束或让外部规则新增授权和改写目标；停用不证明已进入上下文的内容被清除。更短的目录、摘要或较低 token 消耗不能单独证明改善；不得虚构全路径拦截、已加载内容删除能力或通用最佳预算。未决矛盾只限制依赖它的动作，实际宿主限制不能通过低层指引绕过。"
       },
       {
         "id": "mid-task-host-drift",
@@ -8655,7 +8655,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r408",
+    "revision": "r409",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",
