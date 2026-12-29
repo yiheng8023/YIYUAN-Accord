@@ -286,6 +286,7 @@ def evaluate(root, witness, contract, cases, records, admitted, subject, budget,
     _differences(witness['normativeDifferences'], a._normative_differences(old_contract, contract), 'pointer', refs, require)
     digest = a._evidence_review(witness, policy, subject, now, max(candidate_time, previous_time.timestamp()), require)
     return {'evidenceSha256': digest, 'current': copy.deepcopy(current), 'baseCase': key,
+            'baseEpisodeId': record['episodeId'], 'baseRecordSha256': base['recordSha256'],
             'supportedObligations': sorted(supported), 'episodeId': execution['episodeId'],
             'operationId': execution['operationId']}
 

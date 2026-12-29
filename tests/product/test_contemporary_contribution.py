@@ -862,6 +862,24 @@ class ContemporaryContributionTests(unittest.TestCase):
                         'obligationToCase': report.get('obligationToCase', {}),
                         'subject': supported['current']['subject'], 'caseBindings': report['caseBindings']}
                 development._check_case_bindings(current, packages, report, view, pinned=True)
+                rows = supported['contemporary']['contributions']
+                for mutation in ('missing', 'duplicate', 'pointer', 'contradicted', 'unresolved', 'source', 'basis'):
+                    changed = copy.deepcopy(rows)
+                    if mutation == 'missing':
+                        changed.pop()
+                    elif mutation == 'duplicate':
+                        changed.append(changed[0])
+                    elif mutation == 'pointer':
+                        changed[0]['pointer'] = '/absent'
+                    elif mutation == 'source':
+                        changed[0]['currentSources'] = []
+                    elif mutation == 'basis':
+                        changed[0]['basis'] = ''
+                    else:
+                        changed[0]['disposition'] = mutation
+                    with self.subTest(mutation=mutation), patch.dict(supported['contemporary'], contributions=changed):
+                        with self.assertRaises(ValueError):
+                            development._check_case_bindings(current, packages, report, view, pinned=True)
                 for change in ('roles', 'entry', 'predicate', 'relationship', 'mode', 'pointer'):
                     with self.subTest(corruption=change):
                         broken = copy.deepcopy(report)

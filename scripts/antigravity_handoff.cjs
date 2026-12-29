@@ -245,6 +245,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
       // recreate the right to reuse the sample.
       keep({key, window, until, invalidated, cancelled, record: retained,
         sourceOnly: decision.correctionReview?.sourceOnly,
+        transferAuthorizedBy: decision.correctionReview?.transferAuthorizedBy,
         answer: hash ? {length, hash:hash.digest('hex')} : undefined,
         estimate: structuredClone(decision.correctionReview?.inputEstimate)});
     }
@@ -384,8 +385,12 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     // The source can keep working on private material. Only a later
     // original expressly reviewed for disclosure can remove this limit.
     const restricted = latest.sourceRequest.inputReview?.sourceOnly || observation.sourceOnly;
-    const restored = restricted && !local && !repeated && latest.originals.length > before.originals.length &&
-      proof.transferAuthorizedBy === latest.originals.at(-1).id;
+    // A grant may arrive during the answer. Recheck it on the pending
+    // request, even if progress advanced. A second look cannot turn a
+    // prior refusal into permission to transfer the same original.
+    const lastId = latest.originals.at(-1).id;
+    const restored = restricted && !local && proof.transferAuthorizedBy === lastId &&
+      (repeated ? observation.transferAuthorizedBy === lastId : latest.originals.length > before.originals.length);
     return {previousRevision: before.revision, revision: latest.revision, evidence: proof.evidence, inputEstimate,
       ...(local || restricted && !restored ? {sourceOnly:true} : {}),
       ...(restored ? {transferAuthorizedBy:proof.transferAuthorizedBy} : {})};
@@ -576,8 +581,11 @@ function watchLoad(prior, settings) {
   function onUpdate(params) {
     if (done || params?.sessionId !== key.sessionId || !params.update) return invalid();
     const {sessionUpdate: kind, content, used, size} = params.update;
+    // The server may publish a session title before the load reply.
+    // It proves neither a message nor the required post-reply usage.
+    if (kind === 'session_info_update' && content === undefined) return;
     if (loaded) {
-      if (['available_commands_update', 'session_info_update'].includes(kind)) return;
+      if (kind === 'available_commands_update') return;
       if (counted || kind !== 'usage_update' || used !== window.used || size !== window.size) return invalid();
       counted = true;
       return;
@@ -819,6 +827,7 @@ function sourceTurn(source, client, io) {
       const pending = {
         connection: prior.connection,
         sourceOnly: prior.sourceOnly,
+        transferAuthorizedBy: prior.transferAuthorizedBy,
         request: data.request,
         ended, estimate: prior.estimate,
         verify(record) {

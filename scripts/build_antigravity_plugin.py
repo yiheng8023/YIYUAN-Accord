@@ -394,7 +394,9 @@ initialized with the same server version and directory, its own distinct
 `claimDispatch` before sending the exact `session/load` request. Deliver
 ordered notifications through `onUpdate`, call `onLoaded` at its native
 reply, then await the trailing usage update before returning the reply.
-Keep both listeners bound for late events. Never replay the prompt.
+Forward session title updates even if they arrive before the reply. A
+title does not confirm replay or capacity. Keep both listeners bound for
+late events. Never replay the prompt.
 
 In `io.reviewReconnect({stage, binding, record, signal})`, check the
 outbound history and writer before load and again after it. Return the
@@ -468,7 +470,9 @@ other fields above before transfer. Retain `sourceRequest.inputReview.sourceOnly
 on later edits. If the work will not fit, keep the material local. Only
 when a new original expressly authorizes the recipient, disclosure and
 work may you return `decision: 'allow'` and set `transferAuthorizedBy` to
-that new original's ID. If a restriction arrives during transfer, stop
+that new original's ID. If it arrived during the prior answer, check
+permission again for the pending request and cite the same new ID in
+both decisions. If a restriction arrives during transfer, stop
 and reconcile the writer and earlier disclosures before any further work.
 
 Each `io.review` and `io.release` receipt must match the record's `taskId`,

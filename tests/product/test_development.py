@@ -1266,9 +1266,17 @@ class ReleaseGraphTests(unittest.TestCase):
         progress = {'casesAccepted': len(policy['cases']), 'coverageTotal': count,
                     'coverageVerified': count, 'requirementsComplete': len(verdicts)}
         report = {'acceptedCases': [c['id'] for c in policy['cases']], 'candidateEligible': True,
+                  'scenarioDutyGaps': {},
                   'functionalCompletion': True, 'errors': [], 'acceptanceRequirements': verdicts, 'progress': progress}
         view = {'observedObligations': observed, 'obligationCount': len(observed), 'progress': progress}
         development._release_relations(contract, report, view)
+        for gap in ({'codex': {'scenario': ['missing']}}, [], None):
+            with patch.dict(report, scenarioDutyGaps=gap), self.assertRaises(ValueError):
+                development._release_relations(contract, report, view)
+        with patch.dict(report, candidateEligible=False):
+            report.pop('scenarioDutyGaps')
+            with self.assertRaises(ValueError):
+                development._release_relations(contract, report, view)
         verdicts['A08']['complete'] = False
         progress['requirementsComplete'] -= 1
         with self.assertRaises(ValueError):
@@ -1308,9 +1316,11 @@ class ReleaseGraphTests(unittest.TestCase):
                            (handoff['baseCase'], handoff['obligations'])):
             conditions = cases[base]['conditions']
             bindings = admission.case_bindings(cases, [base], packages)
-            if base == handoff['baseCase']:
-                bindings[base].update(episodeId=conditions['liveDevelopmentBinding']['episodeId'], recordSha256='5' * 64)
+            episode = next((conditions[k]['episodeId'] for k in ('liveDevelopmentBinding', 'currentDecisionBinding')
+                            if k in conditions), 'original-goal')
+            bindings[base].update(episodeId=episode, recordSha256='5' * 64)
             witness = {'baseCase': base, 'episodeId': 'additional', 'operationId': 'first',
+                       'baseEpisodeId': episode, 'baseRecordSha256': '5' * 64,
                        'supportedObligations': sorted(keys),
                        'evidenceSha256': '3' * 64, 'current': {'subject': subject, 'packageSha256': packages['codex']}}
             # The SDK supplement cannot itself certify a desktop outcome.
@@ -1331,6 +1341,15 @@ class ReleaseGraphTests(unittest.TestCase):
                 development._check_case_bindings(contract, packages, report, view, True)
 
             check({'sample': witness})
+            for mutation in ({'baseEpisodeId': 'wrong'}, {'baseRecordSha256': '4' * 64},
+                             {'episodeId': episode}, {'evidenceSha256': '5' * 64}):
+                with self.subTest(base=base, mutation=mutation), self.assertRaises(ValueError):
+                    check({'sample': dict(witness, **mutation)})
+            for field in ('baseEpisodeId', 'baseRecordSha256'):
+                missing = dict(witness)
+                del missing[field]
+                with self.assertRaises(ValueError):
+                    check({'sample': missing})
             if base == handoff['baseCase']:
                 def change_trace(report):
                     item = report['recallEvidence'][base]

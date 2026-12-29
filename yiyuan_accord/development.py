@@ -20,6 +20,7 @@ from .obligation_evidence import supplement_basis, _supplement_basis
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
+                        _scenario_duty_gaps,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1023,7 +1024,25 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             raise ValueError("recall decision belongs to a different execution")
         accepted[key].update(episodeId=episode, recordSha256=item["recordSha256"])
         decisions.add(delivery)
-    if (pinned or required) and any(view.get("caseBindings") != accepted for view in (admission, readback)):
+    extra = admission.get("obligationEvidence", {})
+    if not isinstance(extra, dict):
+        raise ValueError("invalid supplementary observations")
+    bases = set()
+    if contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        for row in extra.values():
+            if not isinstance(row, dict) or "baseCase" not in row:
+                continue
+            key = row["baseCase"]
+            if not isinstance(key, str) or key not in accepted:
+                raise ValueError("supplement lacks an admitted original")
+            episode, digest = row.get("baseEpisodeId"), row.get("baseRecordSha256")
+            if (not _episode_matches(cases[key]["conditions"], episode) or not _graph_digest(digest)
+                    or "episodeId" in accepted[key] and (accepted[key]["episodeId"] != episode
+                                                       or accepted[key]["recordSha256"] != digest)):
+                raise ValueError("supplement disagrees with its original")
+            accepted[key].update(episodeId=episode, recordSha256=digest)
+            bases.add(key)
+    if (pinned or required or bases) and any(view.get("caseBindings") != accepted for view in (admission, readback)):
         raise ValueError("observed case differs from its declared host, entry, package or original")
     criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
     mapping = readback.get("obligationToCase")
@@ -1035,11 +1054,11 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     if direct.keys() & parents.keys():
         raise ValueError("ambiguous applicability owner")
     facts = direct | parents
-    for key in required & facts.keys():
+    for key in (required | bases) & facts.keys():
         original = facts[key].get("original")
         if (not isinstance(original, dict)
                 or any(original.get(field) != accepted[key][field] for field in ("episodeId", "recordSha256"))):
-            raise ValueError("recall decision differs from the retained case original")
+            raise ValueError("observation differs from the retained case original")
     finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
         if case not in accepted or not isinstance(item, dict):
@@ -1079,7 +1098,6 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                                         legacy_pins=prior)
         if supplied != findings:
             raise ValueError("derived obligation lacks a matching source")
-    extra = admission.get("obligationEvidence", {})
     standalone = []
     reported = {}
     episodes, operations, witnesses, obligations = set(), set(), set(), set()
@@ -1263,6 +1281,11 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
     accepted = set(admission["acceptedCases"]) if admission else set()
     observed = set(readback["observedObligations"]) if readback else set()
     verdicts = admission["acceptanceRequirements"] if admission else {}
+    if admission and contract.get("cycle", {}).get("targetVersion") == "3.3.25":
+        gaps = _scenario_duty_gaps(contract, policy, policy["cases"])
+        if (admission.get("scenarioDutyGaps") != gaps
+                or gaps and (verdicts["A08"]["complete"] or admission["functionalCompletion"])):
+            raise ValueError("scenario duty coverage conflicts with the current declaration")
     if admission and (
         verdicts.keys() != {row["id"] for row in requirements}
         or any(type(verdict["complete"]) is not bool for verdict in verdicts.values())

@@ -1637,7 +1637,11 @@ def _contemporary_review(section, original_contract, original, contract, differe
     source = section["sourceDelta"]
     require(isinstance(source, dict) and set(source) == {"sha256", "source"}
             and source["sha256"] == _hash(differences) and refs([source["source"]], "source-analysis"))
-    rows = section["contributions"]
+    return _complete_contributions(section["contributions"], leaves, refs, require)
+
+
+def _complete_contributions(rows, leaves, refs, require):
+    """Only one supported observation for every expected leaf can carry a whole case."""
     require(isinstance(rows, list) and bool(rows))
     seen, supported = set(), set()
     for row in rows:
@@ -1755,6 +1759,11 @@ def retained_origin_matches(case, item, *, parent=False, selection=None):
             require(deferred is not None)
             conditions = old_case["conditions"]
         _condition_bindings(item, conditions, parent, retained, require)
+        contemporary = item.get("definitionComparison", {}).get("kind") == "contemporary-original-contribution"
+        require(contemporary == ("contemporary" in item))
+        if contemporary:
+            require(_complete_contributions(item["contemporary"]["contributions"],
+                                            _condition_leaves(case["expected"]), retained, require))
         if parent:
             _parent_bindings(item, None, case, retained, require, deferred_condition=deferred)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
@@ -2266,7 +2275,7 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
     }
     admitted, package_reuse, current_applicability, parent_applicability = set(), {}, {}, {}
     recall = {}
-    recall_origins = {}
+    original_bindings = {}
     criterion_sources = {}
     supplemental, supplemental_rejections = {}, {}
     supplemental_rejection_codes = set()
@@ -2430,9 +2439,9 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         if with_recall:
                             proof = actual["recallEvidence"]
                             _recall_summary(proof, key, record["episodeId"])
-                            recall_origins[key] = {"episodeId": record["episodeId"], "recordSha256": _hash(record)}
+                            original_bindings[key] = {"episodeId": record["episodeId"], "recordSha256": _hash(record)}
                             recall[key] = {"host": case["host"], "entry": case["entry"],
-                                           "recordSha256": recall_origins[key]["recordSha256"], "evidenceSha256": _hash(proof),
+                                           "recordSha256": original_bindings[key]["recordSha256"], "evidenceSha256": _hash(proof),
                                            "trace": proof}
                     # Only attributable consequences can leave independent claims intact.
                     unmet = []
@@ -2484,6 +2493,11 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                         result = evaluate_obligation_evidence(root, witness, contract, cases, records_by_case,
                             admitted, subject, package_budget, now, candidate_time,
                             package_snapshots=package_snapshots)
+                        if "baseCase" in result:
+                            base_key = result["baseCase"]
+                            base_row = records_by_case[base_key]
+                            original_bindings[base_key] = {"episodeId": base_row["episodeId"],
+                                                           "recordSha256": _hash(base_row)}
                         supplemental[witness_id] = result
                     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, StopIteration) as error:
                         supplemental_rejections[witness_id] = "supplementary-execution-unsupported"
@@ -2671,12 +2685,14 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
     if successor and len(hosts) > 1:
         report["caseBindings"] = case_bindings(
             cases, admitted, {host: row["packageSha256"] for host, row in hosts.items()})
-        # Pin the original case independently of any recall summary.
-        for key in admitted & recall_origins.keys():
-            report["caseBindings"][key].update(recall_origins[key])
     supplemental = {key: value for key, value in supplemental.items()
         if (value.get("baseCase") in admitted or (_independent_obligation(value)
             and (entry_selection is None or value["entry"] in entry_selection["selected"])))}
+    if "caseBindings" in report:
+        # Only retained evidence can require an extra identity on both views.
+        bases = {row["baseCase"] for row in supplemental.values() if "baseCase" in row}
+        for key in admitted & (bases | recall.keys()):
+            report["caseBindings"][key].update(original_bindings[key])
     if supplemental:
         report["obligationEvidence"] = supplemental
     if supplemental_rejections:

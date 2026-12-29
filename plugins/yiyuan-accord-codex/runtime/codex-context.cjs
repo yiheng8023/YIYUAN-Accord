@@ -7735,7 +7735,7 @@ function toolUsageMatches(rows, before, binding, model, responseId, pendingId) {
     // bounded rows used for the model, without an extra transcript read.
     if (line?.type === 'token_usage_record' &&
         (p?.response_id === responseId || pendingId && p?.response_id === pendingId) &&
-        nativeRootUsage(line, binding, binding.turnId, model)) return false;
+        nativeExecutionRecord(line, binding, binding.turnId, binding.turnId)) return false;
     if (line?.type === 'turn_context') {
       return p?.turn_id === binding.turnId && inputOwnerMatches(line, binding.sessionId, binding.turnId) &&
         (!Object.hasOwn(p, 'model') || p.model === model);
@@ -8530,9 +8530,11 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       typedUsage = owned && (!requiresUsageModel || line.payload.model === currentModel)
         ? {at, spanStart, offset: row.offset, usage: line.payload.usage, responseId: line.payload.response_id,
           threadCounts: line.payload.thread_token_usage, binding: row.offset + ':' + sha256(row.bytes)} : null;
-      if (typedUsage) {
-        if (responseIds.has(typedUsage.responseId)) typedUsage.repeated = true;
-        responseIds.add(typedUsage.responseId);
+      // A conflicting model cannot establish capacity, but its response
+      // identity still belongs to this execution and generation.
+      if (owned) {
+        if (typedUsage && responseIds.has(typedUsage.responseId)) typedUsage.repeated = true;
+        responseIds.add(line.payload.response_id);
       }
       if (!typedUsage) {
         // Quarantine a fresh baseline only across a known, same-root model

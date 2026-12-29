@@ -337,6 +337,8 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         self.assertEqual(report['obligationEvidence']['supplement-1']['supportedObligations'], self.IDS)
         self.check_links(contract, report, self.IDS[0], [case['id']], True)
+        with patch.dict(self.supplement(report), baseRecordSha256='1' * 64):
+            self.check_links(contract, report, self.IDS[0], [case['id']], False)
         with patch.dict(self.supplement(report), evidenceKind=a._INDEPENDENT_OBLIGATION_POLICY['type']):
             self.check_links(contract, report, self.IDS[0], [case['id']], False)
         self.assertFalse(set(self.IDS) & set(self.missing(report, 'A02')))
@@ -796,6 +798,10 @@ class ObligationEvidenceTests(unittest.TestCase):
 
     def check_links(self, contract, report, key, links, valid):
         view = {'observedObligations': [key], 'obligationToCase': {key: links}}
+        if 'caseBindings' in report:
+            view['caseBindings'] = copy.deepcopy(report['caseBindings'])
+            if 'current' in self.supplement(report):
+                view['subject'] = copy.deepcopy(self.supplement(report)['current']['subject'])
         packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
         args = contract, packages, report, view, False
         if valid:
@@ -1258,11 +1264,17 @@ class ObligationEvidenceTests(unittest.TestCase):
         report = self.assess_base(contract, case, observer)
         leaf = self.supplement(report)
         self.assertEqual(leaf.get('baseCase'), case['id'], report.get('obligationEvidenceRejections'))
+        binding = report['caseBindings'][case['id']]
+        self.assertEqual(leaf['baseEpisodeId'], binding['episodeId'])
+        self.assertEqual(leaf['baseRecordSha256'], binding['recordSha256'])
+        self.assertNotEqual(leaf['episodeId'], binding['episodeId'])
         self.assertEqual(leaf.get('supportedObligations'), ['a01-ambiguous-goal-to-requirements'])
         self.assertNotIn('evidenceKind', leaf)
         self.assertNotIn('a01-ambiguous-goal-to-requirements', self.missing(report, 'A01'))
         key, base = leaf['supportedObligations'][0], case['id']
         self.check_links(contract, report, key, [base], True)
+        with patch.dict(leaf, episodeId=binding['episodeId']):
+            self.check_links(contract, report, key, [base], False)
         with patch.dict(report, currentApplicability={base: {'unsupportedOutcomes': [key]}}):
             self.check_links(contract, report, key, [base], False)
         self.assertFalse(report['candidateEligible'])

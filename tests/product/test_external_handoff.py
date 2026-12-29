@@ -912,7 +912,7 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
     def test_model_conflict_cannot_restore_a_window_or_hide_replayed_counters(self):
         from itertools import product
 
-        for mode, paired in product(('pending', 'replay', 'partial', 'next'), (False, True)):
+        for mode, paired in product(('pending', 'replay', 'partial', 'next', 'mixed-repeat'), (False, True)):
             with self.subTest(mode=mode, paired=paired):
                 case = type(self)()
                 case.setUp()
@@ -936,11 +936,12 @@ class ConditionalHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 case.assertEqual(ahead, case.thread_counts)
                 if mode == 'partial':
                     case.append_context_usage(4100, usage=use)
-                elif mode in ('replay','next'):
+                elif mode in ('replay','next','mixed-repeat'):
                     # The old cumulative report happens to match today's total.
                     case.append_paired_report(use, reported=ahead)
-                    if mode == 'next':
-                        use = case.append_pending_usage(4100, model=model)
+                    if mode in ('next','mixed-repeat'):
+                        reused = other['payload']['response_id'] if mode == 'mixed-repeat' else None
+                        use = case.append_pending_usage(4100, model=model, response_id=reused)
                         case.append_paired_report(use)
                 request = call('prepare-if-needed', **plan)
                 case.assert_mcp_success(request)

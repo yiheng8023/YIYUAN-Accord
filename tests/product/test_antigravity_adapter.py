@@ -1170,6 +1170,8 @@ const usage = (used=50) => event('usage_update',{used,size:100});
 async function test(mode) {
   const original='Draft only. No tools. Tuesday.', correction='Move to Friday. Keep everything else.';
   const answer='Tuesday ✨ 🛶';
+  const during=mode.startsWith('local-during-');
+  const grant='A new reviewer can check the draft.';
   let state = {taskId:'draft',sourceId:'author',turnId:'one',owner:'author',revision:0,transfer:null,
     originals:[{id:'a',text:original}],progress:'Draft underway',next:'Draft.',after:'Review.',
     budget:{next:20,anticipated:10,reserve:10,sourceRef:'review'},
@@ -1238,12 +1240,16 @@ async function test(mode) {
    }
    const costed=early&&(!pendingRequest||mode==='costed-same');
    const unpriced=progress&&(!pendingRequest||mode.startsWith('count-zero'));
-   const local=mode.startsWith('local-') && record.turnId==='one';
+   const current=record.turnId==='two';
+   const local=mode.startsWith('local-') && !current ||
+     current && (mode==='local-during-deny' && !!pendingRequest || mode==='local-during-late' && !pendingRequest);
+   const grantId=pendingRequest && mode==='local-during-stale'?'b':'c';
+   const reopen=current && (mode==='local-reopen'||during && (mode!=='local-during-omit'||!pendingRequest));
    return {taskId:'draft',sourceId:'author',turnId:record.turnId,decision:local?'source-only':'allow',
-    ...(mode==='local-reopen' && !local ? {transferAuthorizedBy:'c'} : {}),paused:false,pendingRequest,
+    ...(reopen && !local ? {transferAuthorizedBy:grantId} : {}),paused:false,pendingRequest,
         previousRevision:before.revision,revision:record.revision,authorityRef:'private',transferId:null,
     receiverId:null,evidence:'changed-date',inputEstimate:{tokens:mode==='tight'||mode==='local-tight'||
-     record.turnId==='two'||drift&&!['wire-stay','wire-terminal'].includes(mode)?20:unpriced?0:
+     current&&(!during||pendingRequest&&mode!=='local-during-stay')||drift&&!['wire-stay','wire-terminal'].includes(mode)?20:unpriced?0:
      mode==='costed-less'&&pendingRequest?7:8,
      remainingTokens:unpriced?10:costed?1:0,sourceRef:'bound'}};
     },
@@ -1278,9 +1284,10 @@ async function test(mode) {
   if(mode==='no-review')delete io.reviewReconnect;
   const old={connectionId:'old',cwd:origin.cwd,version:origin.version,async request(method,p,opts) {
     if(mode==='first-queue')old.connectionId='swapped';
-    assert.equal(method,'session/prompt');assert.deepEqual(p,msg(prompts.length?correction:original));
+    assert.equal(method,'session/prompt');assert.deepEqual(p,msg([original,correction,grant][prompts.length]));
     assert.ok(opts.claimDispatch(state,p));prompts.push(p.prompt[0].text);
    beforeNotify=opts.onUpdate;
+   if(during && prompts.length===2)appendGrant();
    if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
    if(mode.startsWith('costed-')) append();
     beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
@@ -1314,6 +1321,9 @@ async function test(mode) {
       if(mode==='tool')loadNotify(event('tool_call',{}));
       loadNotify(event('agent_thought_chunk',{}));
       if(mode!=='no-answer')loadNotify(part('agent',mode==='wrong-answer'?'other':answer));
+      if(mode==='metadata')loadNotify(event('session_info_update',{title:'Draft'}));
+      if(mode==='foreign-note')loadNotify({...event('session_info_update',{}),sessionId:'peer'});
+      if(mode==='new-mode')loadNotify(event('current_mode_update',{currentModeId:'other'}));
       const ack=structuredClone(session);
       if(mode==='foreign')ack.sessionId='peer';
       if(mode==='model')ack.models.currentModelId='other';
@@ -1331,6 +1341,7 @@ async function test(mode) {
     }
   };
  const append=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'b',text:correction}]};
+ const appendGrant=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'c',text:grant}]};
  const handler=sourceTurn(entry,old,io);
   const first=await handler(msg(original));
   if(mode==='first-queue'){
@@ -1353,7 +1364,26 @@ async function test(mode) {
       assert.equal(current.continuity.reason,'transfer-not-authorized');
     } else {
       assert.equal(current.continuity.state,'stay');
-      const again=mode==='local-reopen'?'A new reviewer can check the draft.':'Add the date.';
+      if(during){
+        if(mode==='local-during-progress')state={...state,revision:state.revision+1,progress:'Draft checked.'};
+        const step=await handler.next({turnId:'three',originalId:'c'},msg(grant));
+        const moves=['local-during-move','local-during-progress'].includes(mode);
+        assert.equal(opened,moves?1:0);
+        if(moves){
+          assert.equal(state.transfer.correctionReview.transferAuthorizedBy,'c');
+          assert.equal(state.owner,null);
+        }else if(mode==='local-during-stay'){
+          assert.deepEqual(prompts,[original,correction,grant]);
+          assert.equal(step.continuity.state,'stay');
+          assert.equal(state.sourceRequest.inputReview.transferAuthorizedBy,'c');
+          assert.equal(state.sourceRequest.inputReview.sourceOnly,undefined);
+        }else{
+          assert.equal(step.continuity.reason,'transfer-not-authorized');
+          assert.equal(state.owner,'author');
+        }
+        return;
+      }
+      const again=mode==='local-reopen'?grant:'Add the date.';
       state={...state,revision:state.revision+1,originals:[...state.originals,{id:'c',text:again}]};
       await handler.next({turnId:'three',originalId:'c'},msg(again));
       assert.equal(opened,mode==='local-reopen'?1:0);
@@ -1389,7 +1419,7 @@ async function test(mode) {
     'old-late','pause','old-stopped','expired','outgoing','changed','early','rollback','sent',
     'multiple'].includes(mode))assert.equal(loads,0);
   if(mode==='multiple')assert.equal(checks,0);
-  const good=drift||['ok','pending-correction','late','after-cas','after-claim','tight','replaced',
+  const good=drift||['ok','metadata','pending-correction','late','after-cas','after-claim','tight','replaced',
   'rewound','pending-progress','client-changed'].includes(mode)||mode.startsWith('costed-')||mode.startsWith('count-');
   assert.equal(restored.state,good?'restored':'hold',JSON.stringify(restored));
   if(good) {
@@ -1428,7 +1458,7 @@ async function test(mode) {
     return;
   }
   if(mode==='tight')assert.equal(opened,1);
- if(['ok','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
+ if(['ok','metadata','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
     assert.equal(result.continuity.state,'stay',JSON.stringify(result));
     assert.equal(state.sourceRequest.reconnect.connectionId,'new');
     assert.equal(state.sourceRequest.reconnect.capacityRef,'current-accounting');
@@ -1453,6 +1483,8 @@ async function test(mode) {
   'wire-checking','wire-working','wire-unproved','wire-release','wire-terminal',
   'original-id','original-cwd','original-version','original-ok','first-queue',
   'local-only','local-tight','local-after','local-reopen',
+  'local-during-move','local-during-progress','local-during-stay','local-during-deny',
+  'local-during-stale','local-during-omit','local-during-late','metadata','foreign-note','new-mode',
   'count-new','count-zero','count-new-progress','count-zero-progress','costed-same','costed-less','costed-remaining']){
     try{await test(m)}catch(e){console.error(m,e);process.exitCode=1}
   }
