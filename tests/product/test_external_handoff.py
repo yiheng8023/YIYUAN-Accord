@@ -39,6 +39,12 @@ const fileTask=mode.startsWith('silent-post-')||mode.endsWith('-post-input');
 const cwd=fileTask?path.join(path.dirname(process.argv[3]),'work'):process.cwd();
 if(fileTask)fs.mkdirSync(cwd);
 const output=path.join(cwd,'review.txt'),replyRequired=mode==='silent-post-reply-required';
+function correction(window){
+  if(!mode.startsWith('transition-'+window+'-'))return;
+  if(mode.endsWith('-pause'))basis.paused=true;
+  if(mode.endsWith('-revision'))basis.revision++;
+  if(mode.endsWith('-protected'))basis.protectedInputsDigest='b'.repeat(64);
+}
 const basis={epoch:'input-1',revision:1,authorityRef:'authority-1',snapshotRef:'candidate-1',
  protectedInputsDigest:'a'.repeat(64),inputComplete:true,paused:false,recoveryRequired:false,
  sourceThreadId:source.threadId,sourceTurnId:source.turnId,
@@ -100,6 +106,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   output:turn===1&&mode==='empty-intake-output'||silent?'':'fixed response '+turnId,
   events:[...(missing?[]:[message]),...duplicates,{method:'item/completed',threadId,turnId,itemType:silent?'fileChange':'agentMessage'}]};},
   async close(){closeCount++;
+    if(closeCount===1)correction('closing');
    if(mode==='cancel-write-transition'&&closeCount===1){
     queueMicrotask(()=>{cancellation=operation.cancel('cancel during old peer closure');});await new Promise(setImmediate);}
    closed=true;return {closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,signal:null,forced:false};}
@@ -121,6 +128,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      return observed;
     }},current:async()=>JSON.parse(JSON.stringify(basis)),
      nativeFactory:async()=>{factoryStarted=true;factoryCount++;factoryEntered();
+       if(factoryCount===2)correction('opening');
      if(mode==='late-factory')return factoryGate;
      if(mode==='factory-clock-expired')clock=6000;
      return factoryCount===1?native:{...native,connectionId:'fixture-resumed'};},
@@ -134,7 +142,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
   continuation:'Review first bounded section.',postRelease:fileTask?
    'Write final plus a newline to review.txt.'+(replyRequired?' Confirm in chat.':''):'Finish remaining review.',
     deadlineMs:Date.now()+(mode==='idle-deadline'?100:5000),
-    ...(fileTask||mode==='cancel-write-transition'?{sandbox:'workspace-write',writeScope:{authoritySourceRef:'fixture',
+    ...(fileTask||mode.startsWith('transition-')||mode==='cancel-write-transition'?{sandbox:'workspace-write',writeScope:{authoritySourceRef:'fixture',
       outputs:fileTask?[{path:'review.txt',expectedSha256:null,expectedEffect:'Write final review after release'}]:[]}}:{})});
   if(mode==='late-factory'){
    await entered;
@@ -200,6 +208,9 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
  }});
 (async()=>{let error=null;
  try{await op.prepare({transferId:'wire-transfer',scopeRef:'wire-scope',cwd:process.cwd(),model:'fixture',
+  ...(process.argv[6]?.startsWith('replacement-') ? {sandbox:'workspace-write',
+    writeScope:{authoritySourceRef:'wire-reviewed-user-intent',
+      outputs:[{path:'review.json',expectedSha256:null,expectedEffect:'Save reviewed result'}]}} : {}),
  intake:'read the packet',continuation:'first useful chunk',postRelease:'remaining review',deadlineMs:Date.now()+25000});
  await op.commit({evidenceRef:'reviewed-intake'});await op.release({evidenceRef:'reviewed-first'});
  }catch(e){error={code:e.code,message:e.message};}
@@ -409,6 +420,21 @@ class ExternalHandoffTests(unittest.TestCase):
                 assert_fields(self, result, {'state.phase': 'cancelled-held', 'state.writer': 'source'})
                 self.assertEqual((result["closed"], result["closeCount"]), (True, 1))
 
+    def test_source_correction_while_switching_processes_never_dispatches_work(self):
+        for window, starts in (('closing', 1), ('opening', 2)):
+            for change in ('pause', 'revision', 'protected'):
+                with self.subTest(window=window, change=change):
+                    result = self.run_scenario(f'transition-{window}-{change}')
+                    code = 'SOURCE_PAUSED' if change == 'pause' else 'SOURCE_BASIS_CHANGED'
+                    assert_fields(self, result, {'error.code': code, 'state.phase': 'held',
+                        'state.writer': 'source', 'state.priorNative.closure.closed': True,
+                        'state.sourceRecovery': 'retained', 'closed': True})
+                    methods = [row['method'] for row in result['calls']]
+                    self.assertEqual(methods.count('turn/start'), 1)
+                    self.assertNotIn('thread/resume', methods)
+                    self.assertEqual(result['factoryCount'], starts)
+                    self.assertEqual(result['closeCount'], starts)
+
     def test_cancel_during_old_peer_close_does_not_start_replacement(self):
         result = self.run_scenario('cancel-write-transition')
         assert_fields(self, result, {'error.code': 'CANCELLED', 'factoryCount': 1})
@@ -518,6 +544,53 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
         self.assertTrue(result['state']['lateNativeClosed']['closed'])
         self.assertFalse(result['state']['nativeStartPending'])
         self.assertEqual(result['calls'], [])
+
+    def test_reviewed_receiver_output_and_effects_must_match_the_completed_items(self):
+        for n in range(1, 4):
+            for change in ("reply", "id", "effect"):
+                with self.subTest(n=n, change=change), tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    log = work / "wire.jsonl"
+                    completed = owned_run(
+                        ["node", "-e", WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                         str(work / "recorder.sqlite"), str(HOST), str(log), f"received-{change}-{n}"],
+                        cwd=work, text=True, encoding="utf-8", timeout=30,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    result = json.loads(completed.stdout)
+                    methods = [json.loads(line)["method"] for line in log.read_text().splitlines()]
+                    self.assertEqual(result["state"]["phase"], "held")
+                    self.assertEqual(result["error"]["code"], "TARGET_BASIS_CHANGED")
+                    self.assertEqual(methods.count("turn/start"), n)
+                    self.assertEqual(result["state"]["writer"], "source" if n == 1 else "target")
+                    self.assertTrue(result["rawClosed"]["closed"])
+
+    def test_replacement_connection_keeps_changes_from_open_through_resume(self):
+        for point in ("initialize", "requirements", "resume"):
+            for thread in ("target", "other"):
+                with self.subTest(point=point, thread=thread), tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    log = work / "wire.jsonl"
+                    completed = owned_run(
+                        ["node", "-e", WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                         str(work / "recorder.sqlite"), str(HOST), str(log), f"replacement-{point}-{thread}"],
+                        cwd=work, text=True, encoding="utf-8", timeout=30,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    result = json.loads(completed.stdout)
+                    methods = [json.loads(line)["method"] for line in log.read_text().splitlines()]
+                    self.assertTrue(result["rawClosed"]["closed"])
+                    if thread == "target":
+                        self.assertEqual(result["state"]["phase"], "held")
+                        self.assertEqual(result["error"]["code"], "TARGET_BASIS_CHANGED")
+                        self.assertEqual(methods.count("thread/resume"), int(point == "resume"))
+                        self.assertEqual(methods.count("turn/start"), 1)
+                        self.assertFalse((work / "review.json").exists())
+                    else:
+                        self.assertIsNone(result["error"], result["error"])
+                        self.assertEqual(result["state"]["phase"], "completed")
+                        self.assertEqual(methods.count("turn/start"), 3)
+                        self.assertTrue((work / "review.json").is_file())
 
     def test_native_owner_uses_real_stdio_frames_preserves_utf8_and_closes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1717,10 +1790,12 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             for group in (preflight, pages[len(preflight):]):
                 self.assertEqual(len({row['id'] for row in group}), len(group))
             complete = [row for row in wire if row['method'] == 'thread/read' and row['params'].get('includeTurns')]
-            # Only the first, explicitly empty intake precedes pagination.
-            self.assertEqual(len(complete), int(target))
-            if target:
-                self.assertLess(wire.index(complete[0]), wire.index(preflight[0]))
+            # A paginated target never needs a combined full read, even at intake.
+            self.assertEqual(complete, [])
+            raw = (self.root / 'native-wire.jsonl.turns.json').read_bytes()
+            self.assertGreater(len(raw), 1024 * 1024)
+            self.assertEqual(len(json.loads(raw)), len(before))
+            self.assertTrue(all(len(json.dumps(t)) < 1024 * 1024 for t in json.loads(raw)))
         self.assertEqual([r for r in self.execution_wire() if r['method'] == 'turn/start'], before)
         graph = call('inspect', operationId=operation, applicationGraph=True)['structuredContent']['applicationGraph']
         ledger = graph['sources']['recorder']['observation']

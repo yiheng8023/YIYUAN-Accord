@@ -269,7 +269,7 @@ _EXECUTION_SETTINGS = frozenset({
 })
 
 
-def _source_roles_match(value, case, identity, choices, participants):
+def _source_roles_match(value, case, identity, choices, participants, *, independent):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
     entry = case["entry"]
@@ -286,7 +286,8 @@ def _source_roles_match(value, case, identity, choices, participants):
     transfer = "liveDevelopmentBinding" in declared and "transfer-writer" in case["scenarios"]
     live_role = "source" if transfer or subjects != [entry] else "executor"
     fields = _EXECUTION_SETTINGS | (execution.keys() - {"worker"})
-    actor_fields = _EXECUTION_SETTINGS | worker.keys() | {"actor"}
+    identifiers = {"actor", "threadId"} if independent else {"actor"}
+    actor_fields = _EXECUTION_SETTINGS | worker.keys() | identifiers
     executor, observer = participants["executor"], participants["carrier"]
     if not worker and not subject and subjects == [entry]:
         # Only a single execution shares its settings with the observing entry.
@@ -322,7 +323,7 @@ def _source_roles_match(value, case, identity, choices, participants):
         # An originating writer and a successor may use different models on
         # the same computer. Only repeated declarations of one role must agree.
         sites = {(actor["entry"], "remote")} if recipient else {(entry, None)}
-        keys = _EXECUTION_SETTINGS | {"actor", "entry", "mode"}
+        keys = _EXECUTION_SETTINGS | identifiers | {"entry", "mode"}
         bound = observer if name == "observer" and observer is not executor else participants.setdefault(name, {})
         return actor_matches(actor, sites, bound, keys)
 
@@ -363,12 +364,20 @@ def _source_roles_match(value, case, identity, choices, participants):
                 if (not isinstance(roles, dict) or "executor" not in roles
                         or not all(role_matches(name, actor) for name, actor in roles.items())):
                     return False
+    if independent:
+        # A shared entry or process says nothing about who took over. Check
+        # only explicit identities retained on this observation's own path.
+        source = participants.get("source", {})
+        for key in identifiers:
+            if (any(key in role and not _execution_id(role[key]) for role in (source, executor))
+                    or key in source and source[key] == executor.get(key)):
+                return False
     return True
 
 
-def _same_outcome_owner(value, identity, case, choices, participants):
+def _same_outcome_owner(value, identity, case, choices, participants, *, independent):
     """Read declared ownership at this node, never an unrelated comparison."""
-    if not _source_roles_match(value, case, identity, choices, participants):
+    if not _source_roles_match(value, case, identity, choices, participants, independent=independent):
         return False
     context = value.get("context")
     if isinstance(context, dict):
@@ -426,9 +435,13 @@ def _source_outcome(facts, pointer, original, case):
     settings.update({k: v for k, v in execution.items() if k != "worker"})
     participants = {"carrier": copy.deepcopy(settings),
                     "executor": copy.deepcopy(worker) if isinstance(worker, dict) else {}}
+    independent = pointer in {
+        "/effect/continuity/necessaryFreshTakeoverObserved",
+        "/poststate/continuity/postReleaseUsefulContinuationAndSoleWriterVerified",
+    }
 
     def owner(value):
-        return _same_outcome_owner(value, identity, case, choices, participants)
+        return _same_outcome_owner(value, identity, case, choices, participants, independent=independent)
 
     observations = []
     for source in (facts, facts.get("facts")):
@@ -1793,6 +1806,52 @@ def _normative_sources(row, refs, require):
             "current-observation-reference-kind-mismatch")
 
 
+def _retained_change_matches(row, contract):
+    """Replay the current half of a normative change without the old checkout."""
+    pointer, old, new = row["pointer"], row["oldSha256"], row["newSha256"]
+    if (not pointer.startswith("/") or re.search(r"~(?:[^01]|$)", pointer) or old == new
+            or old is not None and (not isinstance(old, str) or not re.fullmatch(r"[0-9a-f]{64}", old))):
+        return False
+    # Only dictionaries expand. A missing final key is a deletion; a missing
+    # parent would have been recorded as one change at the parent instead.
+    parts = pointer[1:].split("/")
+    current = contract
+    for index, part in enumerate(parts):
+        key = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(current, dict):
+            return False
+        if key not in current:
+            return index == len(parts) - 1 and new is None
+        current = current[key]
+    return new == _hash(current)
+
+
+def _contemporary_changes(section, contract, leaves, refs, require, *, expected=None, delta=None):
+    rows = section["normativeDifferences"]
+    require(isinstance(rows, list) and (expected is None or len(rows) == len(expected)))
+    seen = set()
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == {"pointer", "oldSha256", "newSha256",
+            "affectedPointers", "impact", "basis", "sources", "currentConsequences"})
+        pointer = row["pointer"]
+        require(isinstance(pointer, str) and pointer not in seen
+                and _refs(row["affectedPointers"], leaves.keys())
+                and isinstance(row["impact"], str) and row["impact"] in {
+                    "original-observation-still-applies", "current-consequence-supported"}
+                and _text(row["basis"]))
+        if expected is None:
+            require(_retained_change_matches(row, contract))
+        else:
+            require(pointer in expected and all(row[key] == value for key, value in expected[pointer].items()))
+        _normative_sources(row, refs, require)
+        seen.add(pointer)
+    source = section["sourceDelta"]
+    require(isinstance(source, dict) and set(source) == {"sha256", "source"}
+            and isinstance(source["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", source["sha256"])
+            and (delta is None or source["sha256"] == _hash(delta))
+            and refs([source["source"]], "source-analysis"))
+
+
 def _contemporary_review(section, original_contract, original, contract, differences, refs, require, *, derived=False):
     """Exact old effects under an explicit current source/impact judgment.
 
@@ -1814,26 +1873,7 @@ def _contemporary_review(section, original_contract, original, contract, differe
         "normativeDifferences", "sourceDelta", "contributions"} | ({"derivedOutcomes"} if derived else set()))
     leaves = _condition_leaves(original["expected"])
     expected = {row["pointer"]: row for row in _normative_differences(original_contract, contract)}
-    rows = section["normativeDifferences"]
-    require(isinstance(rows, list) and len(rows) == len(expected))
-    seen = set()
-    for row in rows:
-        require(isinstance(row, dict) and set(row) == {"pointer", "oldSha256", "newSha256",
-            "affectedPointers", "impact", "basis", "sources", "currentConsequences"})
-        pointer = row["pointer"]
-        require(isinstance(pointer, str) and pointer in expected and pointer not in seen
-                and all(row[key] == value for key, value in expected[pointer].items())
-                and isinstance(row["affectedPointers"], list)
-                and all(isinstance(value, str) and value in leaves for value in row["affectedPointers"])
-                and len(row["affectedPointers"]) == len(set(row["affectedPointers"]))
-                and isinstance(row["impact"], str) and row["impact"] in {
-                    "original-observation-still-applies", "current-consequence-supported"}
-                and _text(row["basis"]))
-        _normative_sources(row, refs, require)
-        seen.add(pointer)
-    source = section["sourceDelta"]
-    require(isinstance(source, dict) and set(source) == {"sha256", "source"}
-            and source["sha256"] == _hash(differences) and refs([source["source"]], "source-analysis"))
+    _contemporary_changes(section, contract, leaves, refs, require, expected=expected, delta=differences)
     return _complete_contributions(section["contributions"], leaves, refs, require)
 
 
@@ -1973,7 +2013,8 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
                 and _text(comparison["originalVersion"])
                 and comparison["currentVersion"] == contract["delivery"]["version"])
         current = item["current"]
-        if original["subject"]["revision"] == current["subject"]["revision"]:
+        same_revision = original["subject"]["revision"] == current["subject"]["revision"]
+        if same_revision:
             # A release graph can lack the original checkout. Even then
             # one revision cannot have two trees or host projections.
             require(all(original[key] == current[key] for key in
@@ -2001,12 +2042,10 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
         _condition_bindings(item, conditions, parent, retained, require)
         if contemporary:
             section = item["contemporary"]
-            require(retained([section["sourceDelta"]["source"]], "source-analysis"))
-            require(isinstance(section["normativeDifferences"], list))
-            for row in section["normativeDifferences"]:
-                _normative_sources(row, retained, require)
-            require(_complete_contributions(section["contributions"],
-                                            _condition_leaves(case["expected"]), retained, require))
+            leaves = _condition_leaves(case["expected"])
+            _contemporary_changes(section, contract, leaves, retained, require,
+                                  expected={} if same_revision else None, delta=[] if same_revision else None)
+            require(_complete_contributions(section["contributions"], leaves, retained, require))
         if parent:
             _parent_bindings(item, None, case, retained, require, deferred_condition=deferred)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):

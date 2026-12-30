@@ -94,6 +94,7 @@ let recorder = openCarrierRecorder({path: config.database, create: true});
 const initialScope = recorder.bindScope('failed-scope', 'source').scope;
 const native = {source: {id: 'source', ephemeral: false, status: {type: 'idle'}, turns: []}};
 const calls = [], receipts = [];
+let lostReceipt;
 let returned = false, resumed = false;
 const plan = {transferId:'failed-transfer',scopeRef:'failed-scope',authorityRef:'authority',stateRef:'state',
   source:{threadId:'source'},target:{cwd:'/fixture',model:'fixture-model',
@@ -101,6 +102,7 @@ const plan = {transferId:'failed-transfer',scopeRef:'failed-scope',authorityRef:
   continuation:{input:'Continue only after takeover.',sandboxPolicy:{type:'readOnly'}},
   deadlineMs:Date.now()+5000,recoveryDeadlineMs:Date.now()+6000};
 const transport = {connectionId:'old-controller',hostVersion:'fixture-host',
+  ...(config.mode.startsWith('reviewed-') ? {receiverGuard(){return ()=>{}}} : {}),
   async request(method,params) {
     calls.push({method,params:clone(params)});
     let result;
@@ -111,10 +113,17 @@ const transport = {connectionId:'old-controller',hostVersion:'fixture-host',
       if(config.failure==='ambiguous-start')throw Error('created target but lost acknowledgement');
       if(config.failure==='malformed-start')result={thread:{status:{type:'idle'}}};
     } else if (method==='turn/start') {
-      const turn={id:'intake',status:config.failure==='intake-failed'?'failed':'completed',
-        items:[{type:'userMessage',content:params.input}]};
+      const continuation=native.target.turns.length===1;
+      const turn={id:continuation?'continuation':'intake',status:config.failure==='intake-failed'?'failed':'completed',
+        items:[{type:'userMessage',id:'user-'+native.target.turns.length,content:params.input}]};
       native.target.turns.push(turn);result={turn};
-    } else if(method==='thread/resume') {resumed=true;result={thread:clone(native.source)};}
+      if(continuation && config.failure==='lost-ack'){
+        const id=84,requestRef={connectionId:transport.connectionId,hostVersion:transport.hostVersion,method,requestId:id};
+        lostReceipt={requestRef,request:{id,method,params},response:{id,result:{turn:{id:turn.id}}}};
+        throw Object.assign(Error('lost continuation response'),{rpcRequest:requestRef});
+      }
+    } else if(method==='thread/unsubscribe' && lostReceipt)result={status:'unsubscribed'};
+    else if(method==='thread/resume') {resumed=true;result={thread:clone(native.source)};}
     else throw Error('unexpected native effect: '+method);
     receipts.push({method,params:clone(params),result:clone(result)});
     return result;
@@ -148,6 +157,29 @@ catch(e){baseline.refusals.restore=e.code||e.name;}
 if(config.baseline) {recorder.close();process.stdout.write(JSON.stringify(baseline));process.exit(0);}
 const mode=config.mode||'success';
 const priorCalls=calls.length;
+if(mode==='reviewed-same-text')native.target.turns[0].items[0].id='another';
+if(lostReceipt){
+  const refs={transferId:plan.transferId,scopeRef:plan.scopeRef,authorityRef:plan.authorityRef,
+    stateRef:plan.stateRef,deadlineMs:Date.now()+4000};
+  const addWrite=()=>native.target.turns.at(-1).items.push({type:'fileChange',id:'write',status:'completed'});
+  const dependencies={transport,recorder,verify(stage){
+    if(stage==='reconciled-release-observed' && mode==='reviewed-after-receipt')addWrite();
+    return {...allow(stage),priorAttemptQuiesced:true,receiptVerified:true,reconciliationAuthorized:true,
+      pauseStateVerified:true,releaseAuthorized:true,subscriptionReleaseVerified:true,
+      sameConnectionSubscriptionReleased:true,subscriptionReleaseEvidenceRef:'fixture:release',nativeStatus:'unsubscribed'};
+  }};
+  let reconciled,finalized,error;
+  try{
+    reconciled=await core.reconcileContinuation({...refs,receipt:lostReceipt},dependencies);
+    const saved=recorder.read(plan.transferId,plan.scopeRef);
+    if(mode==='reviewed-added-write')addWrite();
+    if(mode==='reviewed-echo')native.target.turns.at(-1).metadata=null;
+    finalized=await core.finalizeReconciledHandoff({...refs,expectedRevision:saved.revision,expectedLease:saved.lease,
+      releaseKind:'native-unsubscribe',receiptDigest:saved.state.reconciliation.receiptDigest},dependencies);
+  }catch(e){error=e.code;}
+  recorder.close();
+  process.stdout.write(JSON.stringify({originalError,reconciled,finalized,error,calls}));return;
+}
 let stale=null;
 if(mode==='active-target')native.target.status.type='active';
 if(mode==='extra-turn')native.target.turns.push({id:'foreign',status:'completed',items:[]});
@@ -312,7 +344,7 @@ class FailedTransferRecoveryTests(unittest.TestCase):
                 self.assertEqual(result['sql']['settled'], 1)
                 self.assertEqual(result['restored']['status'], 'ready')
         for mode in ('summary', 'notLoaded', 'invalid-view', 'nonempty-elements', 'null-elements', 'wrong-elements-type', 'wrong-input',
-                     'unknown-field', 'extra-content', 'non-text', 'extra-message', 'trimmed-input'):
+                     'unknown-field', 'extra-content', 'non-text', 'extra-message', 'trimmed-input', 'reviewed-same-text'):
             with self.subTest(mode=mode):
                 result = self.run_case(mode=mode)
                 self.assertEqual(result['error']['code'], 'RECOVERY_NATIVE_MISMATCH')
@@ -326,6 +358,22 @@ class FailedTransferRecoveryTests(unittest.TestCase):
             self.assertEqual(denied['error']['code'], 'VERIFICATION_DENIED')
             self.assertEqual(denied['attempted'], 0)
             self.assertEqual(denied['sql']['settled'], 0)
+
+    def test_recovered_continuation_keeps_the_observed_history_through_release(self):
+        for change, error, phase, releases in (
+                ('same-text', 'RECOVERY_NATIVE_MISMATCH', 'reconciliation-required', 0),
+                ('added-write', 'FINALIZATION_NATIVE_MISMATCH', 'continuation-reconciled', 0),
+                ('after-receipt', 'FINALIZATION_NATIVE_MISMATCH', 'release-observed', 1),
+                ('echo', None, 'source-subscription-released', 1)):
+            with self.subTest(change=change):
+                result = self.run_case('lost-ack', 'reviewed-' + change)
+                self.assertEqual(result['originalError']['code'], 'NATIVE_EFFECT_UNKNOWN')
+                self.assertEqual(result.get('error'), error)
+                self.assertEqual(result['sql']['state']['phase'], phase)
+                methods = [call['method'] for call in result['calls']]
+                self.assertEqual((methods.count('turn/start'), methods.count('thread/unsubscribe')), (2, releases))
+                if releases:
+                    self.assertEqual(result['sql']['state']['releaseObservation']['nativeStatus'], 'unsubscribed')
 
     def test_unknown_effects_and_changed_recovery_basis_cannot_close_the_transfer(self):
         cases = ('active-target', 'extra-turn', 'wrong-input', 'source-active', 'source-ephemeral',

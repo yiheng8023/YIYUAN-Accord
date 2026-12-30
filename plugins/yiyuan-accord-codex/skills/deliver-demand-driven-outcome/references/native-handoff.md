@@ -608,28 +608,41 @@ queries use the existing read-only route, and another proposal receives
 `TRANSFER_IN_PROGRESS`. A failed request retains its own identity for recovery.
 The original deadline and quiescence checks still precede target creation.
 
-An owned session checks the empty receiver again before the first intake.
-An initial full read lets a new paginated thread initialize its history.
-Check that the thread is idle, persistent, empty and has no fork or preview.
-Compare two scans between matching summary reads. On a first full read,
-the creation time can describe the moment history became available.
-A failed read or a truncated page cannot establish an empty history.
+Before handing over, identify the constraints that survive a small edit.
+For example, changing an end time leaves a draft on hold when the user
+reserved the choice of recipient. Give the receiver access to the necessary
+originals and ask it to check the draft or honor the hold. An unchanged
+last message cannot establish any of these facts by itself.
 
-Before preparation, pin the last completed source turn for a proposal or
-connection-owner decision. For an interrupted turn wait for its exact
-terminal first. A paginated source supplies the newest full turn in descending
-order, with a limit of one. Check its identity, status, items and any page
-revision. A legacy source supplies its turns through `thread/read` with
-`includeTurns: true`. Keep the tip digest for recovery. An edit under the
-same turn ID can invalidate a decision.
+On an owned connection, check the persistent, idle, empty receiver before
+the first intake. Require no fork and no preview. Read the summary first.
+For a paginated receiver, compare two ascending scans between summary reads.
+Do not force a full read to initialize a new thread. Some hosts report that
+the first page is unavailable before the first user message. Accept this
+only for the same guarded creation, before any turn request, with two exact
+matching replies for that thread and no other history. Only in this case
+can all three equal creation, update and recency times move forward together.
+A generic error, mixed result or truncated page cannot establish emptiness.
 
-Check both sides again across acceptance, transfer of the writer, follow-up
-intakes, continuation and release. Recheck before the first unsubscribe
-following reconciliation. Preserve the actual writer and any unknown
-effects. A custom connection without the receiver guard must independently
-verify both sides. A silent edit after the last read can still race dispatch.
-Earlier turns outside the last source page, unsent drafts and delivery on
-other clients need separate evidence.
+For either a proposal or an owner decision, pin the source once the exact
+terminal is known. Keep the tip check through reviews. At the initial check
+and before creating the receiver, sending each intake, passing the writer
+role, starting continuation or unsubscribing, check the entire source.
+Request one full turn per descending page, following each cursor to the end.
+Compare order, identity, status, contents and any revision. Legacy sources
+supply all turns with `thread/read` and `includeTurns: true`. The owned
+connection delivers solicited history to its caller without replaying it
+as live activity or displacing the events needed for review. The same
+deadline and frame limits apply.
+
+Match the receiver's native completion events and the items actually
+shown by a terminal summary against the first complete history. A summary
+can omit earlier items. Pin the full history, including answers and effects,
+then compare the reviewed prefix before any extension. Recheck both sides
+before the first unsubscribe after reconciliation. Preserve the actual
+writer and unknown effects on disagreement. Custom connections must supply
+equivalent checks. Unsent drafts and changes after a page was read remain
+outside that observation. Verify them separately.
 
 Completed ordinary turns can continue through the same session. Concurrent runs,
 failed sessions and writes after a successful transfer are rejected. Read
@@ -741,10 +754,12 @@ and `effectsVerified` all true, plus the nonempty native tool evidence reference
 
 #### Check the first offer after either form of restoration
 
-Even without a forecast, pin the native turns before the resumed verifier
-runs. For a settled target, match the admitted intake and continuation prefix
-and review later turns separately. Check again after the scope readback and
-before the first dispatch. With forecasting, also check after estimating.
+Begin watching the selected receiver before preparation and the claim.
+Check for new activity again before resume. Recheck the history
+after resume, before approving the result, even without forecasting.
+Match the admitted intake and continuation prefix for a settled target.
+Review later turns separately. Check after the scope readback and before
+dispatching the first input. With forecasting, check again after estimation.
 One matching goal-clear notification during initialization can belong to
 the resume exchange. Reconcile it against current instructions. A later
 clear or a queued correction invalidates the old approval. A full history
@@ -1264,11 +1279,14 @@ One CAS records `continuation-reconciled`, clears only this active pending effec
 and preserves its original pending/failure evidence in `reconciliation`. A final
 atomic read must match the commit. Conflicts, late or malformed acknowledgements
 hold with no automatic retry. After uncertain commit, a fresh invocation with the
-same receipt can return `already-reconciled` from an exact stored transition;
-different evidence cannot replace it. That shortcut checks storage only, not
-current native/business state. Both results leave `sourceReleaseAllowed` and
-`continuationAllowed` false. These flags do not revoke existing user authorization;
-they prevent deriving it from this record alone. The caller establishes any later
+same receipt can return `already-reconciled` from an exact stored transition.
+Check the retained source tip and earlier history digests when present.
+An older receipt without these values cannot prove prior history. Reject
+malformed values and conflicts with the pinned source. This shortcut only
+verifies the stored decision. Current activity still needs a live check.
+Both results leave `sourceReleaseAllowed` and `continuationAllowed` false.
+These flags preserve existing authority. They grant no new permission.
+The caller establishes any later
 action from current authority and conditions, without inventing another human gate.
 
 ## Finish a reconciled continuation

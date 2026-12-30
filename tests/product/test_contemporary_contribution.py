@@ -74,18 +74,20 @@ class ContemporaryContributionTests(unittest.TestCase):
             rows.append(row)
         return rows
 
-    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None):
+    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None, graph_subject=None):
         helper = self.fixture
         saved = helper.contract
         original = copy.deepcopy(saved)
         original['changeBoundary']['contemporaryFixture'] = {
             'ordered': ['first', 'second'], 'removed': None, 'retyped': {'value': 1}}
-        original['cycle']['targetVersion'] = original['authority']['conditionalRelease']['target'] = '3.3.1'
+        target = saved['cycle']['targetVersion'] if graph_subject else '3.3.1'
+        version = saved['delivery']['version'] if graph_subject else '3.3.1'
+        original['cycle']['targetVersion'] = original['authority']['conditionalRelease']['target'] = target
         host = original['delivery']['hostProjections'][0]
-        original['delivery']['version'] = host['packageVersion'] = '3.3.1'
+        original['delivery']['version'] = host['packageVersion'] = version
         manifest = helper.root / host['manifest']
         value = json.loads(manifest.read_bytes())
-        value['version'] = '3.3.1'
+        value['version'] = version
         manifest.write_bytes(json.dumps(value).encode())
         helper.update_package_identity(original)
         helper.contract = original
@@ -95,15 +97,16 @@ class ContemporaryContributionTests(unittest.TestCase):
         finally:
             helper.contract = saved
         old = json.loads(self.git('show', record['evaluatedRevision'] + ':product/development.json'))
-        current['cycle']['targetVersion'] = current['authority']['conditionalRelease']['target'] = '3.3.2'
+        current['cycle']['targetVersion'] = current['authority']['conditionalRelease']['target'] = (
+            target if graph_subject else '3.3.2')
         changes = current['changeBoundary']['contemporaryFixture']
         changes['ordered'].reverse()
         changes.pop('removed')
         changes.update(retyped='a different type', added=None)
         host = current['delivery']['hostProjections'][0]
-        current['delivery']['version'] = host['packageVersion'] = '3.3.2-dev.1'
+        current['delivery']['version'] = host['packageVersion'] = version if graph_subject else '3.3.2-dev.1'
         value = json.loads(manifest.read_bytes())
-        value['version'] = '3.3.2-dev.1'
+        value['version'] = host['packageVersion']
         manifest.write_bytes(json.dumps(value).encode())
         outside = helper.root / 'scripts/contemporary-outside-oracle.py'
         outside.write_bytes(b'# New candidate source outside the original declared closure.\n')
@@ -119,6 +122,10 @@ class ContemporaryContributionTests(unittest.TestCase):
                 'pointer': '/effect/unobservedPreciseResult', 'expected': True})
         helper.update_package_identity(current)
         helper.commit(current)
+        if graph_subject == 'original':
+            # Return to the original synthetic observation with both packages intact.
+            helper.git('checkout', '--quiet', '--detach', record['evaluatedRevision'])
+            current = old
         state = {}
         group = 'parentApplicability' if parent else 'currentApplicability'
 
@@ -133,6 +140,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                 return result
             material = result[group][case['id']]
             material['current']['definitionSha256'] = request['cases'][case['id']]['definitionSha256']
+            if graph_subject == 'original':
+                material['current']['packageSha256'] = record['packageSha256']
             if function_case is not None:
                 material['original']['qualification']['claim'] = case['claims'][0]
             material['schema'] = material['schema'].replace('/v1', '/v2')
@@ -174,9 +183,9 @@ class ContemporaryContributionTests(unittest.TestCase):
         return wrapper
 
     def derived_fixture(self, parent=None, *, function_case='v33-goal-authority-correction-steering-01',
-                        selected='a01-side-inputs-preserve-goal'):
+                        selected='a01-side-inputs-preserve-goal', graph_subject=None):
         current, case, record, _, observe = self.contemporary_fixture(parent,
-            function_case=function_case if parent is None else None)
+            function_case=function_case if parent is None else None, graph_subject=graph_subject)
         obligation = next(row for requirement in current['acceptance']['admission']['acceptanceRequirements']
             for row in requirement['outcomeObligations'] if (row['id'] == selected if parent is None else
                 row['scope'] == case['scope'] and row['claim'] in case['claims']))
@@ -519,6 +528,141 @@ class ContemporaryContributionTests(unittest.TestCase):
                 facts = {'conditions': {'liveDevelopmentBinding': live}, 'roles': roles, 'effect': {result: True}}
                 self.assertIs(admission._source_outcome(facts, '/effect/' + result, original, case), expected)
 
+    def pinned_graph(self, current, result, key):
+        """Recompute both outer pins for a single accepted case, including after edits."""
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+        [base] = result['acceptedCases']
+        subject = result['currentApplicability'][base]['current']['subject']
+        report, view = fixtures.development_fixtures.ReleaseGraphTests()._observation(
+            subject, current['delivery']['version'], packages, [base])
+        report.update(productId=current['productId'], evidenceAdmission=result)
+        observed = [o['id'] for req in current['acceptance']['admission']['acceptanceRequirements']
+                    for o in req['outcomeObligations']
+                    if o['id'] not in result['acceptanceRequirements'][req['id']]['missingObligations']]
+        view.update(caseBindings=result['caseBindings'], obligationToCase={k: [base] for k in observed},
+                    observedObligations=observed, obligationCount=len(observed),
+                    candidateEligible=False, progress=result['progress'])
+        run = self.fixture.root.parent
+
+        def pin(name, record):
+            data = json.dumps(record).encode()
+            (run / name).write_bytes(data)
+            return hashlib.sha256(data).hexdigest()
+
+        view['reportSha256'] = pin('report.json', report)
+        return development.query_release_graph(self.fixture.root, run=run, report_sha256=view['reportSha256'],
+                                               readback_sha256=pin('readback.json', view), focus=key)
+
+    @fixtures.with_fixture_history
+    def test_independent_successor_cannot_be_the_declared_source(self):
+        takeover = 'a05-necessary-independent-takeover'
+        base = 'v33-autonomous-continuity-live-development-01'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=takeover, graph_subject='candidate')
+        source = {'entry': case['entry'], 'actor': 'origin', 'threadId': 'one', 'pid': 10}
+        receiver = {**source, 'actor': 'receiver', 'threadId': 'two'}
+        packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
+
+        def retain(item, actor, key=takeover):
+            row = item['contemporary']['derivedOutcomes'][0]
+            row['obligation'] = key
+            obligation = next(o for o in fixtures.admission_row(
+                current, 'acceptanceRequirements', 'A05')['outcomeObligations'] if o['id'] == key)
+            _, facet, _, leaf = obligation['pointer'].split('/')
+            row['chain'][-1]['facts'] = {
+                'liveDevelopmentBinding': {'episodeId': row['episodeId'], 'actor': source},
+                'execution': {'roles': {'source': source, 'executor': actor}},
+                facet: {'continuity': {leaf: True}}}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(actor, key=takeover):
+            result = self.fixture.assess(current, self.mutate(observe, lambda m: retain(m, actor, key)))
+            self.assertEqual(result['acceptedCases'], [base], result['caseRejections'])
+            return result
+
+        valid = assess(receiver)
+        graph = self.pinned_graph(current, valid, takeover)
+        self.assertTrue(graph['valid'], graph.get('error'))
+        self.assertIn(takeover, valid['currentApplicability'][base]['derivedOutcomes'])
+        view = {'observedObligations': [takeover], 'obligationToCase': {takeover: [base]},
+                'subject': valid['currentApplicability'][base]['current']['subject'],
+                'caseBindings': valid['caseBindings']}
+        development._check_case_bindings(current, packages, valid, view, pinned=True)
+        for field in ('actor', 'threadId'):
+            same = {**receiver, field: source[field], 'pid': 20}
+            for key in (takeover, 'a05-post-release-useful-continuation'):
+                with self.subTest(admission=key, same=field):
+                    report = assess(same, key)
+                    self.assertIn(key, report['acceptanceRequirements']['A05']['missingObligations'])
+                    self.assertIn(key, report['currentApplicability'][base]['unsupportedOutcomes'])
+            changed = copy.deepcopy(valid)
+            retain(changed['currentApplicability'][base], same)
+            with self.subTest(bindings=field), self.assertRaises(ValueError):
+                development._check_case_bindings(current, packages, changed, view, pinned=True)
+            with self.subTest(graph=field):
+                self.assertFalse(self.pinned_graph(current, changed, takeover)['valid'])
+        for key in ('a05-unprompted-need-detection', 'a05-healthy-same-task-continuation'):
+            with self.subTest(original=key):
+                self.assertIn(key, assess(source, key)['currentApplicability'][base]['derivedOutcomes'])
+
+    def test_graph_rechecks_retained_changes_after_repinning(self):
+        key = 'a05-necessary-independent-takeover'
+        base = 'v33-autonomous-continuity-live-development-01'
+
+        def retain(material):
+            row = material['contemporary']['derivedOutcomes'][0]
+            row['chain'][-1]['facts'] = {
+                'execution': {'roles': {'source': {'entry': 'cx-desktop', 'actor': 'origin'},
+                                        'executor': {'entry': 'cx-desktop', 'actor': 'receiver'}}},
+                'effect': {'continuity': {'necessaryFreshTakeoverObserved': True}}}
+            bind_derived_chain(material, row)
+
+        for subject in ('candidate', 'original'):
+            with self.subTest(subject=subject), self.history():
+                current, _, _, observe = self.derived_fixture(function_case=base, selected=key, graph_subject=subject)
+                valid = self.fixture.assess(current, self.mutate(observe, retain))
+                self.assertEqual(valid['acceptedCases'], [base], valid['caseRejections'])
+                graph = self.pinned_graph(current, valid, key)
+                self.assertTrue(graph['valid'], graph.get('error'))
+                node = next(n for n in graph['nodes'] if n['id'] == 'obligation:' + key)
+                self.assertEqual(node['properties']['state'], 'supported')
+                item = valid['currentApplicability'][base]
+                section = item['contemporary']
+                rows = section['normativeDifferences']
+                if subject == 'candidate':
+                    self.assertTrue(rows)
+                    row = next(r for r in rows if r['oldSha256'] and r['newSha256'])
+                    damaged = {
+                        'incomplete': {k: v for k, v in row.items() if k != 'pointer'},
+                        'invalid-pointer': dict(row, pointer='/bad~2escape'),
+                        'wrong-impact': dict(row, impact='contradicted'),
+                        'unknown-consequence': dict(row, affectedPointers=['/effect/other']),
+                        'duplicate-consequence': dict(row, affectedPointers=row['affectedPointers'] * 2),
+                        'empty-basis': dict(row, basis='  '),
+                        'invalid-old': dict(row, oldSha256='no'),
+                        'wrong-current': dict(row, newSha256='f' * 64),
+                        'no-change': dict(row, oldSha256=row['newSha256'])}
+                    edits = {name: dict(section, normativeDifferences=[bad if r is row else r for r in rows])
+                             for name, bad in damaged.items()}
+                    edits['duplicate'] = dict(section, normativeDifferences=[*rows, row])
+                else:
+                    self.assertEqual(rows, [])
+                    self.assertEqual(section['sourceDelta']['sha256'], digest([]))
+                    refs = {'sources': ['analysis'], 'currentConsequences': ['actual']}
+                    row = dict(refs, pointer='/delivery/version', oldSha256=digest('3.3.1'),
+                               newSha256=digest(current['delivery']['version']), affectedPointers=[],
+                               basis='Synthetic version change.', impact='current-consequence-supported')
+                    edits = {
+                        'nonempty-source': dict(section, sourceDelta=dict(section['sourceDelta'], sha256='a' * 64)),
+                        'unbound': dict(section, normativeDifferences=[refs]),
+                        'contradicted': dict(section, normativeDifferences=[dict(row, impact='contradicted')]),
+                        'extra-change': dict(section, normativeDifferences=[row])}
+                for damage, changed in edits.items():
+                    with self.subTest(damage=damage), patch.dict(item, contemporary=changed):
+                        invalid = self.pinned_graph(current, valid, key)
+                        self.assertFalse(invalid['valid'])
+                        self.assertEqual(invalid['nodes'], [])
+
     @fixtures.with_fixture_history
     def test_graph_replays_derived_handoff_facts_from_the_same_original(self):
         key = 'a05-necessary-independent-takeover'
@@ -566,6 +710,13 @@ class ContemporaryContributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             development._check_case_bindings(previous, packages, old, view, pinned=True)
         old['currentApplicability'][base]['definitionComparison']['currentVersion'] = '3.3.24'
+        # The simulated legacy declaration changed two values. Retain the
+        # corresponding current digests as a real report of that version would.
+        with self.assertRaises(ValueError):
+            development._check_case_bindings(previous, packages, old, view, pinned=True)
+        for row in old['currentApplicability'][base]['contemporary']['normativeDifferences']:
+            if row['pointer'] in ('/cycle/targetVersion', '/delivery/version'):
+                row['newSha256'] = digest('3.3.24')
         development._check_case_bindings(previous, packages, old, view, pinned=True)
         # A retained source key cannot serve as both an observation and an earlier outcome.
         crossed = copy.deepcopy(report)

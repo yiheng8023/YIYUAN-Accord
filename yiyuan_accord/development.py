@@ -1133,20 +1133,22 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
         # Older graph-only records predate the cycle and context fields.
         # Replaying a current report requires the same declaration and entry
         # as initial admission, even when no derived finding is supplied.
-        if "cycle" in contract and ("subject" in readback or "current" in item or pinned):
+        bound = "cycle" in contract and ("subject" in readback or "current" in item or pinned)
+        if bound:
             if not current_applicability_matches(contract, cases[case], item.get("current"),
                                                  readback.get("subject"), packages[cases[case]["host"]]):
                 raise ValueError("applicability differs from the current subject, entry or definition")
             selection = _entry_selection(policy, entries, surfaces.get("modeCatalog")) if case in parents else None
             if not retained_origin_matches(contract, cases[case], item, parent=case in parents, selection=selection):
-                raise ValueError("applicability differs from the original qualification or assigned roles")
+                raise ValueError("applicability differs from the original qualification, assigned roles or changes")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
             raise ValueError("invalid contemporary review")
         comparison = item.get("definitionComparison", {})
         if not isinstance(comparison, dict):
             raise ValueError("invalid applicability comparison")
-        if "contemporary" in item or comparison.get("kind") == "contemporary-original-contribution":
+        # Graph-only projections lack the binding needed to replay the changes.
+        if not bound and ("contemporary" in item or comparison.get("kind") == "contemporary-original-contribution"):
             delta = section.get("sourceDelta")
             if (not isinstance(delta, dict) or set(delta) != {"sha256", "source"}
                     or not _graph_digest(delta["sha256"]) or not _text(delta["source"])):

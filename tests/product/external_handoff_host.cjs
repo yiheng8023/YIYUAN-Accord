@@ -7,7 +7,8 @@ const logPath = process.argv[2], paged = process.argv[3] === 'policy-readonly-pa
 // A recovery reader in the other fixtures reopens its original target.
 const separate = process.argv[3] === 'independent-writers';
 const targetId = separate ? 'wire-target-' + process.pid : 'wire-target';
-const mode = separate ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
+const replacement = /^replacement-(initialize|requirements|resume)-(target|other)$/.exec(process.argv[3]);
+const mode = separate || replacement ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
     {stdio: mode === 'exited-parent' ? ['ignore', process.stdout, process.stderr] : 'ignore', windowsHide: true, detached: true});
@@ -23,6 +24,10 @@ rl.on('line', async line => {
   const request = JSON.parse(line);
   fs.appendFileSync(logPath, JSON.stringify({id: request.id ?? null, method: request.method,
     threadId: request.params?.threadId ?? null, params: request.params}) + '\n');
+  if (replacement && turn > 0 && request.method ===
+      ({initialize:'initialize', requirements:'configRequirements/read', resume:'thread/resume'})[replacement[1]]) {
+    send({method:'thread/queue/changed', params:{threadId: replacement[2] === 'target' ? targetId : 'other'}});
+  }
   if (request.method === 'initialize') {
     if (mode === 'reader-start-cancel') { fs.writeFileSync(logPath + '.reader-initializing', 'entered'); return; }
     return send({id: request.id, result: {platformFamily: 'fixture'}});
@@ -51,9 +56,7 @@ rl.on('line', async line => {
   }
   if (paged && request.method === 'thread/turns/list') {
     const rows = history(), index = Number(request.params.cursor || 0);
-    const data = rows.slice(index, index + 1).map(row => ({...row, itemsView:'full', items:[
-      ...row.items, {type:'agentMessage',text:'x'.repeat(540000)},
-    ]}));
+    const data = rows.slice(index, index + 1).map(row => ({...row, itemsView:'full'}));
     return send({id: request.id, result: {data, nextCursor:index+1<rows.length ? String(index+1) : null}});
   }
   // Change a selected output only while the receiver is reading history.
@@ -79,6 +82,10 @@ rl.on('line', async line => {
     send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
         item.type === 'text' ? {...item, text_elements: []} : item)}}});
+    // Each synthetic page is over half the frame budget. Publish its padding
+    // once as a completed item so it cannot masquerade as an unseen reply.
+    const padding = paged && {type:'reasoning',id:'padding-'+turn,summary:['x'.repeat(540000)],content:[]};
+    if (padding) send({method:'item/completed', params:{threadId:targetId, turnId, item:padding}});
     const bytes = Buffer.from(JSON.stringify({method: 'item/completed', params: {
       threadId: targetId, turnId, item: {id: 'item-' + turn, type: 'agentMessage', text: '固定协议测试：未调用模型。'}}}) + '\n');
     // Split inside the first Chinese codepoint, across separate stream writes.
@@ -87,7 +94,12 @@ rl.on('line', async line => {
     setTimeout(() => {
       process.stdout.write(bytes.subarray(split));
       const completed = {id: turnId, status: mode === 'write-interrupted' && turn === 2 ? 'interrupted' : 'completed'};
-      const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input}];
+      const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input},
+        ...(padding ? [padding] : []),
+      {type:'agentMessage', id:'item-' + turn, text:'固定协议测试：未调用模型。'}];
+    if (mode === 'received-reply-' + turn) items[1].text = 'Hold the handoff until the original is available.';
+    if (mode === 'received-id-' + turn) items[1].id = 'another-reply';
+    if (mode === 'received-effect-' + turn) items.push({type:'fileChange', id:'extra-effect', status:'completed'});
       fs.writeFileSync(historyPath, JSON.stringify([...history(), {...completed, items}]));
       if (turn === 1 && mode === 'receive-queue')
         send({method: 'thread/queue/changed', params: {threadId:targetId}});

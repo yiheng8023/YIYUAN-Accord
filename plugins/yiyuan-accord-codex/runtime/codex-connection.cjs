@@ -3,7 +3,7 @@ const {performance} = require('node:perf_hooks');
 const {createHash} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
-const {sourceBasisChanged, nativeInput} = require('./carrier-handoff.cjs');
+const {BeforeFirstMessage, sourceBasisChanged, receiverItemDigest, nativeInput} = require('./carrier-handoff.cjs');
 const DEFAULT_MESSAGE_BYTES = 1024 * 1024, DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024, MAX_PENDING = 64;
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const positive = (v, fallback) => {
@@ -92,6 +92,13 @@ function createOwnedAppServerConnection(options) {
           while (threadModels.size > maxEntries) threadModels.delete(threadModels.keys().next().value);
         }
       }
+      if (entry.opened && entry.opened === threadModels.get(entry.freshId) &&
+          !entry.opened.userTurnRequested && message.id === entry.id && message.error &&
+          canonical(message) === canonical({id: entry.id, error: {code: -32600,
+            message: `thread ${entry.freshId} is not materialized yet; thread/turns/list is unavailable before first user message`}})) {
+        entry.finish(new BeforeFirstMessage(entry.freshId));
+        return;
+      }
       entry.finish(Object.hasOwn(message, 'error') ? new Error('native RPC returned an error') : null, message.result); return;
     }
     if (text(message.method) && Object.hasOwn(message, 'id')) return deliverRequest(record);
@@ -104,6 +111,19 @@ function createOwnedAppServerConnection(options) {
     try { message = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(line)); }
     catch (_) { return fail('invalid native JSONL frame'); }
     if (!message || typeof message !== 'object' || Array.isArray(message)) return fail('invalid native JSONL message');
+    // History reads are snapshots, not activity. Keep the exact reply for
+    // the requester without displacing start, input or correction events.
+    // Errors, unsolicited frames, server calls and live idle receipts still
+    // take the ordinary journal path. Frame and per-record limits still apply.
+    const caller = pending.get(message.id);
+    if (caller?.history && Object.hasOwn(message, 'result') &&
+        Object.keys(message).every(key => ['jsonrpc', 'id', 'result'].includes(key))) {
+      if (line.length > maxJournalBytes) return fail('native JSONL frame exceeds the journal limit');
+      pending.delete(message.id);
+      caller.finish(null, frozen(message.result));
+      for (const check of [...guards]) check({message});
+      return;
+    }
     const record = append(message, line.length);
     if (record) {
       deliver(record);
@@ -140,8 +160,16 @@ function createOwnedAppServerConnection(options) {
     assertLive(); if (!text(method) || pending.size >= MAX_PENDING) throw new Error('native request is unavailable');
     const id = `accord-owned:${++nextId}`; let entry;
     const reply = bounded(deadline, 'native request', finish => {
-      entry = {method, finish, since: sequence};
+      entry = {method, finish, since: sequence,
+        history: method === 'thread/turns/list' || (method === 'thread/read' && params?.includeTurns === true)};
+      const threadId = params?.threadId, opened = threadModels.get(threadId);
+      if (method === 'thread/turns/list' && opened?.method === 'thread/start' &&
+          !opened.userTurnRequested && canonical(params) === canonical({
+            threadId, sortDirection: 'asc', itemsView: 'full', limit: 1})) {
+        Object.assign(entry, {id, freshId: threadId, opened});
+      }
       if (method === 'turn/start') {
+        if (opened) opened.userTurnRequested = true;
         const input = nativeInput({items: [{type: 'userMessage', content: params?.input}]});
         entry.start = {threadId: params?.threadId, since: sequence,
           input: input && createHash('sha256').update(input).digest('hex')};
@@ -156,6 +184,7 @@ function createOwnedAppServerConnection(options) {
       catch (error) { entry.finish(error); throw error; }
       return await reply;
     } catch (error) {
+      if (error instanceof BeforeFirstMessage && entry?.freshId === error.threadId) throw error;
       // fail() can reject several calls with the same Error. Do not mutate it.
       // This is a log locator, not proof that a write or remote effect occurred.
       const failure = new Error(error instanceof Error ? error.message : String(error), {cause: error});
@@ -323,6 +352,14 @@ function createOwnedAppServerConnection(options) {
     assertLive();
     if (opening === 'turn/start') return activeTurnGuard(threadId, boundary);
     if (!text(threadId)) throw new Error('receiver identity unavailable');
+    // Guard only the interval before our own resume request. The resume
+    // guard takes over at dispatch and accounts for its native echoes.
+    if (!terminal && (opening === 'restore-prepare' || opening === 'replacement-prepare')) {
+      // Both new controllers can receive a pause during initialization,
+      // before their owner attaches the guard. Check the selected thread
+      // from connection open and hold if that interval is no longer here.
+      return sourceGuardSince({sequence: 0}, threadId, false);
+    }
     if (!terminal) {
       const opened = threadModels.get(threadId);
       if (!opened || opened.method !== opening) throw new Error('receiver binding unavailable');
@@ -352,18 +389,44 @@ function createOwnedAppServerConnection(options) {
     const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
       r.message.result?.turn?.id === turnId);
     const since = startedTurns.get(reply).since;
+    const items = [];
+    let sawInput = false;
     // This turn must contain its own intake. A queue, role, goal or
     // settings change can precede completion without a second user item.
     for (const record of journal) {
       if (record.sequence <= since) continue;
       const {message} = record, p = message.params;
+      if (message.method === 'item/completed' && p?.threadId === threadId && p.turnId === turnId) {
+        items.push(receiverItemDigest(p.item));
+        if (p.item?.type === 'userMessage') sawInput = true;
+      }
       if (reboundThreads.get(record) === threadId) throw new Error('receiver rebound during the turn');
       if (p?.threadId !== threadId || !sourceBasisChanged(message)) continue;
       if (p.turnId === turnId && (p.item?.type === 'userMessage' ||
           message.method === 'rawResponseItem/completed' && p.item?.role === 'user')) continue;
       throw new Error('receiver changed during the turn');
     }
-    return completedTurnGuard(terminal);
+    const guard = completedTurnGuard(terminal);
+    const summary = terminal.params.turn;
+    const shown = (summary.items ?? []).map(receiverItemDigest);
+    // A terminal summary can omit earlier items. The completion stream
+    // covers the whole turn when it starts with the observed user input.
+    // Compare items, never transport chunks or the entire terminal envelope.
+    function matchesHistory(turn) {
+      if (turn?.id !== turnId || !Array.isArray(turn.items)) return false;
+      const actual = turn.items.map(receiverItemDigest);
+      function agrees(expected, full) {
+        if (full) return expected.length === actual.length && expected.every((v, i) => actual[i] === v);
+        let next = 0;
+        for (const value of actual) if (expected[next] === value) next++;
+        return next === expected.length;
+      }
+      return agrees(shown, summary.itemsView === 'full') && agrees(items, sawInput);
+    }
+    return turn => {
+      guard();
+      if (turn !== undefined && !matchesHistory(turn)) throw new Error('receiver items changed');
+    };
   }
   // A direct owner decision starts at a real completed turn. The source must
   // remain unchanged while the owner decides and until transfer finishes.
@@ -402,6 +465,7 @@ function createOwnedAppServerConnection(options) {
       if (watchBudget && threadModels.get(threadId) !== model) {
         throw new Error('source model binding changed during forecast');
       }
+      if (!journal.length && cursor === sequence) return;
       if (!journal.length || journal[0].sequence > cursor + 1) {
         throw new Error('source event history expired during owner decision');
       }
@@ -673,9 +737,9 @@ function createOwnedAppServerWebSocketConnection(options) {
   socket.addEventListener('close', onClose);
   socket.addEventListener('error', onError);
   function liveGuard(check) {
-    return () => {
+    return (...args) => {
       if (!released && socket.readyState !== 1) stop('native WebSocket is not open');
-      check();
+      check(...args);
     };
   }
   return frozen({...connection,

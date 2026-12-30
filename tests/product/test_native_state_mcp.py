@@ -1737,6 +1737,14 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         old_state = None
         if reader_mode:
             old_state = self.execution_state(old)
+            if reader_mode == 'start-cancel':
+                # The original controller checks the empty receiver before intake.
+                # Both peers append to the same log and reuse request IDs.
+                self.assertEqual(process.returncode, 0)
+                self.assertTrue(old['nativeClosed']['closed'])
+                intake_wire = self.execution_wire()
+                self.assertEqual(intake_wire[-1]['method'], 'turn/start')
+                self.assertEqual(sum(row['method']=='turn/start' for row in intake_wire), 1)
             if reader_mode in ('old-connection', 'prior-connection'):
                 connection = old_state['connection'] if reader_mode=='old-connection' else old_state['priorNative']['connection']
                 self.env['ACCORD_TEST_READER_CONNECTION_ID'] = connection['connectionId']
@@ -1830,12 +1838,17 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.assertTrue(marker.exists())
-            stopped = fresh('cancel', operationId=operation_id, reason='Cancel recovery reader initialization')['structuredContent']
+            cancelled = fresh('cancel', operationId=operation_id, reason='Cancel recovery reader initialization')
+            self.assert_mcp_success(cancelled)
+            stopped = cancelled['structuredContent']
+            self.assertEqual(stopped['phase'], 'cancelled-held')
             self.assertEqual(stopped['writer'], original_writer)
             self.assertFalse(stopped['busy'])
             self.assertEqual(stopped['failure'], 'reconciliation-cancelled')
             self.assertIsNone(stopped['reviewRequest'])
-            self.assertTrue(stopped['targetRecoveryResource']['process']['closed'])
+            self.assertIsNone(stopped['pendingEffect'])
+            assert_fields(self, stopped['targetRecoveryResource']['process'], {
+                'closed': True, 'exitObserved': True, 'closeObserved': True, 'recoveryRequired': False})
             self.assertEqual(stopped['targetRecoveryResource']['state'], 'unverified')
             prior = stopped['targetRecoveryResource']['startupFailure']
             self.assertIn('code', prior)
@@ -1845,11 +1858,15 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertNotEqual(prior['request']['connectionId'], old_state['connection']['connectionId'])
             persisted = next(p for p in self.state.rglob('status.json')
                              if json.loads(p.read_text())['operationId'] == operation_id)
-            self.assertEqual(json.loads(persisted.read_text())['targetRecoveryResource'],
-                             stopped['targetRecoveryResource'])
+            assert_fields(self, read_fixture_json(persisted), {key: stopped[key] for key in (
+                'phase', 'writer', 'busy', 'failure', 'reviewRequest', 'pendingEffect', 'targetRecoveryResource')})
             wire = self.execution_wire()
-            self.assertFalse(any(row['method']=='thread/read' for row in wire))
+            self.assertEqual(wire[:len(intake_wire)], intake_wire)
+            reader_wire = wire[len(intake_wire):]
+            self.assertEqual([row['method'] for row in reader_wire], ['initialize'])
+            self.assertEqual(reader_wire[0]['id'], prior['request']['requestId'])
             self.assertEqual(sum(row['method']=='turn/start' for row in wire), before_turns)
+            self.assertFalse((self.work/'review.json').exists())
             return
         waiting = self.execution_until(fresh, operation_id, lambda x: x['reviewRequest'] is not None or
             x['phase'] in ('held', 'cancelled-held') and not x['busy'], timeout=phase_timeout)

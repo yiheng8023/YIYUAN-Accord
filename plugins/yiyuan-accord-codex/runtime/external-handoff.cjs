@@ -11,7 +11,7 @@ const {spawn, spawnSync} = require('node:child_process');
 const {EventEmitter} = require('node:events');
 const {StringDecoder} = require('node:string_decoder');
 const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
-const {readRecoveryThread} = require('./carrier-handoff.cjs');
+const {readRecoveryThread, receiverHistoryDigest, receiverItemDigest} = require('./carrier-handoff.cjs');
 const {workspaceWriteResumeParams} = require('./carrier-recorder.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -95,9 +95,23 @@ function createExternalHandoff(options) {
           const expected = receivedTurns[index];
           if (turn?.id !== expected.turnId || turn.status !== 'completed' ||
               (turn.itemsView !== undefined && turn.itemsView !== 'full') || !Array.isArray(turn.items)) return false;
-          const inputs = turn.items.filter(item => item?.type === 'userMessage');
-          return inputs.length === 1 && inputs[0].id === expected.itemId &&
-            inputDigest(inputs[0].content) === expected.inputSha256;
+        const inputs = turn.items.filter(item => item?.type === 'userMessage');
+        if (inputs.length !== 1 || inputs[0].id !== expected.itemId ||
+            inputDigest(inputs[0].content) !== expected.inputSha256) return false;
+        // Compare completed native items with the actual reply and effects
+        // reviewed by the source, including the first read after the turn.
+        const reply = turn.items.filter(item => item?.type === 'agentMessage')
+          .map(item => item.text).join('\n');
+        if (digest(reply) !== expected.output || turn.items.length !== expected.items.length) return false;
+        if (!turn.items.every((item, i) => {
+          const event = expected.items[i];
+          return item?.type === event.itemType && (event.itemId == null || item.id === event.itemId) &&
+            (event.itemSha256 == null || receiverItemDigest(item) === event.itemSha256);
+        })) return false;
+        const observed = receiverHistoryDigest([turn]);
+        if (expected.history && expected.history !== observed) return false;
+        expected.history = observed;
+        return true;
         })) reject('TARGET_BASIS_CHANGED');
     checkReceiver();
   }
@@ -171,7 +185,8 @@ function createExternalHandoff(options) {
       options.checkReviewedOutputs?.();
       sentRef = copy(ref); record({pendingEffect: {...intent, requestRef: sentRef},
         ...(method === 'turn/start' ? {turnStarts: state.turnStarts + 1} : {})});
-      if (method === 'turn/start') receiver = null;
+        // The resumed-thread guard takes over from this exact native dispatch.
+        if (method === 'turn/start' || method === 'thread/resume') receiver = null;
     } : undefined), deadline));
     if (intent) {
       if (!sentRef) reject('NATIVE_REQUEST_REFERENCE_MISSING');
@@ -270,7 +285,7 @@ function createExternalHandoff(options) {
     else if (supplementBinding) observation.supplementBinding = {...supplementBinding, receipt};
     else if (continuation) observation.intakeContinuation = {...continuation, receipt};
     if (purpose === 'post-release') observation.receipt = receipt;
-    receivedTurns.push(receipt);
+    receivedTurns.push({...receipt, output: digest(result.output), items: result.events});
     protectReceiver(terminal);
     activeTurn = null;
     if (supplementBinding) {
@@ -352,9 +367,14 @@ function createExternalHandoff(options) {
     record({priorNative: {connection: priorConnection, closure: closed, intakeReceipt: state.lastNativeReceipt}, pendingEffect: null,
       verification: {...state.verification, writePrepare: evidenceRef}});
     live(); // Preserve the old closure; do not spawn its replacement after cancellation.
-    receiver = null; native = null; closePromise = null;
+    receiver = null;
+    // Closing the old peer can outlive a source revision or pause. Keep
+    // its closure available until the replacement is still warranted.
+    await guard('before-replacement');
+    native = null; closePromise = null;
     await startNative();
     if (native.hostVersion !== priorConnection.hostVersion || native.connectionId === priorConnection.connectionId) reject('NATIVE_REPLACEMENT_MISMATCH');
+    protectReceiver(null, 'replacement-prepare');
     const requirements = await request('configRequirements/read', {});
     if (!requirements || !Object.hasOwn(requirements, 'requirements') ||
         requirements.requirements !== null && (typeof requirements.requirements !== 'object' || Array.isArray(requirements.requirements))) reject('NATIVE_REQUIREMENTS_UNAVAILABLE');
@@ -611,8 +631,9 @@ async function createOwnedNativeRunner(options) {
       if (frame.method !== 'item/completed') continue;
       const p = frame.params, item = p?.item;
       if (!text(p?.threadId) || !text(p?.turnId) || !item) continue;
-      events.push({method: frame.method, threadId: p.threadId, turnId: p.turnId, itemType: item.type,
-        ...(item.type === 'userMessage' ? {itemId: text(item.id) ? item.id : null, inputSha256: inputDigest(item.content)} : {})});
+      events.push({method: frame.method, threadId: p.threadId, turnId: p.turnId,
+        itemType: item.type, itemId: text(item.id) ? item.id : null, itemSha256: receiverItemDigest(item),
+        ...(item.type === 'userMessage' ? {inputSha256: inputDigest(item.content)} : {})});
       if (events.length > 4096) { collectorFailure = 'NATIVE_EVIDENCE_LIMIT'; return; }
       if (item.type === 'agentMessage' && typeof item.text === 'string') {
         outputBytes += Buffer.byteLength(item.text);

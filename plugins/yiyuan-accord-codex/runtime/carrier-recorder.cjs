@@ -2195,6 +2195,19 @@ function openCarrierRecorder(options) {
       // Reconstructing a row without the original owner must never turn a
       // guarded handoff into one that can be settled by an ordinary reader.
       const prior = parseState(transfer.state_json);
+      // Once the source is fixed, neither a later write nor recovery can
+      // silently fall back to the older, unpinned observation format.
+      for (const key of ['sourceTipDigest', 'sourceHistoryDigest']) {
+        if (Object.hasOwn(prior, key) && prior[key] !== normalized[key]) {
+          reject('CAS_CONFLICT', 'the reviewed source history changed');
+        }
+      }
+      const before = prior.receiverHistory, after = normalized.receiverHistory;
+      if (before && !isDeepStrictEqual(before, after) &&
+          (!Number.isSafeInteger(after?.length) || after.length !== before.length + 1 ||
+           typeof after.digest !== 'string' || !/^[a-f0-9]{64}$/.test(after.digest))) {
+        reject('CAS_CONFLICT', 'receiver history can only extend by one reviewed turn');
+      }
       if (!isDeepStrictEqual(prior.ownerDecision, normalized.ownerDecision) ||
           (prior.ownerDecision && (['kind', 'source', 'connection', 'plan', 'authorityRef', 'stateRef']
             .some(key => !isDeepStrictEqual(prior[key], normalized[key])) ||

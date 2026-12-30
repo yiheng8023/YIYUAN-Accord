@@ -69,23 +69,41 @@ async function scenario(mode, recorder) {
   }
   let receipt, releases = 0, resumes = 0, guardCalls = 0;
   const sourceTurns = [{id:ownerDecision.turnId,status:'completed',items:[]}];
+  const earlier = /^(?:paged-)?earlier-(reconcile|release)$/.exec(mode)?.[1];
+  if (earlier) sourceTurns.unshift({id:'initial',status:'completed',items:[
+    {type:'userMessage',content:[{type:'text',text:'Hold this draft. I choose who receives it.'}]}]});
   const paged = mode.startsWith('paged-');
-  let sourcePages = 0, targetPages = 0;
+  const tipFault = /^(?:paged-)?tip-read-(prepare|quiesced|target-created)$/.exec(mode)?.[1];
+  const startFault = mode==='tip-start-unknown' ? 'NATIVE_EFFECT_UNKNOWN' :
+    mode==='tip-start-malformed' ? 'INVALID_NATIVE_RECEIPT' : null;
+  let sourcePages = 0, targetPages = 0, tipReads = 0, starts = 0, requests = 0;
   const native = (id, includeTurns) => ({id, ephemeral:false, status:{type:'idle'},
-    ...(paged ? {historyMode:'paginated'} : {}),
+    ...(paged ? {historyMode:'paginated',turns:[]} : {}),
     ...(includeTurns ? {turns:structuredClone(id==='target'?turns:sourceTurns)} : {})});
-  const transport = {...binding, paginatedHistory:paged, async request(method, params) {
+  const transport = {...binding, paginatedHistory:paged,
+    ...(tipFault || startFault || earlier || mode==='tip-pinned' ? {receiverGuard(){return ()=>{}}} : {}),
+    async request(method, params) {
+    requests++;
+    if (tipFault && params.threadId==='source' &&
+        (paged ? method==='thread/turns/list' : method==='thread/read' && params.includeTurns) &&
+        ['prepare','quiesced','target-created'][tipReads++]===tipFault) throw Error('source tip unavailable');
     if (paged && method==='thread/turns/list') {
       const target = params.threadId==='target';
       const index = Number(params.cursor||0);
       if (target) targetPages++; else sourcePages++;
       const rows=target?turns:sourceTurns;
-      const data=rows.slice(index,index+1).map(t=>({items:[],itemsView:'full',...structuredClone(t)}));
+        const ordered=params.sortDirection==='desc'?[...rows].reverse():rows;
+      const data=ordered.slice(index,index+1).map(t=>({items:[],itemsView:'full',...structuredClone(t)}));
       if (mode==='paged-changed' && targetPages===3) data[0].items[0].content[0].text='late edit';
       return {data,nextCursor:index+1<rows.length?String(index+1):null};
     }
     if (paged && method==='thread/read') assert(!params.includeTurns);
-    if (method==='thread/start') return {thread:native('target')};
+    if (method==='thread/start') {
+      starts++;
+      if (mode==='tip-start-unknown') throw Error('start ack lost');
+      if (mode==='tip-start-malformed') return {};
+      return {thread:native('target')};
+    }
     if (method==='thread/read') return {thread:native(params.threadId,params.includeTurns)};
     if (method==='thread/resume') { resumes++; return {thread:native(params.threadId)}; }
     const requestId = 'request-' + method + '-' + sent.length;
@@ -121,16 +139,35 @@ async function scenario(mode, recorder) {
       nativeStatus:mode==='not-loaded'?'notLoaded':mode==='confirmed'?'unsubscribed':'notSubscribed',
       ...(mode==='no-pending' ? {pendingInputSha256:null} : mode===stage ? {} : {pendingInputSha256})};
   };
-  if (mode==='paged-failed' || mode==='failed-before-transfer' || mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
+  if (tipFault || startFault || mode==='paged-failed' || mode==='failed-before-transfer' ||
+      mode==='failed-source-missing' || pause?.[2]==='failed-source-reconciled') {
     await assert.rejects(core.handoff(plan, {transport,recorder:initial,
       verify:(stage,facts)=>({...verify(stage,facts),decision:stage==='accepted'?'hold':'allow'})},completedSource),
-      {code:'VERIFICATION_DENIED'});
+      {code:tipFault?'NATIVE_READ_FAILED':startFault || 'VERIFICATION_DENIED'});
     const before = read();
     const resolve = sha => core.reconcileFailedTransfer({...refs,transferId,deadlineMs,
       expectedRevision:before.revision,expectedLease:before.lease}, {transport,recorder,completedSource,
       verify:(stage,facts)=>({...verify(stage,facts),pendingInputSha256:sha,pendingEffectsReconciled:true,
         priorAttemptEvidenceRef:'quiesced',effectsEvidenceRef:'no-write',sourceRecoveryEvidenceRef:'retained',
-        targetEvidenceRef:'intake-only'})});
+        targetEvidenceRef:tipFault?'no-target-start':'intake-only'})});
+    if (startFault || tipFault) {
+      assert.equal(before.state.target,null);
+      assert.equal(before.state.writer,'source');
+      assert.equal(recorder.readScope(refs.scopeRef).activeTransferId,transferId);
+      assert.equal(starts,startFault?1:0);
+      assert.deepEqual(sent,[]);
+      if (startFault) {
+        if (mode==='tip-start-malformed') assert.equal(before.state.pendingEffect,null);
+        else assert.equal(before.state.pendingEffect.method,'thread/start');
+        await assert.rejects(resolve(pendingInputSha256),{code:'FAILED_TRANSFER_UNRESOLVED'});
+        assert.deepEqual(read(),before);
+        assert.equal(recorder.readScope(refs.scopeRef).activeTransferId,transferId);
+        assert.equal(starts,1);
+        return;
+      }
+      assert.equal(before.state.failure.stage,tipFault+':source-tip');
+      assert.equal(before.state.pendingEffect,null);
+    }
     if (mode==='failed-source-missing') {
       sourceTurns.length=0;
       await assert.rejects(resolve(pendingInputSha256),{code:'RECOVERY_NATIVE_MISMATCH'});
@@ -141,10 +178,18 @@ async function scenario(mode, recorder) {
     assert.deepEqual(read(),before);
     if (pause) return expectHeld(()=>resolve(pendingInputSha256),0,[plan.handoffText]);
     const resolved = await resolve(pendingInputSha256);
-    if (paged) assert(sourcePages>=4 && targetPages>=4);
+    if (paged) assert(sourcePages>=4 && (tipFault ? targetPages===0 : targetPages>=4));
     assert.equal(read().settled,true);
     assert.equal(read().state.writer,'source');
     assert.equal(releases,0);
+    if (tipFault) {
+      assert.equal(resolved.status,'failed-transfer-reconciled');
+      assert.equal(recorder.readScope(refs.scopeRef).activeTransferId,null);
+      assert.equal(recorder.readScope(refs.scopeRef).writerThreadId,'source');
+      assert.equal(starts,0);
+      assert.deepEqual(sent,[]);
+      return;
+    }
     assert.deepEqual(sent,[plan.handoffText]);
     const restoreSource = sha => restoreCodexSourceSession({scopeRef:refs.scopeRef,recorder,
       connection:{transport:{...transport,connectionId:'new-source-owner'},
@@ -186,10 +231,21 @@ async function scenario(mode, recorder) {
   const recovery = {transport,recorder,verify,
     ...(mode==='no-guard' ? {} : {completedSource:mode==='foreign-owner'
       ? {...completedSource,ownerDecision:{...ownerDecision,turnId:'other'}} : completedSource})};
-  const reconcile = () => core.reconcileContinuation({...refs,transferId,deadlineMs,receipt},recovery);
+  const reconcile = snapshot => core.reconcileContinuation({...refs,transferId,deadlineMs,receipt},
+    snapshot ? {...recovery,recorder:{read:()=>snapshot,compareAndSet(){assert.fail('unexpected write')}}} : recovery);
   if (['no-guard','foreign-owner','continuation-reconcile'].includes(mode)) {
     await assert.rejects(reconcile, err => ['OWNER_BASIS_CHANGED','VERIFICATION_DENIED'].includes(err.code));
     assert.deepEqual(read(),first);
+    return;
+  }
+  function changeFirstInstruction() {
+    sourceTurns[0].items[0].content[0].text='Only correct the time. Do not send yet.';
+  }
+  if (earlier==='reconcile') {
+    changeFirstInstruction();
+    await assert.rejects(reconcile,{code:'RECOVERY_NATIVE_MISMATCH'});
+    assert.deepEqual(read(),first);
+    assert.equal(releases,0);
     return;
   }
   if (mode==='paged-changed') {
@@ -205,13 +261,68 @@ async function scenario(mode, recorder) {
     return;
   }
   if (pause?.[2]==='continuation-reconciled') return expectHeld(reconcile,0,expected);
-  if (receipt) await reconcile();
+  if (receipt) {
+    if (mode==='tip-pinned') {
+      for (const key of ['sourceTipDigest','sourceHistoryDigest','receiverHistory']) {
+        assert(Object.hasOwn(first.state,key));
+        for (const remove of [false,true]) {
+          const damaged = structuredClone(first.state);
+          if (remove) delete damaged[key];
+          else if (key==='receiverHistory') damaged[key].digest='0'.repeat(64);
+          else damaged[key]='0'.repeat(64);
+          assert.throws(()=>recorder.compareAndSet(transferId,first.revision,damaged,first.lease),
+            {code:'CAS_CONFLICT'});
+          assert.deepEqual(read(),first);
+        }
+      }
+      const damaged = structuredClone(first), before = requests;
+      damaged.state.sourceTipDigest = null;
+      await assert.rejects(reconcile(damaged),{code:'RECOVERY_EVIDENCE_CONFLICT'});
+      assert.equal(requests,before);
+      assert.deepEqual(read(),first);
+    }
+    const result = await reconcile();
+    const saved = read(), before = requests;
+    assert.equal(result.status,'continuation-reconciled');
+    assert.match(saved.state.reconciliation.sourceTipDigest,/^[a-f0-9]{64}$/);
+    assert.deepEqual(await reconcile(),{...result,status:'already-reconciled',currentNativeStateChecked:false});
+    if (mode==='double-loss' || mode==='tip-pinned') {
+      const pinned = mode==='tip-pinned';
+      assert.equal(Object.hasOwn(saved.state,'sourceTipDigest'),pinned);
+      const replay = digest => {
+        const copy = structuredClone(saved);
+        if (digest===undefined) delete copy.state.reconciliation.sourceTipDigest;
+        else copy.state.reconciliation.sourceTipDigest=digest;
+        return reconcile(copy);
+      };
+      for (const digest of [null,'invalid',['0'.repeat(64)]])
+        await assert.rejects(replay(digest),{code:'RECOVERY_EVIDENCE_CONFLICT'});
+      if (pinned) {
+        for (const alt of [undefined, null, '0'.repeat(64)]) {
+          const copy = structuredClone(saved);
+          if (alt===undefined) delete copy.state.reconciliation.sourceHistoryDigest;
+          else copy.state.reconciliation.sourceHistoryDigest=alt;
+          await assert.rejects(reconcile(copy),{code:'RECOVERY_EVIDENCE_CONFLICT'});
+        }
+        await assert.rejects(replay('0'.repeat(64)),{code:'RECOVERY_EVIDENCE_CONFLICT'});
+        await assert.rejects(replay(),{code:'RECOVERY_EVIDENCE_CONFLICT'});
+      } else assert.equal((await replay()).status,'already-reconciled');
+    }
+    assert.equal(requests,before);
+    assert.deepEqual(read(),saved);
+  }
   const finish = () => {
     const {revision,lease,state} = read();
     return core.finalizeReconciledHandoff({...refs,transferId,deadlineMs,
       expectedRevision:revision,expectedLease:lease,receiptDigest:state.reconciliation?.receiptDigest??null,
       releaseKind:recovery.transport===transport?'native-unsubscribe':'prior-controller-closed'},recovery);
   };
+  if (earlier==='release') {
+    changeFirstInstruction();
+    await assert.rejects(finish,{code:'FINALIZATION_NATIVE_MISMATCH'});
+    assert.equal(releases,0);
+    return;
+  }
   if (mode==='source-interrupted' || mode==='source-duplicated') {
     if (mode==='source-interrupted') sourceTurns[0].status='interrupted';
     else sourceTurns.push({...sourceTurns[0]});

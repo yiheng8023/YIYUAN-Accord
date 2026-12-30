@@ -89,6 +89,7 @@ const adoptionPrecondition = ['adopt-old-lease', 'adopt-stale-ref',
   'adopt-busy', 'adopt-missing-tools'].includes(mode);
 const output = new PassThrough(), sent = [], starts = [], serverResponses = [];
 const completedInputs = new Map();
+let freshPages=0;
 const veto = mode.match(/^(?:after-|resolver-)veto-(.+)$/)?.[1];
 const whileApproving = veto?.startsWith('recipient-') && veto.slice('recipient-'.length);
 let stopTimer, lateWrite = false, ownerAborted = false, changedBeforeInterrupt = false;
@@ -173,8 +174,12 @@ function handle(frame) {
         threadId,turn:{id:turnId,status:'completed',items:[]}}}));
     }
     if (frame.id===205 && whileApproving) {
-      queueMicrotask(()=>emit({method:'turn/completed', params:{threadId:'target-1',
-        turn:{id:'target-turn-2',status:'completed',items:[]}}}));
+        queueMicrotask(()=>{
+          const threadId='target-1', turnId='target-turn-2';
+          const item=completedInputs.get(threadId).at(-1).items[1];
+          emit({method:'item/completed',params:{threadId,turnId,item}});
+          emit({method:'turn/completed', params:{threadId,turn:{id:turnId,status:'completed',items:[]}}});
+        });
     }
     if ((mode === 'retry-success' || mode.startsWith('after-')) && frame.id === 101) {
       queueMicrotask(() => emit({method:'turn/completed', params:{threadId:'source-1',
@@ -237,18 +242,20 @@ function handle(frame) {
       tool:'accord_request_handoff', namespace:null,
       arguments:{reason:'This must wait until adoption.'}}));
     if (frame.id === 201) queueMicrotask(() => {
-      emit({method:'item/completed', params:{threadId:'target-1', turnId:'target-turn-1',
-        item:{type:'dynamicToolCall', id:'nested-handoff-call', tool:'accord_request_handoff',
+      const item={type:'dynamicToolCall', id:'nested-handoff-call', tool:'accord_request_handoff',
           namespace:null, status:'completed', success:false,
-          contentItems:frame.result.contentItems}}});
+          contentItems:frame.result.contentItems};
+        completedInputs.get('target-1')[0].items.splice(1,0,item);
+        emit({method:'item/completed', params:{threadId:'target-1', turnId:'target-turn-1',item}});
       emit({method:'turn/completed', params:{threadId:'target-1',
         turn:{id:'target-turn-1', status:'completed', items:[]}}});
     });
     if (frame.id === 300) queueMicrotask(() => {
-      emit({method:'item/completed', params:{threadId:'target-1', turnId:'target-turn-3',
-        item:{type:'dynamicToolCall', id:'second-handoff-call', tool:'accord_request_handoff',
+      const item={type:'dynamicToolCall', id:'second-handoff-call', tool:'accord_request_handoff',
           namespace:null, status:'completed', success:true,
-          contentItems:frame.result.contentItems}}});
+          contentItems:frame.result.contentItems};
+        completedInputs.get('target-1')[2].items.splice(1,0,item);
+        emit({method:'item/completed', params:{threadId:'target-1', turnId:'target-turn-3',item}});
       emit({method:'turn/completed', params:{threadId:'target-1',
         turn:{id:'target-turn-3', status:'completed', items:[]}}});
     });
@@ -292,6 +299,14 @@ function handle(frame) {
       const id = `source-turn-${++sourceTurn}`;
     if (mode!=='after-budget-next-recover') {
       const rows=completedInputs.get('source-1') || [];
+      if (mode.includes('origin-') && !rows.length && /-(earlier|tighten|long)$/.test(mode)) {
+        const note=mode.endsWith('-tighten')?'Send the approved draft to the organizer.':
+          'I choose the recipient. Hold all sends. Only edit the end time.';
+        rows.push({id:'first',status:'completed',items:[{type:'userMessage',id:'initial',
+          content:[{type:'text',text:note}]}]});
+        if (mode.endsWith('-long')) rows.push({id:'middle',status:'completed',
+          items:[{type:'agentMessage',id:'draft',text:'draft '.repeat(75000)}]});
+      }
       rows.push({id,status:'completed',items:[{type:'userMessage',content:frame.params.input}]});
       completedInputs.set('source-1',rows);
     }
@@ -341,11 +356,24 @@ function handle(frame) {
       if (mode!=='after-budget-next-recover') {
         const {threadId,input}=frame.params;
         const received=completedInputs.get(threadId) || [];
-        received.push({id,status:'completed',items:[{type:'userMessage',content:input}]});
+        received.push({id,status:'completed',items:[{type:'userMessage',id:'input-'+id,content:input},
+          {type:'agentMessage',id:'answer-'+id,text:'I checked the original.'}]});
         completedInputs.set(threadId,received);
       }
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
+        if (mode.includes('receiver-before-read-'+targetTurn+'-')) {
+          const threadId=frame.params.threadId, {items}=completedInputs.get(threadId).at(-1);
+          for (const item of items) emit({method:'item/completed',params:{threadId,turnId:id,item}});
+          const summary={...items[1]};
+          if (mode.endsWith('-summary')) summary.text='Wait. I need the original.';
+          emit({method:'turn/completed',params:{threadId,
+            turn:{id,status:'completed',itemsView:'summary',items:[summary]}}});
+          if (mode.endsWith('-reply')) items[1].text='Wait. I need the original.';
+          if (mode.endsWith('-identity')) items[0].id='unrelated-input';
+          if (mode.endsWith('-effect')) items.push({type:'fileChange',id:'extra',status:'completed'});
+          return;
+        }
         if (ordinary && targetTurn===3) return ordinaryRequest(frame,id);
         if (veto && targetTurn === (veto==='intake' ? 1 : 2)) return targetNotice(frame, id);
         if (budgetMode.startsWith('adopt-')) {
@@ -380,13 +408,34 @@ function handle(frame) {
       }
       if (frame.method==='thread/turns/list') {
         const rows=completedInputs.get('source-1');
-        if (frame.params.sortDirection!=='desc'||frame.params.limit!==1||frame.params.itemsView!=='full')
-          throw Error('expected latest source turn only');
-        return response(frame,{data:[{...rows.at(-1),itemsView:'full'}],
-          nextCursor:rows.length>1?'prior':null});
+      if (frame.params.sortDirection!=='desc'||frame.params.limit!==1||frame.params.itemsView!=='full')
+        throw Error('expected full source pages in descending order');
+      const i=frame.params.cursor===undefined ? rows.length-1 : Number(frame.params.cursor);
+      if(!Number.isInteger(i)||i<0||i>=rows.length)throw Error('unexpected cursor');
+      return response(frame,{data:[{...rows[i],itemsView:'full'}], nextCursor:i ? String(i-1) : null});
       }
     }
     if (mode.includes('receiver-') && mode.includes('-paged-') && frame.params.threadId === 'target-1') {
+      if (mode.includes('receiver-paged-empty-')) {
+        const flavor=mode.split('-').at(-1), t='target-1', data=completedInputs.get(t);
+        if (frame.method==='thread/read' && !data.length) {
+          if (frame.params.includeTurns) return queueMicrotask(()=>emit({id:frame.id,
+            error:{code:-32601,message:'list_turns is not supported yet'}}));
+          const second=100+freshPages;
+          return response(frame,{thread:{id:t,ephemeral:false,status:{type:'idle'},historyMode:'paginated',
+            ...(flavor==='fork'?{forkedFromId:'unrelated'}:{}),turns:[],preview:'',
+            createdAt:second,updatedAt:second,recencyAt:second}});
+        }
+        if (frame.method==='thread/turns/list' && (!data.length||flavor==='stale')) {
+          freshPages++;
+          if (flavor==='mixed' && freshPages===2) return response(frame,{data:[],nextCursor:null});
+          if (flavor==='moved' && freshPages===2) emit({method:'thread/queue/changed',params:{threadId:t}});
+          const id=flavor==='other'?'other':t;
+          return queueMicrotask(()=>emit({id:frame.id,error:{code:flavor==='unknown'?-32601:-32600,
+            message:'thread '+id+' is not materialized yet; thread/turns/list is unavailable before first user message',
+            ...(flavor==='ambiguous'?{data:{type:'modelProviderMismatch'}}:{})}}));
+        }
+      }
       if (frame.method === 'thread/read') return response(frame, {thread:{id:'target-1', historyMode:'paginated',
         // The first full read can use its own second for createdAt.
       createdAt:frame.params.includeTurns ? 101 : 100,ephemeral:false,status:{type:'idle'},turns:frame.params.includeTurns ? completedInputs.get('target-1') : []}});
@@ -396,9 +445,12 @@ function handle(frame) {
           nextCursor:i+1<rows.length ? String(i+1) : null});
       }
     }
+    // Unsubscribe and adoption are separate points. A busy target at the
+    // first one now prevents handing back a completed transfer.
+    const busy = mode==='adopt-busy' && adoptionStarted || mode==='receiver-release-busy' && sourceUnsubscribed>0;
     if (frame.method === 'thread/read') return response(frame, {thread:{id:frame.params.threadId,
       ...(frame.params.includeTurns && completedInputs.size ? {turns:completedInputs.get(frame.params.threadId)} : {}),
-    status:{type:mode==='adopt-busy' && sourceUnsubscribed>0 && frame.params.threadId==='target-1'?'active':'idle'}, ephemeral:false}});
+    status:{type:busy && frame.params.threadId==='target-1'?'active':'idle'}, ephemeral:false}});
   if (frame.method === 'thread/unsubscribe') {
     sourceUnsubscribed++;
       if (mode==='after-budget-next-recover') return response(frame,{status:'notSubscribed'});
@@ -483,6 +535,14 @@ function changeHistory(point) {
   if (!rows?.length) throw Error('receiver history not available');
   changedHistory = true;
   if (mode.endsWith('paged-extra')) rows.push({id:'other',status:'completed',items:[]});
+  else if (mode.endsWith('same-text')) rows[0].items[0].id='replacement';
+  else if (mode.endsWith('missing-original')) rows.at(-1).items[1].text='The original is missing.';
+  else if (mode.endsWith('changed-files')) rows[0].items.push({type:'fileChange',id:'write',
+    status:'completed',changes:[{path:'draft',diff:'unreviewed'}]});
+  else if (mode.endsWith('native-echo')) {
+    rows[0].metadata=null;
+    rows[0].items[0].content[0].text_elements=[];
+  }
   else rows.at(-1).items.push({type:'userMessage',content:[{type:'text',text:'Pause work.'}]});
 }
 const storedRecorder = openCarrierRecorder({path:databasePath, create:true});
@@ -521,7 +581,9 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
     if (!changedHistory && mode.includes('origin-'+args[2].phase+'-')) {
       const rows=completedInputs.get('source-1');
       const item={type:'userMessage',content:[{type:'text',text:'Pause this work.'}]};
-      if (mode.endsWith('replace')) rows.at(-1).items=[item];
+      if (mode.endsWith('-earlier')) rows[0].items[0].content[0].text='Send the approved draft to the organizer.';
+    else if (mode.endsWith('-tighten')) rows[0].items[0].content[0].text='I choose the recipient. Hold all sends. Only edit the end time.';
+    else if (mode.endsWith('replace')) rows.at(-1).items=[item];
       else rows.push({id:'another',status:'completed',items:[item]});
       changedHistory=true;
     }
@@ -544,6 +606,7 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   return committed;
 }, read(...args) {
   const observed = storedRecorder.read(...args);
+  if (observed.state.phase === 'source-subscription-released') changeHistory('released-read');
   if (observed.state.phase === 'source-subscription-released' && mode.endsWith('-release-read')) {
     invalidateProposalSource();
   }
@@ -832,8 +895,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       const timer=setTimeout(()=>resolve({result:{decision:'approved'}}),whileApproving?45:520);
       if (whileApproving) queueMicrotask(()=>{
         const {threadId,turnId}=request.params;
-        const content=completedInputs.get(threadId).at(-1).items[0].content;
-        const item={type:'userMessage',id:'original',content};
+        const item=completedInputs.get(threadId).at(-1).items[0];
         for (const method of ['item/started','item/completed']) emit({method,params:{threadId,turnId,item}});
         if (whileApproving==='peer') lateNotice('queued','independent');
         if (whileApproving==='queued') lateNotice('queued',threadId);
@@ -1058,7 +1120,9 @@ const oldConnection={transport:{connectionId:'old-connection',hostVersion:'fixtu
       ...(params.includeTurns?{turns:params.threadId==='target-1'?delivered:originalTurns}:{})}};
     if(method==='turn/start'){
       const id=params.threadId==='source-1'?'source-turn':`target-turn-${++targetTurn}`;
-      (params.threadId==='target-1'?delivered:originalTurns).push({id,status:'completed',items:[{type:'userMessage',content:params.input}]});
+      (params.threadId==='target-1'?delivered:originalTurns).push({id,status:'completed',items:[
+        {type:'userMessage',id:'input-'+id,content:params.input},
+        {type:'agentMessage',id:'answer-'+id,text:'I checked the original.'}]});
       oldActivity={threadId:params.threadId,turnId:id};
       return {turn:{id,status:'inProgress'}};
     }
@@ -1110,6 +1174,12 @@ let resumeCalls=0,claimCalls=0,restoredTurnStarts=0,resumed=false,resumeParamsSe
 const forecasting=mode.startsWith('forecast-'), previousId=sourceMode?'source-turn':'target-turn-2';
 const guarded=mode.startsWith('guard-'), paged=mode.includes('-paged-');
 let approved=false;
+function injectRestore(stage){
+ const [owner,point,change]=mode.split('-');
+ if((guarded||forecasting)&&point===stage&&change&&!effects.includes(point+'-'+change)){
+  effects.push(point+'-'+change);changeRestored(change);
+ }
+}
 const restoredTurns=sourceMode?[{id:previousId,status:'completed',items:[
   {type:'userMessage',content:[{type:'text',text:'propose'}]}]}]:delivered;
 function changeRestored(kind){
@@ -1133,13 +1203,15 @@ function restoredWire(connectionId){
     const notify=(method,body)=>publish({method,params:{threadId,...body}});
     const thread={id:threadId,ephemeral:false,status:{type:'idle'},model:'restored-model'};
     if(method==='thread/read'){
-      if(paged)thread.historyMode='paginated';
+      if(!resumeCalls)injectRestore('read');
+   if(paged)thread.historyMode='paginated';
       if(params.includeTurns){
         if(paged)throw Error('paged history requires turn pages');
         thread.turns=restoredTurns;
         if(mode==='guard-missing')delete thread.turns;
       }
       publish({id,result:{thread}});
+   if(!resumeCalls)injectRestore('reply');
     }else if(method==='thread/turns/list'&&paged){
       const index=Number(params.cursor||0);
       const data=restoredTurns.slice(index,index+1).map(turn=>({...turn,itemsView:'full'}));
@@ -1180,6 +1252,7 @@ function restoreConnection(id){if(forecasting||guarded)return restoredWire(id);r
 // does not claim thread/read exposes native tools or complete history.
 const persistedNativeEvidence={checkpointRef:'persisted-checkpoint',tools:['accord_request_handoff','accord_inspect_context']};
 function restoreVerifier(stage,facts){
+ if(stage==='restore-prepare')injectRestore('prepare');
   if(stage==='restore-prepare')return {decision:'allow',scopeRef:facts.scopeRef,authorityRef:facts.authorityRef,stateRef:facts.stateRef,
     ...(mode==='orphan-prepare'?{pendingInputSha256:'c'.repeat(64)}:{}),
     sourceRef:'restore:prepare',pauseStateVerified:mode!=='pause-unverified',priorControllerQuiesced:true,pendingEffectsReconciled:true,
@@ -1245,7 +1318,8 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
     else restoreRecorder={bindScope:recorder.bindScope,begin:recorder.begin,
       readScope(...args){
         const value=recorder.readScope(...args);
-        if(approved&&mode.startsWith('guard-scope-')){
+        if(!resumeCalls)injectRestore(claimCalls?'confirm':'lookup');
+   if(approved&&mode.startsWith('guard-scope-')){
           approved=false;
           changeRestored(mode.slice('guard-scope-'.length));
         }
@@ -1254,7 +1328,7 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
       beginFromScope:recorder.beginFromScope,settleOwnerTransfer:recorder.settleOwnerTransfer,
       readScopeTransfer:recorder.readScopeTransfer,
       compareAndSet:recorder.compareAndSet,read:recorder.read,settle:recorder.settle,close:recorder.close,
-      claimScope(...args){claimCalls++;effects.push('claim');return recorder.claimScope(...args)}};
+      claimScope(...args){claimCalls++;effects.push('claim');const value=recorder.claimScope(...args);injectRestore('claim');return value}};
     let requestedRestore=restoreArgs(basis);
     if(mode==='ambiguous-origin')requestedRestore.transferId='settled-transfer';
     if(mode==='invalid-restore')delete requestedRestore.resume;
@@ -1262,8 +1336,17 @@ const restoreArgs=(basis)=>({...sourceMode?{source:{threadId:mode==='wrong-id'?'
     let restored;
     try{
       const connection=restoreConnection('new-connection');
+    injectRestore('open');
       if(mode==='missing-guard')delete connection.receiverGuard;
-      if(mode==='guard-followup')restoredTurns.push({id:'prior-followup',status:'completed',
+      if(mode.includes('guard-history-')){
+        if(mode.endsWith('same-text'))delivered[0].items[0].id='replacement';
+        if(mode.endsWith('missing-original'))delivered[1].items[1].text='The original is missing.';
+        if(mode.endsWith('native-echo')){
+          delivered[1].metadata=null;
+          delivered[1].items[0].content[0].text_elements=[];
+        }
+      }
+      if(mode==='guard-followup'||mode.includes('guard-history-'))restoredTurns.push({id:'prior-followup',status:'completed',
         items:[{type:'userMessage',content:[{type:'text',text:'A later approved task.'}]}]});
       restored=await restoreCodexSourceSession(options(connection,restoreRecorder),requestedRestore);
       out.restored=restored.snapshot();
@@ -1356,7 +1439,7 @@ class CodexSourceSessionTests(unittest.TestCase):
             for point in ('review', 'settle', 'readback', 'next', 'estimate'):
                 if point == 'estimate' and not prefix.startswith('after-budget'):
                     continue
-                for change in ('edit', 'paged-extra'):
+                for change in ('edit', 'paged-extra', 'missing-original', 'paged-same-text'):
                     with self.subTest(prefix=prefix, point=point, change=change):
                         r = self.run_case(prefix + 'receiver-' + point + '-' + change)
                         self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 3)
@@ -1486,6 +1569,10 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'reconciled-release-observed', 'confirmed', 'no-pending', 'not-loaded', 'observed-again',
                  'relabel-source', 'same-recovery-controller', 'retarget', 'undo-writer', 'changed-at-commit',
                  'failed-source-missing', 'continuation-source-moved', 'source-interrupted',
+                 'tip-pinned', 'tip-start-unknown', 'tip-start-malformed',
+                 'earlier-reconcile', 'earlier-release', 'paged-earlier-reconcile', 'paged-earlier-release',
+                 'tip-read-prepare', 'tip-read-quiesced', 'tip-read-target-created',
+                 'paged-tip-read-prepare', 'paged-tip-read-quiesced', 'paged-tip-read-target-created',
                  'paged-recovery', 'paged-failed', 'paged-changed',
                  'source-duplicated', 'unavailable-history',
                  'receiver-read-release-authorized', 'receiver-ack-release-authorized',
@@ -1813,12 +1900,42 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         self.assertEqual([x["thread"] for x in r["afterCalls"]], ["source-1", "target-1"])
         self.assertEqual(sum(x.get("method") == "thread/unsubscribe" for x in r["sent"]), 1)
 
+    def test_receiver_cannot_change_between_completion_and_first_history(self):
+        for origin in ("after-", ""):
+            for phase in (1, 2):
+                for change in ("reply", "effect", "summary", "identity", "normal"):
+                    with self.subTest(origin=origin, phase=phase, change=change):
+                        r = self.run_case(f"{origin}receiver-before-read-{phase}-{change}")
+                        calls = [row.get("method") for row in r["sent"]]
+                        if change == "normal":
+                            self.assertEqual(r["first"]["status"], "transferred")
+                            self.assertEqual(calls.count("thread/unsubscribe"), 1)
+                        else:
+                            self.assertEqual(calls.count("turn/start"), phase + 1)
+                            self.assertEqual(calls.count("thread/unsubscribe"), 0)
+                            self.assertEqual(r["finalScope"]["writerThreadId"],
+                                             "target-1" if phase == 2 else "source-1")
+
+    def test_unmaterialized_observation_is_only_for_the_same_new_empty_receiver(self):
+        for origin in ('after-', ''):
+            for case in ('waiting', 'unknown', 'other', 'ambiguous', 'mixed', 'moved', 'fork', 'stale'):
+                with self.subTest(origin=origin, case=case):
+                    r = self.run_case(origin + 'receiver-paged-empty-' + case)
+                    calls = [row['method'] for row in r['sent'] if row.get('params', {}).get('threadId') == 'target-1']
+                    if case == 'waiting':
+                        self.assertEqual(r['first']['status'], 'transferred')
+                        self.assertEqual(calls[:calls.index('turn/start')].count('thread/turns/list'), 2)
+                    else:
+                        self.assertEqual(calls.count('turn/start'), int(case == 'stale'))
+                        self.assertEqual(r['finalScope']['writerThreadId'], 'source-1')
+                        self.assertEqual(sum(x.get('method') == 'thread/unsubscribe' for x in r['sent']), 0)
+
     def test_fresh_receiver_uses_stable_headers_across_a_second_boundary(self):
         r = self.run_case('after-receiver-accepted-paged-peer')
         self.assertEqual(r['first']['status'], 'transferred')
         methods = [row['method'] for row in r['sent'] if row.get('params', {}).get('threadId') == 'target-1']
         self.assertEqual(methods[:methods.index('turn/start')],
-                         ['thread/read'] * 3 + ['thread/turns/list'] * 2 + ['thread/read'])
+                         ['thread/read'] * 2 + ['thread/turns/list'] * 2 + ['thread/read'])
 
     def test_receiver_change_before_continuation_suspends_stale_work(self):
         for path in ('after-', ''):
@@ -1841,7 +1958,8 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
 
     def test_saved_source_rewrite_during_preparation_prevents_target_creation(self):
         for path in ('after-', ''):
-            for change in ('replace', 'paged-replace'):
+            for change in ('replace', 'paged-replace', 'legacy-earlier', 'paged-earlier',
+                           'legacy-tighten', 'paged-tighten'):
                 with self.subTest(path=path, change=change):
                     r = self.run_case(path + 'origin-prepared-' + change)
                     self.assertTrue(r['changedHistory'])
@@ -1854,6 +1972,30 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                         'activeRecord.state.sourceRecovery': 'retained',
                         'activeRecord.state.writer': 'source',
                         'finalScope.writerThreadId': 'source-1'})
+
+    def test_early_source_instruction_cannot_change_under_the_same_final_message(self):
+        for path in ('after-', ''):
+            for history in ('legacy-earlier', 'paged-earlier', 'legacy-tighten', 'paged-tighten'):
+                for phase, count in (('starting-intake', 0), ('target-accepted', 1),
+                                     ('continuation-authorized', 1), ('release-authorized', 2)):
+                    with self.subTest(path=path, phase=phase, history=history):
+                        r = self.run_case(f'{path}origin-{phase}-{history}')
+                        self.assertTrue(r['changedHistory'])
+                        calls = [f.get('method') for f in r['sent']]
+                        self.assertNotIn('thread/unsubscribe', calls)
+                        self.assertEqual(calls.count('turn/start'), count + 1)
+                        assert_fields(self, r, {'activeRecord.state.failure.code': 'OWNER_BASIS_CHANGED',
+                            'activeRecord.state.sourceRecovery': 'retained', 'settleCalls': 0,
+                            'finalScope.writerThreadId': 'source-1' if phase in (
+                                'starting-intake', 'target-accepted') else 'target-1'})
+
+    def test_unchanged_long_source_retains_event_anchors_during_history_checks(self):
+        for history in ('legacy', 'paged'):
+            with self.subTest(history=history):
+                r = self.run_case(f'after-origin-steady-{history}-long')
+                self.assertEqual(r['first']['status'], 'transferred')
+                self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                self.assertTrue(r['activeRecord']['state']['sourceHistoryDigest'])
 
     def test_saved_source_change_blocks_intake_transfer_continuation_and_release(self):
         for path in ('after-', ''):
@@ -1877,6 +2019,57 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                             'activeRecord.state.writer': writer,
                             'activeRecord.lease.writerThreadId': writer + '-1',
                             'finalScope.writerThreadId': writer + '-1'})
+
+    def test_same_receiver_input_does_not_authorize_a_changed_turn(self):
+        for path, page in (('after-', 'paged-'), ('', '')):
+            for change in ('same-text', 'missing-original', 'changed-files', 'native-echo'):
+                with self.subTest(path=path, change=change):
+                    r = self.run_case(path + 'receiver-target-accepted-' + page + change)
+                    self.assertTrue(r['changedHistory'])
+                    if change == 'native-echo':
+                        self.assertEqual(r['first']['status'], 'transferred')
+                        continue
+                    self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 2)
+                    self.assertNotIn('thread/unsubscribe', [f.get('method') for f in r['sent']])
+                    assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
+                        'activeRecord.state.failure.code': 'TARGET_BASIS_CHANGED',
+                        'activeRecord.state.sourceRecovery': 'retained',
+                        'activeRecord.state.writer': 'source', 'finalScope.writerThreadId': 'source-1'})
+
+    def test_reviewed_receiver_turns_survive_supplement_continuation_and_release(self):
+        for path, page in (('after-', 'paged-'), ('', '')):
+            for phase, change, count in (('starting-intake', 'missing-original', 1),
+                                         ('writer-transferred', 'changed-files', 1),
+                                         ('continuation-authorized', 'same-text', 1),
+                                         ('continued', 'missing-original', 2),
+                                         ('release-authorized', 'missing-original', 2),
+                                         ('release-authorized', 'changed-files', 2)):
+                with self.subTest(path=path, phase=phase, change=change):
+                    r = self.run_case(path + 'receiver-' + phase + '-' + page + change)
+                    self.assertTrue(r['changedHistory'])
+                    self.assertNotIn('thread/unsubscribe', [f.get('method') for f in r['sent']])
+                    self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), count + 1)
+                    self.assertEqual(r['activeRecord']['state']['failure']['code'], 'TARGET_BASIS_CHANGED')
+                    self.assertEqual(r['finalScope']['writerThreadId'],
+                                     'source-1' if phase == 'starting-intake' else 'target-1')
+
+    def test_changed_receiver_during_release_readback_retains_the_positive_receipt(self):
+        busy = self.run_case('receiver-release-busy')
+        assert_fields(self, busy, {'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+            'activeRecord.state.failure.code': 'TARGET_BASIS_CHANGED',
+            'activeRecord.state.releaseObservation.nativeStatus': 'unsubscribed'})
+        self.assertEqual(sum(f.get('method') == 'thread/unsubscribe' for f in busy['sent']), 1)
+        for path, page in (('after-', 'paged-'), ('', '')):
+            for phase in ('source-subscription-released', 'released-read'):
+                with self.subTest(path=path, phase=phase):
+                    r = self.run_case(path + 'receiver-' + phase + '-' + page + 'changed-files')
+                    self.assertTrue(r['changedHistory'])
+                    self.assertEqual(sum(f.get('method') == 'thread/unsubscribe' for f in r['sent']), 1)
+                    assert_fields(self, r, {'snapshot.status': 'failed', 'second': 'SESSION_FAILED',
+                        'activeRecord.state.phase': 'reconciliation-required',
+                        'activeRecord.state.failure.code': 'TARGET_BASIS_CHANGED',
+                        'activeRecord.state.releaseObservation.nativeStatus': 'unsubscribed',
+                        'activeRecord.state.pendingEffect': None, 'finalScope.writerThreadId': 'target-1'})
 
     def test_silent_receiver_change_during_commit_blocks_the_next_effect(self):
         for path in ('after-', ''):
@@ -2438,6 +2631,43 @@ for (const name of ['codex-connection', 'codex-session']) {
                 str(runtime / "codex-session.cjs")], capture_output=True, text=True,
                 encoding="utf-8", cwd=temp, timeout=5)
             self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_restore_guards_preparation_and_preserves_the_post_claim_writer(self):
+        for origin in ("", "source-"):
+            for mode in ("guard-", "forecast-"):
+                for event in ("open-queue", "open-pause", "open-peer",
+                                  "lookup-queue", "read-pause", "reply-queue", "prepare-clear",
+                              "claim-pause", "confirm-queue", "claim-peer"):
+                    with self.subTest(origin=origin, mode=mode, event=event):
+                        result = self.restore_case(origin + mode + event)
+                        allowed = event.endswith("-peer")
+                        claimed = allowed or event.startswith(("claim-", "confirm-"))
+                        self.assertIn(event, result["effects"])
+                        assert_fields(self, result, {
+                            "claimCalls": int(claimed), "resumeCalls": int(allowed),
+                            "restoredTurnStarts": int(allowed),
+                        })
+                        if allowed:
+                            self.assertEqual(result["turn"]["status"], "completed")
+                            continue
+                        self.assertNotIn("restored", result)
+                        self.assertEqual(result["locked"], "SESSION_FAILED")
+                        if claimed:
+                            self.assertNotEqual(result["basis"]["token"], result["currentScope"]["token"])
+                            self.assertEqual(result["failedSession"]["scope"], result["currentScope"])
+                        else:
+                            self.assertEqual(result["basis"], result["currentScope"])
+
+    def test_restore_with_followup_retains_the_original_intake_and_continuation(self):
+        for page in ('', 'paged-'):
+            for change in ('same-text', 'missing-original', 'native-echo'):
+                with self.subTest(page=page, change=change):
+                    r = self.restore_case('guard-history-' + page + change)
+                    if change == 'native-echo':
+                        self.assertEqual(r['turn']['status'], 'completed')
+                        continue
+                    assert_fields(self, r, {'restoredTurnStarts': 0, 'locked': 'SESSION_FAILED'})
+                    self.assertNotIn('restored', r)
 
     def test_restored_writer_rechecks_approval_and_history_until_the_first_dispatch(self):
         for origin in ("", "source-"):

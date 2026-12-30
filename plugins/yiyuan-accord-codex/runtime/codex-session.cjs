@@ -13,7 +13,7 @@ const {createHash} = require('node:crypto');
 const {
   HANDOFF_PROPOSAL_TOOL,
   matchesPendingInput,
-  matchesCompletedHistory, readRecoveryThread,
+  matchesCompletedHistory, readRecoveryThread, receiverHistoryDigest,
   validateProposalRequest,
   runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
@@ -690,9 +690,9 @@ function createSession(options, restoreMode = false) {
     return checkedGuard(guard);
   }
   function checkedGuard(guard) {
-    return () => {
+    return (...args) => {
       ensureBindings();
-      const result = guard();
+      const result = guard(...args);
       if (result !== undefined) {
         if (typeof result?.then === 'function') Promise.resolve(result).catch(() => {});
         throw new TypeError('completed turn guard must synchronously throw or return undefined');
@@ -1094,6 +1094,7 @@ function createSession(options, restoreMode = false) {
       if (!plainObject(record) || !Number.isSafeInteger(record.revision) || !plainObject(record.lease) ||
           !plainObject(ledger) || !plainObject(plan) || record.revision !== previous?.revision ||
           canonical(ledger.ownerDecision) !== canonical(previous?.state?.ownerDecision) ||
+          canonical(ledger.receiverHistory) !== canonical(previous?.state?.receiverHistory) ||
           canonical(record.lease) !== canonical(previous?.lease) || ledger.phase !== 'source-subscription-released' ||
           ledger.pendingEffect !== null || ledger.transferId !== transferId || ledger.scopeRef !== scopeRef ||
           ledger.writer !== 'target' || ledger.writerThreadId !== targetThreadId ||
@@ -1250,6 +1251,17 @@ function createSession(options, restoreMode = false) {
         requestedResume: input.resume}};
     try {
       ensureBindings();
+      // Start with the expected writer before the recorder or verifier can
+      // yield. Its identity must also match the durable record below.
+      if (typeof bound.receiverGuard !== 'function') {
+        return lockFailure('RESTORE_GUARD_REQUIRED', 'restoration needs a live receiver guard',
+          null, {phase: 'restore-precondition-failed'});
+      }
+      const checkPreparation = checkedGuard(Reflect.apply(bound.receiverGuard, undefined,
+        [input.expectedScope.writerThreadId, null, 'restore-prepare']));
+      // Reject a stale durable scope on its own evidence, even if this
+      // connection has already served the new owner. The guard spans
+      // these read-only lookups and is checked before any host request.
       const latest = typeof bound.readScopeTransfer === 'function' ? await boundedOperation(bound.readScopeTransfer,
         [scopeRef], budget.monotonicDeadline, 'recorder.readScopeTransfer') : undefined;
       if (latest !== null && (typeof latest !== 'string' || !latest.trim())) {
@@ -1316,10 +1328,11 @@ function createSession(options, restoreMode = false) {
       const stateRef = input.source?.stateRef ?? ledger.stateRef;
       const priorConnectionId = input.source?.connectionId ?? ledger.connection.connectionId;
       text(targetThreadId, 'restored target thread id');
+      checkPreparation();
       const before = immutable(await Reflect.apply(bound.request, undefined,
         ['thread/read', {threadId: targetThreadId},
           budget.monotonicDeadline]));
-      ensureBindings();
+      checkPreparation();
       const beforeStatus = before?.thread?.status?.type;
       if (before?.thread?.id !== targetThreadId || before.thread?.ephemeral !== false ||
           !['idle', 'notLoaded'].includes(beforeStatus)) {
@@ -1351,10 +1364,7 @@ function createSession(options, restoreMode = false) {
           'restore-prepare verifier did not authorize initialization', null,
           {phase: 'restore-prepare-denied', state: {record, observedScope, before, prepared}});
       }
-      if (typeof bound.receiverGuard !== 'function') {
-        return lockFailure('RESTORE_GUARD_REQUIRED', 'restoration needs a live receiver guard',
-          null, {phase: 'restore-precondition-failed'});
-      }
+      checkPreparation();
       state = {...state, phase: 'restore-claim-pending', restoration: {
         ...state.restoration, targetThreadId, recordRevision: record?.revision ?? null,
         prepareSourceRef: prepared.sourceRef, threadReadBefore: before,
@@ -1362,6 +1372,7 @@ function createSession(options, restoreMode = false) {
       let claim;
       try {
         claim = immutable(await boundedOperation(() => {
+          checkPreparation();
           claimInvoked = true;
           return Reflect.apply(bound.claimScope, undefined,
             [scopeRef, input.expectedScope]);
@@ -1394,6 +1405,7 @@ function createSession(options, restoreMode = false) {
         sourceThreadId: targetThreadId,
         restoration: {...state.restoration, claimedScope}};
       const resumeParams = immutable({threadId: targetThreadId, excludeTurns: true, ...input.params});
+      checkPreparation();
       let resumed, resumeReceipt;
       try {
         resumeReceipt = await Reflect.apply(bound.request, undefined,
@@ -1445,7 +1457,7 @@ function createSession(options, restoreMode = false) {
               (ledger.reconciliation?.turn ?? ledger.continuationTurn)?.turnId)) {
           throw Object.assign(new Error('restored writer history is incomplete'), {code: 'RESTORE_HISTORY_INVALID'});
         }
-        const digest = createHash('sha256').update(canonical(turns)).digest('hex');
+        const digest = receiverHistoryDigest(turns);
         if (reviewedHistory && reviewedHistory !== digest) {
           throw Object.assign(new Error('restored writer history changed'), {code: 'RESTORE_HISTORY_CHANGED'});
         }
