@@ -106,7 +106,9 @@ rl.on('line', async line => {
       fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'), JSON.stringify({fixture: true, turn}));
     }
     if (mode === 'write-ack-loss' && turn === 2) return;
-    send({id: request.id, result: {turn: {id: turnId}}});
+    const ack = {id: request.id, result: {turn: {id: turnId}}};
+    const buffered = mode === 'receipt-intake' && turn === 1 || mode === 'receipt-supplement' && turn === 2;
+    if (!buffered) send(ack);
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
@@ -169,6 +171,7 @@ rl.on('line', async line => {
       if (turn === 2 && ['receive-goal', 'receive-peer'].includes(mode))
         send({method: 'thread/goal/updated', params: {threadId:mode === 'receive-peer' ? 'another' : targetId}});
       send({method: 'turn/completed', emittedAtMs: Date.now(), params: {threadId: targetId, turn: completed}});
+      if (buffered) send(ack); // No clock race between a monitor timeout and terminal delivery.
     }, 5);
     return;
   }

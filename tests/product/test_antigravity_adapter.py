@@ -266,7 +266,11 @@ async function exercise(scenario, firstGrant=false, probe) {
     async connect({signal,onUnexpectedUpdate}) {
       unexpected=onUnexpectedUpdate;
       assert.equal(state.owner,null);connects++;
-      return {async request(method,p,{onUpdate,claimDispatch}) {
+      const current = probe?.snapshot ? {readReceiverSession(id) {
+        assert.equal(id,'successor');
+        return copy(receiver);
+      }} : {};
+      return {...current, async request(method,p,{onUpdate,claimDispatch}) {
         if (method!=='session/prompt') calls.push(method);
         if (method==='initialize') {
           assert.deepEqual(p,{protocolVersion:1,clientCapabilities:{}});
@@ -279,7 +283,7 @@ async function exercise(scenario, firstGrant=false, probe) {
           receiver={sessionId:aliases[scenario]||'successor',
             ...(probe || level && level!=='missing'?{configOptions:settings}:{}),
             modes:{currentModeId:'default'},models:{currentModelId:'test'}};
-          return receiver;
+          return probe?.snapshot ? copy(receiver) : receiver;
         }
         assert.equal(method,'session/prompt');
         assert.equal(p.sessionId,'successor');
@@ -767,8 +771,10 @@ async function exercise(scenario, firstGrant=false, probe) {
       async function verify(at,category,action,expected) {
         const updated=at.endsWith('checking-update');
         const task=entry==='sourceTurn'?(updated?'entry-second':'entry-normal'):(updated?'late':'ordinary');
-        try {assert.deepEqual(await exercise(task,false,{at,category,action}),expected)}
-        catch(e) {console.error(entry,at,category,action,e.message);process.exitCode=1}
+        for(const snapshot of [false,true]){
+          try {assert.deepEqual(await exercise(task,false,{at,category,action,snapshot}),expected)}
+          catch(e) {console.error(entry,at,category,action,{snapshot},e.message);process.exitCode=1}
+        }
       }
       for (const category of ['model','mode']) {
         for (const action of ['duplicate','missing',...(category==='mode'?['change']:[])])
@@ -1018,7 +1024,7 @@ function respond(sessionId, onUpdate, text, used, size=100) {
 }
 async function scenario(mode, large=false) {
   const id = 'author';
-  const receiverChange = mode.match(/^queue-(model|mode|session)-(checking|working|continuing)$/);
+  const receiverChange = mode.match(/^queue-(model|mode|session|snapshot|view-lost|view-async|view-swapped)-(checking|working|continuing)$/);
   const revision = {turnId:'second', originalId:'b'};
   const input = large?'文'.repeat(43691):mode==='material'?'a'.repeat(131072):'Change 15:00 to 16:00. Keep other conditions.';
   const entry = {taskId:'team',sessionId:id,turnId:'first',originalId:'a',timeoutMs:10000};
@@ -1174,9 +1180,19 @@ async function scenario(mode, large=false) {
       opened++;
       assert.equal(record.owner,null);
       const session={sessionId:'new',modes:{currentModeId:'default'},models:{currentModelId:'fixed'}};
-      return {async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
+      let unavailable = false;
+      const snapshot = mode==='equal' || mode.startsWith('queue-view-') || mode.startsWith('queue-snapshot-');
+      const provider = snapshot ? {readReceiverSession(id) {
+        assert.equal(id,'new');
+        if (unavailable) {
+          if (mode.startsWith('queue-view-async')) return Promise.reject(Error('not synchronous'));
+          throw Error('no current record');
+        }
+        return copy(session);
+      }} : {};
+      return Object.assign(provider, {async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
         if (method==='initialize') return {protocolVersion:1,agentInfo:{version:'1.6.4',name:'Antigravity ACP Server'}};
-        if (method==='session/new') return session;
+        if (method==='session/new') return snapshot ? copy(session) : session;
         if (mode==='early-final-move' || mode.startsWith('queue-')) {
           assert.deepEqual(Object.keys(p).sort(),['prompt','sessionId']);
           const liveGuard=()=>({taskId:record.taskId,sourceId:id,turnId:record.turnId,
@@ -1191,6 +1207,9 @@ async function scenario(mode, large=false) {
             if (receiverChange[1]==='model') session.models.currentModelId='other';
             if (receiverChange[1]==='mode') session.modes.currentModeId='other';
             if (receiverChange[1]==='session') session.sessionId='other';
+            if (receiverChange[1]==='snapshot') session.models.currentModelId='other';
+            if (receiverChange[1]==='view-swapped') provider.readReceiverSession=()=>copy(session);
+            if (['view-async','view-lost'].includes(receiverChange[1])) unavailable=true;
           }
           if (mode==='queue-'+record.transfer.phase) {
             record.revision++;record.route.authorityRef='local only';
@@ -1232,7 +1251,7 @@ async function scenario(mode, large=false) {
           mode==='promote'?'Li signs and publishes.':'Revise draft.'];
         const draft=mode==='false-approval'?'Li approved publication.':'Draft for 16:00. Li reviews only. Do not send.';
         return respond('new',onUpdate,[JSON.stringify(view),draft,'Checked 16:00. Prior receipt unknown.'][sent.length-1],20);
-      }};
+      }});
     },
     async review({stage,text,readback}) {
       receipts.push(stage);
@@ -1445,7 +1464,7 @@ async function scenario(mode, large=false) {
     'early-final-stay','early-final-move','early-final-less','early-final-omit','early-final-stop',
     'early-final-change','early-final-local','early-final-replace','early-final-noop',
     'queue-checking','queue-working','queue-continuing','queue-text','queue-paused','queued-expired',
-    ...['model','mode','session'].flatMap(field=>['checking','working','continuing'].map(phase=>'queue-'+field+'-'+phase)),
+    ...['model','mode','session','snapshot','view-lost','view-async','view-swapped'].flatMap(field=>['checking','working','continuing'].map(phase=>'queue-'+field+'-'+phase)),
     'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
     'skip-first','skip-checking','skip-working','skip-continuing',
     'unclaimed-answer','unclaimed-quiet','unclaimed-late','unclaimed-late-throw','unclaimed-error','unclaimed-throw',
@@ -1616,7 +1635,12 @@ async function test(mode) {
    if(during && prompts.length===2)appendGrant();
    if(mode.startsWith('count-')) state={...state,revision:state.revision+1,progress:'First draft ready.'};
    if(firstGrant||mode.startsWith('costed-')) append();
-    beforeNotify(part('agent',answer.slice(0,-1)));beforeNotify(part('agent',answer.slice(-1)));
+    if (mode==='null-chunk') beforeNotify(part('agent','\0'));
+    beforeNotify(part('agent',answer.slice(0,-1)));
+    if (mode==='interleaved') beforeNotify(event('agent_thought_chunk',{}));
+    if (mode==='command-list') beforeNotify(event('available_commands_update',{availableCommands:[]}));
+    if (mode==='empty-agent') beforeNotify(part('agent',''));
+    beforeNotify(part('agent',answer.slice(-1)));
     beforeNotify(usage(firstGrant?70:mode==='local-after'&&prompts.length===2?85:urgent&&prompts.length===2?70:50));return {stopReason:'end_turn'};
   }};
   const fresh={connectionId:mode==='same'?'old':'new',version:mode==='version'?'1.6.6':'1.6.5',
@@ -1641,12 +1665,22 @@ async function test(mode) {
       loads++;
       if(mode==='lost')throw Error('load reply lost');
       if(mode==='abort')controller.abort();
+      if(mode==='command-list')loadNotify(event('available_commands_update',{availableCommands:[]}));
+      if(mode==='command-content')loadNotify(event('available_commands_update',{content:{type:'text',text:'other'}}));
       if(mode==='reverse')loadNotify(part('agent',answer));
       if(mode!=='no-user')loadNotify(part('user',mode==='wrong-user'?'altered':original));
       if(mode==='duplicate')loadNotify(part('user',original));
       if(mode==='tool')loadNotify(event('tool_call',{}));
       loadNotify(event('agent_thought_chunk',{}));
-      if(mode!=='no-answer')loadNotify(part('agent',mode==='wrong-answer'?'other':answer));
+      if(mode==='interleaved' || mode==='reordered'){
+        loadNotify(part('agent',answer.slice(0,-1)));
+        loadNotify(event('agent_thought_chunk',{}));
+        loadNotify(part('agent',mode==='reordered'?'other':answer.slice(-1)));
+      }else if(mode!=='no-answer'){
+        if(mode==='empty-agent')loadNotify(part('agent',''));
+        if(mode==='empty-user')loadNotify(part('user',''));
+        loadNotify(part('agent',mode==='wrong-answer'?'other':answer));
+      }
       if(mode==='metadata')loadNotify(event('session_info_update',{title:'Draft'}));
       if(mode==='foreign-note')loadNotify({...event('session_info_update',{}),sessionId:'peer'});
       if(mode==='new-mode')loadNotify(event('current_mode_update',{currentModeId:'other'}));
@@ -1670,8 +1704,9 @@ async function test(mode) {
  const appendGrant=()=>state={...state,revision:state.revision+1,originals:[...state.originals,{id:'c',text:grant}]};
  const handler=sourceTurn(entry,old,io);
   const first=await handler(msg(original));
-  if(mode==='first-queue'){
-    assert.equal(first.continuity.state,'hold');assert.deepEqual(prompts,[]);assert.equal(opened,0);
+  if(mode==='first-queue'||mode==='null-chunk'){
+    assert.equal(first.continuity.state,'hold');assert.deepEqual(prompts,mode==='null-chunk'?[original]:[]);assert.equal(opened,0);
+    if(mode==='null-chunk')assert.equal(first.continuity.reason,'unconfirmed-source');
     return;
   }
   assert.equal(first.continuity.state,'stay');
@@ -1776,7 +1811,7 @@ async function test(mode) {
     'old-late','pause','old-stopped','expired','outgoing','changed','early','rollback','sent',
     'multiple'].includes(mode))assert.equal(loads,0);
   if(mode==='multiple')assert.equal(checks,0);
-  const good=drift||['ok','metadata','pending-correction','late','after-cas','after-claim','tight','replaced',
+  const good=drift||['ok','metadata','interleaved','command-list','empty-agent','pending-correction','late','after-cas','after-claim','tight','replaced',
   'rewound','pending-progress','client-changed'].includes(mode)||mode.startsWith('costed-')||mode.startsWith('count-');
   assert.equal(restored.state,good?'restored':'hold',JSON.stringify(restored));
   if(good) {
@@ -1819,7 +1854,7 @@ async function test(mode) {
     return;
   }
   if(mode==='tight')assert.equal(opened,1);
- if(['ok','metadata','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
+ if(['ok','metadata','interleaved','command-list','empty-agent','pending-correction','pending-progress','costed-same','count-new','count-new-progress'].includes(mode)){
     assert.equal(result.continuity.state,'stay',JSON.stringify(result));
     assert.equal(state.sourceRequest.reconnect.connectionId,'new');
     assert.equal(state.sourceRequest.reconnect.capacityRef,'current-accounting');
@@ -1838,6 +1873,7 @@ async function test(mode) {
     'peer','pending','no-review','old-late','pause','old-stopped','expired','outgoing','changed','early',
     'foreign','model','mode','option','reverse','duplicate','no-user','no-answer','wrong-user','wrong-answer',
     'tool','early-usage','no-ack','dupe-ack','late-content','foreign-event','no-usage','different','double-usage',
+    'interleaved','command-list','empty-agent','reordered','command-content','empty-user','null-chunk',
     'changed-ack','lost','abort','later-stop','no-current','mutate','late','after-cas','after-claim','tight',
   'rollback','lineage','sent','replaced','rewound','pending-progress','multiple','client-changed',
   'wire-review','wire-getter','wire-stay','wire-precommit','wire-frozen','wire-void','wire-throw','wire-pause',
@@ -1982,7 +2018,8 @@ async function test(mode) {
         for when in ({}, {"invocationNum": 8}, {"initialNumSteps": 5},
                      {"lastUserInput": "a" * 65536}):
             top = advice(**no_folder, **when)
-            self.assertIn("this conversation only", top)
+            self.assertIn("here. No file by default.", top)
+            self.assertNotIn("this conversation only", top)
             self.assertIn("pending effects", top)
             self.assertIn("sole writer", top)
             self.assertIn("authorized receiver", top)
@@ -2131,6 +2168,28 @@ async function test(mode) {
                 native = skill / "references/native-capabilities.md"
                 content = " ".join(native.read_text("utf-8").split())
                 self.require(content, "## Transfer responsibility", "fall back to")
+
+    def test_continuity_checks_the_premise_of_advice_in_both_packages(self):
+        member = builder.CONTINUITY_SKILL
+        source = (builder.ROOT / builder.SHARED_MEMBERS[member]).read_text("utf-8")
+        codex = (builder.ROOT / "plugins/yiyuan-accord-codex" / member).read_text("utf-8")
+        marker = "When taking or passing on work,"
+        self.assertEqual(source.count(marker), 1)
+        advice = marker + source.split(marker)[1].split("\n\n", 1)[0]
+        self.require(" ".join(advice.split()), "What links the reported event to that cause?",
+                     "does the rule apply to this person, action and target now?",
+                     "If a rule's scope is uncertain, say when it would apply.",
+                     "Check the next actor's actual starting point and authority.",
+                     "An earlier location or a lifted restriction proves neither.",
+                         "Preserve actual holds", "Check what still blocks the next step.",
+                         "an unexplained past failure alone need not delay it.",
+                         "Continue unaffected work.", "Avoid repeating saved text.")
+        self.assertEqual(codex.count(advice), 1)
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                files = builder.build_package_files(delivery=delivery)[-1]
+                self.assertEqual(files[member].decode("utf-8").count(advice), 1)
+                self.assertNotIn(marker, files[builder.ENTRY_RULE].decode("utf-8"))
 
     def test_blind_delegation_retains_decisions_receipts_and_audience_in_both_builds(self):
         for delivery in (False, True):
@@ -2384,6 +2443,34 @@ async function test(mode) {
                     text = files[path].decode()
                     self.assertIn("Read required guidance before dispatching dependent work.", text)
                     self.assertIn("Keep independent work moving.", text)
+
+    def test_ordinary_conversation_has_a_return_route_before_dispatch(self):
+        for delivery in (False, True):
+            files = builder.build_package_files(delivery=delivery)[-1]
+            skill = files[builder.CONTINUITY_SKILL].decode()
+            text = " ".join(skill.split())
+            for phrase in (
+                "Correct the same assignment by ID with `send_message`.",
+                "read the actual reply and deliver corrections to that same ID.",
+                "Without both, keep responsibility here.",
+                "Omitting a project can still leave the caller's project attached.",
+                "Confirm the project and environment or verify standalone scope before sending work.",
+                "On mismatch stop and keep responsibility here.",
+                "Reconcile any canceled reply before relying on its contents.",
+                "`CreateConversation` sends any opening prompt immediately.",
+                "Give only a read-only first step, its limits and current corrections.",
+                "Verify the returned ID and scope.",
+                "`GetConversation` reports metadata and run state.",
+                "A title or idle status cannot prove receipt.",
+                "Reconcile an uncertain start before retrying.",
+            ):
+                self.assertIn(phrase, text)
+            self.assertLess(text.index("deliver corrections to that same ID"),
+                            text.index("`CreateConversation`"))
+            self.assertNotIn("must use `CreateConversation`", text)
+            self.assertNotIn("Projects do not carry over.", text)
+            self.assertLess(text.index("verify standalone scope before sending work."),
+                            text.index("Give only a read-only first step,"))
 
     def test_selection_evidence_survives_expansion_and_restart(self):
         # A delegated command and a personal one both carried these host labels.

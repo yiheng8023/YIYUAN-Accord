@@ -26,7 +26,9 @@ from scripts.observe_codex_lifecycle import (
     _App, _Fixture, _argv, _codex_version, _ordinary_dir, _owned_environment,
     _record_released, _regular_file, _tree_hashes,
 )
-from tests.product.test_carrier_handoff import proposal_fixture_item, runtime_source_files
+from tests.product.test_carrier_handoff import (
+    _BEFORE_FIRST, _read_handoff_result, _same_waiting_thread, proposal_fixture_item, runtime_source_files,
+)
 
 
 SCHEMA = "accord-codex-session-native-evidence/v1"
@@ -839,32 +841,9 @@ def _check_receiver_reads(requests, ack, history, events, release, source, targe
     return seen
 
 
-# Only this exact response to the first full page has a distinct meaning.
-# It cannot satisfy a normal page, a restored thread or a final history.
-_BEFORE_FIRST = {}
-
-
 def _handoff_result(request, response):
-    if "result" in response and "error" not in response:
-        return response["result"]
-    params = request.get("params", {})
-    tid = params.get("threadId")
-    if (request.get("method") == "thread/turns/list" and isinstance(tid, str) and tid.strip()
-            and params == {"threadId": tid, "sortDirection": "asc", "itemsView": "full", "limit": 1}
-            and response == {"id": request["id"], "error": {"code": -32600, "message":
-                             f"thread {tid} is not materialized yet; thread/turns/list is unavailable before first user message"}}):
-        return _BEFORE_FIRST
-    raise ValueError("native handoff RPC failed")
-
-
-def _same_waiting_thread(first, last):
-    def clock(value):
-        return [value.get(k) for k in ("createdAt", "updatedAt", "recencyAt")]
-
-    a, b = clock(first), clock(last)
-    return (all(type(t) is int and 0 < t <= 2**53 - 1 for t in a + b)
-            and len(set(a)) == len(set(b)) == 1 and a[0] <= b[0]
-            and {**first, "createdAt": b[0], "updatedAt": b[0], "recencyAt": b[0]} == last)
+    # Its presence in retained fixtures identifies the page-first protocol.
+    return _read_handoff_result(request, response)
 
 
 def _check_history_scans(reads, history, expected, start, checks, seen, *, page_first=True):

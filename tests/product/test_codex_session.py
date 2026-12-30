@@ -93,15 +93,17 @@ let freshPages=0;
 const veto = mode.match(/^(?:after-|resolver-)veto-(.+)$/)?.[1];
 const whileApproving = veto?.startsWith('recipient-') && veto.slice('recipient-'.length);
 let stopTimer, lateWrite = false, ownerAborted = false, changedBeforeInterrupt = false;
-const ordinary = mode.match(/^(?:adopt-)?ordinary-(.+)$/)?.[1];
+const multipart = mode.includes('ordinary-multi-');
+const ordinary = mode.match(/^(?:adopt-)?ordinary-(?:multi-)?(.+)$/)?.[1];
+const ordinaryInput = text => multipart ? [{type:'text',text},{type:'text',text:'do not send'}] : text;
 let pendingOrdinary, ordinaryCalled = 0, ordinaryAborted = false;
 function ordinaryRequest(frame, turnId) {
   const {threadId,input}=frame.params;
   pendingOrdinary={threadId,turnId,input};
   if (ordinary==='earlier') lateNotice('settings',threadId);
-  if (ordinary==='repeat'||ordinary==='new-id') emit({
+  if (ordinary==='repeat'||ordinary==='new-id'||multipart && ['echo','edit','partial'].includes(ordinary)) emit({
     method:ordinary==='repeat'?'item/completed':'item/started',
-    params:{threadId,turnId,item:{type:'userMessage',id:'seen',content:input}}});
+    params:{threadId,turnId,item:{type:'userMessage',id:ordinary==='new-id'?'seen':'input',content:input}}});
   serverRequest(401,'item/fileChange/requestApproval',{threadId,turnId,itemId:'draft'});
   if (ordinary==='buffered') lateNotice('queued',threadId);
 }
@@ -890,8 +892,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       queueMicrotask(()=>{
         if (ordinary==='peer') lateNotice('queued','unrelated');
         if (['queued','settings'].includes(ordinary)) lateNotice(ordinary,threadId);
-      if (['edit','echo','repeat','new-id'].includes(ordinary)) emit({method:'item/completed',params:{threadId,
-        turnId,item:{type:'userMessage',id:ordinary==='repeat'?'seen':'input',content:
+        if (['edit','echo','repeat','new-id','partial'].includes(ordinary)) emit({method:'item/completed',params:{threadId,
+          turnId,item:{type:'userMessage',id:'input',content:ordinary==='partial'?input.slice(0,1):
             ordinary==='edit'?[{type:'text',text:'Hold all drafts.'}]:input}}});
       });
     });
@@ -1049,7 +1051,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       catch (error) { result.adoptionError = {code:error.code, state:error.state}; }
     if (result.adopted && (mode.includes('receiver-next-') || ordinary)) {
       changeHistory('next');
-      try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
+      try { result.afterAdoption = await session.run({input:ordinaryInput('independent readback'),deadlineMs:Date.now()+5000}); }
       catch (e) { result.laterError=e.code; }
     }
       if (mode === 'adopt-deadline-before-settle') {
@@ -1063,7 +1065,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         catch (error) { result.retry = error.code; }
       }
   } else if (ordinary) {
-    try { result.first=await session.run({input:'prepare a draft',deadlineMs:Date.now()+3000}); }
+    try { result.first=await session.run({input:ordinaryInput('prepare a draft'),deadlineMs:Date.now()+3000}); }
     catch (e) { result.error=e.code; }
     } else {
       try { result.first = await session.run({input:'one source turn',
@@ -1405,14 +1407,16 @@ class CodexSourceSessionTests(unittest.TestCase):
 
     def test_ordinary_approval_tracks_changes_before_and_after_adoption(self):
         for prefix in ('ordinary-', 'adopt-ordinary-'):
-            for change in ('stable', 'peer', 'echo', 'earlier', 'repeat', 'new-id',
-                           'queued', 'settings', 'edit', 'buffered', 'recheck'):
-                with self.subTest(prefix=prefix, change=change):
-                    result = self.run_case(prefix + change)
+            cases = ('stable', 'peer', 'echo', 'earlier', 'repeat', 'new-id', 'queued', 'settings',
+                     'edit', 'buffered', 'recheck', 'multi-echo', 'multi-edit', 'multi-partial', 'multi-repeat', 'multi-new-id')
+            for case in cases:
+                change = case.removeprefix('multi-')
+                with self.subTest(prefix=prefix, change=case):
+                    result = self.run_case(prefix + case)
                     stale = change not in ('stable', 'peer', 'echo', 'earlier')
                     self.assertEqual(sum(f['id'] == 401 for f in result['serverResponses']), int(not stale))
                     self.assertEqual(result['ordinaryCalled'], int(change != 'buffered'))
-                    self.assertEqual(result['ordinaryAborted'], change in ('queued', 'settings', 'edit', 'repeat', 'new-id'))
+                    self.assertEqual(result['ordinaryAborted'], change in ('queued', 'settings', 'edit', 'partial', 'repeat', 'new-id'))
                     if stale:
                         assert_fields(self, result, {'snapshot.status': 'failed', 'snapshot.pendingRequest.id': 401})
                     else:
@@ -1588,6 +1592,18 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'empty-page-socket-stable', 'empty-page-socket-closing',
                  'empty-intake-stable', 'empty-intake-peer', 'empty-intake-pause', 'empty-intake-queued',
                  'empty-page-clock', 'empty-page-at-commit', 'empty-new-page-foreign',
+                 'empty-page-unowned-at-commit',
+                 'empty-page-unowned-stable',
+                 'empty-intake-failed-status-different',
+                 'empty-intake-failed-failure-different',
+                 'empty-intake-failed-summary-stable',
+                 'empty-intake-failed-summary-different',
+                 'empty-direct-loss-status-different',
+                 'empty-direct-loss-summary-different',
+                 'empty-direct-loss-event-different',
+                 'empty-direct-loss-full-different',
+                 'empty-direct-loss-summary-stable',
+                 'empty-direct-loss-release-event-different',
                  'empty-intake-failed-stable', 'empty-intake-failed-pause',
                  'empty-intake-failed-echo-stable', 'empty-intake-failed-echo-different',
                  'empty-direct-loss-echo-stable', 'empty-direct-loss-echo-different',

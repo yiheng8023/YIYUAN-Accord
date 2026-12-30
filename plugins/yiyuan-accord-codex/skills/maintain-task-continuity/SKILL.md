@@ -9,49 +9,49 @@ Use current goal/authority and [entry duties](../deliver-demand-driven-outcome/S
 
 ## Modes and saved task state
 
-Honor the user's mode, goals, pauses, budgets and unfinished work. Collaboration
-and permission modes are separate. Ordinary continuation preserves the chosen
-mode, budget and pauses. Start Plan or Goal only on explicit user selection.
-Complete achieved Goals through their lifecycle. Plans may
-change. For bound windows use [closeout](../verify-and-close-outcome/SKILL.md).
-To inspect Goal state, use `get_goal` or `thread/goal/get` on an owned connection.
-Bind the read to its task and time. Null means absent then. Failed reads leave
-status unknown. Observation requires no mode change.
+Preserve the user's mode, goal, budget, pauses and unfinished work.
+Collaboration and permission modes differ. Start Plan or Goal only on
+explicit selection. Complete achieved Goals through their lifecycle.
+Plans may change. For bound windows use [closeout](../verify-and-close-outcome/SKILL.md).
+Inspect via `get_goal` or owned `thread/goal/get` without changing mode.
+Null means absent for that task then. Failure leaves status unknown.
 
-Use native state where sufficient. Bind a checkpoint when input freshness,
-recovery or completion needs more protection. Honor existing bindings and
-pauses. Call `inspect_task_state` at the workspace. Native call metadata
-identifies the caller. A shared session gives descendants no parent write right.
+Use native state if sufficient. Bind for freshness, recovery or completion.
+Respect bindings. At the workspace call `inspect_task_state`. Native metadata
+identifies the caller. Descendants gain no parent write right.
 For long work request `includeContext: true`. `recordedHostVersion` is historical.
-For `contextAssessment` (`assess-context`), supply the observed `epoch`,
-`expectedRevision` and `contextGeneration`, original observation and expiry, integrity evidence and
-sourced tail, work, handoff, recovery and safety estimates. Count likely
-extra input once in `anticipatedInputTokens`. On arrival, reassess with
-current counters and any unmeasured tail. Reassess revision or generation
-changes. Set `contextMaxAgeMs` for the work. A fit grants no authority.
+For `contextAssessment` (`assess-context`), supply observed `epoch`,
+`expectedRevision`, `contextGeneration`, original observation and expiry,
+integrity evidence and sourced tail, work, handoff, recovery and safety
+estimates. Count likely extra input once in `anticipatedInputTokens`.
+On arrival or revision/generation change, reassess with current counters
+and unmeasured tail. Set `contextMaxAgeMs`. Fit grants no authority.
 
-Use `manage_task_state` with current authority and the inspected epoch/revision.
-Preserve baselines, output predicates, pauses and unmet duties. Supply revision
-reasons and dispositions. Bind `result` to the authorized outcome and scope.
-Record progress in `nextAction`, with the remaining conditions and evidence.
-Retire only resolved or explicitly cancelled
-duties. File matches alone cannot establish completion. Honor access decisions
-and reconcile effects before retry. Trusted helper `status` and
-`read-native-input` give file observations without proving MCP identity or version.
-Keep replay and lock recovery separate.
+Call `manage_task_state` with current authority and inspected epoch/revision.
+Keep baselines, output predicates, pauses and unmet duties. Explain revisions
+and dispositions. Bind `result` to authorized outcome and scope. Record
+progress, conditions and evidence in `nextAction`. Retire only resolved
+or explicitly cancelled duties. Matching files cannot prove completion.
+Honor access decisions. Reconcile effects before retry. Trusted helper
+`status` and `read-native-input` show files without proving MCP identity
+or version. Separate replay from lock recovery.
 
-`canContinue` records concrete, safe, authorized work. It dispatches nothing.
-Set it to false for necessary user or external input. Preserve the task, its
-unmet conditions and later inputs. A false value alone changes no task lifecycle.
+`canContinue` records safe authorized work. It cannot dispatch or end a task.
+Set false when blocked on a person or external input. Retain unmet conditions
+and later inputs.
 
 Recover missing spans before dependent action. Read captured Hook inputs via
 `read_task_input` or `read-native-input`. Follow `next` at `expectedReceiptEpoch`.
 Recheck changes before joining pages. Loss, resume and interruption flags
 persist. Replay needs the recovery token and original input.
 
-Before first save, match Desktop inputs, completions and Hook receipts in order.
-Check attachments. Beyond 32 MiB, use `includeNativeInputs` for a bounded
-recheck. Full coverage needs an observed read and complete evidence cursor.
+For long Desktop work, check `includeNativeInputs` early and before
+large reads or yields. Before first save, match inputs, completions,
+attachments and Hook receipts in order. A bounded recheck beyond 32 MiB
+needs a verified opening. `firstReceiptRemainingBytes`, when present,
+measures the 96 MiB span from that opening, separate from model tokens.
+Allow for incoming records. Preserve work before either window runs out.
+Full coverage needs an observed read and complete evidence cursor.
 For `recentCapturedInput`, verify `inputIndex` at `receiptEpoch` by digest.
 Check other inputs, pauses, authority, effects and writer against originals.
 Keep recovery open for gaps and continue independent work.
@@ -85,6 +85,17 @@ actions. Keep unaffected commitments and pauses.
 Keep recovery until a verified sole writer takes over. Check the receiver's
 first useful action or necessary hold against the original task.
 
+When taking or passing on work, check advice against original evidence.
+What links the reported event to that cause? Separately, does the rule
+apply to this person, action and target now? In saved work and replies,
+keep unproven causes open. If a rule's scope is uncertain, say when it
+would apply. Check the next actor's actual starting point and authority.
+An earlier location or a lifted restriction proves neither. Preserve actual
+holds across handoffs without extending them to other work. Check what
+still blocks the next step. If it is safe and authorized, an unexplained
+past failure alone need not delay it. Continue unaffected work. State the
+decision and any remaining conditions briefly. Avoid repeating saved text.
+
 A lost connection does not establish whether an operation stopped or succeeded.
 Retain action identity and inspect the actual target to distinguish not dispatched,
 in flight, applied, verified and unknown effects. Use supported queries or
@@ -100,43 +111,39 @@ recovery nor remote durability.
 
 ## Context capacity and handoff
 
-Before large reads or long work, reserve verification, handoff, takeover and
-recovery with native signals and sourced estimates. Distinguish occupancy,
-cumulative usage, window and compaction threshold. On unknowns, shorten
-spans and preserve state early. Recheck stale signals and host/model changes.
-For an actual gap, `observe-context` reads the Hook-bound transcript; `assess-context`
-with `nativeContext: true` re-reads counters with sourced tail/work/reserve forecasts.
-App Server callers may supply bound signals through `--context-signals`. These
-operations provide evidence and advisory arithmetic, not dispatch or permission.
-On an owned App Server source that exposes `accord_inspect_context`, use that
-read-only native-call route for needed signals. It may be unknown before the
-first usage event; preserve state and choose a smaller justified next step instead
-of polling unchanged evidence. Arguments cannot choose another thread or model.
+Before large reads or long work reserve verification, handoff, takeover
+and recovery. Distinguish occupancy, cumulative usage, window and
+compaction threshold. Shorten work and save early on unknowns. Recheck
+stale signals or host/model changes. For gaps use `observe-context` on the
+Hook-bound transcript. `assess-context` with `nativeContext: true` rereads
+counters with sourced tail, work and reserve forecasts. App Server callers
+can pass bound `--context-signals`. Assessments cannot authorize or dispatch.
+Prefer read-only `accord_inspect_context` on an owned App Server source
+when available. Callers cannot select another thread or model. Before the
+first usage event preserve state and take justified short steps. Avoid polling.
 
-Choose supported compaction, same-task renewal or a fresh task by the needed effect.
-Fork for a bounded inquiry that needs the original history and warrants its
-context cost. Keep authority scoped. Check results in the parent and verify
-closure. Before omitting history, retain the goal, authority, pauses, verified
-results and sources, known or uncertain effects and unfinished work. On recovery,
-reuse valid results, reconcile losses and inspect the next needed source. If
-renewals stall, change the work unit, representation or permitted topology.
-After compaction, compare the last verified milestone and rebuild cost with
-the next step. Token usage describes the rebuilt window. `compaction` reports
-the current turn's observed duration and any earlier distinct completion.
+Choose supported compaction, same-task renewal or fresh task by need.
+Fork only for a scoped inquiry worth the history cost. Verify results and
+closure in the parent. Before history loss preserve authority, goal,
+pauses, results, sources, effects including unknowns and remaining work.
+Reconcile losses and reuse verified results. When stuck change the work
+unit, representation or authorized topology. Compare the last milestone
+and rebuild cost with the next step. Usage measures the rebuilt window.
+`compaction` reports rebuild duration for this turn and any earlier
+distinct completion.
 Compare `inputVerificationRemainingBytes` with the observed response span
 (`responseSpanSourceBytes`) even before the first rebuild. If that span or
-`compaction.sourceBytes` would consume the reserve, or rebuilds stall progress,
-preserve pauses and effects and prepare an authorized fresh carrier. At the
-limit, use a fresh `capacityObservation` to size the next recovery step. When
-`pendingUsage` precedes its window, `pendingSpan` estimates demand only.
-Shorten work if it exceeds the prior window. Keep roles, pauses and effects
-in existing state. Take only an independently justified short step. Reassess
-on a new pair or material change. Check original inputs and effects. Keep
-the source until verified takeover.
+`compaction.sourceBytes` would exhaust the reserve or rebuilds stall
+progress, prepare an authorized fresh carrier. Preserve roles, pauses
+and effects. Size recovery at the limit with a fresh `capacityObservation`.
+When `pendingUsage` precedes its window, `pendingSpan` estimates demand
+only. Shorten work if it exceeds the prior window. Take only independently
+justified short steps. Reassess on new pairs or material change. Check
+originals and effects. Retain the source through verified takeover.
 
-Across CLI, app and IDE, prefer same-task resume or compaction when sufficient.
-A client switch alone needs no transfer. Check thread, settings, pauses,
-pending effects and writer. Shared history grants no rights.
+Switching CLI, app or IDE alone needs no transfer. Prefer same-task resume
+or compaction when sufficient. Check thread, settings, pauses, pending
+effects and writer. Shared history grants no rights.
 
 For necessary fresh targets or recovery, read the
 [native handoff interface](../deliver-demand-driven-outcome/references/native-handoff.md)
@@ -152,15 +159,13 @@ Check connection and tool registration separately. Installation grants
 no Desktop/IDE control. Discovery is read-only. Messages and shared service
 startup require authority. Protect other clients.
 
-Keep the bound checkout unless transfer is authorized. Pause transferred writes.
-Rebind authority, paths and state at the exact destination. In desktop chat
-verify read-only intake against originals, pauses and pending effects. Recover
-omissions and check again. When ready, stop the old writer. If still needed
-and explicitly authorized, use `send_message_to_thread` once to give the same
-receiver sole responsibility and the next task. Check outstanding sends first.
-Follow that receiver through its first useful action or necessary hold. Keep
-recovery until takeover is verified. A receipt alone is insufficient.
-Independent work may continue. Parent release may terminate descendants.
-Check the same receiver's next result and support after release.
-Reconcile effects before rollback to avoid duplicates. Both sides must honor
-user budgets and pauses. Handoff grants no archiving authority.
+Keep the bound checkout unless transfer is authorized. Pause transferred
+writes. Rebind authority, paths and state at the exact target. In desktop
+chat verify read-only intake against originals, pauses and pending effects.
+Recover gaps and recheck. Stop the old writer when ready. Check outstanding
+sends. If needed and explicitly authorized, use `send_message_to_thread`
+once to give the same receiver sole responsibility and the next task.
+Verify first useful work or required hold. A receipt cannot prove takeover.
+Parent release may end descendants. Check that receiver's support and next
+result after release. Reconcile effects before rollback. Honor user budgets
+and pauses on both sides. Handoff grants no archiving authority.

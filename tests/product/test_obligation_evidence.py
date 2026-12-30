@@ -443,6 +443,24 @@ class ObligationEvidenceTests(unittest.TestCase):
         self.check_links(contract, report, self.IDS[0], [case['id']], True)
 
     @with_fixture_history
+    def test_executor_profile_retains_the_signed_role_identity(self):
+        contract, case, base, state = self.role_fixture()
+        for details, valid in (({'entry': 'cx-cli', 'host': 'codex', 'actor': 'cli-peer'}, True),
+                               ({'entry': 'chatgpt-mobile'}, False), ({'host': 'antigravity'}, False),
+                               ({'actor': 'other'}, False)):
+            with self.subTest(profile=details):
+                def revise(w):
+                    bound, selection, native = (node['facts'] for node in w['chain'][:3])
+                    for role in (w['execution']['roles']['executor'], bound['expectedRoles']['executor'],
+                                 selection['confirmedExecutor'], native):
+                        role['profile'].update(details)
+                observer = self.revised_observer(base, state, revise, refresh=True)
+                report = self.assess_base(contract, case, observer)
+                self.assertEqual(self.supplement(report).get('supportedObligations', []), self.IDS if valid else [])
+                self.check_links(contract, report, self.IDS[0], [case['id']], valid,
+                                 rejection='observed obligation lacks matching evidence')
+
+    @with_fixture_history
     def test_remote_can_coordinate_but_cannot_supply_native_execution(self):
         contract, case, base, state = self.role_fixture()
         for entry, mode in self.REJECTED_EXECUTOR_MODES:
@@ -1116,16 +1134,18 @@ class ObligationEvidenceTests(unittest.TestCase):
             with self.subTest(links=rejected), patch.dict(report, obligationEvidenceRejections=rejected):
                 self.check_links(contract, report, key, [], False)
 
-    def check_links(self, contract, report, key, links, valid):
+    def check_links(self, contract, report, key, links, valid, *, rejection=None):
         view = {'observedObligations': [key], 'obligationToCase': {key: links}}
         if 'caseBindings' in report:
             view['caseBindings'] = copy.deepcopy(report['caseBindings'])
-            if 'current' in self.supplement(report):
-                view['subject'] = copy.deepcopy(self.supplement(report)['current']['subject'])
+            # A rejected supplement cannot supply the reviewed commit.
+            view['subject'] = a.evidence_subject(self.root)
         packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
         args = contract, packages, report, view, False
         if valid:
             d._check_case_bindings(*args)
+        elif rejection:
+            self.assertRaisesRegex(ValueError, rejection, d._check_case_bindings, *args)
         else:
             self.assertRaises(ValueError, d._check_case_bindings, *args)
 

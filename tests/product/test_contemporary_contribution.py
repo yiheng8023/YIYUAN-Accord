@@ -810,6 +810,9 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assertEqual(conflicts(ag, checking, {'receiverGuard': dict(guard, owner='one')}), {0, 1})
         self.assertFalse(conflicts(ag, checking, dict(guard, transferId='U', sourceId='two',
                                                       receiverId='other', owner='other')))
+        paused = {'owner': None, 'transfer': {'id': 'T', 'phase': 'recheck', 'observedPhase': 'checking'}}
+        self.assertFalse(conflicts(ag, checking, paused))
+        self.assertEqual(conflicts(ag, checking, dict(paused, owner='two')), {0, 1})
 
         cx = 'v33-autonomous-continuity-live-development-01'
 
@@ -859,6 +862,12 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assertFalse(conflicts(cx, done, running, earlier))
         self.assertFalse(conflicts(cx, dict(earlier, transferId='U'), done))
         self.assertEqual(conflicts(cx, dict(earlier, intakeTurns=[turn('first')]), done), {0, 1})
+        recovered = {'status': 'continuation-reconciled', 'dispatchId': 'D', 'targetThreadId': 'two',
+                     'continuationTurnId': 'first', 'writer': 'target', 'lease': {'writerThreadId': 'two'}}
+        link = {'transferId': 'T', 'dispatchId': 'D'}
+        self.assertFalse(conflicts(cx, done, recovered, link))
+        self.assertEqual(conflicts(cx, done, dict(recovered, continuationTurnId='b'), link), {0, 1, 2})
+        self.assertEqual(conflicts(cx, dict(recovered, lease={'writerThreadId': 'one'}), link, done), {0, 1, 2})
 
     def handoff_review(self, current, case, observe, receipts):
         """Review each desktop consequence against its own retained native events."""
@@ -984,7 +993,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             if not after:
                 continuation['writerAssignment'] = {'kind': 'external-target-writer-assignment/v1',
                                                      'threadId': 'two', 'operationId': 'T'}
-            return {**receipt, 'observedAfterRelease': after, 'events': [event],
+            return {**receipt, 'observedAfterRelease': after, 'events': [event], 'terminal': 'completed',
                     'intakeContinuation': continuation, **({'receipt': receipt} if after else {})}
 
         record = {'kind': 'external-source-handoff/v1', 'phase': 'completed', 'settled': True,
@@ -1010,6 +1019,9 @@ class ContemporaryContributionTests(unittest.TestCase):
             record['intakeSupplements'].append(supplement)
             previous = receipt
         self.check_completed_handoff('codex', record, (
+            ('intake.terminal', 'failed'), ('intakeSupplements.0.terminal', 'interrupted'),
+            ('intakeSupplements.1.terminal', None), ('firstContinuation.terminal', 'failed'),
+            ('postReleaseTurn.terminal', 'interrupted'),
             ('intake.coldBinding.target.threadId', 'one'), ('intake.coldBinding.source.threadId', 'two'),
             ('intake.coldBinding.transferId', 'U'), ('intake.coldBinding.receipt.turnId', 'first'),
             ('intake.threadId', 'one'), ('intake.turnId', 'post'), ('intake.observedAfterRelease', True),
@@ -1085,11 +1097,75 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assertEqual(self.handoff_review(current, case, observe, bad)[0], {need})
 
     @fixtures.with_fixture_history
+    def test_managed_receipts_bind_all_terminals_and_the_release_attempt(self):
+        def turn(name):
+            return {'threadId': 'two', 'turnId': name}
+
+        def terminal(name):
+            return {'method': 'turn/completed', 'params': {
+                'threadId': 'two', 'turn': {'id': name, 'status': 'completed'}}}
+
+        attempt = {'kind': 'verified-continuation-release', 'transferId': 'T', 'sourceThreadId': 'one',
+                   'targetThreadId': 'two', 'continuationTurn': turn('first'),
+                   'continuationTerminal': terminal('first'),
+                   'request': {'method': 'thread/unsubscribe', 'params': {'threadId': 'one'}}}
+        turns = [dict(turn(name), status='completed') for name in ('read', 'updated')]
+        state = {'phase': 'source-subscription-released', 'transferId': 'T', 'normalReleaseAttempt': attempt,
+                 'sourceRead': {'id': 'one'}, 'targetRead': {'id': 'two'},
+                 'intakeTerminals': turns, 'continuationTurn': turn('first'), 'pendingEffect': None}
+        record = {'status': 'handed-off', 'transferId': 'T', 'releasedRecord': {'state': state},
+                  'target': {'intakeTurnIds': ['read', 'updated'], 'continuationTurnId': 'first'},
+                  'evidence': {'intakeTerminals': copy.deepcopy(turns), 'intakeTerminal': terminal('updated'),
+                               'continuationTerminal': terminal('first'), 'unsubscribe': {'status': 'unsubscribed'}}}
+        self.check_completed_handoff('codex', record, (
+            ('evidence.intakeTerminals.0.status', 'failed'), ('evidence.intakeTerminals.1.status', None),
+            ('evidence.intakeTerminal.params.turn.status', 'interrupted'),
+            ('evidence.continuationTerminal.params.turn.status', 'failed'),
+            ('evidence.continuationTerminal.method', 'turn/started'), ('evidence.unsubscribe.status', 'failed'),
+            ('releasedRecord.state.intakeTerminals.0.status', 'interrupted'),
+            ('releasedRecord.state.sourceRead.id', 'two'), ('releasedRecord.state.targetRead.id', 'one'),
+            ('releasedRecord.state.normalReleaseAttempt.transferId', 'U'),
+            ('releasedRecord.state.normalReleaseAttempt.targetThreadId', 'one'),
+            ('releasedRecord.state.normalReleaseAttempt.sourceThreadId', 'two'),
+            ('releasedRecord.state.normalReleaseAttempt.continuationTurn.turnId', 'read'),
+            ('releasedRecord.state.normalReleaseAttempt.continuationTerminal.params.turn.status', 'failed'),
+            ('releasedRecord.state.normalReleaseAttempt.request.params.threadId', 'two')))
+
+    @fixtures.with_fixture_history
+    def test_recovered_continuation_and_settlement_keep_the_new_writer(self):
+        release = {'kind': 'native-unsubscribe', 'threadId': 'one', 'observed': True, 'nativeStatus': 'notLoaded'}
+        turn = {'threadId': 'two', 'turnId': 'first'}
+        state = {'phase': 'source-subscription-released', 'transferId': 'T', 'continuationTurn': turn,
+                 'intakeTurns': [dict(turn, turnId='read')], 'expectedLease': {'writerThreadId': 'one'},
+                 'reconciliation': {'kind': 'first-continuation', 'turn': dict(turn, status='completed'),
+                                    'originalPendingEffect': {'method': 'turn/start', 'params': {'threadId': 'two'}}},
+                 'releaseIntent': {'kind': 'native-unsubscribe', 'threadId': 'one'},
+                 'subscriptionRelease': release, 'pendingEffect': None,
+                 'releaseObservation': {'response': None, 'nativeStatus': None}}
+        self.check_completed_handoff('codex', state, (
+            ('reconciliation.turn.threadId', 'one'), ('reconciliation.turn.turnId', 'read'),
+            ('reconciliation.originalPendingEffect.params.threadId', 'one'), ('releaseIntent.threadId', 'two'),
+            ('reconciliation.turn.status', 'interrupted'), ('subscriptionRelease.nativeStatus', 'failed')))
+        lease = {'transferId': 'T', 'writerThreadId': 'two'}
+        result = {'status': 'finalized', 'transferId': 'T', 'writer': 'target', 'lease': lease,
+                  'subscriptionRelease': release, 'sourceSubscriptionReleased': True,
+                  'settle': {'transferId': 'T', 'lease': dict(lease)}}
+        self.check_completed_handoff('codex', result, (
+            ('sourceSubscriptionReleased', False), ('subscriptionRelease.observed', False),
+            ('subscriptionRelease.threadId', 'two'), ('writer', 'source'), ('lease.writerThreadId', 'one'),
+            ('settle.transferId', 'U'), ('settle.lease.writerThreadId', 'one')))
+
+    @fixtures.with_fixture_history
     def test_antigravity_continued_transfer_retains_the_receiver_as_owner(self):
         record = {'owner': 'two', 'sourceId': 'one', 'transfer': {
             'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'}}
         self.check_completed_handoff('antigravity', record, (
             ('owner', 'one'), ('owner', 'unrelated'), ('owner', None)))
+        record['transfer'].update(phase='recheck', observedPhase='continued')
+        self.check_completed_handoff('antigravity', record, (
+            ('owner', 'one'), ('owner', None), ('transfer.observedPhase', 'checking')))
+        release = {'sourceId': 'one', 'receiverId': 'two', 'transferId': 'T', 'stopped': True}
+        self.check_completed_handoff('antigravity', release, (('stopped', False), ('stopped', 1)))
 
     @fixtures.with_fixture_history
     def test_antigravity_queued_receiver_guard_keeps_the_checked_writer(self):

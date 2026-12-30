@@ -145,7 +145,7 @@ async function scenario(mode, recorder) {
       subscriptionReleaseVerified:true, sameConnectionSubscriptionReleased:true,
       subscriptionReleaseEvidenceRef:'observed-source-release',
       nativeStatus:mode==='not-loaded'?'notLoaded':mode==='confirmed'?'unsubscribed':'notSubscribed',
-      ...(mode==='no-pending' ? {pendingInputSha256:null} : mode===stage ? {} : {pendingInputSha256})};
+      ...(mode==='no-pending' ? {pendingInputSha256:null} : mode===stage || mode.startsWith('empty-page-unowned-') ? {} : {pendingInputSha256})};
   };
   if (mode.startsWith('empty-')) {
     const effects = [];
@@ -153,9 +153,10 @@ async function scenario(mode, recorder) {
     const lost = mode.startsWith('empty-direct-loss-');
     const intake = direct || mode.startsWith('empty-intake-');
     const failedIntake = mode.startsWith('empty-intake-failed-');
-    const partial = mode.includes('-echo-');
+    const conflict = ['status','summary','event','full','failure'].find(kind=>mode.includes('-'+kind+'-different'));
+    const partial = mode.includes('-echo-') || Boolean(conflict) || mode.includes('-summary-stable');
     const mismatch = partial && mode.endsWith('-different');
-    const separate = mode.includes('-echo-release-');
+    const separate = mode.includes('-release-') && partial;
     const materialized = intake || mode.includes('-page-') || mode==='empty-new-history';
     const web = mode.includes('-socket-');
     let reviews = 0, pages = 0, headers = 0, recovering = false;
@@ -227,10 +228,26 @@ async function scenario(mode, recorder) {
           // Only the started view is in the original connection journal.
           // The terminal omits user items. The full page retains their IDs.
           if (partial && turns.length === (lost ? 2 : 1)) {
-            send({method:'item/started',params:{threadId:'target',turnId:turn.id,
-              item:{...turn.items[0],id:mismatch ? 'later-input' : 'input'}}});
-            send({method:'turn/completed',params:{threadId:'target',
-              turn:{id:turn.id,status:turn.status,items:[]}}});
+            const sent = {...turn.items[0],id:mismatch && !conflict ? 'later-input' : 'input'};
+            send({method:'item/started',params:{threadId:'target',turnId:turn.id,item:sent}});
+            const answer = {type:'agentMessage',id:'answer',text:'Continue.'};
+            const stop = {...answer,text:'Pause.'};
+            const shown = {id:turn.id,status:turn.status,items:[]};
+            if (conflict==='status') {
+              if (failedIntake) turn.status='completed';
+              else shown.status='failed';
+            }
+            if (conflict==='failure') {
+              shown.error={message:'Change rejected.'};
+              turn.error={message:'No change attempted.'};
+            }
+            if (['summary','event','full'].includes(conflict) || mode.includes('-summary-stable')) {
+              turn.items.push(answer);
+              shown.itemsView=conflict==='full'?'full':'summary';
+              shown.items=[conflict==='summary' ? stop : answer];
+              if (conflict==='event') send({method:'item/completed',params:{threadId:'target',turnId:turn.id,item:stop}});
+            }
+            send({method:'turn/completed',params:{threadId:'target',turn:shown}});
           } else send({method:'turn/completed',params:{threadId:'target',turn}});
         } else if (method==='thread/turns/list' && p.threadId==='source') {
           reply({data:[{...sourceTurns[0],itemsView:'full'}],nextCursor:null});
@@ -349,8 +366,9 @@ async function scenario(mode, recorder) {
       }
       const unknown = mode==='empty-unknown-intake';
       const denied = intake ? 'accepted' : 'target-created';
+      const owner = mode.startsWith('empty-page-unowned-') ? undefined : completedSource;
       await assert.rejects(core.handoff(plan, {transport:{...connection.transport,receiverGuard:connection.receiverGuard},
-        recorder:initial,verify:stage=>({...verify(stage),decision:!unknown && stage===denied?'hold':'allow'})},completedSource),
+        recorder:initial,verify:stage=>({...verify(stage),decision:!unknown && stage===denied?'hold':'allow'})},owner),
         unknown ? {code:'INVALID_NATIVE_RECEIPT'} : failedIntake ? {code:'TARGET_TURN_UNSUCCESSFUL'}
           : {code:'VERIFICATION_DENIED',stage:denied});
       recovering = true;
@@ -363,13 +381,13 @@ async function scenario(mode, recorder) {
         if (mode.endsWith('-readback')) pauseTarget();
         return receipt;
       }, settleFailedTransfer(...args) {
-        if (mode==='empty-page-at-commit') pauseTarget();
+        if (mode.endsWith('-at-commit')) pauseTarget();
         const committed = recorder.settleFailedTransfer(...args);
         if (mode.endsWith('-after-commit')) pauseTarget();
         return committed;
       }};
       const resolve = () => core.reconcileFailedTransfer({...refs,transferId,deadlineMs,
-        expectedRevision:before.revision,expectedLease:before.lease},{transport:recoveryTransport(readTransport),recorder:recoveryRecorder,completedSource,
+        expectedRevision:before.revision,expectedLease:before.lease},{transport:recoveryTransport(readTransport),recorder:recoveryRecorder,completedSource:owner,
         verify(stage,facts) {
           reviews++;
           assert.deepEqual(facts.targetRead.thread.turns,turns);
@@ -414,7 +432,7 @@ async function scenario(mode, recorder) {
         assert.deepEqual(read(),after);
         assert.equal(reviews,1);
       } else {
-        await assert.rejects(resolve(),error=>mode==='empty-page-at-commit'
+        await assert.rejects(resolve(),error=>mode.endsWith('-at-commit')
           ? error.code==='RECORDER_COMMIT_UNKNOWN' : mode==='empty-new-page-foreign'
             ? error.code==='INVALID_INPUT' : ['RECOVERY_NATIVE_MISMATCH','RECONCILIATION_HELD',
             'OWNER_BASIS_CHANGED','TARGET_BASIS_CHANGED'].includes(error.code));

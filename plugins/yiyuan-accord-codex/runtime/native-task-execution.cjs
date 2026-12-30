@@ -733,7 +733,9 @@ const HANDOFF_GUIDANCE = Object.freeze({
 });
 
 const TOOL = Object.freeze({name: 'coordinate_task_execution',
-  description: 'For an independent task handoff, use prepare or prepare-if-needed. The latter needs the same plan plus contextAssessment and inPlaceRecovery. Only verified pressure with insufficient local recovery enters review. Inventory discovers Skills and returns the handoff entry. For standalone workflow discovery use search_skill_catalog. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
+  description: 'For an independent task handoff, use prepare or prepare-if-needed. The latter needs the same plan plus contextAssessment and inPlaceRecovery. ' +
+    'Keep the entire JSON-RPC line within 128 KiB (131072 UTF-8 bytes before LF), including escapes, envelope, host metadata and any CR. ' +
+    'Only verified pressure with insufficient local recovery enters review. Inventory discovers Skills and returns the handoff entry. For standalone workflow discovery use search_skill_catalog. Prepare requires a current active checkpoint, reconciled input, delegation and protected quiescence evidence. Targets start read-only. Use supplement-intake with intake and sourceRef for an observed gap before commit. Writes need protected outputs, exact hashes, independent review and a verified restricted cold resume. File snapshots cannot enforce access. The root reviews exact observations by ID and digest. Prepare, intake supplement, commit and release are asynchronous. Reconcile stopped attempts using the exact lease, record, authority and verified effects. If only intake completed, retain the source writer. See skills/deliver-demand-driven-outcome/references/native-handoff.md in the installed plugin.',
   annotations: {readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true},
   inputSchema: {type: 'object', additionalProperties: false, properties: {
     action: {type: 'string', enum: ACTIONS}, cwd: string,
@@ -748,7 +750,9 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     continuation: {...string, maxLength: 32768}, postRelease: {...string, maxLength: 32768},
     supplementSha256: {type: 'string', pattern: '^[a-f0-9]{64}$',
       description: 'After a supplement, commit requires latestSupplementSha256 here and freshly reviewed continuation and postRelease instructions.'},
-    deadlineMs: {type: 'integer', minimum: 1}, authoritySourceRef: string, quiescenceSourceRef: string,
+    deadlineMs: {type: 'integer', minimum: 1,
+      description: 'Future Unix time in milliseconds, at most 1 hour ahead for prepare and prepare-if-needed or 5 minutes for reconcile and reconcile-target.'},
+    authoritySourceRef: string, quiescenceSourceRef: string,
     sandbox: {type: 'string', enum: ['read-only', 'workspace-write']},
     writeScope: {type: 'object', additionalProperties: false, properties: {authoritySourceRef: string,
       outputs: {type: 'array', minItems: 1, maxItems: 64, items: {type: 'object', additionalProperties: false,

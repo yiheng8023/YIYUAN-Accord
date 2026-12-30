@@ -75,9 +75,12 @@ def _selected_role_entry(contract, role, *, executes=False):
         for row in contract['capabilityMap']['entrySurfaces']['rows']
     ):
         return False
-    mode = role['profile'].get('mode')
+    profile = role['profile']
+    if any(profile[key] != role[key] for key in ('entry', 'host', 'actor') if key in profile):
+        return False
+    mode = profile.get('mode')
     # Even without a mode catalog, an explicit mode is a signed identifier.
-    if 'mode' in role['profile'] and not a._execution_id(mode):
+    if 'mode' in profile and not a._execution_id(mode):
         return False
     modes = disposition.get('modes')
     if executes and not _can_execute(role):

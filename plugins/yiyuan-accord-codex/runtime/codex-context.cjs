@@ -3102,7 +3102,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
   let selectedPart = null, matchOrigin = null, taskStart = null;
   // Adopted pages validate every opening before scanning their inputs.
   const checkHookEdges = !scan.adoptedReceipts;
-  let receiptThrough = -1;
+  let receiptThrough = -1, pairedReceipts = 0;
   const matchedTurns = new Set();
   const composerResponses = new Set();
   const composerCompletions = new Set();
@@ -4686,6 +4686,7 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
           return empty('native-captured-input-prefix-mismatch');
         }
         receiptThrough = index + 2;
+        pairedReceipts++;
       }
       if ((checkRestart || update?.receiptedUpdate) && !hostContext) {
         if (update?.receiptedUpdate && !update.rebuilt) return empty('native-input-update-unproven');
@@ -5016,6 +5017,11 @@ function* scanInputRows(rows, tail, tailOffset, binding, scan, identity, headHas
       ...(stream?.startRoot && !permissionsChanged && permissionsHash ? {permissionBaseline: permissionsHash} : {}),
       signalsSha256: sha(signals.filter(([offset]) => offset >= independentOrigin.offset))}, sealedInputs: inputIndex} : {}),
     ...(firstPair ? {pairedOpening: firstPair} : {}),
+    // A bound on bytes since the checked opening, separate from model tokens.
+    // Do not forecast from an unmatched receipt, a partial read or a saved proof.
+    ...(complete && !ancestor && !scan.retainedCursor && currentFirstReceipt(binding, scan) &&
+        pairedReceipts === scan.captured.length
+      ? {firstReceiptRemainingBytes: MAX_LONG_BYTES - (cursor.endOffset - cursor.anchorOffset)} : {}),
     ...(scan.collectSignals ? {signals} : {}),
     ...(nextOffset !== null ? {nextOrigin: {inputBasis: next,
       ...(advancePermissions ? {permissionBaseline: hookPermissions} : {}),
@@ -5281,6 +5287,7 @@ async function verifyLongSpan(fd, source, publish, opening) {
       checkedIdentity = current;
       reviewedEnd = end;
       evidence.cursor.endOffset = end;
+      if (opening && evidence.firstReceiptRemainingBytes !== undefined) evidence.firstReceiptRemainingBytes -= growth;
       evidence.cursor.prefixSha256 = prefixDigest.copy().update(extra).digest('hex');
       nextDigest?.update(extra);
       return true;
@@ -8073,7 +8080,7 @@ function currentFirstReceipt(binding, scan) {
     currentHost(binding, {currentHost: scan.host}).host;
 }
 
-function firstReceiptWindow(fd, binding, scan, sourceRef, size, headBytes, tail, budget) {
+function firstReceiptWindow(fd, binding, scan, sourceRef, size, head, tail, budget) {
   const first = scan.captured?.[0], offset = size - tail.length;
   if (!currentFirstReceipt(binding, scan)) return null;
   const rows = completeLines(tail, offset, true);
@@ -8081,7 +8088,7 @@ function firstReceiptWindow(fd, binding, scan, sourceRef, size, headBytes, tail,
   if (start >= 0 && !needsFirstOpening(rows, start, binding, true)) return null;
 
   const meter = {used: 0};
-  const available = budget - headBytes - tail.length;
+  const available = budget - head.length - tail.length;
   let marker, recent;
   if (scan.recentReceipt && size > budget && available >= RECEIPT_PAGES * HEAD_BYTES) {
     marker = recentReceiptMarker(binding, scan.recentReceipt);
@@ -8089,14 +8096,18 @@ function firstReceiptWindow(fd, binding, scan, sourceRef, size, headBytes, tail,
     recent = recentCapturedInput(rows, binding, lookup, marker, sourceRef) ??
       locateRecentReceipt(fd, size, binding, lookup, marker, sourceRef, meter);
   }
-  const length = Math.min(available - meter.used, offset);
-  if (length <= 0) return null;
-  const earlier = readSlice(fd, offset - length, length, TAIL_BYTES);
-  const bytes = Buffer.concat([earlier, tail]);
+  // Only the gap between the header and the tail needs another read.
+  // Use the header in the parser only when the three slices are contiguous.
+  const prefix = head.subarray(0, offset);
+  const gap = offset - prefix.length;
+  const length = Math.max(0, Math.min(available - meter.used, gap));
+  const earlier = length ? readSlice(fd, offset - length, length, TAIL_BYTES) : Buffer.alloc(0);
+  const contiguous = length === gap;
+  const bytes = Buffer.concat(contiguous ? [prefix, earlier, tail] : [earlier, tail]);
   // This is only a candidate. The full parser must match every triplet,
   // in order, from its original turn context to this same snapshot's EOF.
   if (bytes.includes(first.epoch)) return {tail: bytes, probes: meter.used};
-  return {recent, marker};
+  return {recent, marker, gap: !contiguous, probes: meter.used + length};
 }
 
 function readNativeTranscript(binding, options = {}, snapshot = null) {
@@ -8318,14 +8329,14 @@ function readNativeTranscript(binding, options = {}, snapshot = null) {
       tail = found.bytes; tailOffset = found.offset;
       missingTurnPrefix = found.result === null;
       if (tailOffset && tail.length === MAX_TAIL_BYTES && !retained && inputScan?.firstReceipt) {
-        const extra = firstReceiptWindow(fd, binding, inputScan, rolloutRef, size, head.length,
+        const extra = firstReceiptWindow(fd, binding, inputScan, rolloutRef, size, head,
           tail, snapshot?.maximumBytes ?? MAX_RETAINED_BYTES);
+        if (extra && snapshot) snapshot.probes = extra.probes;
         if (extra?.tail) {
           tail = extra.tail;
           tailOffset = size - tail.length;
           requireReceiptPairs = true;
-          if (snapshot) snapshot.probes = extra.probes;
-        } else if (extra && (extra.recent || size > MAX_RETAINED_BYTES)) {
+        } else if (extra && (extra.recent || extra.gap)) {
           receiptMarker = extra.marker ?? true;
           recentInput = extra.recent;
           tail = Buffer.alloc(0);

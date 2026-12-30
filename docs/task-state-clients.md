@@ -64,11 +64,11 @@ for (const call of watch.finish(result, handled)) {
 }
 ```
 
-返回值只含 `sessionId`、`requestId` 和 `toolCallId`。在同一任务内核回三者和[权限决定](https://agentclientprotocol.com/protocol/v1/tool-calls)后，才能加上“本次编辑请求已拒绝”。目标是否改变另查。已有后续答复时不自动判断它说得对不对。没有结果项也可能是取消、终态未核清或缺少调用开头，不能据此判成功。不要把本地提示写成模型答复、补入会话或重发请求。
+返回值只含 `sessionId`、`requestId` 和 `toolCallId`。在同一任务内核回三者和[权限决定](https://agentclientprotocol.com/protocol/v1/tool-calls)后，才能加上“本次编辑请求已拒绝”。目标是否改变另查。比如工具甲失败后，答复只谈了工具乙。此时对话已有文字，甲的影响仍要单独查。没有结果项也可能是取消、终态未核清或缺少调用开头，不能据此判成功。不要把本地提示写成模型答复、补入会话或重发请求。
 
 **收到下一条时先查什么？** 上一轮返回 `stay` 后，保留同一个 `prompt`。在同一条记录末尾追加一条原话，按需更新进度、`next` 和 `after`，递增版本。若原话在上一轮结束前已经追加，原样使用。此时仍保留上次的 `turnId` 和 `sourceRequest`。先核准更正，再由适配器决定交给谁。
 
-原端能否继续，先按有效余量和核过的词元估计判断，再核传输和宿主是否收下。128 KiB 限制适用于发给接班人的每一条完整消息，包含原话、进展和本轮指令。原端有余量时，不要按交接消息的字节数拒绝一条普通补充。确需换人而装不下时，保留原端和待发请求，不截断，也不重复投递。
+原端能否继续，先按有效余量和核过的词元估计判断，再核传输和宿主是否收下。128 KiB 限制适用于发给接班人的每一条完整消息，包含原话、进展和本轮指令。接班人每次答复最多 65,536 个 UTF-16 码元。最后一次结果通过后，继续工作前须重新核余量。原端有余量时，不要按交接消息的字节数拒绝一条普通补充。确需换人而装不下时，保留原端和待发请求，不截断，也不重复投递。
 
 ```js
 const next = await prompt.next(
@@ -85,7 +85,7 @@ const next = await prompt.next(
 **同一控制器还在，ACP 进程退出了。** 若原会话只完成过一次纯文字问答并返回 `stay`，可调用一次 `await prompt.reconnect(client, {signal})`。若要支持重连，建立原端时传入 `origin`，包括原连接编号 `connectionId`、服务版本 `version`、绝对工作目录 `cwd` 和新会话回执 `session`。控制器从第一次登记起核对前三项，在请求实际发出前再次确认。新客户端须有不同的连接编号、同一版本和目录，且已核实 `loadSession: true`。重连与下一次输入共用原来的时限和可用读数。只有返回 `restored` 才能进入 `prompt.next` 的正常检查，重连本身不会发稿。
 
 1. 在 `io.reviewReconnect` 里，加载前后各核一次原进程退出、唯一写者、修订、未决效果和暂停。用独立保留的出站记录排除回滚。已有一条待发更正时，须确认从未发出。重连后再按现行权限和预算复核。
-2. 客户端在实际发送 `session/load` 前用 `claimDispatch` 核对记录和参数。按序向 `onUpdate` 传入原话和答复回放，在回执抵达时调用 `onLoaded`，等到同会话的用量通知才返回该回执。会话标题可能比回执先到，照常转交事件。标题不能证明恢复完成或容量可用。原话、答复、模型、模式、已选推理强度与用量须能对应。按原端已选配置核重连，另核接班人获准的档位。只用 `session/resume` 找回编号不足以完成这项检查。
+2. 客户端在实际发送 `session/load` 前用 `claimDispatch` 核对记录和参数。按序向 `onUpdate` 传入原话和答复回放，在回执抵达时调用 `onLoaded`，等到同会话的用量通知才返回该回执。会话标题和命令目录可能比回执先到，照常转交事件。两者都不能证明恢复完成或容量可用。用户原话完整回放后，答复片段之间可能夹有思考事件。按顺序核对拼合后的全部答复正文。原话、答复、模型、模式、已选推理强度与用量须能对应。按原端已选配置核重连，另核接班人获准的档位。只用 `session/resume` 找回编号不足以完成这项检查。
 3. 保留新旧连接的迟到通知。遇到旧修订、其他工具操作、缺少当前容量依据或未知发出结果时，保留原件和已生效的记录，先查清再继续。见[两次试验](../research/evaluations/continuity-3325.md#source-replay-3325)。
 
 更正可能早于原端的答复。若已登记并估算过这条更正，原端交稿后可以单独更新 `progress` 并增加版本号。核实交付才记完成。保留原文、任务、权限和待发请求，再按新版本核准。已到和待到两项估计都不能因进度更新而下调。仅增加版本号或顺便改派工作不能沿用这个判断。
@@ -130,7 +130,7 @@ const next = await prompt.next(
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。每次发出前仍核会话、模式和模型。选项里的模型名可能指一组模型。分别以原来选定的选项和实际模型编号为准，核对时不要混用。活动回执已变时立即停下，不能等另一个窗口通知。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前直接从本次原始参数读取 `options.sourceCurrent`，如有就调用它，返回假时拒写。接收会话建立后，即使原端没有绑定连接也要核对。复制参数可能遗漏此函数。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
-| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
+| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。客户端可提供同步的 `readReceiverSession(receiverId)`，按 `session/new` 的格式返回当前会话，连接期间保持同一个函数。在出队、写权变更和原端退出前，持锁核实会话、模型、模式和指定的推理档位。建会话时的一份快照无法反映后来的变化。没有这个接口时由客户端自行核实。无法确认就停下。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。持锁停机前调用原始参数上的 `sourceCurrent()`，核实接班会话仍有效。若绑定了 `origin`，初连和重连都须另核 `connectionId` 仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
@@ -143,7 +143,7 @@ const next = await prompt.next(
 
 若第一遍核准时原端余量已经不足，客户端仍可收到带初核记录的 `stay`。它保留原端责任，尚未开接班连接。针对已经登记的原件按接法调用一次 `prompt.next` 或 `observer.next` 做第二次核对，无须原模型再答一轮，也无须用户再给一次许可。接班人只读期间又收到普通改期时，原端须核这次改期是否仍在同一许可、接收人和工作范围内。仍在范围内就沿用原件，遇到撤回或无法确定范围就停下核实。
 
-**接班人是否理解了仍然有效的要求？** `answeredRequest` 标明原端已答的原件编号，只说明有答复。要证明某项已完成，先在原端核对结果，按权限把必要事实放入 `progress`，不得自动转发整段回答。变更进度须经本端复核。在 `stage: 'check'` 要求接班人用用户的语言简短回答，七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
+**接班人是否理解了仍然有效的要求？** `answeredRequest` 标明原端已答的原件编号，只说明有答复。若有 `pendingRequest`，它指触发本次交接且未向原端发出的那一条。后来又有更正，要按最新完整记录复核，不能重发旧请求。要证明某项已完成，先在原端核对结果，按权限把必要事实放入 `progress`，不得自动转发整段回答。变更进度须经本端复核。在 `stage: 'check'` 要求接班人用用户的语言简短回答，七个非空字符串组成一个 JSON 数组。适配器依次解为 `readback` 中的 `goal`、`roles`、`order`、`changes`、`pauses`、`unresolved`、`next`。本端逐项对照原话，核对目标、分工和独立性、顺序、更正、暂停、未决影响与下一步。以最新更正为准，撤销的动作不得保留为待办。不能靠关键词同现、摘要或接班人自己的肯定判断放行。
 
 逐项核对暂停的动作和期限。比如用户先限定本轮只校对，下一轮只准写草稿，发送权仍归用户。接班人可以写草稿，不能发送。旧安排已作废不意味着必须先处理旧文件。缺原答复时，列出具体受影响的判断，先做不依赖它的已授权工作。
 
@@ -205,6 +205,13 @@ const next = await prompt.next(
 把同一份带来源的 `contextAssessment` 和原地恢复判断 `inPlaceRecovery` 交给 `coordinate_task_execution`。
 只有确认原地恢复不足、下一段会耗尽余量或影响输入核验、还能安全交接时，才进入独立复核。
 记录预计新输入，已收到的按实际用量和未计入的尾部重算，避免重复计算。
+
+调用 `prepare` 和 `prepare-if-needed` 时，`deadlineMs` 用 UTC 毫秒表示，须晚于当前时刻且不超过一小时。对账操作 `reconcile` 和 `reconcile-target` 的未来截止时间最多为五分钟。
+`intake`、`continuation` 和 `postRelease` 各自最多 32,768 个 UTF-16 码元。
+发送前还要按 UTF-8 核算整条 JSON-RPC 请求，连同封装、元数据、转义和可能的 CR 在内，去掉末尾 LF 后不得超过 128 KiB。
+完整超长行只返回一次 `-32600`，其中 `id` 为空，客户端未必能关联原请求。先核对结果，避免盲目重发。
+例如，三段各 15,000 个常用汉字，仅正文就有约 135,000 字节。长原件可用接班人获准读取且能核回的精确引用。
+保留授权和暂停原意。接班人无法核回时，先保留原写者，避免截断交接。
 
 有的宿主要在工具返回后才写入这一轮的窗口报告。当前开发候选的 `prepare-if-needed`
 在原地恢复不足、停写依据可查且同一代有完整配对时，默认短等本轮报告。
@@ -278,6 +285,8 @@ Codex multi-agent v2 的根会话文件也可能带第二个 UUID 后缀，subag
 **只想先核对最后的更正。** 第一页读不完时，快照有时还给出 `capturedInput.recentPage.request`。把这条请求交给同一个运行时。使用 `read_task_input` 时只传当前 `cwd` 和请求里的 `index`、`offset`、`maxChars`、`expectedReceiptEpoch`，由宿主确定会话。它从 `index` 开始读取连续的完整普通输入。前面还有 `index` 条，末页的 `next: null` 只说明已读到该回执的末尾。按需要从前一条的开头或首读入口核对，先确认省略的上下文、暂停和分工。没有这个入口时沿用首读。没有读取工具时，保留无法核实之处，继续不依赖这些信息的工作。
 
 3.3.25 开发版在首次保存之前若只能看到部分历史，须核到原回合开场，避免把暂停之后重复出现的上下文当成起点。同一桌面回合有完整 Hook 回执时，用 `inspect_task_state` 的 `includeNativeInputs: true` 请求核对。常规 32 MiB 之外，按第一条回执定位，向前最多取 16 MiB 核开场，逐条核对从起点到末尾最多 96 MiB 的正文。定位、完整解析和提交前复读分别计量。切勿用手填偏移代替证明。遇到附件按 `nativeInputEvidence` 逐项读完并核对，随后用 `reconcile-input` 和新回执保存。若只能核到局部，原端保留责任。
+
+首次核对时，如 `nativeInputEvidence` 返回 `firstReceiptRemainingBytes`，它表示首次核查还剩多少字节。从 96 MiB 中扣去已核开场到本次读回末尾的距离，即为这次余额。后续日志、工具结果和补报用量都会占用空间。要在读大文件或让出执行前核对，给下一步与保存留出余量。余额为零时，刚读到的这一段仍可能完整。字段缺失时不能推断余量。另查模型上下文。两项都不能单独证明可以交权。
 
 自 3.3.2 起，原生轮次核验成功后，bind 会将 `nativeInputOriginProof` 与检查点一同保存，绑定当时的回执、输入基准、epoch、会话和工作区。只有运行时可写入这项定位依据。普通查找最多读取 16 MiB。已有证明可定位原锚点，从锚点到当前末尾最多核验 32 MiB。判读锚点处的用量时，读取器从文件头或剩余额度内核对相邻记录。若其中有本会话、本回合已开始的压缩，须等到同一事件完成才能报告可用窗口。只读检查保留原锚点、回执和暂停。旧输入基准、来源漂移或超出核验范围时，依赖它的操作须等原件核清后再判断。
 
@@ -490,7 +499,7 @@ Goal记录完整进入来源顺序、原字节摘要和pending列表，标为`so
 
 ## bind：每次完整绑定当前合同
 
-五字段每次必填且不默认继承：`result` 是当前受托、待实现的完整目标及范围；`inputs` 是完整受保护输入列表（无保护输入时 `[]` 合法）；`outputs` 是完整非空输出谓词列表；`nextAction` 是具体下一动作；`canContinue` 兼容保留为当前安全且已授权工作是否仍可进行的判断记录，不触发新回合或执行。输入与输出合计最多 100 项；path-only 输出仅检查文件，精确要求用 sha256 或 JSON Pointer 值谓词表达。[schema](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs#L102)、[bind guard](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs#L392)。
+五字段每次必填且不默认继承：`result` 是当前受托、待实现的完整目标及范围；`inputs` 是完整受保护输入列表（无保护输入时 `[]` 合法）；`outputs` 是完整非空输出谓词列表；`nextAction` 是具体下一动作；`canContinue` 兼容保留为当前安全且已授权工作是否仍可进行的判断记录，不触发新回合或执行。输入与输出合计最多 100 项；path-only 输出仅检查文件，精确要求用 sha256 或 JSON Pointer 值谓词表达。[绑定字段](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs#L91-L100)、[绑定校验](../plugins/yiyuan-accord-codex/runtime/native-state-mcp.cjs#L670-L705)。
 
 `result` 跨工作段保留总体目标；阶段成果、版本和 CI 进度放在 `nextAction`、必要的 `unresolved` 及有来源的结果记录中。必要重绑或恢复时核对这些字段是否仍服务同一目标；局部工序完成或局部等待只影响其依赖，不替代完整目标，也不阻断独立可做工作。目标确因实际用户决定或已授权范围变化而改变时，核实依据和影响后修订；文字变化本身既不证明也不否定授权。运行时只保存正文，不判断目标语义。
 

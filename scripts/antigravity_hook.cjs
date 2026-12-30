@@ -68,7 +68,7 @@ function guidance(event) {
       lines.push('Check native window, next input, reserve.');
     }
     const location = noWorkspace
-      ? ' in this conversation only' : '';
+      ? ' here. No file by default' : '';
     lines.push('Before loss preserve goal, roles, authority, pauses, pending effects, next step' + location + '.');
     // A delegated author can get a direct correction after the reviewer exits.
     // Use the space on a short opening turn to spell out the outbound check.

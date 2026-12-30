@@ -266,7 +266,9 @@ function createExternalHandoff(options) {
     record({phase: purpose + '-running', pendingEffect: {kind: 'native-turn', ...activeTurn, purpose}});
     const result = copy(await bounded(() => native.waitTurn(activeTurn.threadId, activeTurn.turnId, deadline,
       () => guard(purpose, {monitor: true})), deadline));
-    await guard('after-' + purpose);
+    // A source stop cannot erase a completed read-only intake. Keep work
+    // effects pending until the check succeeds on the writer's turns.
+    if (!readOnlyIntake) await guard('after-' + purpose);
     const terminal = result?.terminal;
     if (terminal?.method !== 'turn/completed' || terminal.params?.threadId !== activeTurn.threadId ||
         terminal.params?.turn?.id !== activeTurn.turnId) reject('TARGET_TURN_NOT_COMPLETED');
@@ -308,7 +310,8 @@ function createExternalHandoff(options) {
       record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
     }
     armReceiver(terminal);
-    checkReceiver();
+    if (readOnlyIntake) await guard('after-' + purpose);
+    else checkReceiver();
   }
   async function prepareSkill() {
     const requests = plan.skillRequests ?? plan.skillRequest;
@@ -789,12 +792,14 @@ async function createOwnedNativeRunner(options) {
           try { interrupted?.(); } catch { reject('TARGET_BASIS_CHANGED'); }
           continue;
         }
-        await check();
         if (activity.type === 'request') {
+          await check();
           // This bounded route never grants extra permissions or impersonates
           // a human answer. Preserve the failed request and close its owned host.
           reject('TARGET_OWNER_REQUEST_UNSUPPORTED');
         }
+        // Deliver the receipt before another source check can discard it.
+        if (collectorFailure) reject(collectorFailure);
         if (activity.type === 'terminal') return {terminal: activity.terminal,
           output: messages.filter(x => x.threadId === threadId && x.turnId === turnId).map(x => x.text).join('\n'),
           events: events.filter(x => x.threadId === threadId && x.turnId === turnId)};

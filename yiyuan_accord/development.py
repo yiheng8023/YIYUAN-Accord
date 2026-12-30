@@ -25,7 +25,7 @@ from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _
                         _origin_declaration, _reuse_definition, _selected_package_files_unchanged,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         _acceptance_progress, _case_binding_summary, _scope_coverage,
-                        _package_reuse, _requires_reuse_record, _sparse_package_files, _scope_cases_covered,
+                        _binds_direct_package, _package_reuse, _requires_reuse_record, _sparse_package_files, _scope_cases_covered,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1128,8 +1128,6 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                 raise ValueError("supplement disagrees with its original")
             accepted[key].update(episodeId=episode, recordSha256=digest)
             bases.add(key)
-    if (pinned or required or bases) and any(view.get("caseBindings") != accepted for view in (admission, readback)):
-        raise ValueError("observed case differs from its declared host, entry, package or original")
     criteria = {o["id"]: o for r in policy["acceptanceRequirements"] for o in r["outcomeObligations"]}
     mapping = readback.get("obligationToCase")
     if (not isinstance(mapping, dict) or not _strings(readback["observedObligations"], empty=True)
@@ -1142,25 +1140,46 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     reuse = admission.get("packageReuse", {})
     if not isinstance(reuse, dict) or not reuse.keys() <= accepted.keys():
         raise ValueError("package reuse lacks an admitted case")
-    for key, item in reuse.items():
+    direct = {key for key in accepted.keys() - facts.keys() if _binds_direct_package(contract, cases[key])}
+    bindings = readback.get("caseBindings")
+    if direct and not isinstance(bindings, dict):
+        raise ValueError("selected files lack the original observation")
+    for key in sorted(reuse.keys() | direct):
+        # The independent readback extracts the evaluated commit and package
+        # from the observed record, not the optional file comparison.
+        item = bindings.get(key) if key in direct else reuse[key]
         files = _sparse_package_files(contract, cases[key])
-        revision = readback["subject"]["revision"]
+        subject = readback.get("subject")
+        if not isinstance(subject, dict) or not _graph_digest(subject.get("revision"), 40):
+            raise ValueError("package comparison lacks a current revision")
+        revision = subject["revision"]
         package = accepted[key]["packageSha256"]
         if not files or not isinstance(item, dict):
             raise ValueError("package reuse requires a declared file set")
         old, prior = item.get("evaluatedRevision"), item.get("evaluatedPackageSha256")
-        if (not _graph_digest(old, 40) or not _graph_digest(prior) or old == revision or prior == package
-                or item != _package_reuse(old, prior, revision, package, files)):
+        if not _graph_digest(old, 40) or not _graph_digest(prior) or old == revision and prior != package:
+            raise ValueError("invalid evaluated package identity")
+        if key in direct:
+            accepted[key].update(evaluatedRevision=old, evaluatedPackageSha256=prior)
+            if _requires_reuse_record(files, prior, package, ()) != (key in reuse):
+                raise ValueError("package comparison differs from the observed file selection")
+        comparison = _package_reuse(old, prior, revision, package, files)
+        if key in reuse and (prior == package or reuse[key] != comparison):
             raise ValueError("package reuse differs from the reviewed case or current package")
         if key in facts:
             original = facts[key]["original"]
             if original["subject"]["revision"] != old or original["packageSha256"] != prior:
                 raise ValueError("package reuse contradicts the retained original")
-        if root is not None:
+        # Equal package digests across different commits still require
+        # checking the earlier declaration and execution dependencies.
+        if root is not None and old != revision:
             try:
-                _check_reused_files(root, contract, cases[key], item, files, replay_budget, review=facts.get(key))
+                _check_reused_files(root, contract, cases[key], comparison, files, replay_budget, review=facts.get(key))
             except (OSError, subprocess.SubprocessError) as exc:
                 raise ValueError("cannot verify the original Git package locally for " + key) from exc
+    if (pinned or required or bases or direct) and any(
+            view.get("caseBindings") != accepted for view in (admission, readback)):
+        raise ValueError("observed case differs from its declared host, entry, package or original")
     for key in (required | bases) & facts.keys():
         original = facts[key].get("original")
         if (not isinstance(original, dict)

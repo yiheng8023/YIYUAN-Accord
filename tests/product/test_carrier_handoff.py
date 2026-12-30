@@ -1425,6 +1425,131 @@ def proposal_fixture_item(body, ordinal, state):
             'input':'text(await tools.'+tool_name+'('+json.dumps(arguments)+'));'}
 
 
+# Only this exact response to the first full page has a distinct meaning.
+# It cannot satisfy a normal page, a restored thread or a final history.
+_BEFORE_FIRST = {}
+
+
+def _read_handoff_result(request, response):
+    if "result" in response and "error" not in response:
+        return response["result"]
+    params = request.get("params", {})
+    tid = params.get("threadId")
+    if (request.get("method") == "thread/turns/list" and isinstance(tid, str) and tid.strip()
+            and type(params.get("limit")) is int and isinstance(response.get("error"), dict)
+            and type(response["error"].get("code")) is int
+            and params == {"threadId": tid, "sortDirection": "asc", "itemsView": "full", "limit": 1}
+            and response == {"id": request["id"], "error": {"code": -32600, "message":
+                             f"thread {tid} is not materialized yet; thread/turns/list is unavailable before first user message"}}):
+        return _BEFORE_FIRST
+    raise ValueError("native handoff RPC failed")
+
+
+def _same_waiting_thread(first, last):
+    def clock(value):
+        return [value.get(k) for k in ("createdAt", "updatedAt", "recencyAt")]
+
+    a, b = clock(first), clock(last)
+    return (all(type(t) is int and 0 < t <= 2**53 - 1 for t in a + b)
+            and len(set(a)) == len(set(b)) == 1 and a[0] <= b[0]
+            and {**first, "createdAt": b[0], "updatedAt": b[0], "recencyAt": b[0]} == last)
+
+
+
+def _finalize_responses(sent, received, source, target, *, carrier_digest=None):
+    """Check each reply, including the two scans before a fresh receiver's first input."""
+    def key(row):
+        return type(row['id']).__name__, row['id']
+
+    requests = [row for row in sent if 'id' in row and isinstance(row.get('method'), str)]
+    by_id = {}
+    for index, reply in enumerate(received):
+        if 'method' in reply and ('result' in reply or 'error' in reply):
+            raise ValueError('native finalize frame mixes method and reply')
+        if 'id' in reply and 'method' not in reply:
+            if key(reply) in by_id:
+                raise ValueError('duplicate native finalize reply')
+            by_id[key(reply)] = index
+    if len(requests) != len(by_id) or {key(row) for row in requests} != by_id.keys():
+        raise ValueError('native finalize RPC identity set differs')
+
+    def result(request):
+        return _read_handoff_result(request, received[by_id[key(request)]])
+
+    waiting = [row for row in requests if result(row) is _BEFORE_FIRST]
+    starts = [row for row in requests if row['method'] == 'thread/start']
+    turns = [row for row in requests if row['method'] == 'turn/start']
+    if (source == target or not target or len(starts) != 2
+            or result(starts[0]).get('thread', {}).get('id') != source
+            or [row['params'].get('threadId') for row in turns] != [source, target, target]):
+        raise ValueError('receiver history is not bound to creation')
+    opened, intake = starts[1], turns[1]
+    reads = [row for row in requests[:requests.index(intake)] if row.get('params', {}).get('threadId') == target]
+    timeline = [starts[0], turns[0], opened, *reads, intake, turns[2]]
+    positions = [by_id[key(row)] for row in timeline]
+    if (positions != sorted(positions) or [row for row in requests if row in timeline] != timeline
+            or any(row['method'] in ('thread/resume', 'thread/fork') for row in requests)):
+        raise ValueError('receiver creation or first dispatch reordered')
+
+    header = {'threadId': target}
+    first = result(opened).get('thread', {})
+    mode = first.get('historyMode')
+    legacy = mode in (None, 'legacy')
+    # The retained 752cd760 controller read only the creation header.
+    # Use the checked execution source, never a missing page, to identify it.
+    prior = carrier_digest == 'd2a2b591eb998462b69aeaedc1ebe1ac9c19e466cb18511860448afe70d84d24'
+    if len(reads) != (1 if prior else 3 if legacy else 5) or mode != 'paginated' and not legacy:
+        raise ValueError('receiver history is incomplete')
+    if waiting and (prior or legacy or reads[2:4] != waiting):
+        raise ValueError('before-first replies require two full scans between receiver headers')
+    if not (prior or legacy):
+        revision = None
+        for i, row in enumerate(reads[2:4]):
+            page = result(row)
+            params = row.get('params', {})
+            if (row['method'] != 'thread/turns/list' or type(params.get('limit')) is not int
+                    or params != {**header, 'sortDirection': 'asc', 'itemsView': 'full', 'limit': 1}):
+                raise ValueError('receiver lookup is not the full first page')
+            if page is _BEFORE_FIRST:
+                continue
+            if not isinstance(page, dict) or page.get('data') != [] or page.get('nextCursor', '') is not None:
+                raise ValueError('new receiver history is not empty')
+            current = page.get('itemsRevision')
+            if (current is not None and (not isinstance(current, str) or not current.strip())
+                    or i and current != revision):
+                raise ValueError('new receiver history changed between reads')
+            revision = current
+    headers = reads if prior or legacy else [reads[0], reads[1], reads[4]]
+    for row in (opened, *headers):
+        if row is not opened:
+            expected = {**header, 'includeTurns': True} if legacy and row is reads[-1] and not prior else header
+            if (row['method'] != 'thread/read' or row['params'] != expected
+                    or 'includeTurns' in expected and row['params']['includeTurns'] is not True):
+                raise ValueError('new receiver header request differs')
+        thread = result(row).get('thread', {})
+        if (thread.get('id') != target or thread.get('ephemeral') is not False
+                or thread.get('turns', [] if legacy and row is not reads[-1] else None) != []
+                or thread.get('historyMode') != mode
+                or thread.get('status', {}).get('type') not in ('idle', 'notLoaded')
+                or thread.get('preview') not in (None, '') or thread.get('forkedFromId') is not None
+                or first != thread and not legacy and
+                (row is reads[-1] and not waiting or not _same_waiting_thread(first, thread))):
+            raise ValueError('new receiver is not consistently empty')
+        first = thread
+    for row in received[:by_id[key(intake)]]:
+        params = row.get('params', {})
+        if params.get('threadId') == target:
+            method = row.get('method')
+            quiet = (method in ('warning', 'thread/readState/changed')
+                     or method == 'thread/status/changed' and params.get('status', {}).get('type') == 'idle')
+            if 'id' in row or not quiet:
+                raise ValueError('receiver activity before first dispatch')
+        if params.get('thread', {}).get('id') == target and (
+                'id' in row or row.get('method') != 'thread/started' or params['thread'] != result(opened)['thread']):
+            raise ValueError('new receiver notification differs')
+    return result
+
+
 def inspect_finalize_receipt_evidence(value):
     sys.path.insert(0, str(ROOT))
     from scripts.inspect_native_resources import native_processes_released
@@ -1578,25 +1703,16 @@ def inspect_finalize_receipt_evidence(value):
             or any(method in ('thread/archive','thread/delete','turn/interrupt') for method in methods)
             or any(method.startswith('account/') for method in methods)):
         raise ValueError('portable native finalize RPC sequence differs')
-    rpc_key=lambda value:(type(value).__name__,value)
-    client_requests=[row for row in sent if 'id' in row and isinstance(row.get('method'),str)]
-    response_by_id={}
-    for row in received:
-        if 'id' in row and 'method' not in row:
-            response_by_id.setdefault(rpc_key(row['id']),[]).append(row)
-    request_keys=[rpc_key(row['id']) for row in client_requests]
-    if len(request_keys)!=len(set(request_keys)) or set(response_by_id)!=set(request_keys):
-        raise ValueError('native finalize RPC identity set differs')
-    for request in client_requests:
-        matched=response_by_id.get(rpc_key(request['id']),[])
-        if len(matched)!=1 or 'result' not in matched[0] or 'error' in matched[0]:
-            raise ValueError('native finalize RPC response is missing or failed')
+    carrier = snapshot/'plugins/yiyuan-accord-codex/runtime/carrier-handoff.cjs'
+    response_for = _finalize_responses(
+        sent, received, final.get('sourceThreadId'), final.get('targetThreadId'),
+        carrier_digest=hashlib.sha256(carrier.read_bytes()).hexdigest())
     lost_ref=recovery.get('requestRef') or {};lost_request=[row for row in sent if row.get('id')==lost_ref.get('requestId')]
     lost_response=[row for row in received if row.get('id')==lost_ref.get('requestId') and 'method' not in row]
     if (lost_request!=[recovery.get('originalRequest')] or len(lost_response)!=1
             or lost_response[0].get('result')!=recovery.get('originalResponse')):
         raise ValueError('portable raw continuation receipt differs')
-    unsubscribe_response=response_by_id[rpc_key(unsubscribes[0]['id'])][0].get('result',{})
+    unsubscribe_response = response_for(unsubscribes[0])
     if unsubscribe_response.get('status') not in ('unsubscribed','notSubscribed','notLoaded'):
         raise ValueError('native source unsubscribe acknowledgement differs')
     release_verification=read_json(root/'retained/finalization-verification.json')
@@ -2495,6 +2611,127 @@ def inspect_release_recovery_evidence(value):
     return {'valid':True,'scenario':'release-recovery','providerRequests':4,'sourceThreadId':source,'targetThreadId':target,
         'sourceConnectionId':source_binding['connectionId'],'successorConnectionId':successor_binding['connectionId'],
         'revision':after['revision'],'claimLimit':'Controlled native normal-release ACK loss and successor finalization only; no model autonomy, business outcome or full acceptance.'}
+
+
+class FinalizeReceiverReadTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        header = dict(id='new', status={'type': 'idle'}, ephemeral=False, turns=[],
+                      historyMode='paginated', createdAt=10, updatedAt=10, recencyAt=10)
+        page = dict(threadId='new', sortDirection='asc', itemsView='full', limit=1)
+        params = {'threadId': 'new'}
+        calls = [('thread/start', {}), ('turn/start', {'threadId': 'old'}), ('thread/start', {}),
+                 ('thread/read', params), ('thread/read', params),
+                 ('thread/turns/list', page), ('thread/turns/list', page), ('thread/read', params),
+                 ('turn/start', params), ('turn/start', params), ('thread/unsubscribe', {'threadId': 'old'})]
+        sent = [dict(id=i, method=m, params=p.copy()) for i, (m, p) in enumerate(calls)]
+        replies = [dict(id=i, result={}) for i in range(len(calls))]
+        replies[0]['result'] = {'thread': {'id': 'old'}}
+        for i in (2, 3, 4, 7):
+            replies[i]['result'] = {'thread': header.copy()}
+        replies[7]['result']['thread'].update(createdAt=11, updatedAt=11, recencyAt=11)
+        for i in (5, 6):
+            replies[i] = dict(id=i, error={'code': -32600, 'message':
+                'thread new is not materialized yet; thread/turns/list is unavailable before first user message'})
+        return sent, replies
+
+    def test_before_first_is_limited_to_a_consistent_pair_on_the_new_receiver(self):
+        def inspect(sent, received):
+            _finalize_responses(sent, received, 'old', 'new')
+        sent, replies = self.fixture()
+        inspect(sent, replies)
+
+        for change in (
+                lambda s, r: s[5]['params'].update(threadId='old'),
+                lambda s, r: s[6]['params'].update(cursor='next'),
+                lambda s, r: s[5]['params'].update(limit=True),
+                lambda s, r: r[5]['error'].update(code=-32601),
+                lambda s, r: r[6]['error'].update(message=r[6]['error']['message'].replace('new', 'other')),
+                lambda s, r: r[5].update(result={}),
+                lambda s, r: r[6].update(extra=True),
+                lambda s, r: r.__setitem__(5, dict(id=5, result={'data': [], 'nextCursor': None})),
+                lambda s, r: r[2]['result']['thread'].update(id='other'),
+                lambda s, r: r[3]['result']['thread'].update(preview='occupied'),
+                lambda s, r: r[7]['result']['thread'].update(updatedAt=12),
+                lambda s, r: r[7]['result']['thread'].update(turns=[{'id': 'other'}]),
+                lambda s, r: r.insert(6, dict(method='thread/queue/changed', params={'threadId': 'new'})),
+                lambda s, r: r.insert(6, dict(method='turn/started', params={'threadId': 'new'})),
+                lambda s, r: s.insert(5, s.pop(8)),
+                lambda s, r: r.insert(6, r.pop(8)),
+                lambda s, r: r.insert(5, r.pop(6)),
+                lambda s, r: r.insert(5, dict(id=5, method='warning', result={})),
+                lambda s, r: r.insert(5, dict(id=5, method='warning', error=r[5]['error'])),
+                lambda s, r: r.append(r[5]),
+                lambda s, r: r.pop(6),
+                lambda s, r: r.__setitem__(10, dict(id=10, error=r[5]['error']))):
+            sent, replies = self.fixture()
+            change(sent, replies)
+            with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(ValueError):
+                inspect(sent, replies)
+
+    @classmethod
+    def empty_pages(cls):
+        sent, replies = cls.fixture()
+        replies[7]['result']['thread'] = replies[4]['result']['thread'].copy()
+        for i in (5, 6):
+            replies[i] = dict(id=i, result={'data': [], 'nextCursor': None})
+        return sent, replies
+
+    def test_successful_page_reads_still_require_the_same_empty_receiver(self):
+        def inspect(sent, received):
+            _finalize_responses(sent, received, 'old', 'new')
+
+        sent, replies = self.empty_pages()
+        inspect(sent, replies)
+        for i in (5, 6):
+            replies[i]['result']['itemsRevision'] = 'revision-a'
+        inspect(sent, replies)
+        for change in (
+                lambda s, r: r[6]['result'].update(data=[{'id': 'another', 'status': 'completed'}]),
+                lambda s, r: r[5]['result'].update(nextCursor='more'),
+                lambda s, r: r[5]['result'].pop('nextCursor'),
+                lambda s, r: r[5]['result'].update(itemsRevision='a'),
+                lambda s, r: r[5]['result'].update(itemsRevision=' '),
+                lambda s, r: r[6]['result'].pop('data'),
+                lambda s, r: r[7]['result']['thread'].update(createdAt=11, updatedAt=11, recencyAt=11),
+                lambda s, r: s[6]['params'].update(itemsView='summary'),
+                lambda s, r: r.insert(6, dict(method='thread/queue/changed', params={'threadId': 'new'})),
+                lambda s, r: (s.__delitem__(slice(4, 8)), r.__delitem__(slice(4, 8)))):
+            sent, replies = self.empty_pages()
+            change(sent, replies)
+            with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(ValueError):
+                inspect(sent, replies)
+
+    def test_idle_status_is_not_a_second_request_or_a_change_of_task(self):
+        for make in (self.fixture, self.empty_pages):
+            for state, rpc in (('idle', False), ('idle', True), ('active', False)):
+                sent, replies = make()
+                event = dict(method='thread/status/changed', params={'threadId': 'new', 'status': {'type': state}})
+                if rpc:
+                    event['id'] = 'question'
+                replies.insert(6, event)
+                with self.subTest(make=make.__name__, status=state, rpc=rpc):
+                    if rpc or state != 'idle':
+                        with self.assertRaises(ValueError):
+                            _finalize_responses(sent, replies, 'old', 'new')
+                    else:
+                        _finalize_responses(sent, replies, 'old', 'new')
+
+
+    def test_legacy_full_read_is_still_bound_to_its_receiver(self):
+        sent, replies = self.empty_pages()
+        for i in (2, 3, 4, 7):
+            replies[i]['result']['thread']['historyMode'] = 'legacy'
+        sent[7]['params']['includeTurns'] = True
+        del sent[5:7], replies[5:7]
+        _finalize_responses(sent, replies, 'old', 'new')
+        replies[5]['result']['thread']['turns'] = [{'id': 'other'}]
+        with self.assertRaises(ValueError):
+            _finalize_responses(sent, replies, 'old', 'new')
+        replies[5]['result']['thread']['turns'] = []
+        sent[5]['params']['includeTurns'] = 1
+        with self.assertRaises(ValueError):
+            _finalize_responses(sent, replies, 'old', 'new')
 
 
 class SyntheticReleaseRecoveryOracleTests(unittest.TestCase):

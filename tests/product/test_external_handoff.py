@@ -143,6 +143,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      if(mode==='settlement-readback-changed' && observed.settled)return {...observed,revision:observed.revision-1};
      return observed;
     }},current:async stage=>{
+     correction(stage);
+     if(stage==='after-intake'&&mode==='cancel-after-intake')cancellation=operation.cancel('stop after receipt');
      if(stage==='after-thread/start'&&mode.endsWith('-after-create')){
        if(mode==='cancel-after-create')cancellation=operation.cancel('stop on confirmed creation');
        else basis.revision++;
@@ -176,6 +178,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
     returnFactory(native);await new Promise(setImmediate);
    }
   }else await preparing;
+  if(mode.startsWith('transition-after-supplement-'))
+    await operation.supplement({input:'Check the missing dependency.',sourceRef:'intake-gap'});
    if(mode==='idle-deadline'){
     // Setup is frozen; arm the original real deadline only once intake exists.
     const active=timers.filter(t=>!t.cleared);
@@ -208,7 +212,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
    scope={settled:readback.settled,revision:readback.revision,writerThreadId:readback.lease.writerThreadId,
      activeTransferId:readback.lease.transferId};}
  recorder.close();
- const stopped=mode.startsWith('transition-')||mode==='cancel-write-transition'
+ const stopped=mode.startsWith('transition-')||mode==='cancel-write-transition'||mode.endsWith('-intake')||mode.endsWith('-cold-input')
     ? recovery(process.argv[3],'transfer-1','review-scope')
     : mode.endsWith('-after-create') ? recovery(process.argv[3],'transfer-1','review-scope',true) : null;
  console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
@@ -223,7 +227,13 @@ const source={kind:'codex-mcp-request-metadata',threadId:'source',sessionTreeId:
 const recorder=openCarrierRecorder({path:process.argv[3],create:true});
 let rawClosed=null, opened=0;
 const simultaneous=/^replacement-revise-(created|connected|resumed)-/.exec(process.argv[6]);
+const receipt=/^receipt-(intake|supplement)$/.exec(process.argv[6]);
+let monitoring=false;
 function revised(stage) {
+ // The host already buffered the terminal. Change the source between the
+ // last pre-receive check and the first check after consuming that frame.
+ if (receipt && stage===receipt[1] && !monitoring) { monitoring=true; return false; }
+ if (monitoring) return true;
  return simultaneous && stage === ({created:'after-thread/start', connected:'native-started',
     resumed:'after-thread/resume'})[simultaneous[1]] && (simultaneous[1] === 'created' || opened===2);
 }
@@ -247,6 +257,7 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
     writeScope:{authoritySourceRef:'wire-reviewed-user-intent',
       outputs:[{path:'review.json',expectedSha256:null,expectedEffect:'Save reviewed result'}]}} : {}),
  intake:'read the packet',continuation:'first useful chunk',postRelease:'remaining review',deadlineMs:Date.now()+25000});
+ if(receipt?.[1]==='supplement')await op.supplement({input:'Recheck the dependency.',sourceRef:'intake-gap'});
  await op.commit({evidenceRef:'reviewed-intake'});await op.release({evidenceRef:'reviewed-first'});
  }catch(e){error={code:e.code,message:e.message};}
  const ownership=simultaneous ? recorder.summarizeOwnership({sourceThreadId:'source',cwd:process.cwd(),
@@ -264,7 +275,7 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
  }
  const reservations=simultaneous ? [reserve('same','review.json'), reserve('distinct','other.json')] : null;
  recorder.close();
- const stopped=/^(replacement-|finalclose-)/.test(process.argv[6])&&error
+ const stopped=(receipt||/^(replacement-|finalclose-)/.test(process.argv[6]))&&error
    ? recovery(process.argv[3],'wire-transfer','wire-scope',simultaneous?.[1]==='created') : null;
  console.log(JSON.stringify({error,state:op.inspect(),rawClosed,stopped,ownership,reservations}));
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -349,6 +360,8 @@ class ExternalHandoffTests(unittest.TestCase):
                 self.assertTrue(result['state']['pendingEffect']['effectsUnreviewed'])
                 self.assertTrue(result['closed'])
                 self.assertNotIn('commit', result['checks'])
+                if mode.endswith('-cold-input'):
+                    self.assertEqual(result['stopped']['failure'], 'EXTERNAL_TARGET_NOT_SETTLEABLE')
 
     def test_unverified_first_input_preserves_target_lease_and_source_recovery(self):
         result = self.run_scenario('altered-first-input')
@@ -471,6 +484,58 @@ class ExternalHandoffTests(unittest.TestCase):
                 self.assertEqual(error and error["code"], expected, error)
                 assert_fields(self, result, {'state.phase': 'cancelled-held', 'state.writer': 'source'})
                 self.assertEqual((result["closed"], result["closeCount"]), (True, 1))
+                if mode == 'cancel-intake':
+                    self.assertEqual(result['state']['pendingEffect']['kind'], 'native-turn')
+                    self.assertEqual(result['stopped']['failure'], 'EXTERNAL_TARGET_NOT_SETTLEABLE')
+
+    def assert_intake_receipt(self, result, count, writer):
+        state = result['state']
+        self.assertEqual(state['writer'], 'source')
+        self.assertEqual(state['sourceRecovery'], 'retained')
+        self.assertIsNone(state['pendingEffect'])
+        self.assertNotIn('commit', state['verification'])
+        self.assertEqual(result['stopped'], {'writer': writer, 'turns': count,
+                         'revision': state['revision'], 'settled': False})
+        turns = [state['intake'], *state.get('intakeSupplements', [])]
+        self.assertEqual(len(turns), count)
+        last = turns[-1]
+        binding = last['coldBinding' if count == 1 else 'supplementBinding']
+        receipt = binding['receipt']
+        self.assertEqual(receipt['requestRef'], state['lastNativeReceipt']['request']['requestRef'])
+        self.assertEqual(receipt['turnId'], state['lastNativeReceipt']['response']['turn']['id'])
+        self.assertEqual(receipt['inputSha256'], last['events'][0]['inputSha256'])
+        self.assertEqual(last['terminal'], 'completed')
+        self.assertTrue(last['output'])
+
+    def test_source_stop_after_intake_receipt_preserves_review_without_replay(self):
+        for mode, count, code in [('transition-after-intake-revision', 1, 'SOURCE_BASIS_CHANGED'),
+                                  ('transition-after-supplement-pause', 2, 'SOURCE_PAUSED'),
+                                  ('cancel-after-intake', 1, 'CANCELLED')]:
+            with self.subTest(mode=mode):
+                result = self.run_scenario(mode)
+                self.assertEqual(result['error']['code'], code)
+                self.assertEqual(result['state']['phase'], 'cancelled-held' if code == 'CANCELLED' else 'held')
+                self.assertEqual([r['method'] for r in result['calls']], ['thread/start'] + ['turn/start'] * count)
+                self.assertEqual((result['closeCount'], result['settlements']), (1, 0))
+                self.assert_intake_receipt(result, count, 'external-root')
+
+    def test_owned_runner_returns_received_terminal_before_rechecking_source(self):
+        for count, purpose in enumerate(('intake', 'supplement'), 1):
+            with self.subTest(purpose=purpose), tempfile.TemporaryDirectory() as folder:
+                work, log = Path(folder), Path(folder) / 'wire.jsonl'
+                completed = owned_run(
+                    ['node', '-e', WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                     str(work / 'recorder.sqlite'), str(HOST), str(log), 'receipt-' + purpose],
+                    cwd=work, text=True, encoding='utf-8', timeout=30)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                result = json.loads(completed.stdout)
+                self.assertEqual(result['error']['code'], 'SOURCE_BASIS_CHANGED')
+                self.assertEqual(result['state']['phase'], 'held')
+                self.assertEqual(result['rawClosed']['receiverCheck'], 'unchanged')
+                methods = [json.loads(row)['method'] for row in log.read_text(encoding='utf-8').splitlines()]
+                self.assertEqual(methods.count('turn/start'), count)
+                self.assertNotIn('thread/resume', methods)
+                self.assert_intake_receipt(result, count, 'source')
 
     def test_source_correction_while_switching_processes_never_dispatches_work(self):
         for window, starts in (('closing', 1), ('opening', 2), ('resume', 2)):

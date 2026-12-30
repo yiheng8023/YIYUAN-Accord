@@ -236,7 +236,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
       // that predates the last output cannot speak for the completed turn.
       used = undefined;
       if (u.sessionUpdate === 'agent_message_chunk') {
-        if (u.content?.type !== 'text' || typeof u.content.text !== 'string') blocked = true;
+        if (u.content?.type !== 'text' || typeof u.content.text !== 'string' || u.content.text.includes('\0')) blocked = true;
         else {
           if (text(u.content.text)) answered = true;
           if (hash) {
@@ -493,13 +493,26 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   // variant. Keep each observed choice against its own baseline. Ignore
   // unpinned effort and changes to the catalog or option order.
   const pinned = Object.hasOwn(route, 'thoughtLevel');
-  const receiverOptions = () => selectedOptions(session, 'different-receiver-or-settings',
+  const receiverOptions = view => selectedOptions(view, 'different-receiver-or-settings',
     category => category === 'model' || category === 'mode' || pinned && category === 'thought_level');
-  const initial = receiverOptions();
+  const initial = receiverOptions(session);
+  // A decoded session/new response may be a snapshot. A controller with
+  // a live view can bind its synchronous lookup to this exact receiver.
+  const lookup = client.readReceiverSession;
+  function matches(view) {
+    return view?.sessionId === receiverId && view.modes?.currentModeId === route.mode &&
+      view.models?.currentModelId === route.model && same(initial, receiverOptions(view));
+  }
   function receiverCurrent() {
     try {
-      return session.sessionId === receiverId && session.modes?.currentModeId === route.mode &&
-        session.models?.currentModelId === route.model && same(initial, receiverOptions());
+      if (client.readReceiverSession !== lookup || !matches(session)) return false;
+      if (lookup === undefined) return true; // Client owns live checks and notifications.
+      const latest = lookup.call(client, receiverId);
+      if (typeof latest?.then === 'function') {
+        Promise.resolve(latest).catch(() => {});
+        return false;
+      }
+      return matches(latest) && client.readReceiverSession === lookup;
     } catch { return false; }
   }
   check(id(receiverId) && receiverId !== sourceId && !route.excluded.includes(receiverId) &&
@@ -646,20 +659,23 @@ function watchLoad(prior, settings) {
   function onUpdate(params) {
     if (done || params?.sessionId !== key.sessionId || !params.update) return invalid();
     const {sessionUpdate: kind, content, used, size} = params.update;
-    // The server may publish a session title before the load reply.
-    // It proves neither a message nor the required post-reply usage.
-    if (kind === 'session_info_update' && content === undefined) return;
+    // Catalog and title metadata can arrive on either side of the reply.
+    // Neither can stand in for a message, a setting or a usage receipt.
+    if (['session_info_update', 'available_commands_update'].includes(kind) && content === undefined) return;
     if (loaded) {
-      if (kind === 'available_commands_update') return;
       if (counted || kind !== 'usage_update' || used !== window.used || size !== window.size) return invalid();
       counted = true;
       return;
     }
-    if (kind === 'agent_thought_chunk' && offset === original.length && !length) {
+    if (kind === 'agent_thought_chunk' && offset === original.length) {
       replying = true;
       return;
     }
-    if (content?.type !== 'text' || typeof content.text !== 'string' || !content.text.length) return invalid();
+    if (content?.type !== 'text' || typeof content.text !== 'string') return invalid();
+    // Replayed text can be split around thoughts. Require the complete
+    // original before any answer, including empty agent chunks. Never
+    // accept another user message, even an empty one.
+    if (kind === 'user_message_chunk' && !content.text.length) return invalid();
     if (kind === 'user_message_chunk' && !replying && original.startsWith(content.text, offset)) {
       offset += content.text.length;
     } else if (kind === 'agent_message_chunk' && offset === original.length) {

@@ -26,6 +26,17 @@ actions. Keep unaffected commitments and pauses.
 Keep recovery until a verified sole writer takes over. Check the receiver's
 first useful action or necessary hold against the original task.
 
+When taking or passing on work, check advice against original evidence.
+What links the reported event to that cause? Separately, does the rule
+apply to this person, action and target now? In saved work and replies,
+keep unproven causes open. If a rule's scope is uncertain, say when it
+would apply. Check the next actor's actual starting point and authority.
+An earlier location or a lifted restriction proves neither. Preserve actual
+holds across handoffs without extending them to other work. Check what
+still blocks the next step. If it is safe and authorized, an unexplained
+past failure alone need not delay it. Continue unaffected work. State the
+decision and any remaining conditions briefly. Avoid repeating saved text.
+
 A lost connection does not establish whether an operation stopped or succeeded.
 Retain action identity and inspect the actual target to distinguish not dispatched,
 in flight, applied, verified and unknown effects. Use supported queries or

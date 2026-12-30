@@ -1728,6 +1728,14 @@ evidence for the assigned entry.
   matching `caseBindings` from the admission report and independent readback
   for every admitted case whenever multiple packages participate or either
   record declares these bindings. Verify `host`, `entry` and `packageSha256`.
+  In 3.3.25 a case relying on selected files without a separate applicability
+  review also requires both bindings for a single package. Derive
+  `evaluatedRevision` and `evaluatedPackageSha256` independently from the
+  original observation's `evaluatedRevision` and `packageSha256`. Compare
+  those with the current submission to determine whether `packageReuse`
+  is required. Its absence cannot establish that both packages match.
+  A different commit still requires checking execution dependencies even
+  when package contents match. Keep earlier releases on their original format.
   The readback uses `obligationToCase` for each observed obligation. Check
   every cited case against its scope, claim, criterion file and the outcome
   predicate used by admission. A derived result must cite the same case and

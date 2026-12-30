@@ -44,8 +44,14 @@ class FirstReceiptTests(NativeStateMcpFixture, unittest.TestCase):
                 out.write(json.dumps(dict(filler, ordinal=i, timestamp=stamp)).encode() + b'\r\n')
         return path, first, len(rows) + padding, stamp
 
+    def test_unbound_first_receipts_reuse_the_overlapping_header(self):
+        self.check_first_receipt_boundary(16, file_size=True)
+
     def test_stream_first_receipts_confirms_every_input_before_initial_bind(self):
         path, first, ordinal, stamp = self.first_receipt_span()
+        initial = first['nativeInputEvidence']
+        self.assertEqual(initial.get('firstReceiptRemainingBytes'), 96 * 1024 * 1024 -
+                         (initial['cursor']['endOffset'] - initial['cursor']['anchorOffset']))
         meta = self.turn_metadata
         thread, turn, text = meta['session_id'], meta['turn_id'], 'Continue this work.'
         second = self.submit_native_prompt(text, path, meta)['hookSpecificOutput']['additionalContext']
@@ -78,8 +84,10 @@ class FirstReceiptTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(bound['unresolved'], ['Do not resend'])
         self.assert_mcp_failure(call('manage_task_state', **args))
         self.assertEqual(json.loads(self.checkpoint_path().read_bytes()), bound)
-        self.assert_complete_inputs(call('inspect_task_state', includeNativeInputs=True)[
-            'structuredContent']['checkpoint']['snapshot']['nativeInputEvidence'])
+        bound_inputs = call('inspect_task_state', includeNativeInputs=True)[
+            'structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
+        self.assert_complete_inputs(bound_inputs)
+        self.assertNotIn('firstReceiptRemainingBytes', bound_inputs)
 
     def test_stream_first_receipts_rejects_mismatches_and_unseen_holds(self):
         path, first, ordinal, stamp = self.first_receipt_span()
@@ -100,10 +108,17 @@ class FirstReceiptTests(NativeStateMcpFixture, unittest.TestCase):
                 with path.open('r+b') as out:
                     out.truncate(size)
 
+    def test_unbound_first_receipts_cover_the_boundary_between_scans(self):
+        self.check_first_receipt_boundary(32, file_size=True)
+
     def test_stream_first_receipts_measures_the_limit_from_the_checked_context(self):
-        path, first, ordinal, stamp = self.first_receipt_span(padding=95)
+        self.check_first_receipt_boundary(96, file_size=False)
+
+    def check_first_receipt_boundary(self, megabytes, *, file_size):
+        path, first, ordinal, stamp = self.first_receipt_span(padding=megabytes - 1)
         anchor = first['nativeInputEvidence']['cursor']['anchorOffset']
-        target = anchor + 96 * 1024 * 1024
+        # A short read charges the header separately. Long recovery starts at the anchor.
+        target = megabytes * 1024 * 1024 + (0 if file_size else anchor)
         line = dict(rollout_item('reasoning', data='checked'), ordinal=ordinal, timestamp=stamp)
         data = json.dumps(line).encode()
         pad = target - path.stat().st_size - len(data) - 2
@@ -121,13 +136,18 @@ class FirstReceiptTests(NativeStateMcpFixture, unittest.TestCase):
                 self.assertEqual(path.stat().st_size, target + delta)
                 ev = call('inspect_task_state', includeNativeInputs=True)[
                     'structuredContent']['checkpoint']['snapshot']['nativeInputEvidence']
-                if delta <= 0:
+                if file_size or delta <= 0:
                     self.assert_complete_inputs(ev)
                     self.assertEqual(ev['cursor']['anchorOffset'], anchor)
                     self.assertEqual(ev['cursor']['endOffset'], target + delta)
+                    self.assertEqual(ev.get('firstReceiptRemainingBytes'),
+                                     96 * 1024 * 1024 - (target + delta - anchor))
+                    self.assertNotIn('inputVerificationRemainingBytes', ev)
+                    self.assertFalse(ev['sourceReleaseAllowed'])
                 else:
                     self.assertEqual(ev['state'], 'unknown')
                     self.assertNotIn('cursor', ev)
+                    self.assertNotIn('firstReceiptRemainingBytes', ev)
                     self.assert_mcp_failure(call('manage_task_state', action='bind', expectedRevision=0,
                         epoch=first['epoch'], **output_contract('Hold', 'Check the unreviewed prefix')))
                 self.assert_unchanged(before)

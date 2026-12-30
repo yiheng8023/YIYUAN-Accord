@@ -223,53 +223,63 @@ ANTIGRAVITY_CONTINUITY = f"""## Restore the current task
 
 {SELECTION_ORIGIN}
 
-Check the linked Antigravity conversation, `CHECKPOINT` boundaries and any workspace
-state for the same task. Recheck the active rules, permissions and scope before
-relying on earlier access or effects. Preserve the current goal, user instructions,
-pauses, verified results and unresolved effects.
-
-After a rebuild or a stall, compare the last useful result and the next
-step. Continue here if safe. Preserve the task before loss. If recovery
-here fails, check whether an authorized independent receiver can remove
-the obstacle. Initiate that transfer without waiting for a reminder.
+Check the linked Antigravity conversation, `CHECKPOINT` boundaries and
+workspace against current permissions, rules and scope. After a rebuild
+or stall, compare the last useful result with the next step.
+Continue here if safe. If only an independent receiver can recover the
+task, start the authorized transfer without waiting for a reminder.
 Confirm the exact receiver and pause the old writer before any new write.
-Without that route, keep the source recoverable and identify the missing
-condition. Never invent a file or open unrelated history to enable transfer.
+If that route fails, keep the source recoverable. Identify any missing
+condition. Never invent a file or open unrelated history.
 
 Within Teamwork, compare the approved request, plan and progress with
-later corrections. Preserve pauses and pending effects across milestones.
-Queued corrections can still miss an active worker. Verify receipt by the
-affected worker before relying on a change. Use the original task handle
-to check background work. Recheck live tasks and pending writes after
-cancellation. An earlier start record can still show a running task.
-Check who owns the user's task after the change. A new Project Orchestrator
-may take over only a delegated part. Reuse the team's records without
-asking the user to rebuild them. Confirm the actual scope, sole writer and
-subsequent work before reporting a transfer of the whole task.
+later corrections. Preserve holds and pending effects across milestones.
+Queued corrections can still miss an active worker. Verify receipt by
+the affected worker before relying on a change. Check the original task
+handle. Recheck live tasks and pending writes after cancellation.
+A start record can be stale. A new Project Orchestrator may take over
+only a delegated part. Reuse team records without asking the user to rebuild them.
+Verify scope, sole writer
+and subsequent work before claiming takeover.
 
-Act before another large input or repeated rebuild could displace evidence.
-Retain the original instructions, changed details, roles, work order, unresolved
-effects and next safe action in authorized task state. Keep the source available.
-Send the receiver the relevant originals or permitted references along with the
-work. If a summary omits a role or correction, recover it from that evidence or
-the reachable source. Recheck the next actions after each addition. Keep
-approval separate from confirmation of any earlier attempt. Keep unknown
-delivery distinct from confirmed failure. Check each effect independently.
-Hold only work that depends on a missing prerequisite.
+Preserve work order and the next safe action with authorized originals.
+Pass them or permitted references to the receiver. Recover omitted roles
+and changes there or from the source. Reassess after each addition.
+Approval cannot confirm an earlier effect. Keep unknown delivery
+distinct from confirmed failure.
 
-Before the next large input, record the current work and original evidence
-in the authorized task store. A turn can end without a final usage report.
-On an integrated ACP client, check the reservation before sending again.
-When no result is visible, reconcile that request first. If the receiver
-lacks room for the next work and corrections, shorten the work while the
-source remains recoverable. Installation alone connects no active session.
-Late notifications can stop an active handoff even after ownership changes.
-Recheck the recorded writer, original instructions and actual effects.
-Keep new pauses. Never infer that cancellation undid an earlier write.
+Before another large input or rebuild, save the task in authorized state.
+An ACP turn may lack final usage. Check the reservation before sending
+again. Reconcile missing results first. Leave room for corrections.
+Shorten work if needed. Installation alone connects no session.
+Late notifications can halt handoff even after ownership changes.
+Recheck writer, instructions, effects and new pauses.
+Cancellation cannot prove a write was undone.
 
-Compare a `CHECKPOINT` with the original wording before passing on a change.
-Carry its scope, duration and exceptions forward. A cancellation stays closed
-until the user changes it. Never turn it into a permanent ban.
+Compare `CHECKPOINT` with original scope, duration and exceptions.
+A cancellation stays closed until the user changes it.
+Never turn it into a permanent ban.
+
+For an authorized fresh check use `invoke_subagent`.
+Correct the same assignment by ID with `send_message`.
+Helpers may stop with the parent.
+
+To hand off to an ordinary conversation, first check how to read the
+actual reply and deliver corrections to that same ID. Without both, keep
+responsibility here. Check permission before using the built-in
+`conversations` Skill. Omitting a project can still leave the caller's
+project attached. Confirm the project and environment or verify
+standalone scope before sending work. `CreateConversation` sends any
+opening prompt immediately. If scope is uncertain, use a verified
+destination or check an authorized empty conversation first.
+Give only a read-only first step, its limits and current corrections.
+Verify the returned ID and scope.
+On mismatch stop and keep responsibility here.
+`GetConversation` reports metadata and run state. A title or idle status
+cannot prove receipt. Reconcile an uncertain start before retrying.
+Reconcile any canceled reply before relying on its contents.
+Use evidence of the reply and subsequent work, including any new pause.
+Do not infer user authority from an agent's opening prompt.
 
 A local subagent can receive a direct user input while the parent is idle.
 An idle notice may relay the entire answer to the parent without a tool call.
@@ -313,30 +323,26 @@ If the target is unclear, pause only the work that depends on it. Check the bran
 active copy of any same-name plugin, permissions and current writer before writing.
 Preserve local changes and prior refusals.
 
-Treat `CHECKPOINT` compaction boundaries, background items remaining `RUNNING` in
-transcripts, or missing completion receipts as ambiguous rather than proof that the original
-writer has stopped: the underlying process or operation may still be active in flight. Even a
-host `server restart` termination notice does not by itself prove that external downstream
-processes have exited or that downstream side effects never occurred. Keep execution and
-effect status as in-flight or unknown until both writer termination / sole-writer status and
-actual target state (such as filesystem content/hashes or Git refs and objects) are verified
-via idempotent read-only checks; do not replay, mutate, or clean up conflicting targets while
-an earlier writer may still be active.
-In VS Code the saved bytes can include pending edits. Verify approval independently.
-If review state is unknown, hold work that requires acceptance.
+A background writer may still be active after `CHECKPOINT`, a missing
+receipt or a `server restart`. Even a `RUNNING` label can be stale.
+Keep in-flight and unknown effects open. Before retry, conflicting edits
+or cleanup, verify writer termination or sole control and check actual
+targets read-only, including file hashes or Git refs and objects.
+In VS Code saved bytes may include pending edits. Verify approval independently.
+If unsure, hold work that requires acceptance.
 
-Class A read-only calls may proceed without blocking on unknown-effect entries; reconcile
-Class B observable local or remote targets only after confirming the prior writer is no longer
-active and reading back actual target state; hold Class C non-idempotent external writes with
-narrow target-scoped locks while independent safe work continues.
+Continue Class A read-only calls and independent work. For Class B
+observable targets, confirm the previous writer stopped and read back
+the result before reconciliation. Hold Class C non-idempotent external
+writes under narrow target locks.
 
-Separate the official VS Code extension's per-window managed `agy` service from editors using
-`agy acp`. Across `agy` CLI, Desktop App, official VS Code extension, and `agy acp` editors,
-reuse core behavior evidence only when the running backend build and permissions match.
-Compare running versions and builds or verify identical binaries for those entries.
-A shared command name proves neither. Recheck affected behavior on a different build.
-Verify permissions, adoption, approval, sandbox, recovery, and owned process/resource boundaries
-on the active entry. Preserve the window-hosted extension service.
+Separate the VS Code extension's per-window managed `agy` service from
+editors using `agy acp`. Across CLI, Desktop and both editors, reuse core
+evidence only if running backend build and permissions match. Compare
+versions and builds or verify identical binaries. A name cannot prove a
+match. Recheck affected behavior on a different build. Verify permissions,
+adoption, approval, sandbox, recovery and resource boundaries at each entry.
+Preserve the window-hosted extension service.
 
 """
 
@@ -374,6 +380,8 @@ true for a status already shown or superseded. Check each returned session,
 request and tool call against the active task. Show a separate client status
 only where needed. Report a rejection only with the matching permission
 decision. Check actual effects at the target. Never add model text or retry.
+A later reply about tool B can end silence while A remains unresolved.
+Check effects for each tool even when the list is empty.
 
 Keep the function returned by `sourceTurn` as `prompt`. Send the first
 request with `prompt(params, options)`. After `stay`, append one original
@@ -387,7 +395,10 @@ A local follow-up uses the current window, a reviewed token estimate and the
 source transport's own limits. The 128 KiB limit applies to each complete
 message to a receiver. If it does not fit, retain the source and pending
 request. Do not truncate the user's words or send the request twice.
-On transfer, `pendingRequest` identifies the unsent input. Only the earlier
+Keep each receiver answer within 65,536 UTF-16 code units. Reassess
+capacity for further work after the last verified result.
+On transfer, `pendingRequest` identifies the unsent input that triggered
+the transfer. Review later corrections with the latest full record. Only the earlier
 request has an answer. A restarted controller cannot reconstruct a live window.
 If the new original arrived before the answer, record confirmed progress
 afterwards with a higher revision. Keep the same original and assignment.
@@ -403,8 +414,10 @@ initialized with the same server version and directory, its own distinct
 `claimDispatch` before sending the exact `session/load` request. Deliver
 ordered notifications through `onUpdate`, call `onLoaded` at its native
 reply, then await the trailing usage update before returning the reply.
-Forward session title updates even if they arrive before the reply. A
-title does not confirm replay or capacity. Keep both listeners bound for
+Forward titles and command catalogs even before the reply. Neither
+confirms replay or capacity. After the full user text, thought updates
+can occur between answer fragments. Verify the exact visible answer
+across all fragments and keep both listeners bound for
 late events. Never replay the prompt.
 
 In `io.reviewReconnect({stage, binding, record, signal})`, check the
@@ -424,8 +437,16 @@ once. Preserve the forecast and its evidence when appending corrections.
 If the user specifies the receiver's reasoning level, bind that exact
 value in `route.thoughtLevel`. Check the receiver's selected `thought_level`
 in `session/new` before sending originals. Forward configuration changes
-and late notifications. Recheck live settings at dispatch. The receiver
-may have a different approved setting from the original session.
+and late notifications. The receiver may have a different approved
+setting from the original session. Under the same lock, check the live
+session, model, mode and any pinned effort before dispatch, committing
+ownership changes and stopping the source. A decoded snapshot cannot
+show later changes. A client returned by `io.connect` can expose
+`readReceiverSession(receiverId)` to return the current session in the
+shape of `session/new` synchronously from its live view. Keep the same
+function on this connection. A failed or asynchronous lookup stops
+the transfer. Without it the client must enforce these checks itself.
+Stop if current settings cannot be confirmed.
 When using `origin`, bind the client's `connectionId`, absolute `cwd` and
 `version` from the first registration through exit, including any reload.
 Call `options.sourceCurrent()` when supplied under that lock just before

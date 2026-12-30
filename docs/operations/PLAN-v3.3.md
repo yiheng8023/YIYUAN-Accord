@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r437 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r438 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**接班后，哪一件事还可以做？** `b71ed967` 在本地预检停下。先核[同一轮里追加的暂停、接班人的身份和恢复后的写权](../../research/evaluations/continuity-3325.md#same-turn-3325)，再看[交接留言会不会让下一班白跑一趟](../../research/evaluations/continuity-3325.md#handover-burden-3325)。在修正后的同一候选上复查两个宿主、独审、共审和托管结果。按[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)衡量实际得失。
+**交班时，哪一条建议仍然有效？** `9b49f047` 的七组测试矩阵通过，独审和[托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52699322220)未通过。先查[宿主记录能证明什么](../../research/evaluations/continuity-3325.md#receipt-3325)，再核[接班人怎样处理旧建议和新情况](../../research/evaluations/continuity-3325.md#receiver-cause-3325)。在修正后的同一候选上复核两端功能、独审、共审和托管结果。按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判断能否交付。
 
 **从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 
@@ -18,6 +18,8 @@
 
 <details>
 <summary>本阶段较早的检查与当时的下一步</summary>
+
+**接班后，哪一件事还可以做？** `b71ed967` 在本地预检停下。先核[同一轮里追加的暂停、接班人的身份和恢复后的写权](../../research/evaluations/continuity-3325.md#same-turn-3325)，再看[交接留言会不会让下一班白跑一趟](../../research/evaluations/continuity-3325.md#handover-burden-3325)。在修正后的同一候选上复查两个宿主、独审、共审和托管结果。按[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)衡量实际得失。
 
 **宿主收到更正以后，下一步真的变了吗？** `752cd760` 的四项独审未通过。沿[通知、交接和最后一次写入](../../research/evaluations/continuity-3325.md#interrupted-creation-3325)查迟到的更正，分清宿主能确认的事实和 Accord 仍须判断的影响。用[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)核对双方的实际得失。保留[原提交的托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52674348435)。修复后在同一候选上复查两个宿主、独审和共审。
 
@@ -77,39 +79,7 @@
 
 **刚补的内容占了多少余量？** Antigravity 的[独立客户端](../task-state-clients.md#acp-source-3325)先复核累计补充和后续输入，再决定留任、换人或暂停。接班方的最新窗口必须够下一段工作。复核和释放均核回同一次任务与回合。继续在真实连接上核对[预算反例](../../research/evaluations/continuity-3325.md#revision-cost-3325)，并检查 Codex 配对记录前后明示不同模型时会不会误用旧窗口。
 
-**同一份结果能解释哪次执行？** [容量和交接证据](../../research/evaluations/continuity-3325.md#desk-evidence-3325)分别补了跨模型、跨任务的反例。Codex 的用量记录若明示了其他模型，当前任务须重估。另案 SDK 的交接结果只用于核该次执行。桌面的八项分别看本案事实和同一业务的复核。Antigravity 的后续进度提醒重新核对改动、暂停和未知结果，仍须按入口检查用户能否实际续作。
-
-**交接前先对照最近输入。** Antigravity Hook 区分主会话、受托会话及身份未明，提醒拦住旧稿。无工作区又面临进度损失时在原会话保留续作信息。[单次命令两组对照](../../research/evaluations/continuity-3325.md#draft-3325)都改对时间和分工，未重发。桌面、无工作区的实际效果仍待核。
-
-**有计划时，原端能否主动交出工作？** [同一临界输入的两次试验](../../research/evaluations/continuity-3325.md#native-transfer-3325)均由连接所有者触发，接收方在原端退订后再次完成一轮。已补上原端终态后追加暂停的独立复核。真实桌面接入和实际任务质量待验。
-
-**下一次输入用尽余量就触发准备。** 两个 Codex 程序的[六组原生试验](../../research/evaluations/continuity-3325.md#native-forecast-3325)核到边界前后各一个词元。缺接班计划时停写并保留原写者。估计量来自固定条件，普通桌面自动交接与续作仍待核。
-
-**第一次保存前，暂停还在吗？** [首次长回查](../../research/evaluations/continuity-3325.md#long-first-receipt-3325)从原回合核回 8 条输入。附件仍需确认，原端保留责任。下一步在两份 Codex 可执行文件的真实连接上核预算决定，继续核对普通桌面的入口和实际交权。
-
-**补充一句暂停，谁还能看到？** [两组独立客户端实测](../../research/evaluations/continuity-3325.md#paired-receivers-3325)分别核到更正后的独立工作与暂停后的零新增请求。Codex 已将互斥检查提前到读取参数之前。下一步补首次保存前超过 32 MiB 的核回，并用两份真实可执行文件分别验证预测分支。
-
-**晚到的内容还能交给谁？** [两条 Antigravity 接口](../../research/evaluations/continuity-3325.md#local-review-3325)在本端核准追加原件和修改过的进度，取消与效果未明分别留证。下一步核实开发包在独立客户端上的实际消息、暂停和接班结果，继续检查 Codex 真实连接及两个桌面入口。
-
-**先前预计能放下，实际输入变大怎么办？** [两组预算对照](../../research/evaluations/continuity-3325.md#forecast-3325)中，Antigravity 受控客户端分别留在原会话和交给新会话。Codex 在派发前复算并核对待发原件。继续查 Antigravity 旧入口的来源绑定和取消时写权，核实 Codex 真实连接与两个桌面入口。
-
-**交权时还能接住新更正吗？** Antigravity 的[普通请求和在途通知](../../research/evaluations/continuity-3325.md#late-acp-3325)已补授权来源、预计输入和持久写权检查。核实桌面与独立受控客户端分别能做到哪一步，查真实用量能否在未点名交接时及时启动。并行核回 [Windows 子进程](../../research/evaluations/continuity-3325.md#windows-process-3325)的退出状态。
-
-**首次保存前压缩，接班还要问用户吗？** [长回合的原件核验](../../research/evaluations/continuity-3325.md#initial-receipt-3325)在 32 MiB 内读回本轮 8 条输入。缺回执、顺序断裂或附件没核清时保留源端。下一步要在普通任务里用有来源的余量判断何时准备，核实晚到的更正、派生工作和接管后的首项结果。
-
-**写入后紧接着压缩会漏掉更正吗？** [文件变更和命令交错](../../research/evaluations/continuity-3325.md#patch-output-3325)已能保留匹配的用量，仍要独立核回原件。长回合越过常规读取范围后，还要找回起点并核清附件。继续检查首次绑定、旧写者的派生任务、晚到的效果和末次补充的余量。
-
-**更正能追到接管时吗？** Codex 的[同回合更正](../../research/evaluations/continuity-3325.md#source-guard-3325)能在两条交接路径阻止旧决定。结算时才到的消息要求核回实际写者。继续查真实长对话压缩后能否核清全部原件、预留下次输入并及时交出任务。
-
-**接班后还要用户重讲吗？** Antigravity 的[普通 ACP 文字请求](../../research/evaluations/continuity-3325.md#acp-transfer-3325)在发送前保留原件。控制端执行一轮上限时，接班人核回摘要漏掉的分工和晚到更正，原端退出后完成复核。首次收尾有缺口。继续查整包、实际窗口预测、桌面入口与 Codex 的同类任务，分别验明还需哪些连接和授权。
-
-**还来得及保存进度吗？** Codex 在工具调用前用现有短读取检查窗口压力，先处理失败，避免连续提醒。按[原始时间回放](../../research/evaluations/continuity-3325.md#window-3325)能在两次压缩前发现风险。提前量随任务而变。继续验证各入口真实送达、预计输入突然增加以及原端交出后的接续。
-
-**只改时间，原来的校对还在吗？** [Antigravity 续轮](../../research/evaluations/continuity-3325.md#peer-3325)已核到同一名校对收到改动并回报。Codex 在工具失败后发生压缩，现按[两份不同编号的原件](../../research/evaluations/continuity-3325.md#composer-3325)核回更正。下一步从当前任务实测何时需要交接、交接前如何保全、接班后怎样独立继续。两项观察都不足以交权。
-
-**更正后，谁还要做什么？** [Antigravity 两轮对照](../../research/evaluations/continuity-3325.md#roles-3325)核到分工、暂停和在途回执会影响不同动作。已在收到大输入和长回合中增加保全提醒，另修复目录核查接受硬链接的漏项。下一步分别验证同一协作者收补充和独立接班。原端退出后能否接续要看实际派发与结果。保留桌面、其他入口和完整交付包的验收缺口。
-
-**交权前又有更正怎么办？** Codex 两条路径已要求执行方核清末次补充及续办内容。原端退出后沿用复核结果，回执丢失要核实实际发出的动作。另修复[长任务高估可回看范围](../../research/evaluations/continuity-3325.md#corrections-3325)的问题。下一步从普通任务实测原端如何及时发现风险，在两个宿主上分别核对真实续办、限制与独立交权。
+[首次长回查、在途更正和主动交接的 17 条早期记录](PROCEDURE-v3.3.md#earlier-continuity-3325)保留了各次判断和当时的下一步。
 
 **交接后用户没有再发言。** 先核[接班入口](../task-state-clients.md#线程间消息之后的首次用户输入)是否需要新的用户输入依据。保留原端直至接续条件满足，不要为启动系统向用户索要一句话。[`af58d313` 的 Windows 全量回归](../../research/evaluations/continuity-3325.md#ci-3325)共 2,001 项，3 项失败。除下述两个入口外，一项误把跨线程启动标签当成已送达的消息。已分查完整消息和完成记录、错误上游、缺消息、缺完成、已有可信输入与首次绑定。45 项定向检查通过。
 

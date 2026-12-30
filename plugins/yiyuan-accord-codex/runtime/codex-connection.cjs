@@ -406,7 +406,7 @@ function ownedConnection(options, liveGuard) {
               : echo && item?.type === 'userMessage' && text(item.id) &&
                 (inputId === undefined || item.id === inputId) &&
                 receiverItemDigest({type: 'userMessage', content: item.content}) === start.sent;
-            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches || (pending && !start.plain))
+            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches)
               throw new Error('receiver changed during its active turn');
             echoes.add(method);
             if (!raw) inputId = item.id;
@@ -431,8 +431,9 @@ function ownedConnection(options, liveGuard) {
       if (reader !== request) throw new Error('recovery reader changed');
       if (!original) return receiverGuard(threadId, null, 'restore-prepare');
       if (turnId !== null) {
-        if (!targetTurnState(threadId, turnId)?.terminal) throw new Error('receiver terminal unavailable');
-        return activeTurnGuard(threadId, turnId);
+        const observed = targetTurnState(threadId, turnId);
+        if (!observed?.terminal) throw new Error('receiver terminal unavailable');
+        return guardTerminal(threadId, observed.terminal, true);
       }
       const opened = threadModels.get(threadId);
       const check = receiverGuard(threadId, null);
@@ -472,6 +473,11 @@ function ownedConnection(options, liveGuard) {
       // A queue change may precede the reply to start or resume.
       return sourceGuardSince({sequence: opened.since}, threadId, false, null, null, opened.record, goalReset);
     }
+    return guardTerminal(threadId, terminal, false);
+  }
+  // Reconciliation on this connection has the same completion evidence
+  // as a live transfer. A failed intake can be accounted for, not resumed.
+  function guardTerminal(threadId, terminal, recovering) {
     const turnId = terminal.params?.turn?.id;
     const observed = targetTurnState(threadId, turnId);
     // A live waiter forwards method and params. A buffered receipt can
@@ -485,6 +491,7 @@ function ownedConnection(options, liveGuard) {
     const start = startedTurns.get(reply);
     // Recheck the entire dispatch even for callers that waited only for
     // a terminal. A later full page may omit an in-flight user change.
+    if (!start || (recovering && !start.plain)) throw new Error('receiver dispatch unavailable');
     const checkInput = followTurn(threadId, turnId, reply, start);
     checkInput();
     const items = [];
@@ -498,14 +505,15 @@ function ownedConnection(options, liveGuard) {
         if (p.item?.type === 'userMessage') sawInput = true;
       }
     }
-    const guard = completedTurnGuard(terminal);
+    const guard = recovering ? checkInput : completedTurnGuard(terminal);
     const summary = terminal.params.turn;
     const shown = (summary.items ?? []).map(receiverItemDigest);
     // A terminal summary can omit earlier items. The completion stream
     // covers the whole turn when it starts with the observed user input.
     // Compare items, never transport chunks or the entire terminal envelope.
     function matchesHistory(turn) {
-      if (turn?.id !== turnId || !Array.isArray(turn.items)) return false;
+      if (turn?.id !== turnId || turn.status !== summary.status ||
+          canonical(turn.error ?? null) !== canonical(summary.error ?? null) || !Array.isArray(turn.items)) return false;
       checkInput(turn);
       const actual = turn.items.map(receiverItemDigest);
       function agrees(expected, full) {

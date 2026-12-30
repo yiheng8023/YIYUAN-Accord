@@ -128,6 +128,17 @@ current MCP identity or write ownership.
    checkout/paths, results with original sources, unknown effects and unfinished work;
    the latter inputs assign useful work under the same scope. The installed
    [execution module](../../../runtime/native-task-execution.cjs) defines the schema.
+   Set a future deadline no more than one hour from preparation. Each of
+   the three strings can use up to 32,768 UTF-16 code units. The entire
+   serialized JSON-RPC request must also fit in 128 KiB of UTF-8, including
+   the envelope, metadata, escapes and any CR before the final LF.
+   For a complete oversized line the server reports `-32600` with a null
+   ID. Check the actual operation before retrying. The client may not be
+   able to match the error to that request. Three inputs of 15,000 common Chinese
+   characters each can already exceed that budget. Check the encoded size
+   before sending. Keep exact, authorized references to longer originals
+   that the receiver can verify. Keep the actual pauses and authorizations
+   intact and hold the transfer if the receiver cannot recover them.
    This route uses the existing CLI account and defaults to read-only target settings,
    with no automatic permission escalation or credential copying. Transfer also requires
    the runtime's available built-in `node:sqlite` recorder; its absence holds that
@@ -182,7 +193,7 @@ current MCP identity or write ownership.
    three fields. A stale or missing review leaves the original writer in
    place. Inspect the same operation and review the latest evidence.
    A supplemental request can be at most
-   32,768 characters. Up to four verified rounds fit one operation. The same
+   32,768 UTF-16 code units. Up to four verified rounds fit one operation. The same
    text and source reference are accepted once. When a round's effect is
    uncertain, preserve it and use the stopped-operation checks.
    Use `inspect` with `applicationGraph: true` and the same `operationId` to
@@ -666,12 +677,18 @@ An ordinary empty page also requires the live receiver check. It grants
 no exception for timestamps. An owned transport supplies its own
 `ownedReceiverGuard` through handoff, reconciliation and release. Keep it
 paired with its original reader. A new reader can attest only to activity
-When rebuilding from an owned request, keep both checks for failed
-transfer settlement, continuation reconciliation and release. Recovery
-calls the extra `receiverGuard(threadId, null, 'recovery', boundary)`
-with the same reader, whether it is the original connection and the
-expected turn ID (null for an empty receiver). Either check can stop the
-next action. A local check cannot replace the request's native journal.
+since it opened. Custom adapters must preserve that binding themselves.
+On the original connection, compare the recorded terminal status, any
+failure, completed items and visible answer with the full history. A
+confirmed failed intake can support a read-only review of what happened.
+It cannot authorize continuation.
+
+When rebuilding from an owned request, keep both checks for failed transfer
+settlement, continuation reconciliation and release. Recovery calls the extra
+`receiverGuard(threadId, null, 'recovery', boundary)`. The boundary carries
+`reader` (the request function), `original` (whether this is the original
+connection) and `turnId` (null for an empty receiver). Either check can stop
+the next action. A local check cannot replace the request's native journal.
 A conflicting override of the declared owned guard is invalid.
 If a change races a write, read back the committed facts and writer
 before deciding what remains blocked.

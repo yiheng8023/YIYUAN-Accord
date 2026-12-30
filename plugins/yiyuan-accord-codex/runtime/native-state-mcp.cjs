@@ -971,7 +971,8 @@ function createHandler(version = runtimeVersion(), executionOptions = {}) {
 async function serve(input = process.stdin, output = process.stdout, version = runtimeVersion(), executionOptions = {}) {
   const handle = createHandler(version, executionOptions);
   const decoder = new TextDecoder('utf-8', {fatal: true});
-  let pending = Buffer.alloc(0), writes = Promise.resolve();
+  let pending = null, pendingBytes = 0, discarding = false;
+  let writes = Promise.resolve();
   const inFlight = new Set();
   let outputClosed = false;
   const stopOutput = () => { outputClosed = true; input.destroy(); };
@@ -1021,19 +1022,43 @@ async function serve(input = process.stdin, output = process.stdout, version = r
     inFlight.add(task);
   };
   try {
+    // A synchronous source of tiny chunks can otherwise starve pending writes and timers.
+    let chunks = 0;
     for await (const chunk of input) {
+      if (++chunks === 1024) {
+        chunks = 0;
+        await new Promise(resolve => setImmediate(resolve));
+      }
       let offset = 0;
       while (offset < chunk.length) {
         if (outputClosed) throw new Error('mcp-output-closed');
         const newline = chunk.indexOf(10, offset), end = newline < 0 ? chunk.length : newline;
-        if (pending.length + end - offset > MAX_FRAME) throw new Error('oversize-mcp-input');
-        const frame = pending.length ? Buffer.concat([pending, chunk.subarray(offset, end)]) : chunk.subarray(offset, end);
-        pending = newline < 0 ? Buffer.from(frame) : Buffer.alloc(0);
-        if (newline < 0) break;
-        await dispatch(frame); offset = newline + 1;
+        if (discarding || pendingBytes + end - offset > MAX_FRAME) {
+          // Only LF restores framing. Trust neither a partial id nor a parseable suffix.
+          pending = null;
+          pendingBytes = 0;
+          discarding = newline < 0;
+          if (discarding) break;
+          await emit({jsonrpc: '2.0', id: null, error: {code: -32600,
+            message: `MCP request discarded. The line exceeded ${MAX_FRAME} UTF-8 bytes before LF including JSON-RPC envelope and metadata.`}});
+        } else {
+          let frame = chunk.subarray(offset, end);
+          if (pending || newline < 0) {
+            pending ??= Buffer.alloc(MAX_FRAME);
+            pending.set(frame, pendingBytes);
+            pendingBytes += frame.length;
+            if (newline < 0) break;
+            frame = pending.subarray(0, pendingBytes);
+            pending = null;
+            pendingBytes = 0;
+          }
+          await dispatch(frame);
+        }
+        offset = newline + 1;
       }
     }
-    if (pending.length) throw new Error('incomplete-mcp-input');
+    if (discarding) throw new Error('oversize-mcp-input');
+    if (pendingBytes) throw new Error('incomplete-mcp-input');
   } finally {
     try {
       await handle.close();

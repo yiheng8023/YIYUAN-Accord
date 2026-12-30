@@ -1483,6 +1483,7 @@ class ReleaseGraphTests(unittest.TestCase):
         packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
         binding = admission.case_bindings(cases, [key], packages)
         current = binding[key]['packageSha256']
+        binding[key].update(evaluatedRevision='a' * 40, evaluatedPackageSha256='b' * 64)
         row = {'evaluatedRevision': 'a' * 40, 'evaluatedPackageSha256': 'b' * 64,
                'currentRevision': 'c' * 40, 'currentPackageSha256': current,
                'packageFiles': sorted(cases[key]['packageFiles']),
@@ -1495,6 +1496,14 @@ class ReleaseGraphTests(unittest.TestCase):
         def check():
             development._check_case_bindings(contract, packages, report, view, True)
         check()
+        for subject in (None, {}, {'revision': 'c' * 39}, {'revision': True}):
+            with self.subTest(subject=subject), patch.dict(view):
+                if subject is None:
+                    del view['subject']
+                else:
+                    view['subject'] = subject
+                with self.assertRaisesRegex(ValueError, 'lacks a current revision'):
+                    check()
         for field, value in [('currentRevision', 'e' * 40), ('currentPackageSha256', 'e' * 64),
                              ('evaluatedRevision', 'c' * 40), ('evaluatedPackageSha256', current),
                              ('packageFiles', row['packageFiles'][1:]), ('claimLimit', 'complete')]:
@@ -1502,6 +1511,36 @@ class ReleaseGraphTests(unittest.TestCase):
                 check()
         with patch.dict(report, packageReuse={'unrelated': row}), self.assertRaises(ValueError):
             check()
+        with patch.dict(report, packageReuse={}):
+            with self.assertRaises(ValueError):
+                check()
+            for side in (binding, view['caseBindings']):
+                with patch.dict(side[key], evaluatedPackageSha256=current), self.assertRaises(ValueError):
+                    check()
+            # Dropping the evaluated identity on both sides cannot downgrade a
+            # current sparse case to the former host/entry/current-package tuple.
+            old = admission.case_bindings(cases, [key], packages)
+            with patch.dict(report, caseBindings=old), patch.dict(view, caseBindings=old):
+                with self.assertRaises(ValueError):
+                    check()
+            for side in (binding, view['caseBindings']):
+                side[key].update(evaluatedRevision='c' * 40, evaluatedPackageSha256=current)
+            check()
+        with self.assertRaises(ValueError):
+            check()
+
+    def test_published_3324_sparse_cases_keep_the_original_binding_format(self):
+        revision = '473ad70bae3ac81a676e9a3e14463796089004c0'
+        contract = self._contract(revision)
+        cases = {c['id']: c for c in contract['acceptance']['admission']['cases'] if c.get('packageFiles')}
+        self.assertEqual(len(cases), 2)
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        bindings = {key: {'host': c['host'], 'entry': c['entry'], 'packageSha256': packages[c['host']]}
+                    for key, c in cases.items()}
+        report = {'acceptedCases': sorted(cases), 'caseBindings': bindings, 'candidateEligible': False}
+        view = {'caseBindings': deepcopy(bindings), 'observedObligations': [], 'obligationToCase': {},
+                'subject': admission.evidence_subject(ROOT, revision)}
+        development._check_case_bindings(contract, packages, report, view, True, published_3324=True, root=ROOT)
 
     def test_repinning_package_reuse_rechecks_both_git_snapshots_before_filtering(self):
         from tests.product.test_admission import CurrentDevelopmentEvidenceTests
@@ -1550,11 +1589,27 @@ class ReleaseGraphTests(unittest.TestCase):
         self.assertEqual(wrong['evaluatedPackageSha256'], prior['evaluatedPackageSha256'])
         self.assertEqual(mode['evaluatedPackageSha256'], prior['evaluatedPackageSha256'])
         capture, records = fixture.capture()
-        fixture.assess(contract, capture)
+        fresh = fixture.assess(contract, capture)
+        observed = [r for r in records() if r['case'] in cases]
+        fresh_bindings = {k: fresh['caseBindings'][k] for k in cases}
+        for case in cases:
+            self.assertNotIn(case, fresh['packageReuse'])
+            self.assertEqual(fresh_bindings[case], {'host': 'codex', 'entry': cases[case]['entry'],
+                                                    'packageSha256': projection['packageSha256'], **prior})
+        # A later commit with the same package and execution dependencies
+        # needs a verifiable origin but no selected-file comparison row.
+        fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                    'commit', '--allow-empty', '--quiet', '-m', 'Same package and execution dependencies')
+        same = fixture.assess(contract, fixture.replay(observed))
+        self.assertEqual(same['caseBindings'], fresh_bindings)
+        self.assertEqual(same['packageReuse'], {})
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        view = {'caseBindings': deepcopy(fresh_bindings), 'observedObligations': [], 'obligationToCase': {},
+                'subject': admission.evidence_subject(root)}
+        development._check_case_bindings(contract, packages, same, view, True, root=root)
         notice = root / projection_package(projection) / 'NOTICE'
         notice.write_bytes(notice.read_bytes() + b'Unselected file.\n')
         commit()
-        observed = [r for r in records() if r['case'] in cases]
         initial = fixture.assess(contract, fixture.replay([r for r in history() if r['case'] in cases]))
         for case in cases:
             self.assertIn('execution-dependency-changed', initial['caseRejections'][case])
@@ -1568,7 +1623,12 @@ class ReleaseGraphTests(unittest.TestCase):
         mapping = {o['id']: sorted(admission.obligation_sources(cases, cases, o, {}, {})[0])
                    for req in policy['acceptanceRequirements'] for o in req['outcomeObligations']
                    if o['id'] not in result['acceptanceRequirements'][req['id']]['missingObligations']}
-        view.update(caseBindings=result['caseBindings'], candidateEligible=False, progress=result['progress'],
+        bindings = admission.case_bindings(cases, cases, packages)
+        for record in observed:
+            bindings[record['case']].update(evaluatedRevision=record['evaluatedRevision'],
+                                            evaluatedPackageSha256=record['packageSha256'])
+        self.assertEqual(bindings, result['caseBindings'])
+        view.update(caseBindings=bindings, candidateEligible=False, progress=result['progress'],
                     obligationToCase=mapping, observedObligations=list(mapping), obligationCount=len(mapping))
 
         def pin(name, record):
@@ -1586,6 +1646,19 @@ class ReleaseGraphTests(unittest.TestCase):
             self.assertTrue(graph['valid'], graph.get('error'))
         with self.subTest(reason='shared budget'), patch.object(admission, '_PACKAGE_ASSESSMENT_CALLS', 5):
             self.assertFalse(replay()['valid'])
+        with patch.dict(result['packageReuse']):
+            del result['packageReuse'][key]
+            invalid = replay()
+            self.assertFalse(invalid['valid'])
+            self.assertEqual(invalid['nodes'], [])
+            # Relabelling the old package on both sides must still fail against Git.
+            current = packages['codex']
+            with patch.dict(result['caseBindings'][key], evaluatedPackageSha256=current), \
+                    patch.dict(bindings[key], evaluatedPackageSha256=current):
+                self.assertFalse(replay()['valid'])
+            with patch.dict(result['caseBindings'][key], evaluatedRevision=view['subject']['revision'],
+                            evaluatedPackageSha256=current):
+                self.assertFalse(replay()['valid'])
         unrelated = fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                                 'commit-tree', prior['evaluatedRevision'] + '^{tree}', '-m', 'Other history')
         fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -1596,7 +1669,8 @@ class ReleaseGraphTests(unittest.TestCase):
                 ('stale declaration', stale), ('tag', {'evaluatedRevision': tag}),
                 ('bytes', changed), ('mode', mode), ('unrelated', {'evaluatedRevision': unrelated}),
                 ('missing', {'evaluatedRevision': 'f' * 40}), ('digest', {'evaluatedPackageSha256': 'a' * 64})):
-            with self.subTest(reason=reason), patch.dict(result['packageReuse'][key], damage):
+            with self.subTest(reason=reason), patch.dict(result['packageReuse'][key], damage), \
+                    patch.dict(result['caseBindings'][key], damage), patch.dict(bindings[key], damage):
                 invalid = replay()
                 self.assertFalse(invalid['valid'])
                 self.assertEqual(invalid['nodes'], [])

@@ -2470,11 +2470,12 @@ function openCarrierRecorder(options) {
         text(receipt.evidenceRefs[key], `reconciliation.evidenceRefs.${key}`);
       }
       text(receipt.verificationSourceRef, 'reconciliation.verificationSourceRef');
-      if (Object.hasOwn(state, 'ownerDecision') || Object.hasOwn(receipt, 'ownerDecision')) {
-        if (!state.ownerDecision || !isDeepStrictEqual(state.ownerDecision, receipt.ownerDecision))
-          reject('OWNER_REVIEW_REQUIRED', 'failed transfer must preserve its original owner');
-        assertSettlementGuard(assertCurrent);
-      }
+      const owned = Object.hasOwn(state, 'ownerDecision') || Object.hasOwn(receipt, 'ownerDecision');
+      if (owned && (!state.ownerDecision || !isDeepStrictEqual(state.ownerDecision, receipt.ownerDecision)))
+        reject('OWNER_REVIEW_REQUIRED', 'failed transfer must preserve its original owner');
+      // Ordinary transfers can also have a live receiver. Check its activity
+      // inside this transaction, before releasing the source lease.
+      if (owned || assertCurrent !== undefined) assertSettlementGuard(assertCurrent);
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
       const next = stateText({...state, phase: 'failed-source-reconciled',
         expectedLease: lease, observedLease: lease, failedReconciliation: receipt});

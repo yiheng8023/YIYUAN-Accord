@@ -650,11 +650,13 @@ const {Readable,Writable}=require('node:stream');
 const bridge=require(process.argv[1]);
 (async()=>{
   const results=[];
-  for(const invalid of [false,true]){
+  const oversized=Buffer.alloc(128*1024+2,32);
+  oversized[oversized.length-1]=10;
+  for(const mode of ['ping','invalid','oversized']){
     let pulls=0,writes=0,release;
     const input=Readable.from((async function*(){
       for(let id=0;id<200;id++){
-        pulls++;yield Buffer.from(invalid?'null!\\n':JSON.stringify({jsonrpc:'2.0',id,method:'ping'})+'\\n');
+        pulls++;yield mode==='oversized'?oversized:Buffer.from(mode==='invalid'?'null!\\n':JSON.stringify({jsonrpc:'2.0',id,method:'ping'})+'\\n');
       }
     })());
     const output=new Writable({highWaterMark:1,write(chunk,encoding,done){
@@ -730,7 +732,10 @@ const bridge=require(process.argv[1]);
 const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'fixture',version:'1'}}},
   {jsonrpc:'2.0',method:'notifications/initialized'}];
 for(let id=1;id<=64;id++)frames.push({jsonrpc:'2.0',id,method:'tools/call',params:{name:'coordinate_task_execution'}});
-frames.push({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}},
+const text='甲'.repeat(15000);
+frames.push({jsonrpc:'2.0',id:99,method:'tools/call',params:{name:'coordinate_task_execution',
+    arguments:{action:'prepare-if-needed',intake:text,continuation:text,postRelease:text}}},
+  {jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:1}},
   {jsonrpc:'2.0',id:100,method:'ping'},null,
   {jsonrpc:'2.0',id:101,method:'tools/call',params:{name:'coordinate_task_execution'}});
 const rows=[];
@@ -741,6 +746,12 @@ bridge.serve(Readable.from([Buffer.from(frames.map(x=>JSON.stringify(x)).join('\
 """
         result = self.run_native_execution_script(script)
         self.assertEqual((result['cancelled'], result['closed']), (1, 1))
+        self.assertEqual(len(result['rows']), 69)
+        rejected = result['rows'][1]
+        self.assertIsNone(rejected['id'])
+        self.assertEqual(rejected['error']['code'], -32600)
+        self.assertIn('131072 UTF-8 bytes', rejected['error']['message'])
+        self.assertNotIn('甲', rejected['error']['message'])
         rows = {row['id']: row for row in result['rows']}
         self.assertEqual(len(rows), 68)
         self.assertEqual(rows[100]['result'], {})
@@ -846,6 +857,11 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertEqual([tool['name'] for tool in tools[:3]],
                          ['inspect_task_state', 'read_task_input', 'manage_task_state'])
         self.assertEqual(tools[3]['name'], 'coordinate_task_execution')
+        for term in ('128 KiB', '131072 UTF-8 bytes before LF', 'envelope', 'host metadata'):
+            self.assertIn(term, tools[3]['description'])
+        deadline = tools[3]['inputSchema']['properties']['deadlineMs']['description']
+        for term in ('Unix time in milliseconds', '1 hour', 'prepare-if-needed', '5 minutes', 'reconcile-target'):
+            self.assertIn(term, deadline)
         catalog = tools[4]
         self.assertEqual(catalog['name'], 'search_skill_catalog')
         self.assertEqual(catalog['annotations'], {'readOnlyHint': True, 'destructiveHint': False,
@@ -882,6 +898,59 @@ const frames=[{jsonrpc:'2.0',id:0,method:'initialize',params:{protocolVersion:'2
         self.assertTrue(rows[6]['result']['isError'])
         self.assertEqual(rows[6]['result']['structuredContent']['reason'], 'native-user-input-receipt-missing')
         self.assertFalse(self.state.exists())
+
+    def test_prepare_deadline_accepts_at_most_one_hour_before_reading_state(self):
+        reasons = self.run_native_execution_script(r"""
+const {createNativeTaskExecution}=require(process.argv[2]);
+const now=Date.now();
+Date.now=()=>now;
+const execution=createNativeTaskExecution({
+  sourceOf:()=>({threadId:'root',sessionTreeId:'root',turnId:'one',hostVersion:'test',model:'fixture',callId:'fixture'}),
+  readState(){throw Error('fixture-state-read');}
+});
+const request={cwd:process.cwd(),epoch:'sample',expectedRevision:1,scopeRef:'example',model:'fixture',
+  authoritySourceRef:'consent.txt',quiescenceSourceRef:'status.txt',intake:'read',continuation:'work',postRelease:'verify'};
+const conditional={inPlaceRecovery:'insufficient',contextAssessment:{epoch:'sample',expectedRevision:1,
+  contextGeneration:'a'.repeat(64),sourceRef:'source',observedAtMs:now,validUntilMs:now+10000,integrity:'verified',
+  estimates:{contextTailUpperBoundTokens:3,handoffTokens:50,nextWorkTokens:100,recoveryTokens:20,safetyMarginTokens:2,sourceRef:'source'}}};
+(async()=>{
+  const reasons=[];
+  for(const action of ['prepare','prepare-if-needed'])for(const delta of [0,3600000,3600001]){
+    const args={...request,action,deadlineMs:now+delta,...(action==='prepare'?{}:conditional)};
+    reasons.push((await execution.call({arguments:args})).value.reason);
+  }
+  await execution.close();
+  console.log(JSON.stringify(reasons));
+})();
+""")
+        self.assertEqual(reasons, ['invalid-execution-plan', 'fixture-state-read', 'invalid-execution-plan'] * 2)
+
+    def test_split_utf8_and_oversize_lines_resynchronize_only_at_lf(self):
+        rows = self.run_native_execution_script(r"""
+const {Readable,Writable}=require('node:stream');
+const bridge=require(process.argv[1]);
+const ping=id=>Buffer.from(JSON.stringify({jsonrpc:'2.0',id,method:'ping'}));
+const exact=Buffer.from(JSON.stringify({jsonrpc:'2.0',id:'甲',method:'ping'}));
+const split=exact.indexOf('甲')+1, pad=Buffer.alloc(128*1024-exact.length-1,32);
+function* chunks(){
+  yield* [exact.subarray(0,split),exact.subarray(split),pad,Buffer.from('\r'),Buffer.from('\n')];
+  yield* [exact,pad,Buffer.from(' \r\n')];  // CR counts toward the limit.
+  yield Buffer.alloc(128*1024,32);
+  let advanced=false;
+  setImmediate(()=>{advanced=true;});
+  const space=Buffer.from(' ');
+  for(let i=0;i<4096;i++)yield space;
+  if(!advanced)throw Error('fragmented line starved the event loop');
+  yield ping(8);  // A valid suffix belongs to the discarded line.
+  yield Buffer.concat([Buffer.from('\n'),ping(9),Buffer.from('\n\n'),ping(10),Buffer.from('\r\n')]);
+}
+const rows=[];
+const output=new Writable({write(chunk,encoding,done){rows.push(JSON.parse(chunk));done();}});
+bridge.serve(Readable.from(chunks()),output,'split').then(()=>console.log(JSON.stringify(rows)));
+""")
+        self.assertEqual([row['id'] for row in rows], ['甲', None, None, 9, None, 10])
+        self.assertEqual([row['error']['code'] for row in rows if 'error' in row], [-32600, -32600, -32700])
+        self.assertEqual([row['result'] for row in rows if 'result' in row], [{}, {}, {}])
 
     def test_invalid_utf8_oversize_and_truncated_input_have_no_state_effect(self):
         bad_utf8 = self.run_wire(b'\xff\n')
