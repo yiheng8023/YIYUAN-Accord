@@ -25,7 +25,7 @@ from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _
                         _origin_declaration, _reuse_definition, _selected_package_files_unchanged,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         _acceptance_progress, _case_binding_summary, _scope_coverage,
-                        _package_reuse, _sparse_package_files, _scope_cases_covered,
+                        _package_reuse, _requires_reuse_record, _sparse_package_files, _scope_cases_covered,
                         admission_contract_errors, case_bindings, declaration_case_binding_summary, entry_evidence_role,
                         evidence_subject, obligation_sources, derived_findings, _entry_selection, _independent_obligation,
                         _INDEPENDENT_OBLIGATION_POLICY, current_applicability_matches, retained_origin_matches)
@@ -1186,6 +1186,13 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                                  + ". Retained fields alone cannot establish the complete change set.") from exc
             if not matched:
                 raise ValueError("applicability differs from the original qualification, assigned roles or changes")
+            if root is not None and not published_3324:
+                # At this point the reasons have been rebuilt from both named commits.
+                expected = _requires_reuse_record(
+                    _sparse_package_files(contract, cases[case]), item["original"]["packageSha256"],
+                    item["current"]["packageSha256"], item["reconciledReasons"])
+                if expected != (case in reuse):
+                    raise ValueError("package comparison differs from the reviewed file selection")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
             raise ValueError("invalid contemporary review")

@@ -214,7 +214,7 @@ def _narrow_executors(choices, actor, field):
             or ("mode" in actor or "mode" in profile) and not _execution_id(declared)):
         return False
     for entry, mode in tuple(choices):
-        if actor.get(field, entry) != entry:
+        if actor.get(field, entry) != entry or profile.get(field, entry) != entry:
             choices.discard((entry, mode))
         elif declared is not None and declared != mode:
             choices.discard((entry, mode))
@@ -233,18 +233,22 @@ def _case_selected_modes(case):
 
 def _remote_recipient(actor, case, identity):
     """A receiver may name a selected link without becoming a second executor."""
-    if not isinstance(actor, dict) or not _text(actor.get("entry")):
-        return False
-    entry = actor["entry"]
+    if not isinstance(actor, dict) or not isinstance(actor.get("profile", {}), dict):
+        return None
     profile = actor.get("profile", {})
+    entry = actor.get("entry", profile.get("entry"))
+    if not _text(entry) or profile.get("entry", entry) != entry:
+        return None
     modes = _case_selected_modes(case).get(entry, ())
     # Omission is unambiguous only for a communication-only selection.
     # This exception to ownership checks supplies no observation of the link.
     default = "remote" if len(modes) == 1 else None
-    return (entry in _case_subject_entries(case) and "remote" in modes
-            and isinstance(profile, dict) and actor.get("mode", profile.get("mode", default)) == "remote"
+    if (entry in _case_subject_entries(case) and "remote" in modes
+            and actor.get("mode", profile.get("mode", default)) == "remote"
             and profile.get("mode", "remote") == "remote"
-            and _identity_matches(actor, {**identity, "entry": entry}))
+            and _identity_matches(actor, {**identity, "entry": entry})):
+        return entry
+    return None
 
 
 def _merge_executor_fields(bound, declared):
@@ -293,6 +297,18 @@ def _codex_handoff_records(node):
         yield record.get("lease")
 
 
+def _external_intake(result):
+    """The same intake may be retained as state, observation, or cold binding."""
+    if result.get("kind") == "external-source-handoff/v1":
+        return result.get("intake", {})
+    if result.get("kind") == "external-target-cold-intake/v1":
+        return {"coldBinding": result}
+    cold = result.get("coldBinding")
+    if isinstance(cold, dict) and cold.get("kind") == "external-target-cold-intake/v1":
+        return result
+    return {}
+
+
 def _codex_handoff_roles(result, handoff):
     """Bind explicit ownership on native receipts, leaving earlier leases alone."""
     def identify(obj, key, role, field="threadId"):
@@ -308,18 +324,68 @@ def _codex_handoff_roles(result, handoff):
         return (identify(receipt, "threadId", "executor")
                 and identify(receipt, "turnId", "turns", purpose))
 
+    def observed_turn(turn, purpose):
+        after = purpose == "after"
+        return (turn_matches(turn, purpose)
+                and turn.get("observedAfterRelease", after) is after
+                and isinstance(turn.get("events", []), list)
+                and all(turn_matches(event, purpose) for event in turn.get("events", [])))
+
+    def intake_series(rows, *, ids=False, final=True):
+        if not isinstance(rows, list):
+            return False
+        for i, row in enumerate(rows, 1):
+            if not turn_matches({"turnId": row} if ids else row, ("intake", i)):
+                return False
+        # The managed handoff's singular ID names the last intake. Earlier
+        # snapshots can grow, and a started turn need not yet have a terminal.
+        return (not rows or not final
+                or identify(handoff.get("turns", {}), ("intake", len(rows)), "turns", "intake"))
+
     status, phase = result.get("status"), result.get("phase")
     target = result.get("target", {})
     if status in ("transferred", "handed-off"):
         if (result.get("sourceWritable", False) is not False
                 or result.get("sourceSubscriptionReleased", True) is not True
                 or not isinstance(target, dict) or target.get("ownedWriter", True) is not True
+                or not intake_series(target.get("intakeTurnIds", []), ids=True)
                 or not identify(target, "intakeTurnId", "turns", "intake")
                 or not identify(target, "continuationTurnId", "turns", "first")):
             return False
+        evidence = result.get("evidence")
+        if isinstance(evidence, dict):
+            if (not intake_series(evidence.get("intakeTurnIds", []), ids=True)
+                    or not intake_series(evidence.get("intakeTerminals", []))):
+                return False
+            for key, purpose in (("intakeTerminal", "intake"), ("continuationTerminal", "first")):
+                event = evidence.get(key)
+                if isinstance(event, dict) and event.get("method") == "turn/completed":
+                    params = event.get("params", {})
+                    if (not identify(params, "threadId", "executor")
+                            or not identify(params.get("turn", {}), "id", "turns", purpose)):
+                        return False
         for key in ("source", "sourceRecovery"):
             source = result.get(key)
             if isinstance(source, dict) and source.get("subscriptionReleased", True) is not True:
+                return False
+    reading = phase in ("starting-intake", "intake-started", "checking-acceptance", "context-requested")
+    if reading or phase in (
+            "target-accepted", "writer-transferred", "continuation-authorized", "continuation-started",
+            "continued", "checking-release", "release-authorized", "source-subscription-released"):
+        rows = result.get("intakeTurns", [])
+        if (not intake_series(rows, final=not reading)
+                or not intake_series(result.get("intakeTerminals", []), final=not reading)):
+            return False
+        current = result.get("intakeTurn")
+        if reading:
+            if current is not None and (not identify(current, "threadId", "executor")
+                                        or rows and not turn_matches(current, ("intake", len(rows)))):
+                return False
+        elif (not turn_matches(result.get("intakeTurn", {}), "intake")
+              or not identify(result.get("continuationRevision", {}), "intakeTurnId", "turns", "intake")):
+            return False
+        if phase == "source-subscription-released" or result.get("continuationTurn") is not None:
+            if not turn_matches(result.get("continuationTurn", {}), "first"):
                 return False
     if phase == "source-subscription-released":
         released = result.get("subscriptionRelease", {})
@@ -329,29 +395,53 @@ def _codex_handoff_roles(result, handoff):
                 or not identify(observed, "transferId", None, "transferId")
                 or result.get("pendingEffect") is not None):
             return False
-        if (not turn_matches(result.get("intakeTurn", {}), "intake")
-                or not turn_matches(result.get("continuationTurn", {}), "first")):
-            return False
+    intake = _external_intake(result)
+    if not observed_turn(intake, "intake"):
+        return False
+    cold = intake.get("coldBinding", {})
+    if (not identify(cold, "transferId", None, "transferId")
+            or not identify(cold.get("source", {}), "threadId", "source")
+            or not identify(cold.get("target", {}), "threadId", "executor")
+            or not turn_matches(cold.get("receipt", {}), "intake")):
+        return False
     if result.get("kind") == "external-source-handoff/v1":
         release = result.get("release")
         if release is not None and not identify(release, "sourceThreadId", "source"):
             return False
         if phase == "completed" and result.get("settled", True) is not True:
             return False
+        supplements = result.get("intakeSupplements", [])
+        if not isinstance(supplements, list):
+            return False
+        previous = "intake"
+        for sequence, extra in enumerate(supplements, 1):
+            purpose = ("supplement", sequence)
+            if not observed_turn(extra, purpose):
+                return False
+            binding = extra.get("supplementBinding", {})
+            if (not isinstance(binding, dict) or type(binding.get("sequence", sequence)) is not int
+                    or binding.get("sequence", sequence) != sequence
+                    or not turn_matches(binding.get("previousReceipt", {}), previous)
+                    or not turn_matches(binding.get("receipt", {}), purpose)):
+                return False
+            previous = purpose
+        # A snapshot while checking can still acquire another supplement.
+        # Only a continuation fixes which of the numbered turns was last.
+        if supplements and (result.get("firstContinuation") or result.get("postReleaseTurn")):
+            if not identify(handoff.get("turns", {}), previous, "turns", "supplement"):
+                return False
         for key, purpose in (("firstContinuation", "first"), ("postReleaseTurn", "after")):
             turn = result.get(key)
             if turn is None:
                 continue
             after = purpose == "after"
-            if not turn_matches(turn, purpose) or turn.get("observedAfterRelease", after) is not after:
+            if not observed_turn(turn, purpose):
                 return False
             # A revised post-release turn has both its own receipt and a
             # continuation envelope. Earlier intake and supplement receipts
             # identify the same receiver, but different native turns.
             envelope = turn.get("intakeContinuation", {})
-            events = turn.get("events", [])
-            if (not isinstance(envelope, dict) or not isinstance(events, list)
-                    or not all(turn_matches(event, purpose) for event in events)
+            if (not isinstance(envelope, dict)
                     or after and not turn_matches(turn.get("receipt", {}), purpose)
                     or not turn_matches(envelope.get("receipt", {}), purpose)
                     or not turn_matches(envelope.get("intakeReceipt", {}), "intake")
@@ -372,21 +462,28 @@ def _transfer_bindings(participants, host):
     # A deeper selected node can identify a transfer or dispatch even when
     # two declarations near the root already disagree about the writer.
     bindings, valid = [], True
-    for node in participants["bindings"]:
+    nodes = list(participants["bindings"])
+    if host == "antigravity":
+        nodes.extend(guard for node in participants["bindings"]
+                     if isinstance(guard := node.get("receiverGuard"), dict) and guard.get("transferId"))
+    for node in nodes:
         transfer = node.get("transfer")
         record = transfer if isinstance(transfer, dict) else {}
         token = transfer.get("id") if isinstance(transfer, dict) else transfer
         if not bind(participants, "transferId", token):
             valid = False
-        # Only the persisted Antigravity record binds the outer owner. Its
-        # opening and read-only checking phases deliberately have no writer.
-        if host == "antigravity" and token and "owner" in node:
-            if record.get("phase") in ("working", "releasing", "continuing", "continued"):
-                if not _execution_id(node["owner"]) or not bind(
-                        participants.setdefault("executor", {}), "threadId", node["owner"]):
+        # The queued receiver guard flattens the persisted transfer ID and
+        # phase. Intake on either surface deliberately has no writer.
+        if host == "antigravity" and "owner" in node:
+            for identifier, phase in ((token, record.get("phase")), (node.get("transferId"), node.get("phase"))):
+                if not identifier:
+                    continue
+                if phase in ("working", "releasing", "continuing", "continued"):
+                    if not _execution_id(node["owner"]) or not bind(
+                            participants.setdefault("executor", {}), "threadId", node["owner"]):
+                        valid = False
+                elif phase in ("opening", "checking", "checking-update") and node["owner"] is not None:
                     valid = False
-            elif record.get("phase") in ("opening", "checking", "checking-update") and node["owner"] is not None:
-                valid = False
         for outer in (node, record):
             if outer:
                 bindings.append((outer, False))
@@ -395,6 +492,10 @@ def _transfer_bindings(participants, host):
     for binding, _ in bindings:
         for key in ("transferId", "dispatchId"):
             if not bind(participants, key, binding.get(key)):
+                valid = False
+        if host == "codex" and isinstance(intake := _external_intake(binding), dict):
+            cold = intake.get("coldBinding")
+            if isinstance(cold, dict) and not bind(participants, "transferId", cold.get("transferId")):
                 valid = False
     if not valid:
         return False
@@ -451,9 +552,16 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
     # Carry native turn identities across separate observations of the same
     # transfer. Reusing one turn cannot show fresh work after release.
     turns = roles["turns"] = participants.get("turns", {})
+    # The final managed intake and latest external supplement each have a
+    # singular reference. Only that reference may repeat the last numbered ID.
+    distinct = dict(turns)
+    for name in ("intake", "supplement"):
+        latest = max((k for k in turns if isinstance(k, tuple) and k[0] == name), default=None)
+        if latest and turns.get(name) == turns[latest]:
+            del distinct[name]
     valid = (not participants.get("conflict")
              and all(_execution_id(value) for role in roles.values() for value in role.values())
-             and len(set(turns.values())) == len(turns))
+             and len(set(distinct.values())) == len(distinct))
     transfer, dispatch = participants.get("transferId"), participants.get("dispatchId")
     if receipts is not None and (transfer or dispatch):
         receipts.append((transfer, dispatch, roles if valid else None, independent))
@@ -529,6 +637,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
 
     def actor_matches(actor, sites, bound, keys):
         if (not isinstance(actor, dict) or not _narrow_executors(sites, actor, "entry")
+                or actor.get("profile", {}).get("host", identity["host"]) != identity["host"]
                 or "actor" in actor and not _execution_id(actor["actor"])):
             return False
         if handoff is not None and (bound is executor or bound is participants.get("source")):
@@ -561,7 +670,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
             return False
         # An originating writer and a successor may use different models on
         # the same computer. Only repeated declarations of one role must agree.
-        sites = {(actor["entry"], "remote")} if recipient else {(entry, None)}
+        sites = {(recipient, "remote")} if recipient else {(entry, None)}
         keys = _EXECUTION_SETTINGS | identifiers | {"entry", "mode"}
         if name == "source" and handoff is not None:
             keys |= {"threadId"}
@@ -1387,6 +1496,12 @@ def _scope_cases_covered(cases, admitted, scope, claim, report):
     return True
 
 
+def _requires_reuse_record(files, previous, current, reasons):
+    """A changed package with unaffected selected files needs its own comparison."""
+    return (files is not None and previous != current
+            and "selected-package-dependency-changed" not in reasons)
+
+
 def _package_reuse(evaluated, prior_package, current, current_package, files):
     return {"evaluatedRevision": evaluated, "evaluatedPackageSha256": prior_package,
             "currentRevision": current, "currentPackageSha256": current_package,
@@ -1734,6 +1849,20 @@ def _selected_package_files_unchanged(original, current, files, manifest):
         elif original_bytes != current_bytes:
             unchanged = False
     return unchanged
+
+
+def _dependency_changes(root, case, revision, before, after, files, host, review_files, *, target=None):
+    """Use the same dependency boundary for admission and replay of named commits."""
+    if files is None:
+        if before["sha256"] != after["sha256"]:
+            yield "complete-package-changed"
+    elif not _selected_package_files_unchanged(before, after, files, host["manifest"]):
+        yield "selected-package-dependency-changed"
+    # A fresh review covers prose. The case definition still binds the criteria.
+    if _execution_dependencies_changed(root, case, revision, review_files,
+                                       package=projection_package(host) if files is None else None,
+                                       target=target):
+        yield "execution-dependency-changed"
 
 
 def evidence_subject(root, revision="HEAD"):
@@ -2304,6 +2433,19 @@ def _replay_origin(root, contract, case, item, budget, require, *, parent, selec
     package = projection_package(hosts[0])
     snapshot = _assessment_package_snapshot(root, revision, package, budget, budget.setdefault("packageSnapshots", {}))
     require(snapshot["sha256"] == origin["packageSha256"])
+    # Changed dependencies can be reassessed without a packageReuse entry.
+    # Rebuild the reasons from both commits even on that path.
+    host, = [p for p in contract["delivery"]["hostProjections"] if p["id"] == case["host"]]
+    after = _assessment_package_snapshot(root, target, projection_package(host),
+                                         budget, budget["packageSnapshots"])
+    require(after["sha256"] == current["packageSha256"])
+    reasons = []
+    if _reuse_definition(prior, original) != _reuse_definition(contract, case):
+        reasons.append("reuse-definition-mismatch")
+    files = _sparse_package_files(contract, case)
+    reasons.extend(_dependency_changes(root, case, revision, snapshot, after, files, host,
+                                       _CURRENT_REVIEW_FILES, target=target))
+    require(item.get("reconciledReasons") == reasons)
     if not contemporary:
         # v1 retained a semantic comparison, not a complete repository delta.
         require(_impact_comparison(prior, original, contract, case) == item["definitionComparison"]["kind"])
@@ -2385,6 +2527,8 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
             conditions = old_case["conditions"]
         _condition_bindings(item, conditions, parent, retained, require)
         expected, delta = ({}, []) if same_tree else (None, None)
+        if root is not None and same_revision:
+            require(item.get("reconciledReasons") == [])
         if root is not None and not same_revision:
             if budget is None:
                 budget = {"calls": 0, "files": 0, "bytes": 0}
@@ -3019,31 +3163,17 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     if not all(checks.values()):
                         raise _CaseRejection(*(f"{name}-mismatch" for name, valid in checks.items() if not valid))
                     package_files = _sparse_package_files(contract, case)
-                    if package_files is None:
-                        if record["packageSha256"] != bound["packageSha256"]:
-                            if key not in materials:
-                                raise _CaseRejection("complete-package-changed")
-                            reuse_issues.append("complete-package-changed")
-                    else:
-                        selected_unchanged = _selected_package_files_unchanged(
-                            original_snapshot, current_snapshot, package_files, current_host["manifest"])
-                        if not selected_unchanged:
-                            if key not in materials:
-                                raise _CaseRejection("selected-package-dependency-changed")
-                            reuse_issues.append("selected-package-dependency-changed")
-                        if selected_unchanged and record["packageSha256"] != bound["packageSha256"]:
-                            package_reuse[key] = _package_reuse(
-                                revision, record["packageSha256"], subject["revision"], bound["packageSha256"],
-                                package_files)
-                    # Current normative documents belong to the fresh candidate
-                    # review. New prose alone does not require repeating execution;
-                    # changed case/quality criteria still fail the definition check.
                     review_files = _CURRENT_REVIEW_FILES if policy["schema"] == CURRENT_SCHEMA else set()
-                    if _execution_dependencies_changed(root, case, revision, review_files,
-                                                       package=current_package if package_files is None else None):
+                    for reason in _dependency_changes(root, case, revision, original_snapshot, current_snapshot,
+                                                      package_files, current_host, review_files):
                         if key not in materials:
-                            raise _CaseRejection("execution-dependency-changed")
-                        reuse_issues.append("execution-dependency-changed")
+                            raise _CaseRejection(reason)
+                        reuse_issues.append(reason)
+                    if _requires_reuse_record(package_files, record["packageSha256"],
+                                              bound["packageSha256"], reuse_issues):
+                        package_reuse[key] = _package_reuse(
+                            revision, record["packageSha256"], subject["revision"], bound["packageSha256"],
+                            package_files)
                     _read_oracle_files(root, case["oracleFiles"], revision, subject["revision"],
                                        review_files, read_blobs)
                     committed = candidate_time if same_commit else int(

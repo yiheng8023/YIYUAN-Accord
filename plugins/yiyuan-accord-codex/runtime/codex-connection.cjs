@@ -188,9 +188,17 @@ function ownedConnection(options, liveGuard) {
       }
       if (method === 'turn/start') {
         if (opened) opened.userTurnRequested = true;
-        const input = nativeInput({items: [{type: 'userMessage', content: params?.input}]});
+        const content = params?.input;
+        const item = {type: 'userMessage', content};
+        // Bind complete item content and the ordered text view separately.
+        // A raw message has its own ID, not the userMessage item's ID.
+        const raw = Array.isArray(content) && content.every(p => p?.type === 'skill' ||
+          p?.type === 'text' && typeof p.text === 'string')
+          ? content.filter(p => p.type === 'text').map(p => ({type: 'input_text', text: p.text})) : [];
         entry.start = {threadId: params?.threadId, since: sequence,
-          input: input && createHash('sha256').update(input).digest('hex')};
+          plain: Boolean(nativeInput({items: [item]})),
+          sent: Array.isArray(content) && content.length ? receiverItemDigest(item) : null,
+          raw: raw.length ? receiverItemDigest({type: 'message', content: raw}) : null};
       }
       pending.set(id, entry);
       return () => pending.delete(id);
@@ -304,7 +312,8 @@ function ownedConnection(options, liveGuard) {
     const start = pending.get(requestId)?.start;
     if (!start || start.threadId !== threadId || start.since !== sequence || !Array.isArray(input))
       throw new Error('turn dispatch unavailable');
-    const sent = receiverItemDigest({type: 'userMessage', content: input});
+    if (receiverItemDigest({type: 'userMessage', content: input}) !== start.sent)
+      throw new Error('turn dispatch input differs');
     const waiting = sourceGuardSince({sequence: start.since}, threadId, false);
     let active;
     return () => {
@@ -315,7 +324,7 @@ function ownedConnection(options, liveGuard) {
         if (!text(turn?.id) || (id != null && id !== threadId) ||
             (turn.threadId != null && turn.threadId !== threadId))
           throw new Error('interrupted turn changed');
-        active = followTurn(threadId, turn.id, reply, start, null, sent);
+        active = followTurn(threadId, turn.id, reply, start);
       }
       active();
     };
@@ -326,11 +335,11 @@ function ownedConnection(options, liveGuard) {
     const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
       r.message.result?.turn?.id === turnId);
     const start = startedTurns.get(reply);
-    if (!start || (!pending && !start.input) || !targetTurnState(threadId, turnId))
+    if (!start || (!pending && !start.plain) || !targetTurnState(threadId, turnId))
       throw new Error('active turn unavailable');
     return followTurn(threadId, turnId, reply, start, pending);
   }
-  function followTurn(threadId, turnId, reply, start, pending, sent) {
+  function followTurn(threadId, turnId, reply, start, pending) {
     // A pending approval owns a smaller interval than a receiver turn.
     // Start at the actual RPC, including events buffered before the callback.
     const anchor = pending && serverRequestAnchor(pending);
@@ -353,7 +362,18 @@ function ownedConnection(options, liveGuard) {
         }
       }
     }
-    return () => {
+    // A terminal summary may omit the input. Reconcile any input it
+    // does show, and the later full history, with the same dispatch.
+    function checkInput(turn) {
+      const users = turn.items.filter(i => i?.type === 'userMessage');
+      if (!users.length) return;
+      const user = users[0];
+      if (users.length !== 1 || (inputId !== undefined && user.id !== inputId) ||
+          receiverItemDigest({type: 'userMessage', content: user.content}) !== start.sent)
+        throw new Error('receiver input changed');
+      return user;
+    }
+    return history => {
       assertLive();
       if (!journal.length || journal[0].sequence > start.since + 1)
         throw new Error('receiver turn history expired');
@@ -370,21 +390,23 @@ function ownedConnection(options, liveGuard) {
           if (method === 'turn/completed') {
             if (p.turn?.id !== turnId || (terminal && canonical(terminal) !== canonical(p)))
               throw new Error('receiver completed another turn');
+            if (!pending && Array.isArray(p.turn.items)) {
+              const user = checkInput(p.turn);
+              if (user) inputId = user.id;
+            }
             terminal = p;
           }
           if (sourceBasisChanged(message)) {
-            // One native text input may have started, completed and raw
+            // One native input may have started, completed and raw
             // representations. A steer can share its turn id, not its input.
             const raw = method === 'rawResponseItem/completed', item = p.item;
-            const body = raw ? item?.content?.[0] : null;
-            const input = raw && item?.content?.length === 1 && body?.type === 'input_text'
-              ? body.text : item?.type === 'userMessage' && nativeInput({items: [item]});
             const echo = method === 'item/started' || method === 'item/completed';
-            const matches = sent && item?.type === 'userMessage' && echo
-              ? receiverItemDigest({type: 'userMessage', content: item.content}) === sent
-              : (raw || echo) && text(input) && createHash('sha256').update(input).digest('hex') === start.input;
-            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches ||
-                (!raw && inputId !== undefined && item.id !== inputId))
+            const matches = raw
+              ? receiverItemDigest({type: 'message', content: item.content}) === start.raw
+              : echo && item?.type === 'userMessage' && text(item.id) &&
+                (inputId === undefined || item.id === inputId) &&
+                receiverItemDigest({type: 'userMessage', content: item.content}) === start.sent;
+            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches || (pending && !start.plain))
               throw new Error('receiver changed during its active turn');
             echoes.add(method);
             if (!raw) inputId = item.id;
@@ -392,6 +414,8 @@ function ownedConnection(options, liveGuard) {
         }
         cursor = row.sequence;
       }
+      if (history !== undefined && (history?.id !== turnId || !Array.isArray(history.items) || !checkInput(history)))
+        throw new Error('receiver history input unavailable');
     };
   }
   // Opening and completed guards cover the intervals between turns.
@@ -458,23 +482,21 @@ function ownedConnection(options, liveGuard) {
     }
     const reply = journal.find(r => startedTurns.get(r)?.threadId === threadId &&
       r.message.result?.turn?.id === turnId);
-    const since = startedTurns.get(reply).since;
+    const start = startedTurns.get(reply);
+    // Recheck the entire dispatch even for callers that waited only for
+    // a terminal. A later full page may omit an in-flight user change.
+    const checkInput = followTurn(threadId, turnId, reply, start);
+    checkInput();
     const items = [];
     let sawInput = false;
-    // This turn must contain its own intake. A queue, role, goal or
-    // settings change can precede completion without a second user item.
     for (const record of journal) {
-      if (record.sequence <= since) continue;
+      if (record.sequence <= start.since) continue;
       const {message} = record, p = message.params;
-      if (message.method === 'item/completed' && p?.threadId === threadId && p.turnId === turnId) {
+      if (p?.threadId !== threadId || p.turnId !== turnId) continue;
+      if (message.method === 'item/completed') {
         items.push(receiverItemDigest(p.item));
         if (p.item?.type === 'userMessage') sawInput = true;
       }
-      if (reboundThreads.get(record) === threadId) throw new Error('receiver rebound during the turn');
-      if (p?.threadId !== threadId || !sourceBasisChanged(message)) continue;
-      if (p.turnId === turnId && (p.item?.type === 'userMessage' ||
-          message.method === 'rawResponseItem/completed' && p.item?.role === 'user')) continue;
-      throw new Error('receiver changed during the turn');
     }
     const guard = completedTurnGuard(terminal);
     const summary = terminal.params.turn;
@@ -484,6 +506,7 @@ function ownedConnection(options, liveGuard) {
     // Compare items, never transport chunks or the entire terminal envelope.
     function matchesHistory(turn) {
       if (turn?.id !== turnId || !Array.isArray(turn.items)) return false;
+      checkInput(turn);
       const actual = turn.items.map(receiverItemDigest);
       function agrees(expected, full) {
         if (full) return expected.length === actual.length && expected.every((v, i) => actual[i] === v);

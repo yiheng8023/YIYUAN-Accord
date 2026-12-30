@@ -153,10 +153,35 @@ async function scenario(mode, recorder) {
     const lost = mode.startsWith('empty-direct-loss-');
     const intake = direct || mode.startsWith('empty-intake-');
     const failedIntake = mode.startsWith('empty-intake-failed-');
+    const partial = mode.includes('-echo-');
+    const mismatch = partial && mode.endsWith('-different');
+    const separate = mode.includes('-echo-release-');
     const materialized = intake || mode.includes('-page-') || mode==='empty-new-history';
     const web = mode.includes('-socket-');
     let reviews = 0, pages = 0, headers = 0, recovering = false;
-    const pauseTarget = () => reader.send({method:'thread/queue/changed',params:{threadId:'target'}});
+    let localPaused = false, localChecks = 0;
+    const local = mode.includes('-local-'), combined = mode.includes('-combined-');
+    function recoveryTransport(t) {
+      if (!local && !combined) return t;
+      return {connectionId:t.connectionId, hostVersion:t.hostVersion, request:t.request,
+        paginatedHistory:t.paginatedHistory, waitTerminal:t.waitTerminal,
+        receiverGuard(threadId, terminal, opening, boundary) {
+          assert.equal(threadId,'target');
+          assert.equal(terminal,null);
+          assert.equal(opening,'recovery');
+          assert.equal(boundary.reader,t.request);
+          assert.equal(boundary.original,t.connectionId===binding.connectionId);
+          assert.equal(boundary.turnId, lost ? 'turn-1' : intake ? 'turn-0' : null);
+          return () => {
+            ++localChecks;
+            if (localPaused) throw Error('local recovery pause');
+          };
+        }};
+    }
+    const pauseTarget = () => {
+      if (local) localPaused = true;
+      else reader.send({method:'thread/queue/changed',params:{threadId:'target'}});
+    };
     function open(connectionId) {
       const stdout = new PassThrough();
       const socket = Object.assign(new EventTarget(),{readyState:1,bufferedAmount:0,send:respond});
@@ -199,7 +224,14 @@ async function scenario(mode, recorder) {
           if (lost && turns.length===2) receipt = {requestRef:{...binding,method,requestId:id},
             request:{id,method,params:p},response:{id,result}};
           reply(result);
-          send({method:'turn/completed',params:{threadId:'target',turn}});
+          // Only the started view is in the original connection journal.
+          // The terminal omits user items. The full page retains their IDs.
+          if (partial && turns.length === (lost ? 2 : 1)) {
+            send({method:'item/started',params:{threadId:'target',turnId:turn.id,
+              item:{...turn.items[0],id:mismatch ? 'later-input' : 'input'}}});
+            send({method:'turn/completed',params:{threadId:'target',
+              turn:{id:turn.id,status:turn.status,items:[]}}});
+          } else send({method:'turn/completed',params:{threadId:'target',turn}});
         } else if (method==='thread/turns/list' && p.threadId==='source') {
           reply({data:[{...sourceTurns[0],itemsView:'full'}],nextCursor:null});
         } else if (method==='thread/turns/list' && p.threadId==='target') {
@@ -247,15 +279,32 @@ async function scenario(mode, recorder) {
         }},completedSource);
         if (lost) {
           await assert.rejects(run(),{code:'NATIVE_EFFECT_UNKNOWN'});
-          const dependencies = {transport:t,recorder:{...recorder,read(...args) {
+          const dependencies = {transport:recoveryTransport(t),recorder:{...recorder,read(...args) {
             const value = recorder.read(...args);
             if (mode.endsWith('-read-'+value.state.phase)) pauseTarget();
             return value;
           }},completedSource,verify(stage) {
             if (mode.endsWith('-'+stage)) pauseTarget();
+            if (separate && stage==='reconciled-release') return {...verify(stage),
+              reconciliationControllerClosed:true,reconciliationControllerQuiesced:true,
+              reconciliationControllerEvidenceRef:'fixture-closed'};
             return verify(stage);
           }};
-          const reconcile = () => core.reconcileContinuation({...refs,transferId,deadlineMs,receipt},dependencies);
+          const reconcile = async () => {
+            // Reconciliation through a fresh reader does not see the
+            // original notices. The release still uses the original.
+            const other = separate && open('independent').connection;
+            try { return await core.reconcileContinuation({...refs,transferId,deadlineMs,receipt},
+              other ? {...dependencies,transport:other.transport} : dependencies); }
+            finally { if (other) other.close(); }
+          };
+          if (mismatch && !separate) {
+            const before = read();
+            await assert.rejects(reconcile(),{code:'TARGET_BASIS_CHANGED'});
+            assert.deepEqual(read(),before);
+            assert.deepEqual(effects,['thread/start','turn/start','turn/start']);
+            return;
+          }
           const early = mode.endsWith('-continuation-reconcile') || mode.endsWith('-read-continuation-reconciled');
           if (early) await assert.rejects(reconcile(),{code:'TARGET_BASIS_CHANGED'});
           else {
@@ -267,8 +316,9 @@ async function scenario(mode, recorder) {
             if (mode.endsWith('-stable')) assert.equal((await finish()).status,'finalized');
             else await assert.rejects(finish(),{code:'TARGET_BASIS_CHANGED'});
           }
-          const before = early || mode.endsWith('-reconciled-release') || mode.endsWith('-read-release-authorized');
+          const before = early || mismatch || mode.endsWith('-reconciled-release') || mode.endsWith('-read-release-authorized');
           assert.deepEqual(effects,['thread/start','turn/start','turn/start',...(before ? [] : ['thread/unsubscribe'])]);
+          if (local || combined) assert.ok(localChecks > 0);
           assert.equal(read().state.writer,'target');
           assert.equal(read().state.phase,mode.endsWith('-continuation-reconcile') ? 'reconciliation-required'
             : mode.endsWith('-read-release-authorized') ? 'release-authorized'
@@ -319,7 +369,7 @@ async function scenario(mode, recorder) {
         return committed;
       }};
       const resolve = () => core.reconcileFailedTransfer({...refs,transferId,deadlineMs,
-        expectedRevision:before.revision,expectedLease:before.lease},{transport:readTransport,recorder:recoveryRecorder,completedSource,
+        expectedRevision:before.revision,expectedLease:before.lease},{transport:recoveryTransport(readTransport),recorder:recoveryRecorder,completedSource,
         verify(stage,facts) {
           reviews++;
           assert.deepEqual(facts.targetRead.thread.turns,turns);
@@ -332,6 +382,13 @@ async function scenario(mode, recorder) {
       if (unknown) {
         assert.equal(before.state.pendingEffect.method,'turn/start');
         await assert.rejects(resolve(),{code:'FAILED_TRANSFER_UNRESOLVED'});
+        assert.deepEqual(read(),before);
+        assert.equal(reviews,0);
+        assert.deepEqual(effects,['thread/start','turn/start']);
+        return;
+      }
+      if (mismatch) {
+        await assert.rejects(resolve(),{code:'TARGET_BASIS_CHANGED'});
         assert.deepEqual(read(),before);
         assert.equal(reviews,0);
         assert.deepEqual(effects,['thread/start','turn/start']);
@@ -367,6 +424,7 @@ async function scenario(mode, recorder) {
         assert.equal(reviews,early || ['empty-fork','empty-new-reader','empty-mixed'].includes(mode)?0:1);
       }
       assert.deepEqual(effects,intake ? ['thread/start','turn/start'] : ['thread/start']);
+      if (local || combined) assert.ok(localChecks > 0);
       return;
     } finally {
       if (reader!==original) reader.connection.close();

@@ -280,6 +280,59 @@ const terminal=(turnId='u')=>({method:'turn/completed',params:{threadId:'t',turn
 
 
 class CodexConnectionTests(unittest.TestCase):
+    def test_replayed_turn_checks_all_user_echoes_against_dispatch(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {PassThrough, Writable} = require('node:stream');
+const {createOwnedAppServerConnection} = require(process.argv[1]);
+async function replay(change, order='scr') {
+  let id;
+  const stdout = new PassThrough(), stdin = new Writable({write(data, _, done) {
+    id = JSON.parse(data).id; done();
+  }});
+  const c = createOwnedAppServerConnection({stdin,stdout,connectionId:'test',hostVersion:'1'});
+  const emit = obj => stdout.write(JSON.stringify(obj)+'\n');
+  const threadId='t', turnId='u', input=[{type:'text',text:'draft'}];
+  const user = {id:'original',type:'userMessage',content:input};
+  const turn = {id:turnId,status:'completed',items:[user]};
+  const notice = (method,item) => emit({method,params:{threadId,turnId,item}});
+  try {
+    const p = c.transport.request('turn/start',{threadId,input},performance.now()+1000);
+    const event = {
+      s:()=>notice('item/started',{...user,id:change==='different'?'another':user.id,completedAtMs:null}),
+      c:()=>notice('item/completed',{...user,completedAtMs:1234}),
+      r:()=>notice('rawResponseItem/completed',{type:'message',role:'user',id:'raw',
+        content:[{type:'input_text',text:change==='pause'?'Stop.':'draft'}]})
+    };
+    event[order[0]]();
+    emit({id,result:{turn:{id:turnId,status:'inProgress'}}});
+    await p;
+    for (const view of order.slice(1)) event[view]();
+    if (change!=='different') user.completedAtMs=1234;
+    const terminal={method:'turn/completed',params:{threadId,turn}};
+    emit(terminal);
+    const check=()=>c.receiverGuard(threadId,terminal)(turn);
+    const recover=()=>c.receiverGuard(threadId,null,'recovery',
+      {reader:c.transport.request,original:true,turnId})();
+    if (change==='stable') { check(); recover(); }
+    else {
+      assert.throws(check,/receiver/);
+      assert.throws(recover,/receiver/);
+    }
+  } finally { c.close(); }
+}
+(async()=>{
+  for (const order of ['scr','src','csr','crs','rsc','rcs']) await replay('stable', order);
+  await replay('pause');
+  await replay('different','sr');
+  for (const view of 'scr') await replay('duplicate','scr'+view);
+})()
+  .catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result = subprocess.run([shutil.which('node'), '-e', script, str(MODULE)],
+                                capture_output=True, text=True, encoding='utf-8', timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_recovery_reads_complete_ordered_pages_and_rejects_changed_views(self):
         test = r'''
 const assert = require('node:assert/strict');

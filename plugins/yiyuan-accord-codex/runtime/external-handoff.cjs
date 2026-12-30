@@ -299,14 +299,16 @@ function createExternalHandoff(options) {
     else if (continuation) observation.intakeContinuation = {...continuation, receipt};
     if (purpose === 'post-release') observation.receipt = receipt;
     receivedTurns.push({...receipt, output: digest(result.output), items: result.events});
-    armReceiver(terminal);
-    checkReceiver();
     activeTurn = null;
+    // Retain the verified terminal before checking a concurrent pause.
+    // A stopped turn can then be reviewed without another dispatch.
     if (supplementBinding) {
       record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
-      return;
+    } else {
+      record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
     }
-    record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
+    armReceiver(terminal);
+    checkReceiver();
   }
   async function prepareSkill() {
     const requests = plan.skillRequests ?? plan.skillRequest;
@@ -781,7 +783,12 @@ async function createOwnedNativeRunner(options) {
         if (collectorFailure) reject(collectorFailure);
         let activity;
         try { activity = await connection.receiveTurnActivity(threadId, turnId, Math.min(deadline, performance.now() + 250)); }
-        catch (error) { if (error.message === 'turn activity deadline exceeded' && performance.now() < deadline && !exited) continue; throw error; }
+        catch (error) {
+          if (error.message !== 'turn activity deadline exceeded' || performance.now() >= deadline || exited) throw error;
+          // Check the dispatched input even if a terminal never arrives.
+          try { interrupted?.(); } catch { reject('TARGET_BASIS_CHANGED'); }
+          continue;
+        }
         await check();
         if (activity.type === 'request') {
           // This bounded route never grants extra permissions or impersonates

@@ -363,6 +363,15 @@ class ContemporaryContributionTests(unittest.TestCase):
                     execution['roles']['executor']['entry'] = 'cx-sdk'
                     if damage != 'execution-actor':
                         execution['episodeId'] = 'another-episode'
+                elif damage.startswith('execution-profile-'):
+                    role = execution['roles']['executor']
+                    role['profile'] = {'entry': case['entry'], 'host': case['host']}
+                    if damage in ('execution-profile-foreign', 'execution-profile-wrong'):
+                        role['profile']['entry'] = 'cx-sdk'
+                    if damage in ('execution-profile-foreign', 'execution-profile-only'):
+                        del role['entry']
+                    if damage == 'execution-profile-host':
+                        role['profile']['host'] = 'antigravity'
                 elif damage == 'execution-roles':
                     execution['roles'] = None
                 elif damage in ('execution-same', 'execution-conflict', 'execution-wrapped'):
@@ -411,9 +420,11 @@ class ContemporaryContributionTests(unittest.TestCase):
             del row['currentOutcome']
 
         matches = ('matching', 'comparison', 'comparison-actor', 'legacy', 'execution-ok', 'execution-comparison',
-                   'flat-match', 'flat-comparison', 'execution-same')
+                   'flat-match', 'flat-comparison', 'execution-same', 'execution-profile-match',
+                   'execution-profile-only')
         mismatches = ('execution-other', 'execution-episode', 'execution-tree', 'execution-package',
-                      'execution-actor', 'execution-roles', 'flat-executor', 'execution-conflict', 'execution-wrapped')
+                      'execution-actor', 'execution-roles', 'flat-executor', 'execution-conflict', 'execution-wrapped',
+                      'execution-profile-wrong', 'execution-profile-host', 'execution-profile-foreign')
         for damage in (*matches, 'revision', 'tree', 'earlier', 'episode', 'decision', 'context',
                        'actor', 'malformed', 'foreign-host', 'earlier-actor', *mismatches):
             with self.subTest(original=damage):
@@ -437,7 +448,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     replay(data)
         for damage in (*matches, 'episode', 'revision', 'actor', 'earlier-actor', 'execution-other', 'flat-executor',
-                       'execution-conflict'):
+                       'execution-conflict', 'execution-profile-wrong'):
             with self.subTest(admission=damage):
                 actual = self.fixture.assess(contract, self.mutate(observe, lambda item: change(item, damage)))
                 self.assertEqual(actual['acceptedCases'], [base], actual['caseRejections'])
@@ -776,6 +787,79 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertEqual(len(linked), 2)
                     self.assertEqual('take' in admission._conflicting_transfers(linked), case['host'] == conflict)
 
+    def test_native_intake_and_guards_reconcile_only_their_own_transfer(self):
+        original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+
+        def conflicts(base, *events):
+            case = fixtures.admission_row(self.fixture.contract, 'cases', base)
+            linked = []
+            for i, event in enumerate(events):
+                receipts = []
+                facts = dict(event, effect={'continuity': {'necessaryFreshTakeoverObserved': True}})
+                admission._source_outcome(facts, '/effect/continuity/necessaryFreshTakeoverObserved',
+                                          original, case, receipts=receipts)
+                linked.extend((i, *r) for r in receipts)
+            self.assertEqual(len(linked), len(events))
+            return admission._conflicting_transfers(linked)
+
+        ag = 'v33-ag-continuity-01'
+        guard = {'transferId': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'working', 'owner': 'two'}
+        checking = {'receiverGuard': dict(guard, phase='checking-update', owner=None)}
+        self.assertFalse(conflicts(ag, checking, guard))
+        self.assertEqual(conflicts(ag, checking, {'receiverGuard': dict(guard, owner='one')}), {0, 1})
+        self.assertFalse(conflicts(ag, checking, dict(guard, transferId='U', sourceId='two',
+                                                      receiverId='other', owner='other')))
+
+        cx = 'v33-autonomous-continuity-live-development-01'
+
+        def turn(which):
+            return {'threadId': 'two', 'turnId': which}
+
+        cold = {'kind': 'external-target-cold-intake/v1', 'transferId': 'T', 'receipt': turn('intake'),
+                'source': {'threadId': 'one'}, 'target': {'threadId': 'two'}}
+        intake = dict(turn('intake'), coldBinding=cold)
+        state = {'kind': 'external-source-handoff/v1', 'transferId': 'T'}
+        envelope = {'receipt': turn('first'), 'intakeReceipt': turn('intake')}
+        # Without a supplement the post-release turn has no continuation envelope.
+        plain = dict(state, firstContinuation=dict(turn('first'), intakeContinuation=envelope),
+                     postReleaseTurn=dict(turn('post'), receipt=turn('post')))
+        self.assertFalse(conflicts(cx, cold, intake, plain))
+        self.assertEqual(conflicts(cx, dict(cold, receipt=turn('first')), plain), {0, 1})
+        self.assertEqual(conflicts(cx, dict(intake, threadId='one'), plain), {0, 1})
+        self.assertFalse(conflicts(cx, dict(cold, transferId='U', receipt=turn('first')), plain))
+        # A prefix captured during intake does not fix the final supplement.
+        extras = [dict(turn(name), supplementBinding={'sequence': i, 'previousReceipt': turn(previous),
+                                                      'receipt': turn(name)})
+                  for i, (previous, name) in enumerate((('intake', 'a'), ('a', 'b')), 1)]
+        prefix = dict(state, intake=intake, intakeSupplements=extras[:1])
+        latest = dict(envelope, latestSupplementReceipt=turn('b'))
+        revised = dict(state, intakeSupplements=extras,
+                       firstContinuation=dict(turn('first'), intakeContinuation=latest),
+                       postReleaseTurn=dict(plain['postReleaseTurn'],
+                                            intakeContinuation=dict(latest, receipt=turn('post'))))
+        self.assertFalse(conflicts(cx, prefix, revised))
+        self.assertFalse(conflicts(cx, revised, prefix))
+        self.assertEqual(conflicts(cx, prefix, dict(revised, intakeSupplements=extras[:1])), {0, 1})
+        repeated = copy.deepcopy(revised)
+        first, second = repeated['intakeSupplements']
+        first['turnId'] = first['supplementBinding']['receipt']['turnId'] = 'post'
+        second['supplementBinding']['previousReceipt']['turnId'] = 'post'
+        self.assertEqual(conflicts(cx, repeated), {0})
+
+        # A managed receiver can start the second intake while the first is
+        # the only terminal. The singular ID is local until review is over.
+        earlier = {'phase': 'context-requested', 'transferId': 'T', 'intakeTurn': turn('a'),
+                   'intakeTurns': [turn('a')], 'intakeTerminals': [turn('a')]}
+        running = dict(earlier, phase='intake-started', intakeTurn=turn('b'),
+                       intakeTurns=[turn('a'), turn('b')])
+        done = {'status': 'handed-off', 'transferId': 'T', 'target': {
+            'threadId': 'two', 'intakeTurnId': 'b', 'intakeTurnIds': ['a', 'b'], 'continuationTurnId': 'first'}}
+        self.assertFalse(conflicts(cx, earlier, running, done))
+        self.assertFalse(conflicts(cx, done, running, earlier))
+        self.assertFalse(conflicts(cx, dict(earlier, transferId='U'), done))
+        self.assertEqual(conflicts(cx, dict(earlier, intakeTurns=[turn('first')]), done), {0, 1})
+
     def handoff_review(self, current, case, observe, receipts):
         """Review each desktop consequence against its own retained native events."""
         criteria = {o['id']: o for o in fixtures.admission_row(
@@ -878,7 +962,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 node = event['facts']
                 *parts, last = path.split('.')
                 for part in parts:
-                    node = node[part]
+                    node = node[int(part)] if isinstance(node, list) else node[part]
                 node[last] = value
                 pins = item['derivedSourcePins']
                 pins[event['source']]['sha256'] = digest(event['facts'])
@@ -908,7 +992,32 @@ class ContemporaryContributionTests(unittest.TestCase):
                   'writer': 'target', 'writerThreadId': 'two',
                   'release': {'kind': 'cooperative-duty-release', 'sourceThreadId': 'one'},
                   'firstContinuation': turn('first', False), 'postReleaseTurn': turn('post', True)}
+        # These are the retained observations that supplied the continuation
+        # envelopes. The source call has its own turn outside the receiver.
+        intake = record['intake'] = turn('intake', False)
+        del intake['intakeContinuation']
+        previous = {'threadId': 'two', 'turnId': 'intake'}
+        intake['coldBinding'] = {'kind': 'external-target-cold-intake/v1', 'transferId': 'T',
+                                 'source': {'threadId': 'one', 'turnId': 'source-call'},
+                                 'target': {'threadId': 'two'}, 'receipt': previous}
+        record['intakeSupplements'] = []
+        for sequence, name in enumerate(('extra', 'supplement'), 1):
+            supplement = turn(name, False)
+            del supplement['intakeContinuation']
+            receipt = {'threadId': 'two', 'turnId': name}
+            supplement['supplementBinding'] = {'sequence': sequence, 'previousReceipt': dict(previous),
+                                               'receipt': receipt}
+            record['intakeSupplements'].append(supplement)
+            previous = receipt
         self.check_completed_handoff('codex', record, (
+            ('intake.coldBinding.target.threadId', 'one'), ('intake.coldBinding.source.threadId', 'two'),
+            ('intake.coldBinding.transferId', 'U'), ('intake.coldBinding.receipt.turnId', 'first'),
+            ('intake.threadId', 'one'), ('intake.turnId', 'post'), ('intake.observedAfterRelease', True),
+            ('intake.events.0.threadId', 'one'), ('intakeSupplements.0.threadId', 'one'),
+            ('intakeSupplements.0.supplementBinding.receipt.turnId', 'post'),
+            ('intakeSupplements.1.supplementBinding.previousReceipt.turnId', 'intake'),
+            ('intakeSupplements.1.supplementBinding.sequence', 1),
+            ('intakeSupplements.1.events.0.turnId', 'extra'),
             ('writer', 'source'), ('writerThreadId', None), ('release.sourceThreadId', 'two'),
             ('firstContinuation.threadId', 'one'), ('postReleaseTurn.threadId', 'one'),
             ('postReleaseTurn.observedAfterRelease', False), ('postReleaseTurn.receipt.threadId', 'one'),
@@ -983,6 +1092,15 @@ class ContemporaryContributionTests(unittest.TestCase):
             ('owner', 'one'), ('owner', 'unrelated'), ('owner', None)))
 
     @fixtures.with_fixture_history
+    def test_antigravity_queued_receiver_guard_keeps_the_checked_writer(self):
+        # Dispatch flattens this guard before sending the post-release request.
+        guard = {'taskId': 'business', 'sourceId': 'one', 'turnId': 'source-turn',
+                 'revision': 19, 'authorityRef': 'request', 'owner': 'two',
+                 'transferId': 'T', 'receiverId': 'two', 'phase': 'continuing', 'request': 'a' * 64}
+        self.check_completed_handoff('antigravity', guard, (
+            ('owner', 'one'), ('owner', None), ('owner', 'unrelated'), ('phase', 'checking')))
+
+    @fixtures.with_fixture_history
     def test_transferred_session_reconciles_nested_handoff_and_later_controller(self):
         base = 'v33-autonomous-continuity-live-development-01'
         need = 'a05-unprompted-need-detection'
@@ -1008,9 +1126,18 @@ class ContemporaryContributionTests(unittest.TestCase):
         transferred['sourceWritable'] = False
         handoff['sourceSubscriptionReleased'] = True
         handoff['source'] = dict(actor, subscriptionReleased=True)
-        handoff['target']['continuationTurnId'] = 'continuation'
+        ids = ['read', 'updated']
+        turns = [{'threadId': 'two', 'turnId': t} for t in ids]
+        terminals = [dict(t, status='completed') for t in turns]
+        handoff['target'].update(intakeTurnIds=list(ids), intakeTurnId='updated', continuationTurnId='continuation')
+        handoff['evidence'] = {'intakeTurnIds': list(ids), 'intakeTerminals': copy.deepcopy(terminals),
+                               'intakeTerminal': {'method': 'turn/completed', 'params': {
+                                   'threadId': 'two', 'turn': {'id': 'updated', 'status': 'completed'}}}}
         state.update(observedLease=dict(lease), subscriptionRelease={'threadId': 'one', 'observed': True},
+                     intakeTurns=turns, intakeTerminals=terminals, intakeTurn=dict(turns[-1]),
+                     continuationRevision={'intakeTurnId': 'updated'},
                      continuationTurn={'threadId': 'two', 'turnId': 'continuation'})
+        handoff['releasedRecord'] = {'state': copy.deepcopy(state), 'lease': dict(lease)}
         controller = {'transferId': 'T', 'status': 'adopted', 'sourceThreadId': 'two',
                       'scope': {'writerThreadId': 'two'}}
         receipts = {need: [source], take: [transferred], use: [controller]}
@@ -1025,6 +1152,18 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ('release source', take, ('record', 'state', 'subscriptionRelease', 'threadId'), 'two', {need}),
                 ('continuation actor', take, ('record', 'state', 'continuationTurn', 'threadId'), 'one', {need}),
                 ('continuation id', take, ('record', 'state', 'continuationTurn', 'turnId'), 'other', {need}),
+                ('target intake', take, ('handoff', 'target', 'intakeTurnIds', 0), 'continuation', {need}),
+                ('later intake', take, ('handoff', 'target', 'intakeTurnIds', 1), 'other', {need}),
+                ('evidence intake', take, ('handoff', 'evidence', 'intakeTurnIds', 0), 'other', {need}),
+                ('terminal owner', take, ('handoff', 'evidence', 'intakeTerminals', 0, 'threadId'), 'one', {need}),
+                ('terminal id', take, ('handoff', 'evidence', 'intakeTerminal', 'params', 'turn', 'id'),
+                 'read', {need}),
+                ('ledger intake', take, ('record', 'state', 'intakeTurns', 0, 'turnId'), 'continuation', {need}),
+                ('ledger owner', take, ('record', 'state', 'intakeTurns', 0, 'threadId'), 'one', {need}),
+                ('ledger terminal', take, ('record', 'state', 'intakeTerminals', 0, 'turnId'), 'updated', {need}),
+                ('revision', take, ('record', 'state', 'continuationRevision', 'intakeTurnId'), 'read', {need}),
+                ('released intake', take, ('handoff', 'releasedRecord', 'state', 'intakeTurns', 0, 'turnId'),
+                 'other', {need}),
                 ('executor profile', take, ('executor',), {'threadId': 'one', 'profile': {'threadId': 'two'}}, {need}),
                 ('outer target', take, ('target', 'threadId'), 'other', {need}),
                 ('executor', take, ('executor', 'threadId'), 'other', {need}),
@@ -1053,8 +1192,39 @@ class ContemporaryContributionTests(unittest.TestCase):
                 pins[event['source']]['sha256'] = digest(event['facts'])
                 findings = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
                 self.assertEqual(set(findings['derivedOutcomes']), expected)
-                if name in ('outer target', 'wrong source', 'restored'):
+                if name in ('outer target', 'target intake', 'wrong source', 'restored'):
                     self.assertEqual(self.pinned_graph(current, changed, 'A05')['valid'], expected == set(receipts))
+
+    def check_reviewed_package_change(self, base, change):
+        current, _, _, v1, v2 = self.contemporary_fixture(
+            function_case=base, graph_subject='candidate')
+        for observe in (v1, v2):
+            report = self.fixture.assess(current, observe)
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            self.assertNotIn(base, report['packageReuse'])
+            item = report['currentApplicability'][base]
+            reasons = item['reconciledReasons']
+            self.assertIn(change, reasons)
+            self.assertIn('execution-dependency-changed', reasons)
+            graph = self.pinned_graph(current, report, base)
+            self.assertTrue(graph['valid'], graph.get('error'))
+            for wrong in (None, [], ['nothing-changed'], [change], reasons[::-1]):
+                with self.subTest(case=base, route=item['definitionComparison']['kind'], reasons=wrong):
+                    with patch.dict(item):
+                        if wrong is None:
+                            del item['reconciledReasons']
+                        else:
+                            item['reconciledReasons'] = wrong
+                        self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+
+    @fixtures.with_fixture_history
+    def test_graph_rechecks_reviewed_reasons_after_selected_files_change(self):
+        self.check_reviewed_package_change(
+            'v33-resource-pressure-current-capacity-02', 'selected-package-dependency-changed')
+
+    @fixtures.with_fixture_history
+    def test_graph_rechecks_reviewed_reasons_after_a_whole_package_change(self):
+        self.check_reviewed_package_change('v33-cli-first-use-01', 'complete-package-changed')
 
     @fixtures.with_fixture_history
     def test_graph_checks_why_selected_files_could_be_reused_after_an_execution_change(self):
@@ -1070,6 +1240,8 @@ class ContemporaryContributionTests(unittest.TestCase):
             graph = self.pinned_graph(current, report, base)
             self.assertTrue(graph['valid'], graph.get('error'))
             with patch.dict(review, reconciledReasons=['selected-package-dependency-changed']):
+                self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+            with patch.dict(report['packageReuse'], clear=True):
                 self.assertFalse(self.pinned_graph(current, report, base)['valid'])
 
     @fixtures.with_fixture_history
@@ -1711,7 +1883,8 @@ class ContemporaryContributionTests(unittest.TestCase):
             effect = {'lifecycle': {'defaultAndCustomInstallTrustLoadUseObserved': True}}
             facts = {'subjectEntry': desktop, 'execution': {'roles': {'executor': executor}}, 'effect': effect,
                      'comparison': {'execution': {'roles': {'executor': {'entry': desktop, 'mode': 'work-local'}}}}}
-            if kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer'):
+            if kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer',
+                        'receiver-profile', 'receiver-entry-only'):
                 facts['subjectEntry'] = executor['entry'] = 'cx-desktop'
                 executor['profile'] = {'connection': 'local'}
                 facts['communication'] = {'entry': desktop, 'mode': 'remote'}
@@ -1721,6 +1894,10 @@ class ContemporaryContributionTests(unittest.TestCase):
                         profile['mode'] = None
                     facts['execution']['roles']['consumer'] = {
                         'entry': 'chatgpt-mobile', 'host': 'codex', 'profile': profile}
+                    if kind in ('receiver-profile', 'receiver-entry-only'):
+                        profile['entry'] = facts['execution']['roles']['consumer'].pop('entry')
+                        if kind == 'receiver-entry-only':
+                            del profile['mode']
                 if kind == 'remote-computer':
                     executor['profile']['mode'] = 'remote'
             elif kind == 'local':
@@ -1751,9 +1928,10 @@ class ContemporaryContributionTests(unittest.TestCase):
         view = {'observedObligations': [key], 'obligationToCase': {key: [base]},
                 'caseBindings': report['caseBindings'],
                 'subject': report['currentParentApplicability'][base]['current']['subject']}
-        for kind in ('connected', 'receiver', 'omitted-mode', 'null-mode', 'remote-computer', 'remote',
+        for kind in ('connected', 'receiver', 'omitted-mode', 'receiver-profile', 'receiver-entry-only',
+                     'null-mode', 'remote-computer', 'remote',
                      'legacy', 'local', 'conflicting', 'mobile', 'blank', 'wrapped'):
-            valid = kind in ('connected', 'receiver', 'omitted-mode')
+            valid = kind in ('connected', 'receiver', 'omitted-mode', 'receiver-profile', 'receiver-entry-only')
             with self.subTest(graph=kind):
                 data = copy.deepcopy(report)
                 change(data['currentParentApplicability'][base], kind)
@@ -1936,6 +2114,9 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ({'execution': {'model': execution['worker']['model']}}, False),
                 ({'execution': {'worker': {'model': 'observer-model'}}}, False),
                 ({'execution': {'roles': {'coordinator': {'entry': observer}, 'executor': {'entry': worker}}}}, True),
+                ({'execution': {'roles': {'observer': {'profile': {'entry': observer}},
+                                          'executor': {'profile': {'entry': worker}}}}}, True),
+                ({'confirmedExecutor': {'entry': worker, 'profile': {'entry': observer}}}, False),
                 ({'executor': {'entry': worker}}, True),
                 ({'execution': {'worker': {'entry': worker, 'reasoning': 'medium'}}}, True),
                 ({'execution': {'worker': {'entry': worker, 'reasoning': 'low'}}}, False),

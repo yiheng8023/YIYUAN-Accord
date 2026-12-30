@@ -464,12 +464,42 @@ function validatePlan(raw, wallNowMs, historical = false) {
 // A custom adapter's internal routing remains the caller's responsibility.
 function validateReceiverBinding(transport) {
   const {ownedReceiverGuard, receiverGuard, request} = transport;
-  if ((request.ownedReceiverGuard && 'ownedReceiverGuard' in transport &&
+  if ((receiverGuard !== undefined && typeof receiverGuard !== 'function') ||
+      (request.ownedReceiverGuard !== undefined && typeof request.ownedReceiverGuard !== 'function') ||
+      (request.ownedReceiverGuard && 'ownedReceiverGuard' in transport &&
       request.ownedReceiverGuard !== ownedReceiverGuard) ||
       (ownedReceiverGuard !== undefined && (typeof ownedReceiverGuard !== 'function' ||
         receiverGuard !== undefined && receiverGuard !== ownedReceiverGuard))) {
     throw new TypeError('receiver guard differs from the owned connection');
   }
+}
+
+// Keep the request's journal and any extra adapter check on every path.
+// The local check runs first so its own synchronous effects are visible
+// to the native check. A shallow copy often supplies the same guard twice.
+function receiverBinding(transport) {
+  const ownedReceiverGuard = transport.ownedReceiverGuard;
+  const requestReceiverGuard = transport.request.ownedReceiverGuard;
+  const explicitReceiverGuard = transport.receiverGuard;
+  return {ownedReceiverGuard, requestReceiverGuard, explicitReceiverGuard,
+    receiverGuard: ownedReceiverGuard ?? requestReceiverGuard ?? explicitReceiverGuard};
+}
+
+function receiverBindingChanged(transport, bound) {
+  return transport.ownedReceiverGuard !== bound.ownedReceiverGuard ||
+    transport.receiverGuard !== bound.explicitReceiverGuard ||
+    bound.request.ownedReceiverGuard !== bound.requestReceiverGuard;
+}
+
+function startReceiverCheck(bound, ...args) {
+  const primary = bound.receiverGuard(...args);
+  const extra = bound.explicitReceiverGuard;
+  if (extra === undefined || extra === bound.receiverGuard) return primary;
+  const local = extra(...args);
+  return (...evidence) => {
+    assertOwnerCurrent(local, ...evidence);
+    assertOwnerCurrent(primary, ...evidence);
+  };
 }
 
 function validateInterfaces(dependencies) {
@@ -768,19 +798,20 @@ function bindRecoveryOwner(owner, state, plan, reject) {
 // Reuse the owned reader's journal across the complete recovery check.
 // A successful write still gets its exact readback before a late hold.
 function bindRecoveryReceiver(callbacks, binding, state, turnId, reject) {
-  const owned = callbacks.ownedReceiverGuard ?? callbacks.request.ownedReceiverGuard;
-  if (owned === undefined) return;
+  if (callbacks.receiverGuard === undefined) return;
   const original = state.connection.connectionId === binding.connectionId &&
     state.connection.hostVersion === binding.hostVersion;
   let guard;
   try {
-    guard = owned(state.target.threadId, null, 'recovery', {
+    guard = startReceiverCheck(callbacks, state.target.threadId, null, 'recovery', {
       reader: callbacks.request, original, turnId});
   } catch {
     reject('TARGET_BASIS_CHANGED', 'receiver recovery evidence unavailable');
   }
-  return observed => {
-    try { assertOwnerCurrent(guard); }
+  return (observed, history) => {
+    // Pages are not activity journal entries. On the original connection,
+    // match the last input to the dispatch even if the terminal omitted it.
+    try { assertOwnerCurrent(guard, ...(original && history ? [history] : [])); }
     catch { reject('TARGET_BASIS_CHANGED', 'receiver changed during recovery', observed && {
       recorderRevision: observed.revision, recordedPhase: observed.state.phase}); }
   };
@@ -824,9 +855,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     request: transport.request,
     waitTerminal: transport.waitTerminal,
     targetTurnState: transport.targetTurnState,
-    ownedReceiverGuard: transport.ownedReceiverGuard,
-    explicitReceiverGuard: transport.receiverGuard,
-    receiverGuard: transport.ownedReceiverGuard ?? transport.request.ownedReceiverGuard ?? transport.receiverGuard,
+    ...receiverBinding(transport),
     waitStopped: transport.waitStopped,
     begin: recorder.begin,
     compareAndSet: recorder.compareAndSet,
@@ -873,18 +902,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
   function guardReceiver(terminal) {
     if (!callbackBinding.receiverGuard) return;
     try {
-      receiverGuard = callbackBinding.receiverGuard(targetThreadId, terminal);
-      // An adapter may rebuild the transport from the owned request.
-      // Its own check can tighten the native journal, never replace it.
-      const extra = callbackBinding.explicitReceiverGuard;
-      if (extra !== undefined && extra !== callbackBinding.receiverGuard) {
-        const native = receiverGuard;
-        const local = extra(targetThreadId, terminal);
-        receiverGuard = (...args) => {
-          assertOwnerCurrent(local, ...args);
-          assertOwnerCurrent(native, ...args);
-        };
-      }
+      receiverGuard = startReceiverCheck(callbackBinding, targetThreadId, terminal);
       assertOwnerCurrent(receiverGuard);
     } catch (cause) {
       fail('TARGET_BASIS_CHANGED', 'receiver evidence is unavailable', {
@@ -939,8 +957,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         transport.request !== callbackBinding.request ||
         transport.waitTerminal !== callbackBinding.waitTerminal ||
         transport.targetTurnState !== callbackBinding.targetTurnState ||
-        transport.ownedReceiverGuard !== callbackBinding.ownedReceiverGuard ||
-        transport.receiverGuard !== callbackBinding.explicitReceiverGuard ||
+        receiverBindingChanged(transport, callbackBinding) ||
         transport.waitStopped !== callbackBinding.waitStopped ||
         recorder.begin !== callbackBinding.begin ||
         recorder.compareAndSet !== callbackBinding.compareAndSet ||
@@ -2179,14 +2196,14 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
   const deadline = clock.monotonic + input.deadlineMs - clock.wall;
   const binding = immutable({connectionId: transport.connectionId, hostVersion: transport.hostVersion});
   const callbacks = {request: transport.request, read: recorder.read, scope: recorder.readScope,
-    ownedReceiverGuard: transport.ownedReceiverGuard, settle: recorder.settleFailedTransfer, verify};
+    ...receiverBinding(transport), settle: recorder.settleFailedTransfer, verify};
   const readHistory = recoveryHistory(call, transport, deadline);
   let commitInvoked = false, checkReceiver;
   const reject = (code, message, details) => fail(code, message, {
     stage: 'failed-transfer-reconcile', transferId, reconciliationRequired: true, details});
   const checkBinding = () => {
     if (transport.connectionId !== binding.connectionId || transport.hostVersion !== binding.hostVersion ||
-        transport.ownedReceiverGuard !== callbacks.ownedReceiverGuard ||
+        receiverBindingChanged(transport, callbacks) ||
         transport.request !== callbacks.request || recorder.read !== callbacks.read ||
         recorder.readScope !== callbacks.scope || recorder.settleFailedTransfer !== callbacks.settle ||
         dependencies.verify !== callbacks.verify) reject('RECOVERY_BINDING_CHANGED', 'failed recovery binding changed');
@@ -2285,6 +2302,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
           target.turns.some(turn => !terminal.has(turn.status))) {
         reject('RECOVERY_NATIVE_MISMATCH', 'native intake identity, input or terminal differs');
       }
+      if (intakes.length) checkReceiver?.(null, target.turns.at(-1));
     }
     const verdict = await call('verify', ['failed-transfer-reconcile', immutable({input, ledger: current,
       currentConnection: binding, originalConnection: state.connection, sourceRead, targetRead}), deadline]);
@@ -2389,7 +2407,7 @@ async function reconcileContinuation(rawInput, dependencies) {
   const {transferId} = input;
   const deadline = clock.monotonic + input.deadlineMs - clock.wall;
   const binding = immutable({connectionId: transport.connectionId, hostVersion: transport.hostVersion});
-  const callbacks = {request: transport.request, ownedReceiverGuard: transport.ownedReceiverGuard,
+  const callbacks = {request: transport.request, ...receiverBinding(transport),
     read: recorder.read, cas: recorder.compareAndSet, verify};
   const readHistory = recoveryHistory(call, transport, deadline);
   let commitAttempted = false, checkReceiver;
@@ -2397,7 +2415,7 @@ async function reconcileContinuation(rawInput, dependencies) {
     stage: 'continuation-reconcile', transferId, reconciliationRequired: true, details});
   const checkBinding = () => {
     if (transport.connectionId !== binding.connectionId || transport.hostVersion !== binding.hostVersion ||
-        transport.ownedReceiverGuard !== callbacks.ownedReceiverGuard ||
+        receiverBindingChanged(transport, callbacks) ||
         transport.request !== callbacks.request || recorder.read !== callbacks.read ||
         recorder.compareAndSet !== callbacks.cas || dependencies.verify !== callbacks.verify) {
       reject('RECOVERY_BINDING_CHANGED', 'recovery callbacks or connection changed');
@@ -2521,6 +2539,7 @@ async function reconcileContinuation(rawInput, dependencies) {
       reject('RECOVERY_NATIVE_MISMATCH', 'native target lacks the exact completed intakes and continuation');
     }
     const observedTurn = thread.turns[thread.turns.length - 1];
+    checkReceiver?.(null, observedTurn);
     const verdict = await call('verify', ['continuation-reconcile', immutable({input, ledger: current,
       currentConnection: binding, originalConnection: state.connection, targetRead, observedTurn,
       ...(owner ? {sourceRead} : {})}), deadline]);
@@ -2641,7 +2660,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
   const deadline = clock.monotonic + input.deadlineMs - clock.wall;
   const binding = immutable({connectionId: transport.connectionId,
     hostVersion: transport.hostVersion});
-  const callbacks = {request: transport.request, ownedReceiverGuard: transport.ownedReceiverGuard, read: recorder.read,
+  const callbacks = {request: transport.request, ...receiverBinding(transport), read: recorder.read,
     cas: recorder.compareAndSet, verify};
   const readHistory = recoveryHistory(call, transport, deadline);
   let commitInFlight = false, checkActivity;
@@ -2652,7 +2671,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
   const checkBinding = () => {
     if (transport.connectionId !== binding.connectionId ||
         transport.hostVersion !== binding.hostVersion ||
-        transport.ownedReceiverGuard !== callbacks.ownedReceiverGuard ||
+        receiverBindingChanged(transport, callbacks) ||
         transport.request !== callbacks.request || recorder.read !== callbacks.read ||
         recorder.compareAndSet !== callbacks.cas || rawDependencies.verify !== callbacks.verify) {
       reject('FINALIZATION_BINDING_CHANGED', 'finalization callbacks or connection changed');
@@ -2918,6 +2937,7 @@ async function finalizeReconciledHandoff(rawInput, rawDependencies) {
         reject('FINALIZATION_NATIVE_MISMATCH',
           'target history changed after continuation reconciliation');
       }
+      checkActivity?.(null, target.turns.at(-1));
     }
     checkReceiver(targetRead);
     const facts = immutable({input, ledger: current, plan,

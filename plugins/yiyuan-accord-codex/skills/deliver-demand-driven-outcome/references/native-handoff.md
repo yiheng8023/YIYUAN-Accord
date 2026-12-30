@@ -666,9 +666,12 @@ An ordinary empty page also requires the live receiver check. It grants
 no exception for timestamps. An owned transport supplies its own
 `ownedReceiverGuard` through handoff, reconciliation and release. Keep it
 paired with its original reader. A new reader can attest only to activity
-since it opened. Custom adapters must preserve that binding themselves.
-When rebuilding from an owned request, an additional local check can
-stop a transfer. It cannot replace the request's native journal.
+When rebuilding from an owned request, keep both checks for failed
+transfer settlement, continuation reconciliation and release. Recovery
+calls the extra `receiverGuard(threadId, null, 'recovery', boundary)`
+with the same reader, whether it is the original connection and the
+expected turn ID (null for an empty receiver). Either check can stop the
+next action. A local check cannot replace the request's native journal.
 A conflicting override of the declared owned guard is invalid.
 If a change races a write, read back the committed facts and writer
 before deciding what remains blocked.

@@ -234,10 +234,10 @@ const next = await prompt.next(
 旧版可能已取得 `thread/start` 的目标，却仍把创建请求列在 `pendingEffect`。查原请求和回执的序号、连接、版本、只读策略、工作目录和目标，确认原进程正常退出、没有派发首轮，写权仍在原端。只有 `inspect` 给出上述依据时，才可用 `reconcile` 申请单独复核。确认实际效果及现行授权后，再提交本次 `review`。即使没有首轮，创建时也可能收到变化。复核请求标有 `receiverChangeSourceRequired: true` 时，先独立查明影响，再把可回查的依据写进这次批准的 `receiverChangeSourceRef`。仍有疑问就保留暂停，拒绝时无需填写该项。结清时原请求转存到 `reconciliation.originalPendingEffect`，原失败和回执仍可回查。取消继续有效。查不到目标或请求结果有疑问，保留占用，不重发。
 这个入口依赖有权使用的工作区、有效检查点和实际调用，不能替无项目桌面自动开会话。
 
-接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
-`{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。
-从同一次 SQLite 回读取得当前作用域写者、这次接管的首次续作和冷接收绑定。
-收到复核请求时，按请求编号核对原件并答复。还在核对接班历史时，界面可能仍显示上一阶段。没有新复核请求且 `busy` 为真时，继续查看同一操作。确认空闲且到了相应阶段，再发起交权或退出。不要重复提交。
+接管开始后，用 `coordinate_task_execution` 分两次查询同一操作。
+
+1. 查进度时传 `{cwd: absoluteWorkspace, operationId, action: "inspect"}`。有 `reviewRequest` 时，按请求编号核对原件并答复。没有新请求且 `busy` 为真时，继续查进度。核对接班历史期间，界面可能仍显示上一阶段。确认空闲且阶段相符后，再发起交权或退出。不要重复提交。
+2. 查交接关系时另传 `{cwd: absoluteWorkspace, operationId, action: "inspect", applicationGraph: true}`。从同一次 SQLite 回读核对当前作用域写者、这次接管的首次续作和冷接收绑定。此查询只返回操作编号和图。两次查询之间状态可能变化，行动前再查进度。
 
 核对历史时，其他人仍可能保存同名文件。若受审文件已变，保留现场和当前写者，重新核实要交付的内容。转交后查询 Skill 时，接班窗口也可能先收到暂停。发出续作前再读该窗口历史，把后来收到的更正应用到下一步。
 

@@ -1,16 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r436 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r437 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**宿主收到更正以后，下一步真的变了吗？** `752cd760` 的四项独审未通过。沿[通知、交接和最后一次写入](../../research/evaluations/continuity-3325.md#interrupted-creation-3325)查迟到的更正，分清宿主能确认的事实和 Accord 仍须判断的影响。用[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)核对双方的实际得失。保留[原提交的托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52674348435)。修复后在同一候选上复查两个宿主、独审和共审。
-
-**停在哪一步，下一位还能做什么？** `971fe1c7` 的四项独审未通过。核对[原端停笔、接班与继续工作](../../research/evaluations/continuity-3325.md#stopped-policy-3325)，检查通知、历史和写权是否相符。在同一候选上复核两个宿主的实际入口、独立接管、版本差异和随包说明。对照[用户与执行者各自承担的工作](ACCEPTANCE-v3.3.md#tradeoffs-3325)，记录误报与不必要的停工。旧提交的[托管结果](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52667712396)归原提交。
-
-**交接时，接班人看到的还是刚才那份答复吗？** `0f761aa0` 的四项独审有八条记录，七个矩阵作业和两个原生作业均未通过。沿[答复、操作与恢复核对](../../research/evaluations/continuity-3325.md#reviewed-answer-3325)查明首条消息前的分页差异、旧答复变化和重启时的暂停，也保留[上次七处问题](../../research/evaluations/continuity-3325.md#source-and-receiver-3325)。这些修正随后纳入 `971fe1c7`。普通入口能否主动接续并完成用户的事，仍要看实际工作。
+**接班后，哪一件事还可以做？** `b71ed967` 在本地预检停下。先核[同一轮里追加的暂停、接班人的身份和恢复后的写权](../../research/evaluations/continuity-3325.md#same-turn-3325)，再看[交接留言会不会让下一班白跑一趟](../../research/evaluations/continuity-3325.md#handover-burden-3325)。在修正后的同一候选上复查两个宿主、独审、共审和托管结果。按[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)衡量实际得失。
 
 **从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 
@@ -22,6 +18,12 @@
 
 <details>
 <summary>本阶段较早的检查与当时的下一步</summary>
+
+**宿主收到更正以后，下一步真的变了吗？** `752cd760` 的四项独审未通过。沿[通知、交接和最后一次写入](../../research/evaluations/continuity-3325.md#interrupted-creation-3325)查迟到的更正，分清宿主能确认的事实和 Accord 仍须判断的影响。用[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)核对双方的实际得失。保留[原提交的托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52674348435)。修复后在同一候选上复查两个宿主、独审和共审。
+
+**停在哪一步，下一位还能做什么？** `971fe1c7` 的四项独审未通过。核对[原端停笔、接班与继续工作](../../research/evaluations/continuity-3325.md#stopped-policy-3325)，检查通知、历史和写权是否相符。在同一候选上复核两个宿主的实际入口、独立接管、版本差异和随包说明。对照[用户与执行者各自承担的工作](ACCEPTANCE-v3.3.md#tradeoffs-3325)，记录误报与不必要的停工。旧提交的[托管结果](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52667712396)归原提交。
+
+**交接时，接班人看到的还是刚才那份答复吗？** `0f761aa0` 的四项独审有八条记录，七个矩阵作业和两个原生作业均未通过。沿[答复、操作与恢复核对](../../research/evaluations/continuity-3325.md#reviewed-answer-3325)查明首条消息前的分页差异、旧答复变化和重启时的暂停，也保留[上次七处问题](../../research/evaluations/continuity-3325.md#source-and-receiver-3325)。这些修正随后纳入 `971fe1c7`。普通入口能否主动接续并完成用户的事，仍要看实际工作。
 
 **决定写下后，用户还能叫停吗？** `038785af` 的四项独审指出[六处问题](../../research/evaluations/continuity-3325.md#pending-decision-3325)。当前核对普通审批、交接记录写入期间的更正，以及接收者、执行者和补证各自能证明的事实。两个 Codex 程序已在固定响应下核到接班后的第三轮，Antigravity 的三组对照已核到首轮提醒的差别。下一步核同一候选的回归、四项独审、托管结果和真实使用。仍须观察普通入口从当前任务主动提出接续，并核实新接班人的实际工作。
 

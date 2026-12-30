@@ -92,6 +92,16 @@ rl.on('line', async line => {
   if (request.method === 'turn/start') {
     if (mode === 'lost-turn-receipt') return; // Unknown dispatch, never a replay fixture.
     const turnId = 'wire-turn-' + (++turn);
+    const change = notice?.turn === String(turn) ? notice.change : null;
+    const start = (id, content, threadId = targetId) => send({method:'item/started',
+      params:{threadId,turnId,item:{type:'userMessage',id,content}}});
+    const raw = input => send({method:'rawResponseItem/completed',params:{threadId:targetId,turnId,
+      item:{type:'message',role:'user',id:'response-'+turn,
+        content:input.filter(p=>p.type==='text').map(p=>({type:'input_text',text:p.text}))}}});
+    if (change === 'echoskill') {
+      raw(request.params.input);
+      start('user-item-'+turn, request.params.input);
+    }
     if (['workspace-write', 'write-ack-loss', 'write-interrupted'].includes(mode) && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'), JSON.stringify({fixture: true, turn}));
     }
@@ -100,7 +110,6 @@ rl.on('line', async line => {
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
-    const change = notice?.turn === String(turn) ? notice.change : null;
     // The host may agree with itself but differ from the original request.
     if (change === 'alltext') request.params.input.at(-1).extra = [];
     if (change === 'allskill') request.params.input.find(part => part.type === 'skill').extra = [];
@@ -108,6 +117,18 @@ rl.on('line', async line => {
     send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
         item.type === 'text' ? {...item, ...annotations} : item)}}});
+    // The stored thread and terminal still show only the original user item.
+    const pause = [{type:'text',text:'Pause this work.'}];
+    if (change === 'echo' || change === 'repeat') raw(request.params.input);
+    if (change === 'echo') start('user-item-'+turn, request.params.input);
+    if (change === 'repeat') raw(request.params.input);
+    if (change === 'newid') start('another', request.params.input);
+    if (change === 'raw') raw(pause);
+    if (change === 'partial') raw(request.params.input.slice(-1));
+    if (change === 'revised') raw([...request.params.input.slice(0,-1), ...pause]);
+    if (change === 'other') start('another', pause, 'other');
+    if (change === 'steer' || change === 'unfinished') start('another', pause);
+    if (change === 'unfinished') return;
     // Each large page is over half the frame budget. Publish its padding
     // once as a completed item so it cannot masquerade as an unseen reply.
     const padding = largePages && {type:'reasoning',id:'padding-'+turn,summary:['x'.repeat(540000)],content:[]};
