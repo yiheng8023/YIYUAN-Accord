@@ -132,7 +132,20 @@ function targetNotice(frame, id) {
 let retainedOwner;
 let targetTurn = 0, sourceTurn = 0, targetCreated = 0, sourceUnsubscribed = 0, sourceStarted = false;
 const emit = value => output.write(Buffer.from(JSON.stringify(value) + '\n'));
-const response = (frame, result) => queueMicrotask(() => emit({jsonrpc:'2.0', id:frame.id, result}));
+const closeEdge = mode.match(/-receiver-closed-(?:legacy|paged)-(readback|next|peer|source)$/)?.[1];
+let closeOnRead = false, closedThread;
+const response = (frame, result) => queueMicrotask(() => {
+  const reply = {jsonrpc:'2.0', id:frame.id, result};
+  // A persistent target can close while its final idle snapshot is in flight.
+  // Deliver both frames together so the live notice precedes the await continuation.
+  const finalRead = closeOnRead && frame.method==='thread/read' && frame.params.threadId==='target-1' &&
+    (frame.params.includeTurns || sent.at(-2)?.method==='thread/turns/list');
+  const releasing = closeEdge==='source' && frame.method==='thread/unsubscribe';
+  if (closedThread || !(finalRead || releasing)) return emit(reply);
+  closedThread = closeEdge==='peer' ? 'independent' : frame.params.threadId;
+  const notice = {method:'thread/closed',params:{threadId:closedThread}};
+  output.write(Buffer.from(JSON.stringify(reply)+'\n'+JSON.stringify(notice)+'\n'));
+});
 function serverRequest(id, method, params) {
   if (id === 102) {
     if (mode === 'resolver-token-before') {
@@ -535,6 +548,10 @@ if (mode.startsWith('binding-')) {
 // A second window can change history without notifying this connection.
 let changedHistory = false;
 function changeHistory(point) {
+  if (closeEdge==='readback' && point==='readback' ||
+      (closeEdge==='next' || closeEdge==='peer') && point===(budgetMode ? 'estimate' : 'next')) {
+    closeOnRead = true;
+  }
   if (changedHistory || !mode.includes('receiver-'+point+'-')) return;
   const rows = completedInputs.get('target-1');
   if (!rows?.length) throw Error('receiver history not available');
@@ -965,7 +982,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     if (result.adopted) changeHistory('next');
     if (result.adopted) {
       try { result.afterAdoption = await session.run({input:'independent readback',deadlineMs:Date.now()+5000}); }
-      catch (e) { if (mode!=='after-adopt-target-late' && !changedHistory) throw e; result.laterError=e.code; }
+      catch (e) { if (mode!=='after-adopt-target-late' && !changedHistory && closeEdge!=='next') throw e; result.laterError=e.code; }
     }
     } else if (budgetMode) {
       try {
@@ -1084,6 +1101,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
     result.verifyCalls = verifyCalls; result.recordReads = recordReads;
     result.settleCalls = settleCalls;
     result.changedHistory = changedHistory;
+    if (closeEdge) result.closedThread = closedThread;
     result.peerSettleResult = peerSettleResult;
     result.beginCalls = beginCalls; result.afterCalls = afterCalls;
     if (mode.startsWith('origin-') || mode.startsWith('receiver-') || mode.startsWith('after-') || mode.startsWith('decline') || mode.startsWith('resolver-') || mode.startsWith('proposal-') || mode.startsWith('adopt-'))
@@ -1460,6 +1478,34 @@ class CodexSourceSessionTests(unittest.TestCase):
                             self.assertEqual(r['snapshot']['phase'], 'adopt-target-settle-unknown')
                         elif point == 'review':
                             self.assertNotIn('adopted', r)
+                        else:
+                            self.assertEqual(r['adopted']['status'], 'adopted')
+                            self.assertEqual(r['snapshot']['status'], 'failed')
+                            self.assertEqual(len(r['snapshot']['pendingInputSha256']), 64)
+
+    def test_thread_close_at_final_adoption_or_input_read_checks_the_exact_receiver(self):
+        for prefix, outcome in (('after-adopt-target-', 'afterAdoption'), ('after-budget-adopt-', 'later')):
+            for history in ('legacy', 'paged'):
+                for edge in ('readback', 'next', 'peer', 'source'):
+                    with self.subTest(prefix=prefix, history=history, edge=edge):
+                        r = self.run_case(f'{prefix}receiver-closed-{history}-{edge}')
+                        self.assertEqual(r['closedThread'], {'peer': 'independent', 'source': 'source-1'}
+                                         .get(edge, 'target-1'))
+                        self.assertEqual([f['params']['threadId'] for f in r['sent']
+                                          if f.get('method') == 'thread/unsubscribe'], ['source-1'])
+                        self.assertEqual(r['settleCalls'], 1)
+                        self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                        starts = [f['params']['threadId'] for f in r['sent'] if f.get('method') == 'turn/start']
+                        if edge in ('peer', 'source'):
+                            self.assertEqual(r['adopted']['status'], 'adopted')
+                            self.assertEqual(r[outcome]['status'], 'completed')
+                            self.assertEqual(starts, ['source-1', 'target-1', 'target-1', 'target-1'])
+                            continue
+                        self.assertEqual(starts, ['source-1', 'target-1', 'target-1'])
+                        self.assertNotIn(outcome, r)
+                        if edge == 'readback':
+                            self.assertNotIn('adopted', r)
+                            self.assertEqual(r['snapshot']['phase'], 'adopt-target-settle-unknown')
                         else:
                             self.assertEqual(r['adopted']['status'], 'adopted')
                             self.assertEqual(r['snapshot']['status'], 'failed')

@@ -257,8 +257,8 @@ Recheck writer, instructions, effects and new pauses.
 Cancellation cannot prove a write was undone.
 
 Compare `CHECKPOINT` with original scope, duration and exceptions.
-A cancellation stays closed until the user changes it.
-Never turn it into a permanent ban.
+If the user cancels work, stop it until they change that decision.
+Cancelling one call does not cancel the task or impose a permanent ban.
 
 For an authorized fresh check use `invoke_subagent`.
 Correct the same assignment by ID with `send_message`.
@@ -379,7 +379,10 @@ Drain the stream before `finish(result, handled)`. Let `handled(call)` return
 true for a status already shown or superseded. Check each returned session,
 request and tool call against the active task. Show a separate client status
 only where needed. Report a rejection only with the matching permission
-decision. Check actual effects at the target. Never add model text or retry.
+decision. For a selected option, match its ID to the original request.
+`reject_once` applies to that request. A `cancelled` outcome selects no option,
+even if the tool reports a denial. Check the target for current effects and
+the execution record for prior actions. Never add model text or retry.
 A later reply about tool B can end silence while A remains unresolved.
 Check effects for each tool even when the list is empty.
 
@@ -446,7 +449,8 @@ show later changes. A client returned by `io.connect` can expose
 shape of `session/new` synchronously from its live view. Keep the same
 function on this connection. A failed or asynchronous lookup stops
 the transfer. Without it the client must enforce these checks itself.
-Stop if current settings cannot be confirmed.
+Without a live check, keep the affected action on hold. Silence on the
+notification channel cannot confirm a model setting.
 When using `origin`, bind the client's `connectionId`, absolute `cwd` and
 `version` from the first registration through exit, including any reload.
 Call `options.sourceCurrent()` when supplied under that lock just before
@@ -561,7 +565,15 @@ On `hold`, read the actual record and inspect any pending effect. A
 `recheck` phase preserves the last observed writer and phase. A newer
 record or an expired deadline can prevent that annotation. Cancellation
 stops business work. Use the remaining time only to reconcile the exact
-attempted version. Keep uncertain effects visible. Confirm the
+attempted version. If that check itself fails, `initialReason` can retain
+the first error alongside the later `reason`. Inspect both. A dispatch
+conflict remains unresolved even if the last error concerns storage.
+
+If the record still says `opening`, a session may exist despite a missing
+`session/new` reply. Match the original request and connection to the late
+receipt before acting. Do not guess the session, repeat creation or remove a
+possible match. The client owns its receiver. `io.release` only stops the
+source. Keep uncertain effects visible. Confirm the
 writer and reconcile results before any retry. The final answer records
 work already done. Check capacity again before another request.
 

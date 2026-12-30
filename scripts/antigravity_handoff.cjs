@@ -18,6 +18,7 @@ const hold = reason => ({state: 'hold', reason});
 const unpaused = record => record && (!Object.hasOwn(record, 'paused') || record.paused === false);
 
 class Stop extends Error {}
+const stopCode = err => err instanceof Stop ? err.message : 'outcome-unknown';
 function check(condition, reason) {
   if (!condition) throw new Stop(reason);
 }
@@ -305,11 +306,11 @@ async function decide(source, io, window, until, invalidated, cancelled, observa
     return await withinWindow(until, (deadline, current) =>
       observedTransfer(source, io, window, deadline, current, invalidated, cancelled, observation), true);
   } catch (err) {
-    const reason = err instanceof Stop ? err.message : 'outcome-unknown';
-    if (!cancelled?.aborted) return hold(reason);
-    // An uncertain write or failed readback survives cancellation.
-    return {...hold(reason === 'source-or-request-changed' ? 'source-cancelled' : reason),
-      cancellationObserved: true};
+    const reason = stopCode(err);
+    const result = hold(cancelled?.aborted && reason === 'source-or-request-changed' ? 'source-cancelled' : reason);
+    if (cancelled?.aborted) result.cancellationObserved = true;
+    if (observation.initialReason) result.initialReason = observation.initialReason;
+    return result;
   }
 }
 
@@ -347,6 +348,10 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
       invalidate: () => invalidated.abort(), remember: next => { attempted = next; }});
     check(active(), 'source-or-request-changed');
     return result;
+  } catch (err) {
+    // Preserve only a bounded code if reconciliation fails or its deadline wins.
+    observation.initialReason = stopCode(err);
+    throw err;
   } finally {
     // Cancellation ends all business work. Only reconciliation of a possibly
     // committed version may use the rest of the original time allowance.
@@ -361,6 +366,8 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
           'ownership-unresolved');
       }
     }
+    // A normal return from reconciliation leaves the original error intact.
+    delete observation.initialReason;
   }
 }
 
@@ -789,7 +796,7 @@ function sourceFlow(source, client, io, watching) {
   let started = false, previous;
   const turns = new Set();
   function stop(err, signal) {
-    const continuity = hold(err instanceof Stop ? err.message : 'outcome-unknown');
+    const continuity = hold(stopCode(err));
     if (signal?.aborted) continuity.cancellationObserved = true;
     return {continuity};
   }

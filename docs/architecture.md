@@ -58,6 +58,8 @@ flowchart TD
     Check -->|Conflicting evidence| Review["Trace the source and<br/>affected decisions"]
     Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
     Inspect -->|Already delivered| Done
+    Inspect -->|Current state only| Pending["Keep prior actions<br/>unconfirmed"]
+    Pending -->|Earlier effects matter| Hold
     Inspect -->|Confirmed omission| Shared
     Inspect -->|Still unknown| Hold["Hold this action"]
     Review -->|Premise changed| Shared
@@ -110,6 +112,13 @@ without a corresponding plugin receipt. Verify what reached each recipient
 and what the new writer acted on. A partial withdrawal limits only the
 affected actions. Recheck ownership before either side resumes them.
 
+A successful completion can conflict with the original start receipt.
+Compare both with the same turn and its observed items before adopting
+the answer. Two new reads can agree with each other after the reply
+has changed. Keep the earlier observation available.
+[Receiver checks](../research/evaluations/continuity-3325.md#first-failure-3325)
+cover both an interrupted writer and a reader whose source paused.
+
 One input can start several paths. A mention may identify a file, address a
 recipient or select a rule. Use the host's actual events to tell them apart.
 The shared layer checks intent, authority and delivery. An adapter knows
@@ -146,6 +155,13 @@ an editor can save a change before the user accepts it. A handoff can report
 the saved text while keeping approval open. At the next relevant review,
 check whether the hold also delayed unrelated work. Correct that dependency
 without weakening the review requirement. See the [observed entry differences](../research/evaluations/accord-toggle-v1.md#project-copy-3323).
+
+The same [tool error](../research/evaluations/continuity-3325.md#decision-3325)
+can follow a cancellation or a one-time refusal. Match the actual choice
+to its request. If the choice is unavailable, leave the reason open.
+Keep the affected action stopped and continue independent work. A later
+grant may cover a different action. Neither the error nor a one-time
+choice establishes a lasting preference.
 
 In the [ACP comparison](../research/evaluations/accord-toggle-v1.md#antigravity-v33-ag-evidence-3323),
 the agent could not list a directory. That left the contents unknown.
@@ -1806,7 +1822,8 @@ the actual effect. Duplicate or out-of-order replies keep their original
 identity and revision. If the effect is unknown, check both the executor
 and the target before retrying, compensating or releasing resources.
 A late receipt can close a reporting gap without repeating the write.
-Keep a cancellation closed. A refusal requires new authorization.
+Respect the scope of the user's cancellation. A refusal requires new authorization.
+Cancelling a single permission request leaves the wider task open.
 Continue work that has no dependency on the unresolved effect.
 
 For [comparison and retirement decisions](operations/ACCEPTANCE-v3.3.md#checks-3325),

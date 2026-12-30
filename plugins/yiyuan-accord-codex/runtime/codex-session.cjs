@@ -1129,9 +1129,12 @@ function createSession(options, restoreMode = false) {
         throw Object.assign(new Error('receiver continuation terminal differs from the transfer'),
           {code: 'TARGET_RECORD_STALE'});
       }
-      const checkReceiver = forecast
-        ? retainSourceGuard(receiverTerminal, true)
-        : handoffTransport.receiverGuard(targetThreadId, receiverTerminal);
+      const checkTarget = handoffTransport.receiverGuard(targetThreadId, receiverTerminal);
+      const checkUsage = forecast && retainSourceGuard(receiverTerminal, true);
+      const checkReceiver = () => {
+        checkTarget();
+        if (checkUsage) checkUsage();
+      };
       const checkAdoption = () => {
         adoptionSourceGuard?.();
         checkReceiver();

@@ -11,7 +11,7 @@ const {spawn, spawnSync} = require('node:child_process');
 const {EventEmitter} = require('node:events');
 const {StringDecoder} = require('node:string_decoder');
 const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
-const {readRecoveryThread, receiverHistoryDigest, receiverItemDigest} = require('./carrier-handoff.cjs');
+const {readRecoveryThread, receiverHistoryDigest, receiverItemDigest, matchesTurnStart} = require('./carrier-handoff.cjs');
 const {workspaceWriteResumeParams} = require('./carrier-recorder.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -205,6 +205,9 @@ function createExternalHandoff(options) {
       if (state.target && (method === 'thread/start' || method === 'thread/resume'))
         armReceiver(null, method);
     }
+    // A returned start identifies the pending effect even if the next
+    // source check stops the receiver. Bind it before that check.
+    if (method === 'turn/start') return response;
     await guard('after-' + method, checks);
     if (intent && state.pendingEffect && !state.pendingEffect.identityUnknown) record({pendingEffect: null});
     return response;
@@ -264,34 +267,67 @@ function createExternalHandoff(options) {
     seenTurns.add(started.turn.id);
     activeTurn = {threadId: state.target.threadId, turnId: started.turn.id};
     record({phase: purpose + '-running', pendingEffect: {kind: 'native-turn', ...activeTurn, purpose}});
-    const result = copy(await bounded(() => native.waitTurn(activeTurn.threadId, activeTurn.turnId, deadline,
-      () => guard(purpose, {monitor: true})), deadline));
-    // A source stop cannot erase a completed read-only intake. Keep work
-    // effects pending until the check succeeds on the writer's turns.
-    if (!readOnlyIntake) await guard('after-' + purpose);
+    let result, sourceStop;
+    async function checkSource(stage, checks) {
+      try { await guard(stage, checks); }
+      catch (error) { sourceStop = error; throw error; }
+    }
+    try {
+      await checkSource('after-turn/start');
+      result = copy(await bounded(() => native.waitTurn(activeTurn.threadId, activeTurn.turnId, deadline,
+        () => checkSource(purpose, {monitor: true})), deadline));
+    } catch (error) {
+      // A stop can race a terminal buffered even before the start ACK.
+      // Inspect only this dispatch on the same connection. Never wait,
+      // request history, or renew the authority that just went stale.
+      if (!sourceStop || sourceStop !== error) throw error;
+      const receipt = native.bufferedTurn?.(activeTurn.threadId, activeTurn.turnId);
+      if (!receipt?.terminal) throw error;
+      result = copy(receipt);
+    }
     const terminal = result?.terminal;
     if (terminal?.method !== 'turn/completed' || terminal.params?.threadId !== activeTurn.threadId ||
         terminal.params?.turn?.id !== activeTurn.turnId) reject('TARGET_TURN_NOT_COMPLETED');
-    if (terminal.params.turn.status !== 'completed') {
-      if (['interrupted', 'failed'].includes(terminal.params.turn.status)) {
-        record({stoppedTurn: {...activeTurn, purpose, terminal: terminal.params.turn.status,
-          observation: result}, pendingEffect: {...state.pendingEffect,
-          terminal: terminal.params.turn.status, effectsUnreviewed: true}});
-        activeTurn = null;
+    const {status, items, itemsView} = terminal.params.turn;
+    function retainStopped(details = {}) {
+      record({stoppedTurn: {...activeTurn, purpose, terminal: status, observation: result},
+        pendingEffect: {...state.pendingEffect, terminal: status, effectsUnreviewed: true, ...details}});
+      activeTurn = null;
+      if (status === 'completed') {
+        // Closing must still flag a conflicting terminal. Keep that finding
+        // separate from the input, output or source check that stopped us.
+        try { armReceiver(terminal); }
+        catch (error) { receiver = () => { throw error; }; }
       }
+    }
+    // A writer may already have changed the target. Preserve the terminal
+    // separately without attesting those effects or starting another read.
+    if (!readOnlyIntake && !sourceStop) {
+      try { await guard('after-' + purpose); } catch (error) { sourceStop = error; }
+    }
+    if (!matchesTurnStart(started, activeTurn.threadId, activeTurn.turnId, status) ||
+        status === 'completed' && terminal.params.turn.error != null) {
+      retainStopped();
+      if (sourceStop) throw sourceStop;
+      reject('TARGET_BASIS_CHANGED');
+    }
+    if ((!readOnlyIntake && sourceStop) || status !== 'completed') {
+      if (['completed', 'interrupted', 'failed'].includes(status)) retainStopped();
+      if (sourceStop) throw sourceStop;
       reject('TARGET_TURN_NOT_COMPLETED');
     }
     if (typeof result.output !== 'string' || Buffer.byteLength(result.output) > 1024 * 1024 ||
         !Array.isArray(result.events) || !result.events.length || result.events.some(event =>
           event.method !== 'item/completed' || event.threadId !== activeTurn.threadId || event.turnId !== activeTurn.turnId)) reject('TARGET_EVIDENCE_UNAVAILABLE');
     const observation = {...activeTurn, output: result.output, events: result.events,
+      ...(Array.isArray(items) ? {terminalItems: items.map(receiverItemDigest)} : {}),
+      ...(itemsView !== undefined ? {itemsView} : {}),
       terminal: terminal.params.turn.status, observedAfterRelease: state.release?.kind === 'cooperative-duty-release'};
     const received = result.events.filter(event => event.itemType === 'userMessage');
     const inputVerified = received.length === 1 && text(received[0].itemId) && received[0].inputSha256 === expectedInputSha256;
     // Post-release work may deliver a file without a reply. The result reviewer checks the requested effect.
     if (!inputVerified || (purpose !== 'post-release' && !text(result.output))) {
-      record({pendingEffect: {...state.pendingEffect, terminal: 'completed', effectsUnreviewed: true,
-        expectedInputSha256, observedInputs: received}});
+      retainStopped({expectedInputSha256, observedInputs: received});
       reject(inputVerified ? 'TARGET_OUTPUT_UNAVAILABLE' : 'TARGET_INPUT_UNVERIFIED');
     }
     const receipt = {...activeTurn, itemId: received[0].itemId,
@@ -310,6 +346,7 @@ function createExternalHandoff(options) {
       record({phase: purpose + '-complete', pendingEffect: null, [purpose === 'post-release' ? 'postReleaseTurn' : purpose === 'first-continuation' ? 'firstContinuation' : 'intake']: observation});
     }
     armReceiver(terminal);
+    if (sourceStop) throw sourceStop;
     if (readOnlyIntake) await guard('after-' + purpose);
     else checkReceiver();
   }
@@ -772,6 +809,12 @@ async function createOwnedNativeRunner(options) {
     catch (closureError) { error.processState = {closed: false, recoveryRequired: true, closureError: closureError.code || 'NATIVE_CLOSE_UNVERIFIED'}; }
     throw error;
   } finally { signal?.removeEventListener('abort', abortStart); }
+  function receipt(threadId, turnId, terminal) {
+    if (collectorFailure) reject(collectorFailure);
+    return {terminal,
+      output: messages.filter(x => x.threadId === threadId && x.turnId === turnId).map(x => x.text).join('\n'),
+      events: events.filter(x => x.threadId === threadId && x.turnId === turnId)};
+  }
   return Object.freeze({connectionId, hostVersion: options.hostVersion,
     receiverGuard: connection.receiverGuard,
     async request(method, params, deadline, beforeSend) {
@@ -779,6 +822,12 @@ async function createOwnedNativeRunner(options) {
       if (beforeSend) armed = {method, paramsDigest: digest(params), callback: beforeSend};
       try { return await connection.transport.request(method, params, deadline); }
       finally { armed = null; }
+    },
+    bufferedTurn(threadId, turnId) {
+      let terminal;
+      try { terminal = connection.targetTurnState(threadId, turnId, true)?.terminal; }
+      catch { return null; }
+      return terminal && !collectorFailure ? receipt(threadId, turnId, terminal) : null;
     },
     async waitTurn(threadId, turnId, deadline, check) {
       for (;;) {
@@ -799,10 +848,7 @@ async function createOwnedNativeRunner(options) {
           reject('TARGET_OWNER_REQUEST_UNSUPPORTED');
         }
         // Deliver the receipt before another source check can discard it.
-        if (collectorFailure) reject(collectorFailure);
-        if (activity.type === 'terminal') return {terminal: activity.terminal,
-          output: messages.filter(x => x.threadId === threadId && x.turnId === turnId).map(x => x.text).join('\n'),
-          events: events.filter(x => x.threadId === threadId && x.turnId === turnId)};
+        if (activity.type === 'terminal') return receipt(threadId, turnId, activity.terminal);
       }
     }, close});
 }

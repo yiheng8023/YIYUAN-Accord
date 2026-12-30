@@ -47,7 +47,7 @@ Honor user limits on trust, data, cost and effects.
 
 On long tasks and at milestones, compare commitments, progress and actual
 delivery. Trace late results to inputs. Fix reporting gaps without replay.
-Finish authorized omissions. Keep cancellations closed and refusals blocked.
+Finish authorized omissions. Do not resume work the user cancelled or refused.
 Check writes with executor and target before retry or closeout. Hold
 repeats while effects are unknown. Report verified results and gaps.
 

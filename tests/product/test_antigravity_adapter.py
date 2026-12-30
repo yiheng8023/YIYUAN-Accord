@@ -1037,6 +1037,10 @@ async function scenario(mode, large=false) {
       model:'fixed',excluded:['li'],textOnly:true}};
   let sourceCalls=0,opened=0,checks=0,exits=0,notices=0,reviewed=0,firstNotify,oldProof;
   let lateClaim, claimAfterUpdate, unclaimed=0;
+  const receiverCalls=[];
+  let clientVeto=false, snapshotReply;
+  const combined = mode.match(/^recheck-(conflict|lost)-(denied|lost|ok)$/);
+  let annotations=0;
   let timedOut = false, declined = false;
   const block = signal => new Promise(resolve=>{
     const timer=setTimeout(resolve,550);
@@ -1117,6 +1121,11 @@ async function scenario(mode, large=false) {
     },
     async compareAndSet(before,next,{signal}) {
       if (!same(before,record)) return false;
+      if (combined && next.transfer?.phase==='recheck') {
+        annotations++;
+        if (combined[2]==='denied') return false;
+        if (combined[2]==='lost') throw Error('private store detail');
+      }
       if (mode==='slow-claim' && next.turnId==='second') {
         await block(signal);
         if (signal.aborted) return false;
@@ -1190,9 +1199,32 @@ async function scenario(mode, large=false) {
         }
         return copy(session);
       }} : {};
-      return Object.assign(provider, {async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
+      return Object.assign(provider, {close(){receiverCalls.push('close')},
+        async request(method,p,{onUpdate,receiverGuard,signal,claimDispatch}){
+        receiverCalls.push(method);
         if (method==='initialize') return {protocolVersion:1,agentInfo:{version:'1.6.4',name:'Antigravity ACP Server'}};
-        if (method==='session/new') return snapshot ? copy(session) : session;
+        if (method==='session/new') {
+          // The request reached the wire. Only the client can reconcile a missing reply.
+          if (mode==='new-lost') throw Error('new session receipt lost');
+          if (mode==='client-veto') return snapshotReply=copy(session);
+          return snapshot ? copy(session) : session;
+        }
+        if (mode==='client-veto') {
+          // No live lookup or notification. The client checks its own live model
+          // under the send lock before claiming or writing the first prompt.
+          session.models.currentModelId='other';
+          if (!signal.aborted && session.models.currentModelId!==record.route.model) {
+            clientVeto=true;
+            throw Error('client declined before claim');
+          }
+        }
+        if (combined) {
+          unclaimed++;
+          lateClaim=()=>claimDispatch(copy(record),p);
+          if (combined[1]==='conflict') respond('new',onUpdate,'Unclaimed answer.',20);
+          controller.abort();
+          throw Error('private transport detail');
+        }
         if (mode==='early-final-move' || mode.startsWith('queue-')) {
           assert.deepEqual(Object.keys(p).sort(),['prompt','sessionId']);
           const liveGuard=()=>({taskId:record.taskId,sourceId:id,turnId:record.turnId,
@@ -1318,6 +1350,25 @@ async function scenario(mode, large=false) {
   assert.equal((await call()).continuity.state,'hold');
   const result=await attempt;
   if (mode==='expired') delete require('node:perf_hooks').performance.now;
+  if (mode==='client-veto' || mode==='new-lost') {
+    const veto=mode==='client-veto';
+    // No claim reached the adapter. Neither a client veto nor a missing
+    // receipt proves the actual wire outcome to it.
+    assert.deepEqual(result.continuity,{state:'hold',reason:'outcome-unknown'});
+    assert.equal(clientVeto,veto);
+    if (veto) assert.equal(snapshotReply.models.currentModelId,'fixed');
+    assert.equal(record.transfer.phase,veto?'checking':'opening');
+    assert.equal(record.transfer.receiverId,veto?'new':undefined);
+    assert.equal(record.owner,null);  // parked source, no successor writer
+    assert.equal(record.sourceRequest.originalId,'a');
+    assert.deepEqual(record.transfer.pendingRequest,{...revision,request:hash(input)});
+    const held=copy(record);
+    assert.equal((await call()).continuity.state,'hold');
+    assert.deepEqual(record,held);
+    assert.deepEqual(receiverCalls,['initialize','session/new',...(veto?['session/prompt']:[])]);
+    assert.deepEqual([sourceCalls,opened,sent.length,exits,receipts.length],[1,1,0,0,0]);
+    return;
+  }
   if (mode==='source-stale-answer' || mode.startsWith('unclaimed-')) {
     assert.equal(result.continuity.state,'hold');
     assert.equal(result.continuity.reason,mode==='unclaimed-error'?'outcome-unknown':'dispatch-conflict');
@@ -1327,6 +1378,21 @@ async function scenario(mode, large=false) {
     assert.equal(opened,0);assert.equal(sourceCalls,1);
     assert.equal((await call()).continuity.state,'hold');
     assert.equal(unclaimed,mode==='source-stale-answer'?0:1);
+    return;
+  }
+  if (combined) {
+    const initialReason=combined[1]==='conflict'?'dispatch-conflict':'outcome-unknown';
+    const ok=combined[2]==='ok';
+    assert.deepEqual(result.continuity,{state:'hold',cancellationObserved:true,
+      reason:ok?initialReason:combined[2]==='denied'?'ownership-unresolved':'outcome-unknown',
+      ...(ok?{}:{initialReason})});
+    assert.equal(lateClaim(),false);
+    assert.equal((await call()).continuity.state,'hold');
+    assert.deepEqual([annotations,unclaimed,sourceCalls,opened,sent.length,exits,receipts.length],[1,1,1,1,0,0,0]);
+    assert.equal(record.owner,null);
+    assert.equal(record.transfer.phase,ok?'recheck':'checking');
+    if (ok) assert.equal(record.transfer.observedPhase,'checking');
+    assert.equal(record.transfer.pendingRequest.request,hash(input));
     return;
   }
   if (mode.startsWith('skip-')) {
@@ -1467,6 +1533,8 @@ async function scenario(mode, large=false) {
     ...['model','mode','session','snapshot','view-lost','view-async','view-swapped'].flatMap(field=>['checking','working','continuing'].map(phase=>'queue-'+field+'-'+phase)),
     'queue-stale-answer','queue-stale-quiet','queue-stale-throw','source-stale-answer',
     'skip-first','skip-checking','skip-working','skip-continuing',
+    'recheck-conflict-denied','recheck-conflict-lost','recheck-conflict-ok','recheck-lost-denied',
+    'client-veto','new-lost',
     'unclaimed-answer','unclaimed-quiet','unclaimed-late','unclaimed-late-throw','unclaimed-error','unclaimed-throw',
     'progress','stop-active','stop-next','old-report','stop-lost','stop-lost-claim','late-while-sending',
     'promote','false-approval','omit-next','stale-next','omit-after','stale-after',
@@ -2121,7 +2189,8 @@ async function test(mode) {
                          "claimed, before, record, previousEstimate, pendingRequest",
                          "options.sourceGuard", "options.receiverGuard", "JSON.stringify(text)",
                          "options.claimDispatch(currentRecord, params)", "no intervening wait",
-                         "dispatch-declined", "dispatch-conflict", "outcome-unknown",
+                     "dispatch-declined", "dispatch-conflict", "outcome-unknown", "initialReason",
+                     "A `cancelled` outcome selects no option", "repeat creation",
                          "source-only", "transferAuthorizedBy", "sourceCurrent()", "stopped: true",
                          "decision: 'allow'", "evidence", "`check`, `next`, `after`",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")

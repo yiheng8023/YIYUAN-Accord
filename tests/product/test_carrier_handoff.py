@@ -117,6 +117,8 @@ const transport = {connectionId:'old-controller',hostVersion:'fixture-host',
       const turn={id:continuation?'continuation':'intake',status:config.failure==='intake-failed'?'failed':'completed',
         items:[{type:'userMessage',id:'user-'+native.target.turns.length,content:params.input}]};
       native.target.turns.push(turn);result={turn};
+      if(config.failure==='intake-contradiction' && !continuation || config.failure==='writer-contradiction' && continuation)
+        result={turn:{id:turn.id,status:'failed'}};
       if(continuation && config.failure==='lost-ack'){
         const id=84,requestRef={connectionId:transport.connectionId,hostVersion:transport.hostVersion,method,requestId:id};
         lostReceipt={requestRef,request:{id,method,params},response:{id,result:{turn:{id:turn.id}}}};
@@ -140,7 +142,7 @@ try {await core.handoff(plan,{transport,recorder,verify:oldVerify});throw Error(
 catch(error) {originalError={code:error.code,stage:error.stage};}
 returned=true;
 const original=recorder.read(plan.transferId,plan.scopeRef), active=recorder.readScope(plan.scopeRef);
-const baseline={originalError,original,active,refusals:{}};
+const baseline={originalError,original,active,refusals:{},calls:clone(calls)};
 for(const [name,fn] of Object.entries({settle:()=>recorder.settle(plan.transferId,original.revision,original.lease),
   claim:()=>recorder.claimScope(plan.scopeRef,initialScope)})) {
   try {fn();baseline.refusals[name]='unexpected-success';}catch(e){baseline.refusals[name]=e.code||e.name;}
@@ -159,6 +161,9 @@ const mode=config.mode||'success';
 const priorCalls=calls.length;
 if(mode==='reviewed-same-text')native.target.turns[0].items[0].id='another';
 if(lostReceipt){
+  if(mode==='reviewed-ack-failed') lostReceipt.response.result.turn.status='failed';
+  if(mode==='reviewed-ack-other') lostReceipt.response.result.turn.threadId='another';
+  if(mode==='reviewed-ack-active') lostReceipt.response.result.turn.status='inProgress';
   const refs={transferId:plan.transferId,scopeRef:plan.scopeRef,authorityRef:plan.authorityRef,
     stateRef:plan.stateRef,deadlineMs:Date.now()+4000};
   const addWrite=()=>native.target.turns.at(-1).items.push({type:'fileChange',id:'write',status:'completed'});
@@ -359,8 +364,21 @@ class FailedTransferRecoveryTests(unittest.TestCase):
             self.assertEqual(denied['attempted'], 0)
             self.assertEqual(denied['sql']['settled'], 0)
 
+    def test_success_notification_cannot_override_a_start_failure(self):
+        for failure, count in (('intake-contradiction', 1), ('writer-contradiction', 2)):
+            with self.subTest(failure=failure):
+                result = self.run_case(failure, baseline=True)
+                self.assertEqual(result['originalError']['code'], 'TARGET_TURN_UNSUCCESSFUL')
+                methods = [call['method'] for call in result['calls']]
+                self.assertEqual(methods.count('turn/start'), count)
+                self.assertNotIn('thread/unsubscribe', methods)
+                self.assertEqual(result['sql']['settled'], 0)
+
     def test_recovered_continuation_keeps_the_observed_history_through_release(self):
         for change, error, phase, releases in (
+                ('ack-failed', 'RECOVERY_EVIDENCE_CONFLICT', 'reconciliation-required', 0),
+                ('ack-other', 'INVALID_NATIVE_RECEIPT', 'reconciliation-required', 0),
+                ('ack-active', None, 'source-subscription-released', 1),
                 ('same-text', 'RECOVERY_NATIVE_MISMATCH', 'reconciliation-required', 0),
                 ('added-write', 'FINALIZATION_NATIVE_MISMATCH', 'continuation-reconciled', 0),
                 ('after-receipt', 'FINALIZATION_NATIVE_MISMATCH', 'release-observed', 1),

@@ -107,8 +107,13 @@ rl.on('line', async line => {
     }
     if (mode === 'write-ack-loss' && turn === 2) return;
     const ack = {id: request.id, result: {turn: {id: turnId}}};
-    const buffered = mode === 'receipt-intake' && turn === 1 || mode === 'receipt-supplement' && turn === 2;
+    if (change === 'ackfailed') ack.result.turn.status = 'failed';
+    if (change === 'ackactive') ack.result.turn.status = 'inProgress';
+    if (change === 'ackcomplete') ack.result.turn.status = 'completed';
+    const ownerStop = mode === 'receipt-owner' && turn === 1;
+    const buffered = ownerStop || mode === 'receipt-intake' && turn === 1 || mode === 'receipt-supplement' && turn === 2;
     if (!buffered) send(ack);
+    if (mode === 'receipt-unfinished') return;
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
@@ -119,6 +124,12 @@ rl.on('line', async line => {
     send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
         item.type === 'text' ? {...item, ...annotations} : item)}}});
+    if (mode === 'silent-continuation' && turn === 2) {
+      const completed = {id: turnId, status: 'completed'};
+      const items = [{id: 'user-item-2', type: 'userMessage', content: request.params.input}];
+      fs.writeFileSync(historyPath, JSON.stringify([...history(), {...completed, items}]));
+      return send({method: 'turn/completed', params: {threadId: targetId, turn: completed}});
+    }
     // The stored thread and terminal still show only the original user item.
     const pause = [{type:'text',text:'Pause this work.'}];
     if (change === 'echo' || change === 'repeat') raw(request.params.input);
@@ -142,7 +153,8 @@ rl.on('line', async line => {
     process.stdout.write(bytes.subarray(0, split));
     setTimeout(() => {
       process.stdout.write(bytes.subarray(split));
-      const completed = {id: turnId, status: mode === 'write-interrupted' && turn === 2 ? 'interrupted' : 'completed'};
+      const completed = {id: turnId, status: ownerStop || (mode === 'write-interrupted' && turn === 2) ? 'interrupted' : 'completed'};
+      if (ownerStop) send({method:'item/tool/requestUserInput', id: 'pending-owner', params:{threadId:targetId, turnId}});
       const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input},
         ...(padding ? [padding] : []),
       {type:'agentMessage', id:'item-' + turn, text:'固定协议测试：未调用模型。'}];

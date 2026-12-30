@@ -100,7 +100,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      throw Error('write outside released target scope');
     fs.writeFileSync(output,mode==='silent-post-mismatch'?'draft\n':'final\n',{flag:'wx'});
    }
-   return {turn:{id:'turn-'+turn}};}
+   return {turn:{id:'turn-'+turn,...(mode==='ack-conflict-'+turn ? {status:'failed'} : {})}};}
   if(method==='turn/interrupt')return {};
   throw Error('unexpected method');
  },
@@ -227,12 +227,15 @@ const source={kind:'codex-mcp-request-metadata',threadId:'source',sessionTreeId:
 const recorder=openCarrierRecorder({path:process.argv[3],create:true});
 let rawClosed=null, opened=0;
 const simultaneous=/^replacement-revise-(created|connected|resumed)-/.exec(process.argv[6]);
-const receipt=/^receipt-(intake|supplement)$/.exec(process.argv[6]);
-let monitoring=false;
+const receipt=/^receipt-(intake|supplement|unfinished)$/.exec(process.argv[6]);
+const stopAt=process.argv[7], inspectScope=simultaneous || stopAt==='after-intake';
+let monitoring=false, starts=0;
 function revised(stage) {
+ if (stage==='after-turn/start') starts++;
+ if (stopAt && stage===stopAt && (!receipt || starts===(receipt[1]==='supplement'?2:1))) monitoring=true;
  // The host already buffered the terminal. Change the source between the
  // last pre-receive check and the first check after consuming that frame.
- if (receipt && stage===receipt[1] && !monitoring) { monitoring=true; return false; }
+ if (!stopAt && receipt && stage===receipt[1] && !monitoring) { monitoring=true; return false; }
  if (monitoring) return true;
  return simultaneous && stage === ({created:'after-thread/start', connected:'native-started',
     resumed:'after-thread/resume'})[simultaneous[1]] && (simultaneous[1] === 'created' || opened===2);
@@ -260,7 +263,7 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
  if(receipt?.[1]==='supplement')await op.supplement({input:'Recheck the dependency.',sourceRef:'intake-gap'});
  await op.commit({evidenceRef:'reviewed-intake'});await op.release({evidenceRef:'reviewed-first'});
  }catch(e){error={code:e.code,message:e.message};}
- const ownership=simultaneous ? recorder.summarizeOwnership({sourceThreadId:'source',cwd:process.cwd(),
+ const ownership=inspectScope ? recorder.summarizeOwnership({sourceThreadId:'source',cwd:process.cwd(),
      checkpointOutputs:['review.json']}) : null;
  function reserve(id, path) {
    const {state}=recorder.read('wire-transfer','wire-scope');
@@ -273,7 +276,7 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
    try { return recorder.beginWithScope(id,planDigest,initial).created; }
    catch(e) { if (e.code!=='SCOPE_BUSY') throw e; return e.code; }
  }
- const reservations=simultaneous ? [reserve('same','review.json'), reserve('distinct','other.json')] : null;
+ const reservations=inspectScope ? [reserve('same','review.json'), reserve('distinct','other.json')] : null;
  recorder.close();
  const stopped=(receipt||/^(replacement-|finalclose-)/.test(process.argv[6]))&&error
    ? recovery(process.argv[3],'wire-transfer','wire-scope',simultaneous?.[1]==='created') : null;
@@ -465,6 +468,43 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertEqual(result["state"]["writer"], "target")
         self.assertTrue(result["closed"])
 
+    def test_pause_after_writer_receipt_preserves_unreviewed_terminal_without_replay(self):
+        for purpose, count in [('first-continuation', 2), ('post-release', 3)]:
+            with self.subTest(purpose=purpose):
+                result = self.run_scenario(f'transition-after-{purpose}-pause')
+                turn = f'turn-{count}'
+                assert_fields(self, result, {
+                    'error.code': 'SOURCE_PAUSED', 'state.phase': 'held', 'state.writer': 'target',
+                    'state.pendingEffect.kind': 'native-turn', 'state.pendingEffect.turnId': turn,
+                    'state.pendingEffect.terminal': 'completed', 'state.pendingEffect.effectsUnreviewed': True,
+                    'stopped.writer': 'fresh-target', 'stopped.settled': False, 'settlements': 0,
+                })
+                stopped = result['state']['stoppedTurn']
+                assert_fields(self, stopped, {
+                    'purpose': purpose, 'turnId': turn, 'terminal': 'completed',
+                    'observation.terminal.method': 'turn/completed',
+                    'observation.terminal.params.threadId': 'fresh-target',
+                    'observation.terminal.params.turn': {'id': turn, 'status': 'completed'},
+                    'observation.output': 'fixed response ' + turn,
+                })
+                events = stopped['observation']['events']
+                self.assertEqual([row['itemType'] for row in events], ['userMessage', 'agentMessage'])
+                self.assertEqual(events[0]['itemId'], f'user-item-{count}')
+                self.assertEqual(sum(row['method'] == 'turn/start' for row in result['calls']), count)
+                self.assertEqual('release' in result['state'], purpose == 'post-release')
+                self.assertNotIn('result', result['checks'])
+
+    def test_start_status_cannot_conflict_with_completed_turn_without_a_live_guard(self):
+        for count in (1, 2, 3):
+            with self.subTest(turn=count):
+                result = self.run_scenario(f'ack-conflict-{count}')
+                assert_fields(self, result, {'error.code': 'TARGET_BASIS_CHANGED', 'state.phase': 'held',
+                    'state.stoppedTurn.terminal': 'completed', 'state.lastNativeReceipt.response.turn.status': 'failed',
+                    'state.pendingEffect.effectsUnreviewed': True})
+                self.assertEqual(sum(row['method'] == 'turn/start' for row in result['calls']), count)
+                self.assertEqual('release' in result['state'], count == 3)
+                self.assertNotIn('result', result['checks'])
+
     def test_known_interrupted_turn_retains_observed_terminal_and_unreviewed_effects(self):
         result = self.run_scenario('interrupted-continuation')
         assert_fields(self, result, {
@@ -518,6 +558,64 @@ class ExternalHandoffTests(unittest.TestCase):
                 self.assertEqual([r['method'] for r in result['calls']], ['thread/start'] + ['turn/start'] * count)
                 self.assertEqual((result['closeCount'], result['settlements']), (1, 0))
                 self.assert_intake_receipt(result, count, 'external-root')
+
+    def stop_wire(self, work, mode, stop_at):
+        log = work / 'wire.jsonl'
+        completed = owned_run(
+            ['node', '-e', WIRE_SCENARIO, str(MODULE), str(RECORDER),
+             str(work / 'recorder.sqlite'), str(HOST), str(log), mode, stop_at],
+            cwd=work, text=True, encoding='utf-8', timeout=30)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual(result['error']['code'], 'SOURCE_BASIS_CHANGED')
+        self.assertTrue(result['rawClosed']['closed'])
+        self.assertFalse((work / 'review.json').exists())
+        count = 2 if mode == 'receipt-supplement' else 1
+        methods = [json.loads(row)['method'] for row in log.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(methods.count('turn/start'), count)
+        self.assertNotIn('thread/resume', methods)
+        self.assertEqual(result['state']['phase'], 'held')
+        self.assertEqual(result['state']['writer'], 'source')
+        return result
+
+    def test_source_stops_before_consuming_a_buffered_read_only_receipt(self):
+        for count, purpose in enumerate(('intake', 'supplement'), 1):
+            for window in ('after-turn/start', purpose):
+                with self.subTest(purpose=purpose, window=window), tempfile.TemporaryDirectory() as folder:
+                    result = self.stop_wire(Path(folder), 'receipt-' + purpose, window)
+                    self.assert_intake_receipt(result, count, 'source')
+                    self.assertEqual(result['state']['nativeClosed']['receiverCheck'], 'unchanged')
+
+    def test_source_pause_cannot_dispose_of_a_buffered_owner_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.stop_wire(Path(folder), 'receipt-owner', 'after-turn/start')
+            self.assertIsNotNone(result['state']['pendingEffect'])
+            self.assertNotIn('intake', result['state'])
+            self.assertEqual(result['rawClosed']['receiverCheck'], 'changed')
+
+    def test_early_source_stop_never_infers_a_terminal_from_acknowledgement(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.stop_wire(Path(folder), 'receipt-unfinished', 'after-turn/start')
+            self.assertIsNotNone(result['state']['pendingEffect'])
+            self.assertNotIn('intake', result['state'])
+            self.assertIn('failure', result['stopped'])
+
+    def test_source_revision_cannot_mask_a_conflicting_receiver_terminal(self):
+        for view in ('summary', 'full'):
+            for change in ('reply', 'id', 'effect', 'same'):
+                mode = f'replacement-terminal-{view}-{change}-1'
+                with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                    result = self.stop_wire(Path(folder), mode, 'after-intake')
+                    conflict = change != 'same'
+                    self.assertEqual(result['state']['nativeClosed']['receiverCheck'],
+                                     'changed' if conflict else 'unchanged')
+                    self.assertEqual(result['ownership']['reservedCheckpointOutputs'],
+                                     ['review.json'] if conflict else [])
+                    self.assertEqual(result['reservations'], ['SCOPE_BUSY' if conflict else True, True])
+                    self.assert_intake_receipt(result, 1, 'source')
+                    if conflict:
+                        self.assertNotEqual(result['state']['intake']['terminalItems'][-1],
+                                            result['state']['intake']['events'][-1]['itemSha256'])
 
     def test_owned_runner_returns_received_terminal_before_rechecking_source(self):
         for count, purpose in enumerate(('intake', 'supplement'), 1):
@@ -710,6 +808,10 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                 self.assertIsNotNone(result["error"])
                 self.assertEqual(result["error"]["code"], error)
                 self.assertEqual(result["state"]["phase"], "held")
+                if error == "TARGET_INPUT_UNVERIFIED":
+                    self.assertEqual(result["rawClosed"]["receiverCheck"], "changed")
+                    self.assertTrue(result["state"]["pendingEffect"]["effectsUnreviewed"])
+                    self.assertEqual(result["state"]["stoppedTurn"]["terminal"], "completed")
             if reopen:
                 self.assertEqual(result["rawClosed"]["receiverCheck"], "changed")
                 # Reopen the real recorder. A verified terminal permits
@@ -721,6 +823,11 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                     self.assertEqual(result["state"]["pendingEffect"]["turnId"], "wire-turn-2")
                 else:
                     self.assertIsNone(result["state"]["pendingEffect"])
+
+    def test_explicit_failure_on_start_cannot_be_replaced_by_later_success(self):
+        for n in (1, 2):
+            for change in ('ackfailed', 'ackactive', 'ackcomplete'):
+                self.check_receiver('full', change, n, replace=True, accepted=change != 'ackfailed')
 
     def test_same_turn_notice_outlives_stale_history_and_terminal(self):
         for change in ("steer", "newid", "raw", "repeat"):
@@ -2024,6 +2131,56 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
             trace = json.loads(turn['input'][1]['text'].split('\n')[-1])
             self.assertEqual(trace['latestSupplementReceipt']['inputSha256'], latest)
             self.assertEqual('writerAssignment' in trace, key == 'continuation')
+
+    def test_recovery_rejects_history_conflicting_with_pending_writer_terminal_before_review(self):
+        self._conflicting_writer_readback('silent-continuation')
+
+    def test_recovery_rechecks_interrupted_writer_items_before_review(self):
+        self._conflicting_writer_readback('write-interrupted')
+
+    def _conflicting_writer_readback(self, mode):
+        plan = self.execution_contract()
+        _, _, _, call = self.start_execution_wire(peer_mode=mode)
+        operation = self.execution_intake(call, plan)
+        self.assert_mcp_success(call('commit', operationId=operation))
+        self.execution_accept(call, operation, 'commit')
+        held = self.execution_at_phase(call, operation, 'held')
+        quiet = mode == 'silent-continuation'
+        status = 'completed' if quiet else 'interrupted'
+        assert_fields(self, self.execution_state(held), {
+            'writer': 'target', 'failure.code': 'TARGET_OUTPUT_UNAVAILABLE' if quiet else 'TARGET_TURN_NOT_COMPLETED',
+            'pendingEffect.turnId': 'wire-turn-2', 'pendingEffect.terminal': status,
+            'pendingEffect.effectsUnreviewed': True,
+        })
+        # Both reads would agree with one another but contradict a terminal
+        # or a completed item already on file before recovery.
+        history = self.root / 'native-wire.jsonl.turns.json'
+        rows = read_fixture_json(history)
+        assert_fields(self, rows[-1], {'id': 'wire-turn-2', 'status': status})
+        if quiet:
+            rows[-1]['status'] = 'failed'
+        else:
+            item = rows[-1]['items'][-1]
+            assert_fields(self, item, {'id': 'item-2', 'type': 'agentMessage', 'text': '固定协议测试：未调用模型。'})
+            item['text'] = 'Stop the work. The brief is no longer current.'
+        write_fixture_json(history, rows)
+        basis = held['targetReconciliationBasis']
+        write_fixture_json(self.work / 'effects.json', {
+            'kind': 'external-target-effects/v1', 'operationId': operation,
+            'recordSha256': basis['recordSha256'], 'actorSourceRef': 'closed fixed peer',
+            'authoritySourceRef': plan['authoritySourceRef'], 'unresolved': [],
+            'effects': [{'disposition': 'no-effect-verified', 'sourceRef': 'read-only wire'}],
+        })
+        self.assert_mcp_success(call('reconcile-target', operationId=operation, **basis,
+            epoch=plan['epoch'], expectedRevision=plan['expectedRevision'], effectSourceRef='effects.json',
+            writerDisposition='source-current', deadlineMs=int(time.time() * 1000) + 20000))
+        stopped = self.execution_until(call, operation, lambda row:
+            row['reviewRequest'] is not None or row['phase'] == 'held' and not row['busy'])
+        assert_fields(self, stopped, {
+            'failure': 'target-terminal-evidence-mismatch', 'writer': 'target', 'reviewRequest': None,
+            'targetRecoveryResource.state': 'closed', 'targetReconciliationBasis': basis,
+        })
+        self.assertEqual(sum(row['method'] == 'turn/start' for row in self.execution_wire()), 2)
 
     def _reconcile_stopped_with_long_source(self, *, target):
         plan = self.execution_write_contract() if target else self.execution_contract()

@@ -3,7 +3,7 @@ const {performance} = require('node:perf_hooks');
 const {createHash} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
-const {BeforeFirstMessage, sourceBasisChanged, receiverItemDigest, nativeInput} = require('./carrier-handoff.cjs');
+const {BeforeFirstMessage, sourceBasisChanged, receiverItemDigest, matchesReceiverItems, matchesTurnStart, nativeInput} = require('./carrier-handoff.cjs');
 const DEFAULT_MESSAGE_BYTES = 1024 * 1024, DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024, MAX_PENDING = 64;
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const positive = (v, fallback) => {
@@ -102,7 +102,7 @@ function ownedConnection(options, liveGuard) {
         // Only this live opening can prove the absence of a first dispatch.
         // Keep the guard with the signal, never in the durable receipt.
         const {freshId, opened} = entry;
-        const guard = sourceGuardSince({sequence: opened.since}, freshId, false, null, null, opened.record);
+        const guard = sourceGuardSince({sequence: opened.since}, freshId, {expectedOpen: opened.record, receiving: true});
         entry.finish(new BeforeFirstMessage(freshId, reader => {
           if (reader !== request || opened !== threadModels.get(freshId) || opened.userTurnRequested) {
             throw new Error('new receiver opening changed');
@@ -278,7 +278,13 @@ function ownedConnection(options, liveGuard) {
   }
   // Correlate the actual turn/start request and reply on this connection.
   // An evicted anchor or a superseding turn is not permission to interrupt.
-  function targetTurnState(threadId, turnId) {
+  // The interrupted external dispatcher never answers an owner request.
+  function ownerCallInScope(record, threadId) {
+    const {message} = record;
+    return message.method && Object.hasOwn(message, 'id') &&
+      (message.params?.threadId == null || message.params.threadId === threadId);
+  }
+  function targetTurnState(threadId, turnId, receiptOnly = false) {
     assertLive();
     if (!text(threadId) || !text(turnId)) return null;
     const starts = journal.filter(r => startedTurns.get(r)?.threadId === threadId &&
@@ -292,10 +298,14 @@ function ownedConnection(options, liveGuard) {
     for (const record of journal) {
       if (record.sequence <= start.since) continue;
       const {message} = record;
+      // A stop must not consume a server request or treat one as a quiet
+      // terminal, including a request already taken by a waiting reader.
+      if (receiptOnly && ownerCallInScope(record, threadId)) return null;
       if (record !== starts[0] && startedTurns.get(record)?.threadId === threadId) return null;
       if (message.params?.threadId !== threadId) continue;
       if (terminalMatches(message, threadId, turnId)) {
-        if (terminal && canonical(terminal) !== canonical(message)) return null;
+        if (!matchesTurnStart(result, threadId, turnId, message.params.turn.status) ||
+            terminal && canonical(terminal) !== canonical(message)) return null;
         terminal = message;
       } else if (message.method === 'turn/started' && (terminal || message.params.turn?.id !== turnId) ||
           ['thread/archived', 'thread/deleted', 'thread/reverted', 'thread/closed'].includes(message.method)) {
@@ -314,7 +324,7 @@ function ownedConnection(options, liveGuard) {
       throw new Error('turn dispatch unavailable');
     if (receiverItemDigest({type: 'userMessage', content: input}) !== start.sent)
       throw new Error('turn dispatch input differs');
-    const waiting = sourceGuardSince({sequence: start.since}, threadId, false);
+    const waiting = sourceGuardSince({sequence: start.since}, threadId, {receiving: true});
     let active;
     return () => {
       if (!active) {
@@ -324,7 +334,7 @@ function ownedConnection(options, liveGuard) {
         if (!text(turn?.id) || (id != null && id !== threadId) ||
             (turn.threadId != null && turn.threadId !== threadId))
           throw new Error('interrupted turn changed');
-        active = followTurn(threadId, turn.id, reply, start);
+        active = followTurn(threadId, turn.id, reply, start, null, true);
       }
       active();
     };
@@ -339,7 +349,7 @@ function ownedConnection(options, liveGuard) {
       throw new Error('active turn unavailable');
     return followTurn(threadId, turnId, reply, start, pending);
   }
-  function followTurn(threadId, turnId, reply, start, pending) {
+  function followTurn(threadId, turnId, reply, start, pending, interrupted = false) {
     // A pending approval owns a smaller interval than a receiver turn.
     // Start at the actual RPC, including events buffered before the callback.
     const anchor = pending && serverRequestAnchor(pending);
@@ -380,15 +390,17 @@ function ownedConnection(options, liveGuard) {
       for (let i = cursor + 1 - journal[0].sequence; i < journal.length; i++) {
         const row = journal[i], {message} = row;
         const {method, params: p} = message;
-        if (invalidatesSourceRpc(row, threadId, turnId) ||
+        if ((interrupted && ownerCallInScope(row, threadId)) || invalidatesSourceRpc(row, threadId, turnId) ||
             (row !== reply && startedTurns.get(row)?.threadId === threadId)) {
           throw new Error('receiver binding changed');
         }
         if (p?.threadId === threadId) {
+          if (method === 'thread/closed') throw new Error('active turn closed');
           if (method === 'turn/started' && (terminal || p.turn?.id !== turnId))
             throw new Error('receiver has another active turn');
           if (method === 'turn/completed') {
-            if (p.turn?.id !== turnId || (terminal && canonical(terminal) !== canonical(p)))
+            if (p.turn?.id !== turnId || !matchesTurnStart(reply.message.result, threadId, turnId, p.turn.status) ||
+                (terminal && canonical(terminal) !== canonical(p)))
               throw new Error('receiver completed another turn');
             if (!pending && Array.isArray(p.turn.items)) {
               const user = checkInput(p.turn);
@@ -449,7 +461,7 @@ function ownedConnection(options, liveGuard) {
       // Both new controllers can receive a pause during initialization,
       // before their owner attaches the guard. Check the selected thread
       // from connection open and hold if that interval is no longer here.
-      return sourceGuardSince({sequence: 0}, threadId, false);
+      return sourceGuardSince({sequence: 0}, threadId, {receiving: true});
     }
     if (!terminal) {
       const opened = threadModels.get(threadId);
@@ -471,7 +483,7 @@ function ownedConnection(options, liveGuard) {
           !Object.hasOwn(row.message, 'id'));
       }
       // A queue change may precede the reply to start or resume.
-      return sourceGuardSince({sequence: opened.since}, threadId, false, null, null, opened.record, goalReset);
+      return sourceGuardSince({sequence: opened.since}, threadId, {expectedOpen: opened.record, goalReset, receiving: true});
     }
     return guardTerminal(threadId, terminal, false);
   }
@@ -505,28 +517,26 @@ function ownedConnection(options, liveGuard) {
         if (p.item?.type === 'userMessage') sawInput = true;
       }
     }
-    const guard = recovering ? checkInput : completedTurnGuard(terminal);
+    const guard = recovering ? checkInput : sourceGuardSince(completedAnchor(terminal), threadId, {terminal, receiving: true});
     const summary = terminal.params.turn;
     const shown = (summary.items ?? []).map(receiverItemDigest);
     // A terminal summary can omit earlier items. The completion stream
     // covers the whole turn when it starts with the observed user input.
     // Compare items, never transport chunks or the entire terminal envelope.
+    // A source pause can prevent the first full read. Compare the two
+    // views already on this connection even when closing without history.
+    const coherent = (!sawInput || matchesReceiverItems(items, shown, summary.itemsView === 'full')) &&
+      (summary.status !== 'completed' || summary.error == null);
     function matchesHistory(turn) {
       if (turn?.id !== turnId || turn.status !== summary.status ||
           canonical(turn.error ?? null) !== canonical(summary.error ?? null) || !Array.isArray(turn.items)) return false;
       checkInput(turn);
       const actual = turn.items.map(receiverItemDigest);
-      function agrees(expected, full) {
-        if (full) return expected.length === actual.length && expected.every((v, i) => actual[i] === v);
-        let next = 0;
-        for (const value of actual) if (expected[next] === value) next++;
-        return next === expected.length;
-      }
-      return agrees(shown, summary.itemsView === 'full') && agrees(items, sawInput);
+      return matchesReceiverItems(actual, shown, summary.itemsView === 'full') && matchesReceiverItems(actual, items, sawInput);
     }
     return turn => {
       guard();
-      if (turn !== undefined && !matchesHistory(turn)) throw new Error('receiver items changed');
+      if (!coherent || (turn !== undefined && !matchesHistory(turn))) throw new Error('receiver items changed');
     };
   }
   // A direct owner decision starts at a real completed turn. The source must
@@ -544,13 +554,13 @@ function ownedConnection(options, liveGuard) {
   }
   function completedTurnGuard(terminal, watchBudget = false) {
     const anchor = completedAnchor(terminal);
-    return sourceGuardSince(anchor, terminal.params.threadId, watchBudget, terminal);
+    return sourceGuardSince(anchor, terminal.params.threadId, {watchBudget, terminal});
   }
   function proposalGuard(request) {
     const anchor = requestAnchor(request);
     const {threadId, turnId} = request?.params || {};
     if (!anchor || !text(threadId) || !text(turnId)) throw new Error('proposal anchor unavailable');
-    return sourceGuardSince(anchor, threadId, false, null, turnId);
+    return sourceGuardSince(anchor, threadId, {activeTurn: turnId});
   }
   function invalidatesSourceRpc(record, threadId, activeTurn) {
     const {message} = record;
@@ -558,7 +568,7 @@ function ownedConnection(options, liveGuard) {
       message.params?.threadId === threadId && Object.hasOwn(message, 'id') &&
       (!activeTurn || message.params.turnId != null && message.params.turnId !== activeTurn);
   }
-  function sourceGuardSince(anchor, threadId, watchBudget, terminal, activeTurn, expectedOpen, goalReset) {
+  function sourceGuardSince(anchor, threadId, {watchBudget, terminal, activeTurn, expectedOpen, goalReset, receiving}) {
     const model = threadModels.get(threadId);
     let cursor = anchor.sequence;
     return () => {
@@ -576,6 +586,8 @@ function ownedConnection(options, liveGuard) {
         if (record !== expectedOpen && invalidatesSourceRpc(record, threadId, activeTurn) ||
             message.params?.threadId === threadId &&
             (message.method === 'turn/started' || record !== goalReset && sourceBasisChanged(message) ||
+             // The retiring source can close on unsubscribe. Its receiver must remain open.
+             receiving && message.method === 'thread/closed' ||
              watchBudget && (message.method === 'thread/tokenUsage/updated' ||
                /^(item|rawResponseItem)\//.test(message.method)) ||
              message.method === 'turn/completed' && (!terminal || canonical(message.params) !== canonical(terminal.params)))) {
@@ -750,7 +762,7 @@ function ownedConnection(options, liveGuard) {
         !count(usage.modelContextWindow) || !usage.modelContextWindow || !count(usage.last?.totalTokens)) return null;
     const observedAtMs = echo.receivedAtMs, validUntilMs = observedAtMs + maxAgeMs, now = Date.now();
     if (!count(validUntilMs) || now < observedAtMs || now >= validUntilMs) return null;
-    const guard = sourceGuardSince(idle, threadId, true);
+    const guard = sourceGuardSince(idle, threadId, {watchBudget: true, receiving: true});
     guard();
     const conditions = {hostVersion, threadId, turnId: prior.turnId, model: binding.model};
     const observationId = createHash('sha256').update(canonical({connectionId, conditions,

@@ -34,7 +34,7 @@ Windows版本查询先尝试终止所属进程树，保存`terminationExitCode`�
 
 ## 让 Antigravity ACP 客户端在普通请求里保全并接续工作
 
-这条路径给已经接入 ACP 的客户端使用。桌面用户无需输入交接指令。随包的 `PreInvocation` 只作提醒，不能替客户端创建会话、控制写权或保证接班人独立存活。其他入口逐一核实。
+已获授权的 ACP 客户端把当前纯文字请求接入随包模块后，可以自行评估接续时机，无需用户发出交接指令。普通桌面要另核当前会话能否发起交接、读到实际答复并向同一接班人追加更正。随包的 `PreInvocation` 只作提醒，不能替客户端创建会话、控制写权或保证接班人独立存活。
 
 把现有的纯文字请求交给随包模块。客户端先在自己的授权存储中保存原话、工作顺序、协作分工、暂停和未决效果。原话太长、涉及未授权资料或文件操作时，保留原任务，别把这些材料送到另一端。
 
@@ -64,7 +64,9 @@ for (const call of watch.finish(result, handled)) {
 }
 ```
 
-返回值只含 `sessionId`、`requestId` 和 `toolCallId`。在同一任务内核回三者和[权限决定](https://agentclientprotocol.com/protocol/v1/tool-calls)后，才能加上“本次编辑请求已拒绝”。目标是否改变另查。比如工具甲失败后，答复只谈了工具乙。此时对话已有文字，甲的影响仍要单独查。没有结果项也可能是取消、终态未核清或缺少调用开头，不能据此判成功。不要把本地提示写成模型答复、补入会话或重发请求。
+返回值只含 `sessionId`、`requestId` 和 `toolCallId`。先把三者与当前任务和[本次权限决定](https://agentclientprotocol.com/protocol/v1/tool-calls)核对。返回 `selected` 时，在同一次申请的选项中核回 `optionId`。`reject_once` 只拒绝本次，`reject_always` 按该选项的适用范围处理。返回 `cancelled` 时没有选中拒绝项。工具报错的措辞可能相同。看不到决定时，只报告已核实的事实，例如“装箱单仍是 18 件。上次编辑失败，原因待核”。保留暂停和原件，别据此推断用户偏好。
+
+回读能确认现值。要判断操作发生过几次，还须查执行和目标记录。工具甲失败后，答复可能只谈工具乙。即使对话已有文字，仍要单独查甲。没有结果项也可能是取消、终态未核清或缺少调用开头，不能据此判成功。不要把本地提示写成模型答复、补入会话或重发请求。
 
 **收到下一条时先查什么？** 上一轮返回 `stay` 后，保留同一个 `prompt`。在同一条记录末尾追加一条原话，按需更新进度、`next` 和 `after`，递增版本。若原话在上一轮结束前已经追加，原样使用。此时仍保留上次的 `turnId` 和 `sourceRequest`。先核准更正，再由适配器决定交给谁。
 
@@ -130,7 +132,7 @@ const next = await prompt.next(
 | 原件和下一步 | `originals` 按顺序保存经授权的 `{id, text}`，分工、暂停和更正必须能从原件核回。在 `progress` 中说明已核结果、出处与未决操作。逐项对回原答和实际结果，只带获准分享的内容。单独改进度也须复核。不能凭进度文字扩权或断定操作已完成。`next` 和 `after` 各指定一项实际的纯文字工作。 |
 | 余量与接班路径 | `budget` 用同一单位记录下一段 `next`、可能新增输入 `anticipated`、保全余量 `reserve` 和依据 `sourceRef`。若调用端确有限制，另存实际执行的 `limit`，含 `sessionId`、`used`、`allowed`、`evidence`。`route` 记录 `authorityRef`、绝对 `cwd`、已核的 `version`、`mode`、`model`、不可接班的协作者编号 `excluded` 以及 `textOnly: true`。用户指定接班推理强度时，将确切值写入 `route.thoughtLevel`。未指定时不强制两端同档。每次发出前仍核会话、模式和模型。选项里的模型名可能指一组模型。分别以原来选定的选项和实际模型编号为准，核对时不要混用。活动回执已变时立即停下，不能等另一个窗口通知。 |
 | `io.compareAndSet(before, after, options)` | 用 `options.signal` 核对取消。原子核对整条旧记录，持锁提交前直接从本次原始参数读取 `options.sourceCurrent`，如有就调用它，返回假时拒写。接收会话建立后，即使原端没有绑定连接也要核对。复制参数可能遗漏此函数。持久化成功才返回 `true`。无主期间双方停写。外部写入也必须受相同版本与写者约束。 |
-| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。客户端可提供同步的 `readReceiverSession(receiverId)`，按 `session/new` 的格式返回当前会话，连接期间保持同一个函数。在出队、写权变更和原端退出前，持锁核实会话、模型、模式和指定的推理档位。建会话时的一份快照无法反映后来的变化。没有这个接口时由客户端自行核实。无法确认就停下。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
+| `io.connect({signal, onUnexpectedUpdate})` | 提供可独立存活的受控 ACP 连接，沿用相同请求接口。拒绝越权工具和权限请求。确认原件的接收范围，核实原端退出后连接仍可用。交出原件前，若已指定档位，须在 `session/new.configOptions` 中找到唯一 `category: "thought_level"`，核对 `currentValue`。缺失或不符就停下，不自动调档。客户端可提供同步的 `readReceiverSession(receiverId)`，按 `session/new` 的格式返回当前会话，连接期间保持同一个函数。在出队、写权变更和原端退出前，持锁核实会话、模型、模式和指定的推理档位。建会话时的一份快照无法反映后来的变化。没有这个接口时由客户端在同一把锁内核对实时状态。重读旧快照和没收到通知都不能证明配置未变。无法确认就保持暂停，说明未交接的原因。转交配置变化，把没有对应请求的迟到通知交给 `onUnexpectedUpdate`。 |
 | `io.reviewCorrection({signal, claimed, before, record, previousEstimate, pendingRequest})` | 原件追加或进度正文变化时，由本端先核工作是否暂停、是否仍可交接、新材料是否允许发给该接班人。可在原端处理且准许转交时返回 `decision: 'allow'`、`paused: false`、`evidence`，以及原记录的 `previousRevision`、现记录的 `revision`、`taskId`、`sourceId`、`turnId`、`route` 里的 `authorityRef` 和当前 `transferId`、`receiverId`（尚未分配时两者都为 `null`）。仅允许原端处理时，在交接开始前返回 `decision: 'source-only'` 和相同的其余字段。两种决定都要附上 `inputEstimate`。缺少复核能力时保留原件待核。 |
 | `io.review({signal, stage, text, record, readback})` | 分别核对只读理解、首次结果、原端释放后下一项结果。每次核实后返回 `decision: 'allow'`、`stage`、`evidence`、该次实答的 `answer` 摘要与下列六项标识。只读核对另需逐项结果。复核时发生更正须重新核对。 |
 | `io.release({sourceId, receiverId, signal, record, connectionId, sourceCurrent})` | 验明任务、接班人、剩余工作、旧端已停写和独立存活条件。持锁停机前调用原始参数上的 `sourceCurrent()`，核实接班会话仍有效。若绑定了 `origin`，初连和重连都须另核 `connectionId` 仍相符。核实该端确已退出后，回传 `stopped: true`、`evidence`、下列六项标识及这次退出的连接编号（若有）。 |
@@ -155,7 +157,9 @@ const next = await prompt.next(
 
 `io.reviewCorrection` 选择 `allow` 或 `source-only` 时都要返回 `inputEstimate: {tokens, remainingTokens, sourceRef}`。`claimed` 保留发送前的登记，`before` 是上次版本，`previousEstimate` 为前次估算，首次是 `null`。客户端按当前版本评估从原请求起累计增加的输入和工作量，另列还会收到的内容，附估计依据。两项都用与窗口相同的词元单位。只改进度且不增加预算时，前项可以为零。追加原话时累计量须比上次大，不能只填本次增量。撤回与改序也会增加需读的输入。实际待做的工作则按生效要求重算。原计划需留出核对和转交开销。总需求取 `next + max(anticipated, tokens + remainingTokens) + reserve`。原预测保留，已计入的材料不再列到后续输入。不可用传输字节数代替词元。无法定界时保留本端记录，缩短工作段或取得可靠依据后复核。
 
-`cancellationObserved` 表示接到取消信号。取消后立即停止业务请求。在原期限内，若记录仍与刚才尝试提交的版本完全相符，可在同一授权记录中原子标明 `recheck` 并读回。保留实际写者、丢失的回执和更新的暂停。标记失败或超时，先核实际效果。调用已经结束后到达的通知由客户端继续处理，停止依赖旧判断的工作。
+**只看到 `opening` 时。** 接班会话可能已创建，`session/new` 的回执却丢了。双方继续停写。保留本次交接编号和连接记录，由客户端把迟到回执或资源与原请求逐一核对。没有唯一对应关系就不猜、不重建、不误删。迟到的回执不能自行授权接班。`io.release` 只管原端退出，不能用来清理接班会话。
+
+**暂停时有多个原因。** `cancellationObserved` 表示接到取消信号，接到后立即停止业务请求。在原期限内，若记录仍与刚才尝试提交的版本完全相符，可在同一授权记录中原子标明 `recheck` 并读回。若核查本身又失败，`hold` 里的 `initialReason` 保留初次原因，`reason` 表示后一次错误。遇到 `dispatch-conflict` 或 `outcome-unknown`，先查实际派发和影响。保留实际写者和更新的暂停。调用结束后的通知仍由客户端接收，依赖旧判断的工作仍要暂停。
 
 `stay` 保留原端责任。收到待复核的许可时，即使原端已触限也会返回这个状态。按接法用 `prompt.next` 或 `observer.next` 核对待发输入，再判断能否继续。`continued` 只表示同一接班人通过了两次结果核验。`hold` 时保留最新记录、已发生效果和原端恢复途径，查清谁还在写。接班后出现异常，禁止把写权自动退回或重放请求。调用方负责限制每次调用、取消、释放会话并复查实际资源。审查结果应来自独立证据。交接既不授予新权限，也不允许归档。
 
@@ -717,7 +721,9 @@ Codex 有一种[首轮开场](../research/evaluations/accord-toggle-v1.md#initia
 
 原端已核完材料，但在切换写入权限时叫停，先核对 `inspect` 返回的 `targetReconciliationBasis`。在旧进程正常退出、新进程尚未启动的间隙，要有 `intake-closed` 记录，且连接、退出凭据和最后一次只读回执都得对上。替代进程已接通时，另查两个不同连接及各自正常退出的凭据。恢复请求如已收到答复，核对请求、目标和实际策略。启动或恢复的结果仍不明时，不能重发或结案。确认没有业务续作后，还要独立核查效果、暂停和现行授权，按[持有原写权时的对账方法](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#stopped-policy-review)处理。这一步不把写权交给接班人。
 
-**接班会话有了新动静。** 关闭输入后仍要读完宿主输出，分别查退出状态和 `receiverCheck`。如果回合中断，从原连接上这次发出的请求查到输出结束。`unchanged` 只能说明这段观察没有发现变化。回执丢失时，写入结果仍要核实。队列有变化时，先看宿主实际送达了什么。空页、两次相同的历史和新连接接通都不能说明断线期间无人更正。只暂停受影响的操作，查已写入的结果和当前写者，其他工作继续。还有影响决定的缺口时，只问缺的那一点。
+**原端暂停时，回执可能已经到了。** 先查原连接上的 `turn/start` 和同一回合的完成通知。启动时还在执行，后来完成，两个结果可以相容。启动已报失败却又报成功，或需要人答复的请求还在等，就保留待查。只读收件和补交即使赶在暂停前完成，也不改变暂停决定。接班人已能写入时，还要查 `stoppedTurn` 和 `pendingEffect`，分别说明接到了什么、哪些影响尚未核实。
+
+**接班会话有了新动静。** 关闭输入后仍要读完宿主输出，分别查退出状态和 `receiverCheck`。`unchanged` 只说明这段观察没有发现变化。核对新旧记录中的消息编号、原文、答复和工具结果。同一编号下答复已经变过，即使新读的两份记录一致，也不能据此放行。空页和新连接都不能说明断线期间无人更正。只暂停受影响的操作，查已写入的结果和当前写者，其他工作继续。还有影响决定的缺口时，只问缺的那一点。
 
 对账读取期间收到变化或无法核实完整通知时，查看 `receiverInterruption`，按 `priorRecordSha256` 找上次记录。重新 `inspect`，用新的 `targetReconciliationBasis` 复核。记录中有此中断、接班会话变动导致的暂停，或已记录的接收检查未通过时，在 `effectSourceRef` 指向的同一份效果清单中填写 `receiverChangeSourceRef`。它指向本次核实变化的依据，须独立读原件，不能凭填了引用就认定事实。再核两次读取之间及关闭时的通知，仍有变化就保留待查状态。
 

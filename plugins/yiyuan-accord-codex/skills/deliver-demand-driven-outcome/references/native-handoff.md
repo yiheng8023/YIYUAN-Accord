@@ -261,7 +261,9 @@ current MCP identity or write ownership.
    the write transition or final settlement. Check for work already done.
    If a turn stops mid-flight, follow its original request through the
    end of the stream. An unchanged interval does not settle a missing
-   acknowledgment. Verify any work already done and the current writer.
+   acknowledgment. A pending owner request on that connection also needs
+   review. Never answer it by inferring a choice from a later status.
+   Verify any work already done and the current writer.
    Completion requires the recorder to return the same
    completed transfer and the final scope writer. If settlement might have
    applied before the response was lost, reread the recorder and actual effects
@@ -338,6 +340,14 @@ current basis. Transferred writers, unknown turn dispatch, forced/unverified clo
 and stale review or lease remain held; no prior request is replayed.
 
 After target input, use the separate `reconcile-target` effect-review branch.
+If the source paused as a reply arrived, check the original connection first.
+A start acknowledgment only identifies the turn. A buffered, unique terminal
+with no pending owner request may still document a read-only intake or supplement.
+Keep a writer's stopped turn and its unreviewed effects separate. Compare
+observed items with the target read before effect review. Two identical new
+reads can both disagree with the reply received before the interruption.
+Do not resume the turn or replay the request to find out what happened.
+
 With the source writer retained, every completed read-only intake turn and
 supplement must match the recorded target and connection, and the peer must
 have closed naturally. This source-retained branch requires a verified effect
@@ -704,6 +714,9 @@ connection delivers solicited history to its caller without replaying it
 as live activity or displacing the events needed for review. The same
 deadline and frame limits apply.
 
+The start receipt may omit status or still report `inProgress`. A reported
+failure on start conflicts with a later success, even on a recovered connection.
+Check the thread, turn and explicit status before relying on completion.
 For both managed and external receivers, compare the completion events
 and terminal notification with the first full history. Match every item
 in a full notification and the listed items in order in a summary.
@@ -748,7 +761,9 @@ With `sourceForecast`, the next offer is checked against the adopted target's
 last completed turn, including its continuation when present. Keep that
 connection's journal available. Check the receiver's model and current
 instructions, account for tool changes and price the actual offered input
-before sending. A pause, stale sample or model change blocks that dispatch.
+before sending. Check for changes through the entire handoff, including
+between estimating the budget and sending the next input. A closed receiver
+cannot take new work. A pause, stale sample or model change blocks that dispatch.
 Adoption keeps the target's native settings; it does not restore the former
 source's model, approval policy or sandbox implicitly. Bind any authorized next
 turn settings through `run.turn` and verify the effective environment as needed.

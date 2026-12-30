@@ -284,33 +284,27 @@ _RECEIVER_PHASES = (
 
 
 def _codex_handoff_records(node):
-    """Follow the session completion and its released record, never prior leases or history."""
+    """Carry the wrapper's claim into its own snapshot, never previous leases or history."""
     status = node.get("status")
-    if status in _RECONCILED + _FINALIZED:
-        yield node.get("lease")
-        if status in _FINALIZED and isinstance(settle := node.get("settle"), dict):
-            yield settle
-            yield settle.get("lease")
+    adopted = status in ("adopted", "restored") and node.get("transferId")
+    if status not in _RECEIVER_STATUSES and not adopted:
         return
-    if status in ("adopted", "restored") and node.get("transferId"):
-        yield node.get("scope")
-        if isinstance(settle := node.get("settle"), dict):
-            yield settle.get("scope")
-        return
-    if status == "transferred" and isinstance(node.get("handoff"), dict):
-        handoff = node["handoff"]
-        yield handoff
-        if isinstance(record := node.get("record"), dict):
-            yield record.get("state")
-            yield record.get("lease")
-    elif status == "handed-off":
-        handoff = node
-    else:
-        return
-    yield handoff.get("lease")
-    if isinstance(record := handoff.get("releasedRecord"), dict):
-        yield record.get("state")
-        yield record.get("lease")
+    wrappers = [node]
+    if status == "transferred" and isinstance(handoff := node.get("handoff"), dict):
+        yield handoff, "handed-off"
+        wrappers.append(handoff)
+    if (adopted or status in _FINALIZED) and isinstance(settle := node.get("settle"), dict):
+        yield settle, "target"
+        wrappers.append(settle)
+    phase = "continuation-reconciled" if status in _RECONCILED else "source-subscription-released"
+    for wrapper in wrappers:
+        yield wrapper.get("lease"), "target"
+        if adopted:
+            yield wrapper.get("scope"), "target"
+        for field in ("record", "releasedRecord"):
+            if isinstance(record := wrapper.get(field), dict):
+                yield record.get("state"), phase
+                yield record.get("lease"), "target"
 
 
 def _external_intake(result):
@@ -325,7 +319,52 @@ def _external_intake(result):
     return {}
 
 
-def _codex_handoff_roles(result, handoff):
+def _turn_items_agree(fields):
+    """Full receipts agree exactly. A summary may omit items, never reorder them."""
+    if "completedItems" not in fields or "terminalItems" not in fields:
+        return True
+    actual, shown = fields["completedItems"], fields["terminalItems"]
+    if fields.get("itemsView") == "full":
+        return actual == shown
+    remaining = iter(actual)
+    return all(item in remaining for item in shown)
+
+
+def _bind_turn_evidence(turn, events, bound, after):
+    # Earlier observations can lack text, item digests, or the view kind.
+    # Compare only disclosed evidence. Do not copy the reply into the index.
+    fields = {}
+    if "output" in turn:
+        output = turn["output"]
+        if not isinstance(output, str) or not after and not re.search(r"[^\s\ufeff]", output):
+            return False
+        raw = output.encode("utf-8")
+        if len(raw) > 1024 * 1024:
+            return False
+        fields["replySha256"] = sha256(raw).hexdigest()
+    if "itemsView" in turn:
+        if not isinstance(turn["itemsView"], str):
+            return False
+        fields["itemsView"] = turn["itemsView"]
+    if "terminalItems" in turn:
+        if not isinstance(turn["terminalItems"], list):
+            return False
+        fields["terminalItems"] = turn["terminalItems"]
+    digests = [event["itemSha256"] for event in events if "itemSha256" in event]
+    if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+               for group in (digests, fields.get("terminalItems", [])) for value in group):
+        return False
+    # As on the connection, a stream starting with the observed input
+    # covers the whole turn. Chunks and partial legacy streams do not.
+    users = sum(e.get("itemType") == "userMessage" for e in events)
+    if users > 1:
+        return False
+    if users == 1 and len(digests) == len(events):
+        fields["completedItems"] = digests
+    return _merge_executor_fields(bound, fields) and _turn_items_agree(bound)
+
+
+def _codex_handoff_roles(result, handoff, nested):
     """Bind explicit ownership on native receipts, leaving earlier leases alone."""
     def identify(obj, key, role, field="threadId"):
         if not isinstance(obj, dict):
@@ -339,6 +378,19 @@ def _codex_handoff_roles(result, handoff):
     def turn_matches(receipt, purpose):
         return (identify(receipt, "threadId", "executor")
                 and identify(receipt, "turnId", "turns", purpose))
+
+    def input_matches(receipt, purpose):
+        # A supplement's original prose and its dispatched native input have
+        # different digests. Only compare receipts for the latter.
+        if not turn_matches(receipt, purpose):
+            return False
+        fields = {k: receipt[k] for k in ("itemId", "inputSha256") if k in receipt}
+        if not fields:
+            return True
+        return (("itemId" not in fields or _execution_id(fields["itemId"]))
+                and ("inputSha256" not in fields or isinstance(fields["inputSha256"], str)
+                     and re.fullmatch(r"[0-9a-f]{64}", fields["inputSha256"]))
+                and _merge_executor_fields(handoff.setdefault("inputs", {}).setdefault(purpose, {}), fields))
 
     def request_matches(request, method, role):
         return (isinstance(request, dict) and request.get("method", method) == method
@@ -354,11 +406,14 @@ def _codex_handoff_roles(result, handoff):
 
     def observed_turn(turn, purpose):
         after = purpose == "after"
-        return (turn_matches(turn, purpose)
+        return (input_matches(turn, purpose)
                 and turn.get("terminal", "completed") == "completed"
                 and turn.get("observedAfterRelease", after) is after
-                and isinstance(turn.get("events", []), list)
-                and all(turn_matches(event, purpose) for event in turn.get("events", [])))
+                and isinstance(events := turn.get("events", []), list)
+                and all(turn_matches(event, purpose) and event.get("method", "item/completed") == "item/completed"
+                        and (event.get("itemType") != "userMessage" or input_matches(event, purpose))
+                        for event in events)
+                and _bind_turn_evidence(turn, events, handoff.setdefault("inputs", {}).setdefault(purpose, {}), after))
 
     def intake_series(rows, *, ids=False, terminal=False, final=True):
         if not isinstance(rows, list):
@@ -373,14 +428,60 @@ def _codex_handoff_roles(result, handoff):
                 or identify(handoff.get("turns", {}), ("intake", len(rows)), "turns", "intake"))
 
     status, phase = result.get("status"), result.get("phase")
+    # A separately retained intermediate snapshot can precede a successful
+    # handoff. An embedded completion record cannot still await its effect.
+    if nested == "handed-off":
+        if result.get("status", nested) != nested:
+            return False
+        status = nested
+    if nested in _RECEIVER_PHASES:
+        if result.get("phase", nested) != nested:
+            return False
+        phase = nested
+    # The native recorder adds the release receipt in the same write as
+    # its terminal phase. Earlier snapshots can coexist, but cannot own it.
+    release = result.get("subscriptionRelease")
+    if (isinstance(release, dict) and release.get("observed") is True
+            or result.get("sourceSubscriptionReleased") is True):
+        if status in _RECONCILED or phase is not None and phase != "source-subscription-released":
+            return False
     target = result.get("target", {})
-    if status in _RECONCILED and not identify(result, "continuationTurnId", "turns", "first"):
-        return False
+    if status in _RECEIVER_STATUSES or phase in ("source-subscription-released", "continuation-reconciled"):
+        if result.get("sourceWritable", False) is not False or result.get("pendingEffect") is not None:
+            return False
+        if status == "transferred" and not identify(result, "turnId", "source", "turnId"):
+            return False
+        source = result.get("source")
+        if (isinstance(source, dict) and source.get("turnId") is not None
+                and not identify(source, "turnId", "source", "turnId")):
+            return False
+        # Session snapshots can still carry a previous continue-source
+        # decision when the next turn proposed its own transfer.
+        owner = result.get("ownerDecision", {})
+        if (not isinstance(owner, dict) or not identify(owner, "sourceThreadId", "source")
+                or owner.get("origin", "connection-owner") != "connection-owner"):
+            return False
+        previous = (status == "transferred" and owner.get("decision") == "continue-source"
+                    and "lastTurnId" in result and owner.get("turnId") != result["lastTurnId"])
+        if not previous and (owner.get("decision", "handoff") != "handoff"
+                             or not identify(owner, "turnId", "source", "turnId")):
+            return False
+    if status in _RECONCILED or phase == "continuation-reconciled":
+        if (not identify(result, "continuationTurnId", "turns", "first")
+                or result.get("sourceSubscriptionReleased", False) is not False
+                or result.get("sourceReleaseAllowed", False) is not False
+                or result.get("continuationAllowed", False) is not False):
+            return False
+    if status in ("transferred", "handed-off") + _FINALIZED or phase == "source-subscription-released":
+        if (result.get("sourceSubscriptionReleased", True) is not True
+                or not isinstance(target, dict) or target.get("ownedWriter", True) is not True):
+            return False
+        for key in ("source", "sourceRecovery"):
+            source = result.get(key)
+            if isinstance(source, dict) and source.get("subscriptionReleased", True) is not True:
+                return False
     if status in ("transferred", "handed-off"):
-        if (result.get("sourceWritable", False) is not False
-                or result.get("sourceSubscriptionReleased", True) is not True
-                or not isinstance(target, dict) or target.get("ownedWriter", True) is not True
-                or not intake_series(target.get("intakeTurnIds", []), ids=True)
+        if (not intake_series(target.get("intakeTurnIds", []), ids=True)
                 or not identify(target, "intakeTurnId", "turns", "intake")
                 or not identify(target, "continuationTurnId", "turns", "first")):
             return False
@@ -392,10 +493,6 @@ def _codex_handoff_roles(result, handoff):
                     or not terminal_matches(evidence.get("continuationTerminal", {}), "first")
                     or not isinstance(unsubscribe := evidence.get("unsubscribe", {}), dict)
                     or unsubscribe.get("status", "unsubscribed") != "unsubscribed"):
-                return False
-        for key in ("source", "sourceRecovery"):
-            source = result.get(key)
-            if isinstance(source, dict) and source.get("subscriptionReleased", True) is not True:
                 return False
     reading = phase in ("starting-intake", "intake-started", "checking-acceptance", "context-requested")
     if reading or phase == "target-accepted" or phase in _RECEIVER_PHASES:
@@ -434,17 +531,18 @@ def _codex_handoff_roles(result, handoff):
                     or not terminal_matches(attempt.get("continuationTerminal", {}), "first")
                     or not request_matches(attempt.get("request", {}), "thread/unsubscribe", "source")):
                 return False
+    if phase in ("source-subscription-released", "continuation-reconciled") or status in _RECONCILED + _FINALIZED:
+        observed = result.get("observedLease", {})
+        if (not identify(observed, "writerThreadId", "executor")
+                or not identify(observed, "transferId", None, "transferId")):
+            return False
     if phase == "source-subscription-released" or status in _FINALIZED:
         released = result.get("subscriptionRelease", {})
-        observed = result.get("observedLease", {})
-        if (result.get("sourceSubscriptionReleased", True) is not True
-                or not identify(result.get("releaseIntent", {}), "threadId", "source")
+        if (not identify(result.get("releaseIntent", {}), "threadId", "source")
                 or not identify(released, "threadId", "source") or released.get("observed", True) is not True
                 or released.get("kind") == "native-unsubscribe" and released.get(
                     "nativeStatus", "unsubscribed") not in ("unsubscribed", "notLoaded", "notSubscribed")
-                or not identify(observed, "writerThreadId", "executor")
-                or not identify(observed, "transferId", None, "transferId")
-                or result.get("pendingEffect") is not None):
+                or not identify(released.get("originalReleaseIntent", {}), "threadId", "source")):
             return False
     intake = _external_intake(result)
     if not observed_turn(intake, "intake"):
@@ -453,7 +551,7 @@ def _codex_handoff_roles(result, handoff):
     if (not identify(cold, "transferId", None, "transferId")
             or not identify(cold.get("source", {}), "threadId", "source")
             or not identify(cold.get("target", {}), "threadId", "executor")
-            or not turn_matches(cold.get("receipt", {}), "intake")):
+            or not input_matches(cold.get("receipt", {}), "intake")):
         return False
     if result.get("kind") == "external-source-handoff/v1":
         release = result.get("release")
@@ -461,6 +559,18 @@ def _codex_handoff_roles(result, handoff):
             return False
         if phase == "completed" and result.get("settled", True) is not True:
             return False
+        if phase in ("completed", "external-completed") and "lastNativeReceipt" in result:
+            # On this route the last native write starts the post-release turn.
+            # A successful review cannot override an explicit failure on start.
+            last = result["lastNativeReceipt"]
+            if (not isinstance(last, dict) or last.get("method", "turn/start") != "turn/start"
+                    or not request_matches(last.get("request", {}), "turn/start", "executor")
+                    or not identify(reply := last.get("response", {}), "threadId", "executor")
+                    or not identify(started := reply.get("turn", {}), "threadId", "executor")
+                    or not identify(started, "id", "turns", "after")
+                    or started.get("status", "inProgress") not in ("inProgress", "completed")
+                    or started.get("error") is not None):
+                return False
         supplements = result.get("intakeSupplements", [])
         if not isinstance(supplements, list):
             return False
@@ -472,8 +582,8 @@ def _codex_handoff_roles(result, handoff):
             binding = extra.get("supplementBinding", {})
             if (not isinstance(binding, dict) or type(binding.get("sequence", sequence)) is not int
                     or binding.get("sequence", sequence) != sequence
-                    or not turn_matches(binding.get("previousReceipt", {}), previous)
-                    or not turn_matches(binding.get("receipt", {}), purpose)):
+                    or not input_matches(binding.get("previousReceipt", {}), previous)
+                    or not input_matches(binding.get("receipt", {}), purpose)):
                 return False
             previous = purpose
         # A snapshot while checking can still acquire another supplement.
@@ -493,10 +603,10 @@ def _codex_handoff_roles(result, handoff):
             # identify the same receiver, but different native turns.
             envelope = turn.get("intakeContinuation", {})
             if (not isinstance(envelope, dict)
-                    or after and not turn_matches(turn.get("receipt", {}), purpose)
-                    or not turn_matches(envelope.get("receipt", {}), purpose)
-                    or not turn_matches(envelope.get("intakeReceipt", {}), "intake")
-                    or not turn_matches(envelope.get("latestSupplementReceipt", {}), "supplement")):
+                    or after and not input_matches(turn.get("receipt", {}), purpose)
+                    or not input_matches(envelope.get("receipt", {}), purpose)
+                    or not input_matches(envelope.get("intakeReceipt", {}), "intake")
+                    or not input_matches(envelope.get("latestSupplementReceipt", {}), "supplement")):
                 return False
             assignment = envelope.get("writerAssignment", {})
             if (not identify(assignment, "threadId", "executor")
@@ -542,9 +652,10 @@ def _transfer_bindings(participants, host):
                     valid = False
         for outer in (node, record):
             if outer:
-                bindings.append((outer, False))
+                bindings.append((outer, None))
                 if host == "codex":
-                    bindings.extend((item, True) for item in _codex_handoff_records(outer) if isinstance(item, dict))
+                    bindings.extend((item, kind) for item, kind in _codex_handoff_records(outer)
+                                    if isinstance(item, dict))
     for binding, _ in bindings:
         for key in ("transferId", "dispatchId"):
             if not bind(participants, key, binding.get(key)):
@@ -555,7 +666,7 @@ def _transfer_bindings(participants, host):
                 valid = False
     if not valid:
         return False
-    for binding, completed in bindings:
+    for binding, nested in bindings:
         # Codex adoption and restoration report the *new* controller's
         # sourceThreadId. The completed transfer still names the old writer.
         adopted = (host == "codex" and binding.get("transferId")
@@ -568,7 +679,7 @@ def _transfer_bindings(participants, host):
             if field in binding and not bind(participants.setdefault(name, {}), "threadId", binding[field]):
                 return False
         if host == "codex" and (participants.get("transferId") or participants.get("dispatchId")):
-            if not _codex_handoff_roles(binding, participants):
+            if not _codex_handoff_roles(binding, participants, nested):
                 return False
             for field, name in (("source", "source"), ("target", "executor")):
                 endpoint = binding.get(field)
@@ -577,7 +688,7 @@ def _transfer_bindings(participants, host):
                     return False
             # A source writer before transfer is normal. The completion, released
             # state, lease and adopted scope all refer to the successor instead.
-            released = (completed or adopted or binding.get("status") in _RECEIVER_STATUSES
+            released = (nested is not None or adopted or binding.get("status") in _RECEIVER_STATUSES
                         or binding.get("kind") == "external-source-handoff/v1" and binding.get("phase") in (
                             "completed", "closing-native", "first-continuation-running",
                             "first-continuation-complete", "post-release-running", "post-release-complete")
@@ -603,8 +714,10 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
     """Compare only known identities. A shared entry or PID does not identify a writer."""
     roles = {name: {k: value for k, value in participants.get(name, {}).items() if k in ("actor", "threadId")}
              for name in ("source", "executor")}
-    # Carry native turn identities across separate observations of the same
-    # transfer. Reusing one turn cannot show fresh work after release.
+    # The source and receiver have separate native turn namespaces.
+    if "turnId" in participants.get("source", {}):
+        roles["source"]["turnId"] = participants["source"]["turnId"]
+    # Reusing one receiver turn cannot show fresh work after release.
     turns = roles["turns"] = participants.get("turns", {})
     # The final managed intake and latest external supplement each have a
     # singular reference. Only that reference may repeat the last numbered ID.
@@ -617,6 +730,17 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
              and all(_execution_id(value) for role in roles.values() for value in role.values())
              and len(set(distinct.values())) == len(distinct)
              and (not independent or all(roles["executor"].get(k) != v for k, v in roles["source"].items())))
+    # Join partial input receipts by purpose across observations, then
+    # compare a numbered supplement with its singular continuation alias.
+    inputs = roles["inputs"] = participants.get("inputs", {})
+    by_turn = {}
+    for purpose, fields in inputs.items():
+        if not _turn_items_agree(fields):
+            valid = False
+        if purpose in turns:
+            combined = by_turn.setdefault(turns[purpose], {})
+            if not _merge_executor_fields(combined, fields) or not _turn_items_agree(combined):
+                valid = False
     transfer, dispatch = participants.get("transferId"), participants.get("dispatchId")
     if receipts is not None and (transfer or dispatch):
         receipts.append((transfer, dispatch, roles if valid else None, independent))

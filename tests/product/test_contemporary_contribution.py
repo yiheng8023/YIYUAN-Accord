@@ -828,6 +828,13 @@ class ContemporaryContributionTests(unittest.TestCase):
         plain = dict(state, firstContinuation=dict(turn('first'), intakeContinuation=envelope),
                      postReleaseTurn=dict(turn('post'), receipt=turn('post')))
         self.assertFalse(conflicts(cx, cold, intake, plain))
+        # An older snapshot lacks output. Two explicit replies for the
+        # same transfer and turn must agree, even across separate records.
+        reply = dict(state, firstContinuation=dict(turn('first'), output='Hold delivery.'))
+        changed = dict(state, firstContinuation=dict(turn('first'), output='Send now.'))
+        self.assertFalse(conflicts(cx, plain, reply, copy.deepcopy(reply)))
+        self.assertEqual(conflicts(cx, reply, changed), {0, 1})
+        self.assertFalse(conflicts(cx, reply, dict(changed, transferId='U')))
         self.assertEqual(conflicts(cx, dict(cold, receipt=turn('first')), plain), {0, 1})
         self.assertEqual(conflicts(cx, dict(intake, threadId='one'), plain), {0, 1})
         self.assertFalse(conflicts(cx, dict(cold, transferId='U', receipt=turn('first')), plain))
@@ -842,6 +849,16 @@ class ContemporaryContributionTests(unittest.TestCase):
                        postReleaseTurn=dict(plain['postReleaseTurn'],
                                             intakeContinuation=dict(latest, receipt=turn('post'))))
         self.assertFalse(conflicts(cx, prefix, revised))
+        # Only the last numbered input and the latest receipt refer to
+        # the same native input, even if their observations arrive apart.
+        numbered = copy.deepcopy(prefix)
+        numbered['intakeSupplements'][0]['supplementBinding']['receipt'].update(itemId='old', inputSha256='a' * 64)
+        continuation = dict(state, firstContinuation=dict(turn('first'), intakeContinuation={
+            'latestSupplementReceipt': dict(turn('a'), itemId='other', inputSha256='a' * 64)}))
+        self.assertEqual(conflicts(cx, continuation, numbered), {0, 1})
+        self.assertEqual(conflicts(cx, numbered, continuation), {0, 1})
+        self.assertFalse(conflicts(cx, numbered, dict(continuation, transferId='U')))
+        self.assertFalse(conflicts(cx, numbered, revised))
         self.assertFalse(conflicts(cx, revised, prefix))
         self.assertEqual(conflicts(cx, prefix, dict(revised, intakeSupplements=extras[:1])), {0, 1})
         repeated = copy.deepcopy(revised)
@@ -858,6 +875,26 @@ class ContemporaryContributionTests(unittest.TestCase):
                        intakeTurns=[turn('a'), turn('b')])
         done = {'status': 'handed-off', 'transferId': 'T', 'target': {
             'threadId': 'two', 'intakeTurnId': 'b', 'intakeTurnIds': ['a', 'b'], 'continuationTurnId': 'first'}}
+        held = {'phase': 'release-held', 'transferId': 'T', 'writerThreadId': 'two',
+                'pendingEffect': {'method': 'thread/unsubscribe', 'params': {'threadId': 'one'}},
+                'failure': {'code': 'SOURCE_RELEASE_UNVERIFIED'}}
+        self.assertFalse(conflicts(cx, earlier, running, held, done))
+        for flag in ({'subscriptionRelease': {'threadId': 'one', 'observed': True}},
+                     {'sourceSubscriptionReleased': True}):
+            self.assertFalse(conflicts(cx, earlier, held, {**done, **flag}))
+            self.assertEqual(conflicts(cx, {**held, **flag}, done), {0, 1})
+        old = {'state': {'writerThreadId': 'two'}, 'lease': {'writerThreadId': 'two'}}
+        for status in ('transferred', 'handed-off', 'finalized', 'already-finalized', 'adopted', 'restored'):
+            key = 'releasedRecord' if status == 'handed-off' else 'record'
+            wrapper = {'status': status, 'transferId': 'T', key: old}
+            with self.subTest(status=status):
+                self.assertFalse(conflicts(cx, wrapper, done))
+                for snapshot in (held, {'phase': 'release-observed'}, {'pendingEffect': held['pendingEffect']}):
+                    self.assertEqual(conflicts(cx, {**wrapper, key: {'state': snapshot}}, done), {0, 1})
+                self.assertEqual(conflicts(cx, {**wrapper, key: {'lease': {'writerThreadId': 'one'}}}, done), {0, 1})
+        prior = {'decision': 'continue-source', 'sourceThreadId': 'one', 'turnId': 'earlier'}
+        session = {'status': 'transferred', 'handoff': done, 'lastTurnId': 'proposed', 'ownerDecision': prior}
+        self.assertFalse(conflicts(cx, session, done))
         self.assertFalse(conflicts(cx, earlier, running, done))
         self.assertFalse(conflicts(cx, done, running, earlier))
         self.assertFalse(conflicts(cx, dict(earlier, transferId='U'), done))
@@ -866,6 +903,11 @@ class ContemporaryContributionTests(unittest.TestCase):
                      'continuationTurnId': 'first', 'writer': 'target', 'lease': {'writerThreadId': 'two'}}
         link = {'transferId': 'T', 'dispatchId': 'D'}
         self.assertFalse(conflicts(cx, done, recovered, link))
+        reconciled = {'state': {'phase': 'continuation-reconciled', 'continuationTurn': None,
+                                'reconciliation': {'turn': turn('first')}, 'pendingEffect': None}}
+        self.assertFalse(conflicts(cx, done, dict(recovered, record=reconciled), link))
+        self.assertEqual(conflicts(cx, done, dict(recovered, record={'state': held}), link), {0, 1, 2})
+        self.assertEqual(conflicts(cx, done, dict(recovered, sourceReleaseAllowed=True), link), {0, 1, 2})
         self.assertEqual(conflicts(cx, done, dict(recovered, continuationTurnId='b'), link), {0, 1, 2})
         self.assertEqual(conflicts(cx, dict(recovered, lease={'writerThreadId': 'one'}), link, done), {0, 1, 2})
 
@@ -984,11 +1026,14 @@ class ContemporaryContributionTests(unittest.TestCase):
 
     @fixtures.with_fixture_history
     def test_completed_external_turns_belong_to_the_new_writer(self):
+        def received(which):
+            return {'threadId': 'two', 'turnId': which, 'itemId': 'input-' + which, 'inputSha256': digest(which)}
+
         def turn(which, after):
-            receipt = {'threadId': 'two', 'turnId': which}
+            receipt = received(which)
             event = {**receipt, 'method': 'item/completed', 'itemType': 'userMessage'}
-            continuation = {'intakeReceipt': {'threadId': 'two', 'turnId': 'intake'},
-                            'latestSupplementReceipt': {'threadId': 'two', 'turnId': 'supplement'},
+            continuation = {'intakeReceipt': received('intake'),
+                            'latestSupplementReceipt': received('supplement'),
                             'receipt': dict(receipt)}
             if not after:
                 continuation['writerAssignment'] = {'kind': 'external-target-writer-assignment/v1',
@@ -1005,7 +1050,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         # envelopes. The source call has its own turn outside the receiver.
         intake = record['intake'] = turn('intake', False)
         del intake['intakeContinuation']
-        previous = {'threadId': 'two', 'turnId': 'intake'}
+        previous = received('intake')
         intake['coldBinding'] = {'kind': 'external-target-cold-intake/v1', 'transferId': 'T',
                                  'source': {'threadId': 'one', 'turnId': 'source-call'},
                                  'target': {'threadId': 'two'}, 'receipt': previous}
@@ -1013,12 +1058,47 @@ class ContemporaryContributionTests(unittest.TestCase):
         for sequence, name in enumerate(('extra', 'supplement'), 1):
             supplement = turn(name, False)
             del supplement['intakeContinuation']
-            receipt = {'threadId': 'two', 'turnId': name}
+            receipt = received(name)
             supplement['supplementBinding'] = {'sequence': sequence, 'previousReceipt': dict(previous),
-                                               'receipt': receipt}
+                                               'inputSha256': digest('original-' + name), 'receipt': receipt}
             record['intakeSupplements'].append(supplement)
             previous = receipt
+        # A summary can omit the input. The first continuation has a
+        # full terminal, while post-release work can deliver a file silently.
+        for row, view in ((intake, 'summary'), (record['firstContinuation'], 'full')):
+            turn_id = row['turnId']
+            items = [digest([turn_id, kind]) for kind in ('input', 'reply')]
+            row['events'][0]['itemSha256'] = items[0]
+            row['events'].append({'itemType': 'agentMessage', 'itemId': 'output-' + turn_id,
+                                  'method': 'item/completed', 'threadId': 'two', 'turnId': turn_id,
+                                  'itemSha256': items[1]})
+            row.update(output='Confirmed ' + turn_id, itemsView=view,
+                       terminalItems=items if view == 'full' else items[1:])
+        record['postReleaseTurn']['output'] = ''
+        full = record['firstContinuation']['terminalItems']
+        record['lastNativeReceipt'] = {
+            'method': 'turn/start', 'request': {'method': 'turn/start', 'params': {'threadId': 'two'}},
+            'response': {'turn': {'id': 'post', 'status': 'inProgress'}}}
         self.check_completed_handoff('codex', record, (
+            ('lastNativeReceipt.response.turn.status', 'interrupted'),
+            ('lastNativeReceipt.response.turn.id', 'first'),
+            ('lastNativeReceipt.request.params.threadId', 'one'),
+            ('intake.events', [intake['events'][0], *intake['events']]),
+            ('intake.terminalItems', [digest('different reply')]),
+            ('intake.itemsView', 'full'),
+            ('intake.terminalItems', [e['itemSha256'] for e in reversed(intake['events'])]),
+            ('firstContinuation.terminalItems', full[1:]),
+            ('firstContinuation.events.1.itemSha256', digest('changed reply')),
+            ('firstContinuation.output', ' \t\n'),
+            ('firstContinuation.intakeContinuation.latestSupplementReceipt.itemId', 'other'),
+            ('postReleaseTurn.intakeContinuation.latestSupplementReceipt.inputSha256', 'a' * 64),
+            ('intakeSupplements.1.supplementBinding.receipt.inputSha256', 'b' * 64),
+            ('intakeSupplements.1.supplementBinding.previousReceipt.itemId', 'other'),
+            ('intakeSupplements.0.events.0.inputSha256', 'c' * 64),
+            ('intake.coldBinding.receipt.itemId', 'other'),
+            ('firstContinuation.intakeContinuation.receipt.inputSha256', 'd' * 64),
+            ('postReleaseTurn.receipt.itemId', 'other'), ('postReleaseTurn.events.0.itemId', 'other'),
+            ('postReleaseTurn.intakeContinuation.receipt.inputSha256', 'e' * 64),
             ('intake.terminal', 'failed'), ('intakeSupplements.0.terminal', 'interrupted'),
             ('intakeSupplements.1.terminal', None), ('firstContinuation.terminal', 'failed'),
             ('postReleaseTurn.terminal', 'interrupted'),
@@ -1118,6 +1198,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                   'evidence': {'intakeTerminals': copy.deepcopy(turns), 'intakeTerminal': terminal('updated'),
                                'continuationTerminal': terminal('first'), 'unsubscribe': {'status': 'unsubscribed'}}}
         self.check_completed_handoff('codex', record, (
+            ('releasedRecord.state.phase', 'release-held'),
+            ('releasedRecord.state.pendingEffect', attempt['request']),
             ('evidence.intakeTerminals.0.status', 'failed'), ('evidence.intakeTerminals.1.status', None),
             ('evidence.intakeTerminal.params.turn.status', 'interrupted'),
             ('evidence.continuationTerminal.params.turn.status', 'failed'),
@@ -1144,13 +1226,21 @@ class ContemporaryContributionTests(unittest.TestCase):
                  'releaseObservation': {'response': None, 'nativeStatus': None}}
         self.check_completed_handoff('codex', state, (
             ('reconciliation.turn.threadId', 'one'), ('reconciliation.turn.turnId', 'read'),
+            ('phase', 'release-held'), ('phase', 'checking-release'), ('phase', 'release-observed'),
+            ('phase', 'continuation-reconciled'), ('phase', 'continuation-started'),
             ('reconciliation.originalPendingEffect.params.threadId', 'one'), ('releaseIntent.threadId', 'two'),
             ('reconciliation.turn.status', 'interrupted'), ('subscriptionRelease.nativeStatus', 'failed')))
         lease = {'transferId': 'T', 'writerThreadId': 'two'}
         result = {'status': 'finalized', 'transferId': 'T', 'writer': 'target', 'lease': lease,
                   'subscriptionRelease': release, 'sourceSubscriptionReleased': True,
                   'settle': {'transferId': 'T', 'lease': dict(lease)}}
+        # A successful recovery can retain its old failure; only the
+        # current release and writer may settle the outstanding effect.
+        result['record'] = {'state': dict(state, failure={'code': 'SOURCE_RELEASE_UNVERIFIED'}),
+                            'lease': dict(lease)}
         self.check_completed_handoff('codex', result, (
+            ('record.state.phase', 'release-held'), ('record.state.pendingEffect', {'method': 'thread/unsubscribe'}),
+            ('record.lease.writerThreadId', 'one'), ('record.state.sourceWritable', True),
             ('sourceSubscriptionReleased', False), ('subscriptionRelease.observed', False),
             ('subscriptionRelease.threadId', 'two'), ('writer', 'source'), ('lease.writerThreadId', 'one'),
             ('settle.transferId', 'U'), ('settle.lease.writerThreadId', 'one')))
@@ -1200,6 +1290,9 @@ class ContemporaryContributionTests(unittest.TestCase):
                        'target': {'threadId': 'two', 'ownedWriter': True},
                        'handoff': handoff, 'record': {'lease': lease, 'state': state}}
         transferred['sourceWritable'] = False
+        decision = {'origin': 'connection-owner', 'decision': 'handoff', 'sourceThreadId': 'one', 'turnId': 'origin'}
+        transferred.update(turnId='origin', ownerDecision=decision)
+        state.update(ownerDecision=dict(decision), pendingEffect=None)
         handoff['sourceSubscriptionReleased'] = True
         handoff['source'] = dict(actor, subscriptionReleased=True)
         ids = ['read', 'updated']
@@ -1221,6 +1314,11 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assertEqual(supported, set(receipts))
         for name, key, path, value, expected in (
                 ('source can write', take, ('sourceWritable',), True, {need}),
+                ('held', take, ('record', 'state', 'phase'), 'release-held', {need}),
+                ('unresolved', take, ('record', 'state', 'pendingEffect'), {'method': 'thread/unsubscribe'}, {need}),
+                ('decision', take, ('record', 'state', 'ownerDecision', 'sourceThreadId'), 'two', {need}),
+                ('other turn', take, ('record', 'state', 'ownerDecision', 'turnId'), 'different', {need}),
+                ('retained', take, ('ownerDecision', 'decision'), 'hold-source', {need}),
                 ('owner', take, ('target', 'ownedWriter'), False, {need}),
                 ('source not released', take, ('handoff', 'sourceSubscriptionReleased'), False, {need}),
                 ('source still active', take, ('handoff', 'source', 'subscriptionReleased'), False, {need}),
@@ -1268,7 +1366,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 pins[event['source']]['sha256'] = digest(event['facts'])
                 findings = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
                 self.assertEqual(set(findings['derivedOutcomes']), expected)
-                if name in ('outer target', 'target intake', 'wrong source', 'restored'):
+                if name in ('outer target', 'target intake', 'wrong source', 'restored', 'held', 'decision'):
                     self.assertEqual(self.pinned_graph(current, changed, 'A05')['valid'], expected == set(receipts))
 
     def check_reviewed_package_change(self, base, change):

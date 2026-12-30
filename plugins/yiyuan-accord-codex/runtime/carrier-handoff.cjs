@@ -165,6 +165,15 @@ function receiverItemDigest(item) {
   return digest({...item, content: item.content.map(normalizedUserPart)});
 }
 
+// A native summary can omit earlier items. A complete view must
+// contain the same items in order, including their identities.
+function matchesReceiverItems(actual, expected, full) {
+  if (full) return expected.length === actual.length && expected.every((v, i) => actual[i] === v);
+  let next = 0;
+  for (const value of actual) if (expected[next] === value) next++;
+  return next === expected.length;
+}
+
 function receiverHistoryDigest(turns) {
   return digest(turns.map(turn => {
     const view = {...turn};
@@ -598,9 +607,22 @@ function threadFrom(value, expected, stage, transferId) {
   return thread;
 }
 
+// A start may still be in progress, or omit status altogether. An
+// explicit final result cannot be superseded by a different final result.
+function matchesTurnStart(start, threadId, turnId, status) {
+  const turn = start?.turn;
+  return turn?.id === turnId &&
+    (start.threadId == null || start.threadId === threadId) &&
+    (turn.threadId == null || turn.threadId === threadId) &&
+    (turn.status === undefined || turn.status === 'inProgress' || turn.status === status) &&
+    (status !== 'completed' || turn.error == null);
+}
+
 function turnFrom(value, expectedThread, stage, transferId) {
   const turn = value && plainObject(value.turn) ? value.turn : null;
-  if (!turn || typeof turn.id !== 'string' || !turn.id.trim()) {
+  if (!turn || typeof turn.id !== 'string' || !turn.id.trim() ||
+      (value.threadId != null && value.threadId !== expectedThread) ||
+      (turn.threadId != null && turn.threadId !== expectedThread)) {
     fail('INVALID_NATIVE_RECEIPT', `${stage} returned an invalid turn identity`, {
       stage, transferId, reconciliationRequired: true,
       details: {expectedThread},
@@ -644,9 +666,10 @@ function exactTerminal(value, threadId, turnId, stage, transferId) {
   return view;
 }
 
-function requireCompleted(value, threadId, turnId, stage, transferId) {
+function requireCompleted(value, threadId, turnId, stage, transferId, start) {
   const view = terminalView(value);
-  if (!view || view.threadId !== threadId || view.turnId !== turnId || view.status !== 'completed') {
+  if (!view || view.threadId !== threadId || view.turnId !== turnId || view.status !== 'completed' ||
+      value.params.turn.error != null || start && !matchesTurnStart(start, threadId, turnId, view.status)) {
     fail('TARGET_TURN_UNSUCCESSFUL', `${stage} target turn did not complete successfully`, {
       stage, transferId, reconciliationRequired: true,
       details: {threadId, turnId, status: view?.status || null},
@@ -1630,7 +1653,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       intakeTerminal = await waitTerminal(targetThreadId, intakeTurnId, 'intake:terminal');
       targetTurnTerminal = true;
       requireCompleted(intakeTerminal, targetThreadId, intakeTurnId,
-        'intake:terminal', transferId);
+        'intake:terminal', transferId, intake);
       guardReceiver(intakeTerminal);
       intakeTerminals.push(immutable({threadId: targetThreadId, turnId: intakeTurnId,
         status: terminalView(intakeTerminal).status}));
@@ -1747,7 +1770,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       'continuation:terminal');
     targetTurnTerminal = true;
     requireCompleted(continuationTerminal, targetThreadId, targetTurnId,
-      'continuation:terminal', transferId);
+      'continuation:terminal', transferId, continuation);
 
     guardReceiver(continuationTerminal);
     stage = 'continued';
@@ -2491,7 +2514,10 @@ async function reconcileContinuation(rawInput, dependencies) {
         (!already && Object.hasOwn(state, 'reconciliation'))) {
       reject('RECOVERY_NOT_APPLICABLE', 'only the bound unknown first continuation can be reconciled');
     }
-    const turnId = turnFrom(input.receipt.response.result, targetId, 'continuation-reconcile', transferId).id;
+    const response = input.receipt.response.result;
+    const turnId = turnFrom(response, targetId, 'continuation-reconcile', transferId).id;
+    if (!matchesTurnStart(response, targetId, turnId, 'completed'))
+      reject('RECOVERY_EVIDENCE_CONFLICT', 'the original start contradicts completion of this continuation');
     text(turnId, 'continuation turn');
     if (!Array.isArray(state.intakeTurns) || state.intakeTurns.length === 0 ||
         state.intakeTurns.some(t => !plainObject(t) || t.threadId !== targetId || typeof t.turnId !== 'string')) {
@@ -3193,5 +3219,5 @@ function errorData(error) {
   return data;
 }
 
-module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, nativeInput, receiverItemDigest, receiverHistoryDigest, matchesCompletedHistory, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
+module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, nativeInput, receiverItemDigest, receiverHistoryDigest, matchesReceiverItems, matchesTurnStart, matchesCompletedHistory, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
   reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, readRecoveryThread, BeforeFirstMessage, CarrierHandoffError};

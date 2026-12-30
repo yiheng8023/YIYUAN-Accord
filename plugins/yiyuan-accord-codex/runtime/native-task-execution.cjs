@@ -14,7 +14,7 @@ const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
 const {openCarrierRecorder, verifiedIntakeTurns, receiverReviewRequired} = require('./carrier-recorder.cjs');
-const {readRecoveryThread} = require('./carrier-handoff.cjs');
+const {readRecoveryThread, receiverItemDigest, matchesReceiverItems, matchesTurnStart} = require('./carrier-handoff.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
 const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'prepare-if-needed', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
@@ -1260,6 +1260,21 @@ function createNativeTaskExecution(options) {
     slot.targetRecoveryResource = resource;
     save(slot); return closure;
   }
+  // Two identical reads can both disagree with what the original
+  // writer actually received. Check known facts before asking for review.
+  function matchesPriorTurn(saved, row) {
+    if (row?.id !== saved.turnId || row.status !== saved.terminal) return false;
+    const {events, terminal} = saved.observation ?? saved;
+    const turn = terminal?.params?.turn;
+    const shown = turn?.items?.map(receiverItemDigest) ?? saved.terminalItems;
+    const items = (events ?? []).map(event => event.itemSha256).filter(Boolean);
+    if (!shown && !items.length) return true;
+    if (!Array.isArray(row.items) || row.itemsView !== undefined && row.itemsView !== 'full') return false;
+    const actual = row.items.map(receiverItemDigest);
+    const complete = items.length === events?.length && events.some(e => e.itemType === 'userMessage');
+    return (!shown || matchesReceiverItems(actual, shown, (turn?.itemsView ?? saved.itemsView) === 'full')) &&
+      matchesReceiverItems(actual, items, complete);
+  }
   async function targetFacts(slot, signal) {
     await slot.current('before-target-recovery-read', {signal});
     const recovery = slot.recovery, state = recovery.original.record.state;
@@ -1298,11 +1313,22 @@ function createNativeTaskExecution(options) {
     const intakes = verifiedIntakeTurns(state);
     if (!intakes) fail('target-terminal-evidence-mismatch');
     for (const turn of [...intakes, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
-      if (!thread.turns.some(row => row.id === turn.turnId && row.status === turn.terminal)) fail('target-terminal-evidence-mismatch');
+      if (!thread.turns.some(row => matchesPriorTurn(turn, row))) fail('target-terminal-evidence-mismatch');
     }
     if (state.writer === 'source' && (thread.turns.length !== intakes.length || intakes.some(
       (turn, index) => thread.turns[index].id !== turn.turnId || thread.turns[index].status !== 'completed'))) fail('target-terminal-evidence-mismatch');
-    if (state.pendingEffect?.kind === 'native-turn' && !thread.turns.some(row => row.id === state.pendingEffect.turnId)) fail('target-terminal-evidence-mismatch');
+    const pending = state.pendingEffect;
+    if (pending?.kind === 'native-turn' && !thread.turns.some(row => row.id === pending.turnId &&
+        (!Object.hasOwn(pending, 'terminal') || row.status === pending.terminal))) {
+      fail('target-terminal-evidence-mismatch');
+    }
+    const latest = state.lastNativeReceipt;
+    if (latest?.method === 'turn/start') {
+      const start = latest.response;
+      const known = thread.turns.find(row => row.id === start?.turn?.id);
+      if (known && !matchesTurnStart(start, thread.id, known.id, known.status))
+        fail('target-terminal-evidence-mismatch');
+    }
     return {id: thread.id, ephemeral: thread.ephemeral, status: thread.status, turns: thread.turns};
   }
   async function prepareTargetReview(slot) {

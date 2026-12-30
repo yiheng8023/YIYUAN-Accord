@@ -43,6 +43,8 @@ unrelated historical debt.
 Use authorized native or third-party memory when relevant. Check source,
 scope and counterexamples. Copies add no independent evidence. Recall alone
 proves no effect and grants no permission to act or retry.
+A current value alone cannot rule out earlier changes. Never infer
+who refused what or a lasting preference from an error alone.
 Keep valid preferences and approvals in scope. Recheck
 renamed replacements. Correct affected plans, assignments and results.
 If a method fails, check its effects, adapt within authority and pauses,

@@ -1,12 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r438 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r439 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**交班时，哪一条建议仍然有效？** `9b49f047` 的七组测试矩阵通过，独审和[托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52699322220)未通过。先查[宿主记录能证明什么](../../research/evaluations/continuity-3325.md#receipt-3325)，再核[接班人怎样处理旧建议和新情况](../../research/evaluations/continuity-3325.md#receiver-cause-3325)。在修正后的同一候选上复核两端功能、独审、共审和托管结果。按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判断能否交付。
+**接班人已经收到了，何时还能继续？** `5e433ee3` 的[托管矩阵](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52728910664)缺 macOS 3.13，独审发现[原端叫停时丢收件，以及回执冲突后继续派发](../../research/evaluations/continuity-3325.md#first-failure-3325)。保留已到的答复，核实首次错误、谁仍可写以及更正影响哪些结果。按[取消与拒绝的对照](../../research/evaluations/continuity-3325.md#decision-3325)检查宿主的实际决定。用同一修正候选重核两端功能、独审、共审和托管结果，按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判定。
 
 **从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 
@@ -18,6 +18,8 @@
 
 <details>
 <summary>本阶段较早的检查与当时的下一步</summary>
+
+**交班时，哪一条建议仍然有效？** `9b49f047` 的七组测试矩阵通过，独审和[托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52699322220)未通过。先查[宿主记录能证明什么](../../research/evaluations/continuity-3325.md#receipt-3325)，再核[接班人怎样处理旧建议和新情况](../../research/evaluations/continuity-3325.md#receiver-cause-3325)。在修正后的同一候选上复核两端功能、独审、共审和托管结果。按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判断能否交付。
 
 **接班后，哪一件事还可以做？** `b71ed967` 在本地预检停下。先核[同一轮里追加的暂停、接班人的身份和恢复后的写权](../../research/evaluations/continuity-3325.md#same-turn-3325)，再看[交接留言会不会让下一班白跑一趟](../../research/evaluations/continuity-3325.md#handover-burden-3325)。在修正后的同一候选上复查两个宿主、独审、共审和托管结果。按[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)衡量实际得失。
 
