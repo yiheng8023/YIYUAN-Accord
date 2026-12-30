@@ -11,7 +11,7 @@ const {spawn, spawnSync} = require('node:child_process');
 const {EventEmitter} = require('node:events');
 const {StringDecoder} = require('node:string_decoder');
 const {createOwnedAppServerConnection} = require('./codex-connection.cjs');
-const {readRecoveryThread, receiverHistoryDigest, receiverItemDigest, matchesTurnStart} = require('./carrier-handoff.cjs');
+const {readRecoveryThread, receiverHistoryDigest, receiverItemDigest, consistentTurn, matchesTurnStart} = require('./carrier-handoff.cjs');
 const {workspaceWriteResumeParams} = require('./carrier-recorder.cjs');
 const copy = value => JSON.parse(JSON.stringify(value));
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -95,7 +95,7 @@ function createExternalHandoff(options) {
     if (!Array.isArray(thread.turns) || thread.turns.length !== receivedTurns.length ||
         !thread.turns.every((turn, index) => {
           const expected = receivedTurns[index];
-          if (turn?.id !== expected.turnId || turn.status !== 'completed' ||
+          if (!consistentTurn(turn, thread.id) || turn.id !== expected.turnId || turn.status !== 'completed' ||
               (turn.itemsView !== undefined && turn.itemsView !== 'full') || !Array.isArray(turn.items)) return false;
         const inputs = turn.items.filter(item => item?.type === 'userMessage');
         if (inputs.length !== 1 || inputs[0].id !== expected.itemId ||
@@ -306,7 +306,7 @@ function createExternalHandoff(options) {
       try { await guard('after-' + purpose); } catch (error) { sourceStop = error; }
     }
     if (!matchesTurnStart(started, activeTurn.threadId, activeTurn.turnId, status) ||
-        status === 'completed' && terminal.params.turn.error != null) {
+        !consistentTurn(terminal.params.turn, activeTurn.threadId)) {
       retainStopped();
       if (sourceStop) throw sourceStop;
       reject('TARGET_BASIS_CHANGED');

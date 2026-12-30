@@ -568,11 +568,16 @@ try {
             if reader_mode in ('old-connection', 'prior-connection'):
                 connection = old_state['connection'] if reader_mode=='old-connection' else old_state['priorNative']['connection']
                 self.env['ACCORD_TEST_READER_CONNECTION_ID'] = connection['connectionId']
-            if reader_mode == 'new':
+            if reader_mode in ('new', 'replaced'):
+                # Change only the reader in the positive case. Substituting
+                # items after shutdown is a separate contradiction.
                 history = self.root/'native-wire.jsonl.turns.json'
-                turns = read_fixture_json(history)
-                turns[0]['items'] = [{'id': 'original-item', 'type': 'agentMessage', 'text': 'Persistent original item'}]
-                write_fixture_json(history, turns)
+                original_turns = read_fixture_json(history)
+                self.assertEqual([item['type'] for item in original_turns[0]['items']],
+                                 ['userMessage', 'agentMessage'])
+                if reader_mode == 'replaced':
+                    replacement = {'id': 'original-item', 'type': 'agentMessage', 'text': 'Persistent original item'}
+                    write_fixture_json(history, [dict(original_turns[0], items=[replacement]), *original_turns[1:]])
             if reader_mode in ('missing', 'wrong', 'duplicate', 'extra', 'nonterminal'):
                 history = self.root/'native-wire.jsonl.turns.json'
                 turns = read_fixture_json(history)
@@ -720,6 +725,12 @@ try {
             self.assertIsNone(waiting['reviewRequest'])
             self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
             return
+        if reader_mode == 'replaced':
+            assert_fields(self, waiting, {'failure': 'target-terminal-evidence-mismatch', 'writer': original_writer,
+                                          'reviewRequest': None, 'targetRecoveryResource.state': 'closed'})
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+            self.assertFalse((self.work/'review.json').exists())
+            return
         if reader_mode in ('empty', 'old-connection', 'prior-connection', 'bad-ref', 'missing', 'wrong', 'duplicate', 'extra', 'nonterminal'):
             self.assertIn(waiting['failure'], ('target-reader-identity-changed', 'target-activity-unresolved', 'target-terminal-evidence-mismatch'))
             assert_fields(self, waiting, {'writer': original_writer, 'targetRecoveryResource.state': 'closed'})
@@ -739,7 +750,7 @@ try {
             self.assertTrue(packet['nativeReader']['versionChanged'])
             if reader_mode == 'new':
                 facts = self.execution_evidence(fresh, operation_id, packet['nativeFactsEvidence']['evidenceId'], maxChars=16000)
-                self.assertEqual(facts['turns'][0]['items'][0]['text'], 'Persistent original item')
+                self.assertEqual(facts['turns'], original_turns)
         if reader_mode in ('queue-review', 'queue-close'):
             (self.root/'native-wire.jsonl.reader-reviewed').touch()
             refused = self.execution_review(fresh, operation_id, waiting['reviewRequest'], 'allow', 'fixed-reader-review')

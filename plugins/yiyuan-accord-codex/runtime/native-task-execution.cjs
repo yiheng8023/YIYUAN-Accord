@@ -14,7 +14,8 @@ const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
 const {openCarrierRecorder, verifiedIntakeTurns, receiverReviewRequired} = require('./carrier-recorder.cjs');
-const {readRecoveryThread, receiverItemDigest, matchesReceiverItems, matchesTurnStart} = require('./carrier-handoff.cjs');
+const {readRecoveryThread, receiverItemDigest, matchesReceiverItems, consistentTurn, matchesTurnStart} = require('./carrier-handoff.cjs');
+const {isDeepStrictEqual} = require('node:util');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
 const ACTIONS = ['inventory', 'prepare-skill', 'prepare', 'prepare-if-needed', 'inspect', 'read-evidence', 'supplement-intake', 'commit', 'release', 'review', 'cancel', 'reconcile', 'reconcile-target'];
@@ -1266,6 +1267,8 @@ function createNativeTaskExecution(options) {
     if (row?.id !== saved.turnId || row.status !== saved.terminal) return false;
     const {events, terminal} = saved.observation ?? saved;
     const turn = terminal?.params?.turn;
+    if (turn && (!consistentTurn(turn, saved.threadId) ||
+        !isDeepStrictEqual(turn.error ?? null, row.error ?? null))) return false;
     const shown = turn?.items?.map(receiverItemDigest) ?? saved.terminalItems;
     const items = (events ?? []).map(event => event.itemSha256).filter(Boolean);
     if (!shown && !items.length) return true;
@@ -1312,14 +1315,17 @@ function createNativeTaskExecution(options) {
         thread.turns.some(turn => !text(turn.id) || !['completed', 'interrupted', 'failed'].includes(turn.status))) fail('target-activity-unresolved');
     const intakes = verifiedIntakeTurns(state);
     if (!intakes) fail('target-terminal-evidence-mismatch');
-    for (const turn of [...intakes, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean)) {
-      if (!thread.turns.some(row => matchesPriorTurn(turn, row))) fail('target-terminal-evidence-mismatch');
-    }
-    if (state.writer === 'source' && (thread.turns.length !== intakes.length || intakes.some(
-      (turn, index) => thread.turns[index].id !== turn.turnId || thread.turns[index].status !== 'completed'))) fail('target-terminal-evidence-mismatch');
+    // The sender issues at most one turn at a time. The observed
+    // prefix must keep its positions, including a stopped writer.
+    // A final unacknowledged request may or may not have taken effect.
+    const observed = [...intakes, state.firstContinuation, state.postReleaseTurn, state.stoppedTurn].filter(Boolean);
     const pending = state.pendingEffect;
-    if (pending?.kind === 'native-turn' && !thread.turns.some(row => row.id === pending.turnId &&
-        (!Object.hasOwn(pending, 'terminal') || row.status === pending.terminal))) {
+    const tail = thread.turns.at(-1);
+    if (thread.turns.some(turn => !consistentTurn(turn, thread.id)) ||
+        observed.some((turn, index) => turn.threadId !== thread.id || !matchesPriorTurn(turn, thread.turns[index])) ||
+        state.writer === 'source' && thread.turns.length !== intakes.length ||
+        pending?.kind === 'native-turn' && (tail?.id !== pending.turnId ||
+          Object.hasOwn(pending, 'terminal') && tail.status !== pending.terminal)) {
       fail('target-terminal-evidence-mismatch');
     }
     const latest = state.lastNativeReceipt;

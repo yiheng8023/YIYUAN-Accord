@@ -86,14 +86,22 @@ function forecast(budget, review) {
   return span;
 }
 
+function distinctOriginals(rows) {
+  if (!Array.isArray(rows) || !rows.length) return false;
+  const seen = new Set();
+  for (const row of rows) {
+    if (!id(row?.id) || !text(row.text) || seen.has(row.id)) return false;
+    seen.add(row.id);
+  }
+  return true;
+}
+
 function validate(s, source) {
   check(s && s.taskId === source.taskId && s.sourceId === source.sessionId &&
     s.turnId === source.turnId && count(s.revision), 'source-changed');
   check(unpaused(s), 'source-paused');
   const {originals, route, budget} = s;
-  check(Array.isArray(originals) && originals.length && originals.every(v => id(v?.id) && text(v.text)) &&
-    new Set(originals.map(v => v.id)).size === originals.length &&
-    [s.progress, s.next, s.after].every(text), 'missing-originals-or-work');
+  check(distinctOriginals(originals) && [s.progress, s.next, s.after].every(text), 'missing-originals-or-work');
   const request = source.sourceRequest;
   check(request?.turnId === source.turnId && same(s.sourceRequest, request) &&
     originals.some(v => v.id === request.originalId && digest(v.text) === request.request), 'source-changed');
@@ -334,7 +342,7 @@ async function withSourceCheck({connection, receiverCurrent}, current, options, 
 // under the original deadline. Do not retry a business effect or undo a grant.
 async function observedTransfer(source, io, window, deadline, current, invalidated, cancelled, observation) {
   const signal = AbortSignal.any([deadline, invalidated.signal, ...(cancelled ? [cancelled] : [])]);
-  let attempted, released = false;
+  let attempted, result, available, released = false;
   // The initial binding or a load attests one connection. Check it across
   // asynchronous reads, commits and transport queues until a verified exit.
   const active = () => {
@@ -343,11 +351,10 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
     return current() && !signal.aborted;
   };
   try {
-    const result = await transfer(source, io, window, {signal, current: active, observation,
+    result = await transfer(source, io, window, {signal, current: active, observation,
       confirmExit: () => { released = true; },
       invalidate: () => invalidated.abort(), remember: next => { attempted = next; }});
     check(active(), 'source-or-request-changed');
-    return result;
   } catch (err) {
     // Preserve only a bounded code if reconciliation fails or its deadline wins.
     observation.initialReason = stopCode(err);
@@ -355,7 +362,10 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
   } finally {
     // Cancellation ends all business work. Only reconciliation of a possibly
     // committed version may use the rest of the original time allowance.
-    active();
+    // A live lookup can change or fail on this very read. Reconciliation
+    // can mark the exact old version, never turn that loss into success.
+    available = active();
+    if (!available) observation.initialReason ??= 'source-or-request-changed';
     if (signal.aborted && attempted?.transfer && current() && count(attempted.revision + 1)) {
       const actual = await io.read({signal: deadline});
       if (current() && same(actual, attempted)) {
@@ -369,6 +379,8 @@ async function observedTransfer(source, io, window, deadline, current, invalidat
     // A normal return from reconciliation leaves the original error intact.
     delete observation.initialReason;
   }
+  check(available, 'source-or-request-changed');
+  return result;
 }
 
 async function transfer(source, io, window, {signal, current, invalidate, remember, observation, confirmExit}) {
@@ -869,11 +881,14 @@ function sourceFlow(source, client, io, watching) {
     try {
       const data = message(first, params);
       const before = structuredClone(await io.read({signal}));
-      const last = before?.originals?.at(-1);
       check(unpaused(before), 'source-paused');
+      // Only source prerequisites belong here. The receiver model and
+      // forecast are checked after the source has had its ordinary turn.
       check(before.taskId === taskId && before.sourceId === sessionId && before.turnId === first.turnId &&
         before.owner === sessionId && before.transfer === null && before.sourceRequest == null &&
-        last?.id === first.originalId && last.text === data.msg.prompt[0].text, 'unconfirmed-source');
+        text(before.route?.authorityRef) && distinctOriginals(before.originals), 'unconfirmed-source');
+      const last = before.originals.at(-1);
+      check(last.id === first.originalId && last.text === data.msg.prompt[0].text, 'unconfirmed-source');
       return await send(data, await register(data, before, signal), signal, onUpdate);
     } catch (err) { return stop(err, signal); }
   }

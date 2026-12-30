@@ -13,7 +13,7 @@ const {createHash} = require('node:crypto');
 const {
   HANDOFF_PROPOSAL_TOOL,
   matchesPendingInput,
-  matchesCompletedHistory, readRecoveryThread, receiverHistoryDigest,
+  consistentTurn, matchesTurnStart, matchesCompletedHistory, readRecoveryThread, receiverHistoryDigest,
   validateProposalRequest,
   runHandoffProposal, handoff,
 } = require('./carrier-handoff.cjs');
@@ -915,6 +915,12 @@ function createSession(options, restoreMode = false) {
       }
       state = {...state, phase: 'turn-running', lastTurnId: turnId,
         lastSafeReceipt: immutable(start), turnCount: state.turnCount + 1};
+      // Do not wait for another event, answer a request or run a forecast
+      // on a start that already contradicts a successful source turn.
+      if (!matchesTurnStart(state.lastSafeReceipt, sourceThreadId, turnId, 'completed')) {
+        return lockFailure('TURN_START_CONFLICT', 'source acknowledgement conflicts with the active turn', null,
+          {phase: 'turn-start-conflict'});
+      }
       for (;;) {
         let activity;
         try {
@@ -926,6 +932,12 @@ function createSession(options, restoreMode = false) {
         if (activity?.type === 'terminal') {
           const terminal = immutable(activity.terminal);
           const status = terminalStatus(terminal);
+          if (terminal?.params?.threadId !== sourceThreadId || terminal.params.turn?.id !== turnId ||
+              !consistentTurn(terminal.params.turn, sourceThreadId) ||
+              status && !matchesTurnStart(state.lastSafeReceipt, sourceThreadId, turnId, status)) {
+            return lockFailure('TURN_TERMINAL_CONFLICT', 'source completion conflicts with its start', null,
+              {phase: 'turn-terminal-conflict', state: {conflictingTerminal: terminal}});
+          }
           if (status !== 'completed') {
             return lockFailure('TURN_NOT_COMPLETED', `source turn ended with ${status || 'an unknown status'}`, null,
               {phase: 'turn-terminal-failed', state: {lastSafeReceipt: terminal}});
@@ -934,9 +946,6 @@ function createSession(options, restoreMode = false) {
           await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
             'source-scope-after-terminal');
           if (bound.afterSourceTurn || forecast) {
-            if (terminal.params?.threadId !== sourceThreadId || terminal.params.turn.id !== turnId) {
-              throw new Error('completed terminal differs from the active source');
-            }
             const outcome = await afterTerminal(sourceThreadId, turnId, terminal, budget,
               turnOptions.collaborationMode?.settings?.model ?? turnOptions.model);
             if (outcome) return outcome;
@@ -1463,7 +1472,7 @@ function createSession(options, restoreMode = false) {
         const {turns} = thread;
         if (thread.ephemeral !== false || thread.status?.type !== 'idle' ||
             !Array.isArray(turns) || turns.some(turn => typeof turn?.id !== 'string' || !turn.id.trim() ||
-              !['completed', 'interrupted', 'failed'].includes(turn.status) ||
+              !consistentTurn(turn, targetThreadId) || !['completed', 'interrupted', 'failed'].includes(turn.status) ||
               ![undefined, 'full'].includes(turn.itemsView) || !Array.isArray(turn.items)) ||
             new Set(turns.map(turn => turn.id)).size !== turns.length ||
             !input.source && !matchesCompletedHistory(ledger, plan,

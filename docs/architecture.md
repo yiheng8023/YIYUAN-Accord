@@ -56,6 +56,12 @@ flowchart TD
     Check -->|Delivered| Done["Report the verified<br/>result once"]
     Check -->|Effect unclear| Inspect["Check the executor<br/>and the target"]
     Check -->|Conflicting evidence| Review["Trace the source and<br/>affected decisions"]
+    Review -->|Same request, new reader| Compare["Compare original and<br/>recovered replies"]
+    Compare -->|Conflict| Hold
+    Compare -->|Consistent| Shared
+    Review -->|New request after handoff| Amend["Match successor, request<br/>and remaining holds"]
+    Amend -->|Verified| Shared
+    Amend -->|Missing link| Hold
     Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
     Inspect -->|Already delivered| Done
     Inspect -->|Current state only| Pending["Keep prior actions<br/>unconfirmed"]
@@ -118,6 +124,13 @@ the answer. Two new reads can agree with each other after the reply
 has changed. Keep the earlier observation available.
 [Receiver checks](../research/evaluations/continuity-3325.md#first-failure-3325)
 cover both an interrupted writer and a reader whose source paused.
+
+A later correction may belong to the same handoff and a different turn.
+Keep the original assignment. Match the new request to its recipient,
+reply and actual effect. An imported copy may show the entire conversation
+without receiving the next message. Check reachability after the original
+writer steps back.
+[Two comparisons](../research/evaluations/continuity-3325.md#same-request-3325)
 
 One input can start several paths. A mention may identify a file, address a
 recipient or select a rule. Use the host's actual events to tell them apart.

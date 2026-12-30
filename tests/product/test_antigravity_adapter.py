@@ -96,6 +96,15 @@ class AntigravityAdapterTests(unittest.TestCase):
     def test_receiver_settings_guard_queued_work_writer_grants_and_source_exit(self):
         self._check_acp_transfer('receiver')
 
+    def test_first_request_binds_distinct_originals_before_recording_or_sending(self):
+        self._check_acp_transfer('first')
+
+    def test_last_receiver_check_cannot_report_success_after_invalidation(self):
+        self._check_acp_transfer('last')
+
+    def test_second_revision_during_readback_stops_with_both_updates_intact(self):
+        self._check_acp_transfer('twice')
+
     def _check_acp_transfer(self, cases):
         script = r"""
 const assert = require('node:assert/strict');
@@ -114,6 +123,11 @@ async function exercise(scenario, firstGrant=false, probe) {
   let calls=[], owners=[], reviews=[], closed=0, connects=0, inFlight=false, notify;
   if (scenario==='missing') state.originals=[];
   if (scenario==='no-grant') state.route.authorityRef='';
+  const invalidFirst=['entry-duplicate-id','entry-unknown-id','entry-empty-text','entry-no-grant'];
+  if (scenario==='entry-duplicate-id') state.originals[0].id='two';
+  if (scenario==='entry-unknown-id') state.originals[0].id=' ';
+  if (scenario==='entry-empty-text') state.originals[0].text='';
+  if (scenario==='entry-no-grant') state.route.authorityRef='';
   const level=scenario.match(/^(?:entry-)?effort-(.+)$/)?.[1];
   if (level && level!=='free') state.route.thoughtLevel=level==='invalid'?null:'high';
   const thought={category:'thought_level',currentValue:['low','free'].includes(level)?'low':'high'};
@@ -192,8 +206,10 @@ async function exercise(scenario, firstGrant=false, probe) {
   else if (blockedField) state[blockedField]+=' retained-secret';
   let preview, refusedAt, lastOptions, returnedReview;
   const inspected=[];
+  let finalReads;
   const io={
     async read(){
+      if (state.transfer?.phase==='continued' && finalReads===undefined) finalReads=0;
       if (returnedReview) {
         returnedReview.roles=false;
         returnedReview=undefined;
@@ -268,6 +284,13 @@ async function exercise(scenario, firstGrant=false, probe) {
       assert.equal(state.owner,null);connects++;
       const current = probe?.snapshot ? {readReceiverSession(id) {
         assert.equal(id,'successor');
+        if (probe.final && finalReads!==undefined && ++finalReads===probe.final) {
+          if (probe.newer) {
+            state.revision++;
+            state.originals.push({id:'newer',text:'Stand by.'});
+          }
+          if (probe.changed) throw Error('receiver is no longer available');
+        }
         return copy(receiver);
       }} : {};
       return {...current, async request(method,p,{onUpdate,claimDispatch}) {
@@ -327,7 +350,7 @@ async function exercise(scenario, firstGrant=false, probe) {
         if (!inFlight) assert.equal(state.owner,null);
         inFlight=true;
         if (state.originals.length===3) assert.match(msg,/16:30/);
-        if (['late-private','overflow','overbudget',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
+        if (['late-private','overflow','overbudget','twice',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
           state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':correctionText});
           state.next='Present updated schedule.';state.after='Check revised notice.';
           if (scenario==='late-private') state.after+=' retained-secret';
@@ -338,6 +361,9 @@ async function exercise(scenario, firstGrant=false, probe) {
           if (scenario==='other-role') state.delegate='instead of Lin';
           if (scenario==='other-grant') state.route.authorityRef='replacement';
           if (scenario==='other-progress') state.progress='Already sent.';
+        }
+        if (scenario==='twice' && state.transfer.phase==='checking-update') {
+          state.revision++;state.originals.push({id:'four',text:'Keep the schedule private.'});
         }
         if (consecutive.includes(scenario) && state.originals.length===3) {
           state.revision++;state.originals.push({id:'four',text:'Use short headings.'});
@@ -388,6 +414,7 @@ async function exercise(scenario, firstGrant=false, probe) {
       inputEstimate:{tokens:scenario.endsWith('large-append')?4096:scenario==='entry-reforecast'?5:
         scenario==='late-tight'?35:['late-next-tight','late-more-input'].includes(scenario)?34:4,
         remainingTokens:scenario.endsWith('more-input')?1:0,sourceRef:'reviewed input bound'}};
+      if (scenario==='twice' && previousEstimate) proof.inputEstimate.tokens=previousEstimate.tokens+1;
       if (manualNext) {
         proof.transferAuthorizedBy='three';
         if (pendingRequest) {
@@ -547,6 +574,11 @@ async function exercise(scenario, firstGrant=false, probe) {
         assert.equal(reply.continuity.reason,disputed?'ownership-unresolved':
           scenario==='entry-stop-lost'?'outcome-unknown':'source-cancelled');
       }
+      if (invalidFirst.includes(scenario)) {
+        assert.deepEqual([sent,seen,state.sourceRequest,owners.length,connects],[0,0,undefined,0,0]);
+        assert.equal(reply.continuity.state,'hold');
+        return reply.continuity;
+      }
       if (scenario==='entry-spent'||scenario==='entry-held'||scenario==='entry-trimmed') {
         assert.equal(sent,0);assert.equal(seen,0);assert.equal(state.sourceRequest,undefined);
         return reply.continuity;
@@ -617,6 +649,25 @@ async function exercise(scenario, firstGrant=false, probe) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (scenario==='twice') {
+    assert.equal(result.reason,'recheck-latest-input');
+    assert.deepEqual([result.state,prompts,state.owner,closed,inspected],
+      ['hold',2,null,0,['opening','checking','checking-update']]);
+    assert.deepEqual(state.originals.map(o=>o.id),['one','two','three','four']);
+    assert.equal(state.transfer.phase,'checking-update');
+    assert.equal(changes.length,2);
+    return;
+  }
+  if (probe?.final) {
+    assert.ok(finalReads>=probe.final);
+    assert.deepEqual([prompts,state.owner,closed,connects],[3,'successor',1,1]);
+    assert.equal(state.transfer.phase, probe.changed && !probe.newer?'recheck':'continued');
+    assert.equal(annotations,probe.changed && !probe.newer ? 1 : 0);
+    if (probe.newer) assert.equal(state.originals.at(-1).id,'newer');
+    assert.equal(result.state,probe.changed?'hold':'continued');
+    if (probe.changed) assert.equal(result.reason,'source-or-request-changed');
+    return;
+  }
   if (probe) {
     assert.equal(stale,false);
     assert.ok(checks.every(c=>!c.sourceCurrent()));
@@ -766,6 +817,19 @@ async function exercise(scenario, firstGrant=false, probe) {
   }
 }
 (async()=>{
+  if (['first','last','twice'].includes(process.argv[3])) {
+    const trials=process.argv[3]==='first'?
+        ['entry-duplicate-id','entry-unknown-id','entry-empty-text','entry-no-grant','entry-effort-invalid','entry-normal'].map(s=>[s]):
+      process.argv[3]==='twice'?[['late'],['twice']]:
+        ['ordinary','entry-normal'].flatMap(task=>[[false,false],[true,false],[true,true]].map(
+          ([changed,newer])=>[task,false,{snapshot:true,final:4,changed,newer}]));
+    for (const args of trials) {
+      try {await exercise(...args)}
+      catch (error) {console.error(args,error.message);process.exitCode=1}
+    }
+    if (!process.exitCode) console.log('verified');
+    return;
+  }
   if (process.argv[3]==='receiver') {
     for (const entry of ['watchTurn','sourceTurn']) {
       async function verify(at,category,action,expected) {
@@ -2195,6 +2259,20 @@ async function test(mode) {
                          "decision: 'allow'", "evidence", "`check`, `next`, `after`",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
+
+    def test_two_cli_invocations_need_the_original_session_and_a_reachable_owner(self):
+        for mode in (False, True):
+            with self.subTest(delivery=mode):
+                *_, files = builder.build_package_files(delivery=mode)
+                section = " ".join(files[builder.CONTINUITY_SKILL].decode().split())
+                self.require(section, "agy -p", "--output-format stream-json", "conversation_id",
+                             "--conversation", "imported copy", "independent route",
+                             "when the source stops", "actual destination", "pending writes",
+                             "An idle notice may relay the entire answer to the parent")
+                self.assertEqual(section.count("A local subagent can receive"), 1)
+                readme = " ".join(files["README.md"].decode().split())
+                self.require(readme, "distinct ID", "route.authorityRef", "one revised read-back",
+                             "last answer", "hold", "mark the same revision")
 
     def test_preview_skills_keep_host_fallback_and_handoff(self):
         from scripts.build_claude_plugin import build

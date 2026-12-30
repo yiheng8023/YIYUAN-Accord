@@ -14,7 +14,8 @@ const replacement = /^replacement-(initialize|requirements|resume)-(target|other
 const closing = /^(replacement-)?(intakeclose|finalclose)-(target|other|partial)$/.exec(process.argv[3]);
 const simultaneous = /^replacement-revise-(created|connected|resumed)-(early|close)-(target|other)$/.exec(process.argv[3]);
 const interrupted = /^(write-interrupted|late-write-on-close|write-ack-loss):(target|other|steer|partial)$/.exec(process.argv[3]);
-const mode = interrupted?.[1] || (separate || simultaneous || closing?.[1] || replacement || notice?.replacement
+const interruptedCause = process.argv[3] === 'interrupted-cause';
+const mode = interrupted?.[1] || (interruptedCause && 'write-interrupted') || (separate || simultaneous || closing?.[1] || replacement || notice?.replacement
   ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3]);
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
@@ -154,6 +155,7 @@ rl.on('line', async line => {
     setTimeout(() => {
       process.stdout.write(bytes.subarray(split));
       const completed = {id: turnId, status: ownerStop || (mode === 'write-interrupted' && turn === 2) ? 'interrupted' : 'completed'};
+      if (interruptedCause && turn === 2) completed.error = {message:'original interruption'};
       if (ownerStop) send({method:'item/tool/requestUserInput', id: 'pending-owner', params:{threadId:targetId, turnId}});
       const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input},
         ...(padding ? [padding] : []),

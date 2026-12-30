@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25",
-        "packageSha256": "56fc2cd9f318a2b3b06c89332e08daefe630e0dc3308836a27787e698eb34ade",
+        "packageSha256": "6a3afe540b5019f9b0294822f416d8d139b9d5a0295a80c24dee22b666eba09c",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25",
-        "packageSha256": "fc917433888f1c6bd73dfd245830fca805a9c764c4f40d4cc966cc8271c3c806",
+        "packageSha256": "ebff60625aa4038f4cd26d834bef511b2f0c4dd3cf781257c05dc963070d546a",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -1627,7 +1627,7 @@
     ]
   },
   "systemOptimization": {
-    "continuousCorrection": "持续纠偏覆盖已承接的全部工作及其授权依赖的相关历史、当前和后续结果，不以某个节点或完成标签豁免受影响责任。安装、启用或更新Accord不接管无关的介入前历史和其它任务；保护它们免受本次动作损害不等于承担其历史债务。主动审视仍在使用的历史判断、过程、已完成项、代码、文档、规则和验收资产；发现问题就追溯原因与受影响依赖，必要时回退、重做、合并或退役，并验证实际后态。完成标签和历史身份均不构成豁免，不必等到新阶段或最终交付才处理。保留可追溯的原始事实和失败证据，修正现行资产及其权威关系。回到原始请求核实决定、执行与现状。报错不能单独证明用户拒绝，现值不能单独证明此前未改。检查首次错误和后续恢复是否影响当前决定，保留独立成立的结果。同步基线、计划、工序、验收和原生进度；功能跑通后对照项目立意与最终目标属于整体复核，不是唯一纠偏时点。",
+    "continuousCorrection": "持续纠偏覆盖已承接的全部工作及其授权依赖的相关历史、当前和后续结果，不以某个节点或完成标签豁免受影响责任。安装、启用或更新Accord不接管无关的介入前历史和其它任务；保护它们免受本次动作损害不等于承担其历史债务。主动审视仍在使用的历史判断、过程、已完成项、代码、文档、规则和验收资产；发现问题就追溯原因与受影响依赖，必要时回退、重做、合并或退役，并验证实际后态。完成标签和历史身份均不构成豁免，不必等到新阶段或最终交付才处理。保留可追溯的原始事实和失败证据，修正现行资产及其权威关系。回到原始请求核实决定、执行与现状。报错不能单独证明用户拒绝，现值不能单独证明此前未改。检查首次错误和后续恢复是否影响当前决定，保留独立成立的结果。核对同一轮首次与恢复时的实际答复。接班后新到的更正另核请求、收件、执行和仍有效的暂停。同步基线、计划、工序、验收和原生进度；功能跑通后对照项目立意与最终目标属于整体复核，不是唯一纠偏时点。",
     "aggregation": "all-applicable-floors-then-contextual-tradeoffs",
     "rule": "Derive the applicable floor for each required system quality from the bound result and risk. A failed or unknown required floor cannot be offset by speed, low cost, code reduction or a high average score elsewhere. Explicitly justify non-applicability; it does not remove product responsibilities. Optimize the weakest consequential dependency first and check its affected consumers. Baseline, plan shape, procedures and acceptance are revisable hypotheses within the bound goal. At material counterevidence or host change, revise only affected source and consumers, retain prior exact evidence as history, and explain the changed acceptance. Do not preserve a step count or mechanism merely to keep the original plan. Human and Agent understanding is provisional: alignment, research, planning, execution and review are conditional responsibilities, not a mandatory sequence or complete-specification gate. Continue safe work from current sufficient agreement; revisit only decisions affected by material uncertainty, changed needs or evidence. Any changed goal, authority or acceptance must be reconciled explicitly, never used to conceal an unmet commitment. Each applicable quality floor must be mapped to execution stages as well as listed; these many-to-many links are reviewable allocations, not a universal SOP or evidence that the floor has passed. Current user intent and authority govern. Plans, procedures and acceptance are revisable with explicit reasons; the native progress view maps the current plan. A scheduler or presentation tool cannot become a mandatory execution dependency. Correct or pause affected work when later intent, authority or evidence conflicts. Prefer repeatable checks for testable, risk-relevant constraints and challenge critical checks with known failures or bounded mutation/fault injection. Retain authorized intent, rationale and unencoded requirements; tools and metrics may encode wrong or incomplete expectations. Use independent observable post-state, not Agent-authored QA or a score as ground truth. Verify supported enforcement at consequential action boundaries before claiming prevention; guidance alone cannot supply it. Select metrics, mutation scope and reviewer topology by the actual risk and lifecycle cost; no universal score, Gherkin format or five-role pipeline is required. Revise checks transparently when their premises change, preserving prior counterevidence. These are outcome and release criteria, not a demand to perfect every dimension before implementing a function. First build the shortest necessary usable functional chain and verify its direct result and required failure behavior. Check consequential interface coupling, shared-state ownership, failure propagation and recovery/resource interactions while implementing the functional chain; do not postpone these necessary system floors to final polishing. Capture readily available observations as work proceeds and complete comparative value, budget, cost and interference alignment on the usable composition. Do not let measurement preparation, byte squeezing or repeated unchanged checks displace implementation. Change the method, dependency or transparently justified threshold when evidence shows the current route cannot advance; preserve actual authorization and consequential-effect boundaries throughout. Work stages express the default route, not universal serial prerequisites. Reconcile source, derived plan and native progress semantically as well as mechanically: next action, dependencies, status meaning and retained gaps must agree. Priority findings retain their original version, host and observation scope; dated findings are not fresh installation facts or independent standing tasks. The retained workSequence describes development responsibilities and exit criteria; its state labels preserve the original development-stage observations, not this maintenance task's live progress. Resolve current work against the latest consensus node and nextBoundary before reusing an old next-step statement.",
     "qualityAxes": [
@@ -8681,7 +8681,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r439",
+    "revision": "r440",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

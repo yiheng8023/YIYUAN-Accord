@@ -375,9 +375,16 @@ def _codex_handoff_roles(result, handoff, nested):
         bound = handoff if role is None else handoff.setdefault(role, {})
         return _execution_id(value) and bound.setdefault(field, value) == value
 
+    def completed(turn, field="status"):
+        # Old summaries omit fields. A reported error contradicts success,
+        # even when the status and both native identifiers still agree.
+        return turn.get(field, "completed") == "completed" and turn.get("error") is None
+
     def turn_matches(receipt, purpose):
         return (identify(receipt, "threadId", "executor")
-                and identify(receipt, "turnId", "turns", purpose))
+                and identify(receipt, "turnId", "turns", purpose)
+                and (receipt.get("method") == "item/completed" or receipt.get("status") != "completed"
+                     or completed(receipt)))
 
     def input_matches(receipt, purpose):
         # A supplement's original prose and its dispatched native input have
@@ -402,12 +409,12 @@ def _codex_handoff_roles(result, handoff, nested):
         params = event.get("params", {})
         return (identify(params, "threadId", "executor")
                 and identify(turn := params.get("turn", {}), "id", "turns", purpose)
-                and turn.get("status", "completed") == "completed")
+                and identify(turn, "threadId", "executor") and completed(turn))
 
     def observed_turn(turn, purpose):
         after = purpose == "after"
         return (input_matches(turn, purpose)
-                and turn.get("terminal", "completed") == "completed"
+                and completed(turn, "terminal")
                 and turn.get("observedAfterRelease", after) is after
                 and isinstance(events := turn.get("events", []), list)
                 and all(turn_matches(event, purpose) and event.get("method", "item/completed") == "item/completed"
@@ -420,7 +427,7 @@ def _codex_handoff_roles(result, handoff, nested):
             return False
         for i, row in enumerate(rows, 1):
             if (not turn_matches({"turnId": row} if ids else row, ("intake", i))
-                    or terminal and row.get("status", "completed") != "completed"):
+                    or terminal and not completed(row)):
                 return False
         # The managed handoff's singular ID names the last intake. Earlier
         # snapshots can grow, and a started turn need not yet have a terminal.
@@ -494,6 +501,12 @@ def _codex_handoff_roles(result, handoff, nested):
                     or not isinstance(unsubscribe := evidence.get("unsubscribe", {}), dict)
                     or unsubscribe.get("status", "unsubscribed") != "unsubscribed"):
                 return False
+    proposal = result.get("proposal")
+    if isinstance(proposal, dict) and "sourceTerminal" in proposal:
+        terminal = proposal["sourceTerminal"]
+        if (not identify(terminal, "threadId", "source")
+                or not identify(terminal, "turnId", "source", "turnId") or not completed(terminal)):
+            return False
     reading = phase in ("starting-intake", "intake-started", "checking-acceptance", "context-requested")
     if reading or phase == "target-accepted" or phase in _RECEIVER_PHASES:
         rows = result.get("intakeTurns", [])
@@ -520,7 +533,7 @@ def _codex_handoff_roles(result, handoff, nested):
             if (not isinstance(recovery, dict) or recovery.get("kind", "first-continuation") != "first-continuation"
                     or not turn_matches(turn := recovery.get("turn", {}), "first")
                     or not request_matches(recovery.get("originalPendingEffect", {}), "turn/start", "executor")
-                    or turn.get("status", "completed") != "completed"):
+                    or not completed(turn)):
                 return False
         if "normalReleaseAttempt" in result:
             attempt = result["normalReleaseAttempt"]
@@ -559,6 +572,16 @@ def _codex_handoff_roles(result, handoff, nested):
             return False
         if phase == "completed" and result.get("settled", True) is not True:
             return False
+        # Earlier starts and the read-only connection's last start can
+        # belong to different turns, including a supplement.
+        prior = result.get("priorNative")
+        intake_start = prior.get("intakeReceipt") if isinstance(prior, dict) else None
+        for receipt in (result.get("lastNativeReceipt"), intake_start):
+            if (isinstance(receipt, dict) and receipt.get("method", "turn/start") == "turn/start"
+                    and isinstance(reply := receipt.get("response"), dict)
+                    and isinstance(turn := reply.get("turn"), dict) and turn.get("status") == "completed"
+                    and not completed(turn)):
+                return False
         if phase in ("completed", "external-completed") and "lastNativeReceipt" in result:
             # On this route the last native write starts the post-release turn.
             # A successful review cannot override an explicit failure on start.
@@ -615,6 +638,59 @@ def _codex_handoff_roles(result, handoff, nested):
     return True
 
 
+def _ag_request_matches(node, record, participants):
+    """A follow-up after release has its own turn, even on the same transfer."""
+    origin = participants.setdefault("origin", {})
+
+    def agree(view, fields):
+        return isinstance(view, dict) and all(
+            _execution_id(view[key]) and origin.setdefault(key, view[key]) == view[key]
+            for key in fields if key in view)
+
+    def amendment(view, *, saved, reserved):
+        turn = view.get("turnId")
+        if not _execution_id(turn):
+            return False
+        item = participants.setdefault("amendments", {}).setdefault(turn, {})
+        if saved:
+            item["saved"] = True
+        if reserved:
+            revision = node.get("revision")
+            if type(revision) is not int or revision < 0:
+                return False
+            by_revision = participants.setdefault("reservations", {})
+            if by_revision.setdefault(revision, turn) != turn or item.setdefault("revision", revision) != revision:
+                return False
+        for field in ("request", "answer"):
+            if field in view:
+                value = view[field]
+                if (not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                        or item.setdefault(field, value) != value):
+                    return False
+        return True
+
+    if not agree(node, ("taskId",)):
+        return False
+    if node.get("stage") == "revised" or node.get("phase") == "revised":
+        # Do not let a stage label reclassify an original, release, or
+        # earlier guard. The same successor must still own the work.
+        return (not any(k in node for k in ("transfer", "sourceRequest", "stopped"))
+                and node.get("phase", "revised") == node.get("stage", "revised") == "revised"
+                and all(_execution_id(node.get(k)) for k in ("taskId", "sourceId", "receiverId"))
+                and ("stage" not in node or "answer" in node)
+                and ("phase" not in node or "request" in node and "owner" in node)
+                and node.get("owner", node["receiverId"]) == node["receiverId"]
+                and amendment(node, saved=False, reserved=True))
+    if not agree(node, ("turnId",)) or not agree(node.get("sourceRequest", {}), ("turnId", "originalId", "request")):
+        return False
+    later = node.get("followup")
+    if record and isinstance(later, dict) and "turnId" in later:
+        phase = record.get("observedPhase") if record.get("phase") == "recheck" else record.get("phase")
+        return (phase == "continued" and later.get("status") in ("reserved", "reviewed")
+                and amendment(later, saved=True, reserved=later["status"] == "reserved"))
+    return True
+
+
 def _transfer_bindings(participants, host):
     """Keep explicit handoff and endpoint identifiers on the selected path."""
     def bind(owner, key, value):
@@ -636,6 +712,11 @@ def _transfer_bindings(participants, host):
         # The queued receiver guard flattens the persisted transfer ID and
         # phase. Intake on either surface deliberately has no writer.
         if host == "antigravity":
+            if ((token or node.get("transferId") or node.get("dispatchId"))
+                    and ("sourceId" in node or "sourceId" in record or "sourceRequest" in node
+                         or "receiverId" in node and "taskId" in node)
+                    and not _ag_request_matches(node, record, participants)):
+                valid = False
             if node.get("transferId") and node.get("receiverId") and node.get("stopped", True) is not True:
                 valid = False
             for identifier, view in ((token, record), (node.get("transferId"), node)):
@@ -717,6 +798,8 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
     # The source and receiver have separate native turn namespaces.
     if "turnId" in participants.get("source", {}):
         roles["source"]["turnId"] = participants["source"]["turnId"]
+    if "origin" in participants:
+        roles["origin"] = participants["origin"]
     # Reusing one receiver turn cannot show fresh work after release.
     turns = roles["turns"] = participants.get("turns", {})
     # The final managed intake and latest external supplement each have a
@@ -730,6 +813,13 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
              and all(_execution_id(value) for role in roles.values() for value in role.values())
              and len(set(distinct.values())) == len(distinct)
              and (not independent or all(roles["executor"].get(k) != v for k, v in roles["source"].items())))
+    # A later receipt may precede its reservation or the record linking
+    # dispatch and transfer. Resolve it on the joined chain, in either order.
+    for key in ("amendments", "reservations"):
+        if key in participants:
+            roles[key] = participants[key]
+    if receipts is None and any(not item.get("saved") for item in roles.get("amendments", {}).values()):
+        valid = False
     # Join partial input receipts by purpose across observations, then
     # compare a numbered supplement with its singular continuation alias.
     inputs = roles["inputs"] = participants.get("inputs", {})
@@ -808,6 +898,9 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         return _identity_matches(role, {**identity, "entry": expected})
 
     handoff = participants.get("handoff")
+    managed = participants.get("managed")
+    if managed is not None:
+        actor_fields |= {"entry", "mode"}
 
     def retain(binding):
         if handoff is not None and binding:
@@ -838,7 +931,21 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         return (any(matches(actor, candidate) for candidate in subjects)
                 and actor_matches(actor, choices, executor, actor_fields))
 
-    def role_matches(name, actor):
+    def role_matches(name, actor, *, observed=True):
+        if managed is not None and name in ("coordinator", "consumer", "executor"):
+            if not isinstance(actor, dict) or not isinstance(profile := actor.get("profile", {}), dict):
+                return False
+            if observed and name != "coordinator":
+                observed_fields = managed["observed"].setdefault(name, set())
+                observed_fields.update((actor.keys() | profile.keys()) & {"actor", "entry"})
+            if name == "coordinator":
+                # A remote coordinator can also adopt the result on the computer.
+                # Keep both roles, but never treat the link as an execution site.
+                site = actor.get("entry", profile.get("entry", entry))
+                if not _execution_id(site) or not matches(actor, site):
+                    return False
+                return actor_matches(actor, {(site, None), (site, "remote")},
+                                     participants.setdefault(name, {}), {"entry", "actor", "mode"})
         if name == "executor":
             return executor_matches(actor)
         if name not in ("source", "consumer", "observer"):
@@ -866,7 +973,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         for binding, role, name in (("liveDevelopmentBinding", "actor", live_role),
                                     ("currentDecisionBinding", "observerCarrier", "observer")):
             actual = node.get(binding, {})
-            if not matches(actual, entry) or role in actual and not role_matches(name, actual[role]):
+            if not matches(actual, entry) or role in actual and not role_matches(name, actual[role], observed=False):
                 return False
             if binding == "liveDevelopmentBinding":
                 retain(actual)
@@ -881,10 +988,18 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         # coexist. Every declaration must identify the same executor.
         for binding in (node, actual):
             retain(binding)
+            if managed is not None:
+                if "oneWriter" in binding:
+                    writer = binding["oneWriter"]
+                    if not _execution_id(writer) or managed.setdefault("writer", writer) != writer:
+                        return False
+                for name in ("coordinator", "consumer"):
+                    if name in binding and not role_matches(name, binding[name]):
+                        return False
             if "worker" in binding and (not subject or not executor_matches(binding["worker"])):
                 return False
             for key in ("executor", "confirmedExecutor"):
-                if key in binding and not executor_matches(binding[key]):
+                if key in binding and not role_matches("executor", binding[key], observed=key == "executor"):
                     return False
             for key in ("roles", "expectedRoles"):
                 if key not in binding:
@@ -893,7 +1008,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
                 if key == "roles" and binding is node and isinstance(roles, list):
                     continue  # A parent may retain a list of reviewed roles.
                 if (not isinstance(roles, dict) or "executor" not in roles
-                        or not all(role_matches(name, actor) for name, actor in roles.items())):
+                        or not all(role_matches(name, actor, observed=key == "roles") for name, actor in roles.items())):
                     return False
     return True
 
@@ -966,6 +1081,10 @@ def _source_outcome(facts, pointer, original, case, *, receipts=None):
     # Their own executor (e.g. a coordinator) is neither endpoint by default.
     if independent or "transfer-writer" in case["scenarios"]:
         participants["handoff"] = {"bindings": []}
+    if case.get("scope") == "v33-dynamic-model-routing" and pointer in (
+            "/effect/skillCoordination/selectionDelegationAndManagedSourceVerified",
+            "/effect/skillCoordination/explicitPolicyNativeLoadAndUsefulAdoptionObserved"):
+        participants["managed"] = {"observed": {}}
 
     def owner(value):
         return _same_outcome_owner(value, identity, case, choices, participants, independent=independent)
@@ -986,6 +1105,23 @@ def _source_outcome(facts, pointer, original, case, *, receipts=None):
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
                 observations.append(facet.get("episodeId") == episode and wrapped is True)
+    if "managed" in participants and "coordinator" in participants:
+        managed, coordinator = participants["managed"], participants["coordinator"]
+        actor = coordinator.get("actor")
+        if "actor" in coordinator and (not _execution_id(actor) or managed.get("writer", actor) != actor):
+            return _FOREIGN_SOURCE
+        entry, mode = coordinator.get("entry", case["entry"]), coordinator.get("mode")
+        if entry != case["entry"] and (mode != "remote" or mode not in _ENTRY_MODES.get(entry, ())):
+            return _FOREIGN_SOURCE
+        if entry_evidence_role(entry, mode) == "communication":
+            # Only an actual role on this observation can locate the writer.
+            # A plan, cleanup, or another task by the same actor supplies no site.
+            sites = (participants[name] for name, fields in managed["observed"].items()
+                     if fields == {"actor", "entry"})
+            if not actor or not any(site.get("actor") == actor
+                                    and entry_evidence_role(site["entry"], site.get("mode")) != "communication"
+                                    for site in sites):
+                return _FOREIGN_SOURCE
     handoff = participants.get("handoff", {})
     if handoff and not _transfer_bindings(handoff, case["host"]):
         handoff["conflict"] = True

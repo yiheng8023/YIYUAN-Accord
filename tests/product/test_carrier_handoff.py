@@ -576,6 +576,17 @@ class CarrierHandoffTests(unittest.TestCase):
         for key in ['sourceReleaseAllowed','continuationAllowed']:
             self.assertFalse(r['first']['result'][key])
 
+    def test_recovery_checks_completed_turns_before_asking_for_a_verdict(self):
+        for mode in ('error-on-intake', 'error-on-continuation', 'other-writer', 'error-null'):
+            with self.subTest(mode=mode):
+                r = self.recovery_case(mode)
+                if mode == 'error-null':
+                    self.assertEqual(r['first']['result']['status'], 'continuation-reconciled')
+                    continue
+                self.assertEqual((r['checks'], r['commits']), (0, 0))
+                self.assertIn('error', r['first'])
+                self.assertIsNotNone(r['state']['pendingEffect'])
+
     def test_recovery_holds_conflicting_identity_current_state_and_missing_verification(self):
         modes=['foreign-request','foreign-response','foreign-scope','wrong-writer','wrong-phase',
                'altered-plan','intake-reused','extra-turn','wrong-input','failed-turn','active-target','summary','notLoaded','invalid-view',

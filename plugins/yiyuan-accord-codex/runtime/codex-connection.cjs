@@ -3,7 +3,7 @@ const {performance} = require('node:perf_hooks');
 const {createHash} = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const {observeContext} = require('./task-checkpoint.cjs');
-const {BeforeFirstMessage, sourceBasisChanged, receiverItemDigest, matchesReceiverItems, matchesTurnStart, nativeInput} = require('./carrier-handoff.cjs');
+const {BeforeFirstMessage, sourceBasisChanged, receiverItemDigest, matchesReceiverItems, consistentTurn, matchesTurnStart, nativeInput} = require('./carrier-handoff.cjs');
 const DEFAULT_MESSAGE_BYTES = 1024 * 1024, DEFAULT_JOURNAL_BYTES = 4 * 1024 * 1024, MAX_PENDING = 64;
 const text = (v) => typeof v === 'string' && v.trim().length > 0;
 const positive = (v, fallback) => {
@@ -526,9 +526,9 @@ function ownedConnection(options, liveGuard) {
     // A source pause can prevent the first full read. Compare the two
     // views already on this connection even when closing without history.
     const coherent = (!sawInput || matchesReceiverItems(items, shown, summary.itemsView === 'full')) &&
-      (summary.status !== 'completed' || summary.error == null);
+      consistentTurn(summary, threadId);
     function matchesHistory(turn) {
-      if (turn?.id !== turnId || turn.status !== summary.status ||
+      if (!consistentTurn(turn, threadId) || turn.id !== turnId || turn.status !== summary.status ||
           canonical(turn.error ?? null) !== canonical(summary.error ?? null) || !Array.isArray(turn.items)) return false;
       checkInput(turn);
       const actual = turn.items.map(receiverItemDigest);
@@ -544,7 +544,7 @@ function ownedConnection(options, liveGuard) {
   function completedAnchor(terminal) {
     assertLive();
     const {threadId, turn} = terminal?.params || {};
-    if (!text(threadId) || !text(turn?.id) || turn.status !== 'completed' ||
+    if (!text(threadId) || !consistentTurn(turn, threadId) || !text(turn.id) || turn.status !== 'completed' ||
         terminal.method !== 'turn/completed') throw new Error('completed source turn required');
     const anchor = journal.find(r => terminalMatches(r.message, threadId, turn.id));
     if (!anchor || canonical(anchor.message.params) !== canonical(terminal.params)) {

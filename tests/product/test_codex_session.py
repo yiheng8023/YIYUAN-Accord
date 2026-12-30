@@ -329,6 +329,25 @@ function handle(frame) {
       completedInputs.set('source-1',rows);
     }
       if (mode === 'malformed-turn') return response(frame, {turn:{status:'inProgress'}});
+      if (mode.startsWith('source-ack-')) {
+        const variant = mode.slice('source-ack-'.length);
+        const turn = {id, status:'inProgress'};
+        if (variant==='missing') delete turn.status;
+        if (variant==='complete') turn.status='completed';
+        if (variant==='wrong-turn') turn.threadId='other';
+        if (variant==='failed' || variant==='failed-request') turn.status='failed';
+        if (variant==='error') turn.error={message:'failed before start'};
+        response(frame, {turn,threadId:variant==='wrong-thread'?'other':'source-1'});
+        queueMicrotask(() => {
+          if (variant==='failed-request') return serverRequest(101,'approval/request',
+            {threadId:'source-1',turnId:id,reason:'after a failed start'});
+          const done={id,status:'completed',items:[]};
+          if (variant==='terminal-error') done.error={message:'changed while running'};
+          if (variant==='terminal-thread') done.threadId='other';
+          emit({method:'turn/completed',params:{threadId:'source-1',turn:done}});
+        });
+        return;
+      }
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
         emit({method:'turn/started', params:{threadId:'source-1', turn:{id}}});
@@ -2577,6 +2596,23 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             'snapshot.status': 'failed', 'snapshot.lastSafeReceipt.method': 'turn/completed',
             'snapshot.lastSafeReceipt.params.turn.status': 'completed',
         })
+
+    def test_source_run_reconciles_start_and_completion_before_more_work(self):
+        for variant in ('missing', 'progress', 'complete', 'failed', 'error', 'wrong-turn',
+                        'wrong-thread', 'terminal-error', 'terminal-thread', 'failed-request'):
+            with self.subTest(variant=variant):
+                result = self.run_case('source-ack-' + variant)
+                turns = sum(r.get('method') == 'turn/start' for r in result['sent'])
+                if variant in ('missing', 'progress', 'complete'):
+                    self.assertEqual([turns, result['first']['status']], [2, 'completed'])
+                    continue
+                self.assertEqual(turns, 1)
+                self.assertEqual((result['ownerCalls'], result['serverResponses']), (0, []))
+                self.assertEqual((result['second'], result['snapshot']['status']), ('SESSION_FAILED', 'failed'))
+                self.assertEqual(result['error']['state']['lastSafeReceipt']['turn']['id'], 'source-turn-1')
+                if variant.startswith('terminal-'):
+                    receipt = result['error']['state']['conflictingTerminal']
+                    self.assertEqual(receipt['params']['turn']['id'], 'source-turn-1')
 
     def test_malformed_turn_ack_is_retained_and_never_retried(self):
         result = self.run_case("malformed-turn")

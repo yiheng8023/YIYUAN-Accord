@@ -7026,6 +7026,7 @@ const {receiverReviewRequired}=require(path.join(path.dirname(file),'carrier-rec
     test_full_capacity_reconciliation_rejects_effect_source_hardlink = effect_case(
         'source-intake-capacity-effect-hardlink')
     test_reconciliation_accepts_independently_reviewed_new_reader_version = effect_case('source-intake-reader-new')
+    test_reconciliation_rejects_replaced_original_items = effect_case('source-intake-reader-replaced')
     test_reader_tracks_queue_open = effect_case('source-intake-reader-queue-open')
     test_reader_tracks_queue_review = effect_case('source-intake-reader-queue-review')
     test_reader_tracks_queue_close = effect_case('source-intake-reader-queue-close')

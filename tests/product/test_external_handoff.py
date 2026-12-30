@@ -2138,7 +2138,16 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
     def test_recovery_rechecks_interrupted_writer_items_before_review(self):
         self._conflicting_writer_readback('write-interrupted')
 
-    def _conflicting_writer_readback(self, mode):
+    def test_recovery_rejects_reordered_terminal_history_before_review(self):
+        self._conflicting_writer_readback('write-interrupted', 'order')
+
+    def test_recovery_rechecks_the_original_interruption_before_review(self):
+        self._conflicting_writer_readback('interrupted-cause', 'error')
+
+    def test_recovery_rejects_a_completed_intake_with_error_before_review(self):
+        self._conflicting_writer_readback('write-interrupted', 'intake-error')
+
+    def _conflicting_writer_readback(self, mode, change='text'):
         plan = self.execution_contract()
         _, _, _, call = self.start_execution_wire(peer_mode=mode)
         operation = self.execution_intake(call, plan)
@@ -2157,7 +2166,15 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
         history = self.root / 'native-wire.jsonl.turns.json'
         rows = read_fixture_json(history)
         assert_fields(self, rows[-1], {'id': 'wire-turn-2', 'status': status})
-        if quiet:
+        if change == 'order':
+            self.assertEqual([row['id'] for row in rows], ['wire-turn-1', 'wire-turn-2'])
+            rows.reverse()
+        elif change == 'error':
+            self.assertEqual(rows[-1]['error'], {'message': 'original interruption'})
+            rows[-1]['error'] = {'message': 'new explanation'}
+        elif change == 'intake-error':
+            rows[0]['error'] = {'message': 'intake failed'}
+        elif quiet:
             rows[-1]['status'] = 'failed'
         else:
             item = rows[-1]['items'][-1]

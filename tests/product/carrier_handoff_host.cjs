@@ -680,6 +680,10 @@ async function run(config) {
       if(mode==='wrong-input')turns[turns.length-1].items[0].content[0].text='Another action';
       if(mode==='empty-elements')turns[turns.length-1].items[0].content[0].text_elements=[];
       if(mode==='failed-turn')turns[turns.length-1].status='failed';
+      if (mode==='error-on-intake') turns[0].error={message:'first read failed'};
+      if (mode==='error-on-continuation') turns.at(-1).error={message:'writer failed'};
+      if (mode==='error-null') turns.at(-1).error=null;
+      if (mode==='other-writer') turns.at(-1).threadId='another-receiver';
       const target=params.threadId===state.target?.threadId;
       return {thread:{id:params.threadId,
         ...(config.omitFinalSourceEphemeral&&!target?{}:

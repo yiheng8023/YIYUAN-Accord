@@ -222,7 +222,7 @@ function matchesReviewedInput(state, plan, input) {
 function matchesCompletedHistory(state, plan, turns, continuationId, {reconciling = false} = {}) {
   const saved = state.intakeTurns;
   if (!Array.isArray(saved) || !Array.isArray(turns) || turns.length !== saved.length + 1 ||
-      turns.some(t => t?.status !== 'completed' || typeof t.id !== 'string' || !t.id.trim()) ||
+      turns.some(t => !consistentTurn(t, state.target.threadId) || t.status !== 'completed' || typeof t.id !== 'string' || !t.id.trim()) ||
       new Set(turns.map(t => t.id)).size !== turns.length || turns.at(-1).id !== continuationId) return false;
   return matchesIntakes(saved, turns, state.target.threadId, plan) &&
     matchesReviewedInput(state, plan, nativeInput(turns.at(-1))) &&
@@ -361,7 +361,7 @@ function matchesSourceTerminal(owner, source, state) {
   const last = Array.isArray(turns) && turns.at(-1);
   return source.id === state.plan.source.threadId &&
     ['idle', 'notLoaded'].includes(source.status?.type) &&
-    last?.id === expected && (!owner || last.status === 'completed') &&
+    last?.id === expected && consistentTurn(last, source.id) && (!owner || last.status === 'completed') &&
     turns.filter(t => t?.id === expected).length === 1 &&
     (history === undefined || (turns.every(t => t && Array.isArray(t.items)) &&
       history === digest(turns.map(sourceTipDigest).reverse()))) &&
@@ -607,13 +607,20 @@ function threadFrom(value, expected, stage, transferId) {
   return thread;
 }
 
+// Live, recovered and historical turns must agree on any explicit
+// thread binding. An interruption or failure may carry its cause, a
+// successful completion may not. Missing optional fields remain valid.
+function consistentTurn(turn, threadId) {
+  return plainObject(turn) && (turn.threadId == null || turn.threadId === threadId) &&
+    (turn.status !== 'completed' || turn.error == null);
+}
+
 // A start may still be in progress, or omit status altogether. An
 // explicit final result cannot be superseded by a different final result.
 function matchesTurnStart(start, threadId, turnId, status) {
   const turn = start?.turn;
-  return turn?.id === turnId &&
+  return consistentTurn(turn, threadId) && turn.id === turnId &&
     (start.threadId == null || start.threadId === threadId) &&
-    (turn.threadId == null || turn.threadId === threadId) &&
     (turn.status === undefined || turn.status === 'inProgress' || turn.status === status) &&
     (status !== 'completed' || turn.error == null);
 }
@@ -655,7 +662,7 @@ function idleThread(value, stage, transferId) {
 function exactTerminal(value, threadId, turnId, stage, transferId) {
   const view = terminalView(value);
   const allowedTerminal = new Set(['completed', 'interrupted', 'failed']);
-  if (!view || view.threadId !== threadId || view.turnId !== turnId ||
+  if (!view || !consistentTurn(value.params.turn, threadId) || view.threadId !== threadId || view.turnId !== turnId ||
       typeof view.status !== 'string' || !view.status.trim() ||
       !allowedTerminal.has(view.status)) {
     fail('INVALID_TERMINAL_RECEIPT', `${stage} did not observe the exact required terminal`, {
@@ -669,7 +676,7 @@ function exactTerminal(value, threadId, turnId, stage, transferId) {
 function requireCompleted(value, threadId, turnId, stage, transferId, start) {
   const view = terminalView(value);
   if (!view || view.threadId !== threadId || view.turnId !== turnId || view.status !== 'completed' ||
-      value.params.turn.error != null || start && !matchesTurnStart(start, threadId, turnId, view.status)) {
+      !consistentTurn(value.params.turn, threadId) || start && !matchesTurnStart(start, threadId, turnId, view.status)) {
     fail('TARGET_TURN_UNSUCCESSFUL', `${stage} target turn did not complete successfully`, {
       stage, transferId, reconciliationRequired: true,
       details: {threadId, turnId, status: view?.status || null},
@@ -1444,7 +1451,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       let tip, version;
       function visit(turn) {
         if (typeof turn?.id !== 'string' || !turn.id.trim() || seen.has(turn.id) ||
-            !['completed', 'failed', 'interrupted'].includes(turn.status) ||
+            !consistentTurn(turn, sourceId) || !['completed', 'failed', 'interrupted'].includes(turn.status) ||
             ![undefined, 'full'].includes(turn.itemsView) || !Array.isArray(turn.items)) changed();
         seen.add(turn.id);
         if (!tip) tip = turn;
@@ -1593,7 +1600,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       const last = Array.isArray(turns) && turns.at(-1);
       if (header.ephemeral !== false || !['idle', 'notLoaded'].includes(header.status?.type) ||
           !Array.isArray(turns) || turns.length !== intakeTurns.length + Number(includeContinuation) ||
-          !turns.every(t => t?.status === 'completed') ||
+          !turns.every(t => consistentTurn(t, targetThreadId) && t.status === 'completed') ||
           !matchesIntakes(intakeTurns, turns, targetThreadId, plan) ||
           (includeContinuation && (last.id !== targetTurnId || nativeInput(last) !== continuationInput)) ||
           !matchesReceiverHistory(receiverHistory, turns, true)) {
@@ -2322,7 +2329,7 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       }
       if (!matchesIntakes(intakes, target.turns, targetId, plan) ||
           !matchesReceiverHistory(state.receiverHistory, target.turns, true) ||
-          target.turns.some(turn => !terminal.has(turn.status))) {
+          target.turns.some(turn => !consistentTurn(turn, targetId) || !terminal.has(turn.status))) {
         reject('RECOVERY_NATIVE_MISMATCH', 'native intake identity, input or terminal differs');
       }
       if (intakes.length) checkReceiver?.(null, target.turns.at(-1));
@@ -3219,5 +3226,5 @@ function errorData(error) {
   return data;
 }
 
-module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, nativeInput, receiverItemDigest, receiverHistoryDigest, matchesReceiverItems, matchesTurnStart, matchesCompletedHistory, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
+module.exports = {HANDOFF_PROPOSAL_TOOL, sourceBasisChanged, nativeInput, receiverItemDigest, receiverHistoryDigest, matchesReceiverItems, consistentTurn, matchesTurnStart, matchesCompletedHistory, matchesPendingInput, validateProposalRequest, prepareHandoff, runHandoffProposal, handoff,
   reconcileFailedTransfer, reconcileContinuation, finalizeReconciledHandoff, readRecoveryThread, BeforeFirstMessage, CarrierHandoffError};

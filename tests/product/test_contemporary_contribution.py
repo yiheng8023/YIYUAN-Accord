@@ -813,6 +813,61 @@ class ContemporaryContributionTests(unittest.TestCase):
         paused = {'owner': None, 'transfer': {'id': 'T', 'phase': 'recheck', 'observedPhase': 'checking'}}
         self.assertFalse(conflicts(ag, checking, paused))
         self.assertEqual(conflicts(ag, checking, dict(paused, owner='two')), {0, 1})
+        checked = dict(guard, taskId='task', turnId='origin', revision=7, request='a' * 64)
+        earlier = {'receiverGuard': dict(checked, phase='checking', revision=6, request='b' * 64, owner=None)}
+        release = {'sourceId': 'one', 'receiverId': 'two', 'transferId': 'T', 'stopped': True,
+                   'taskId': 'task', 'turnId': 'origin', 'revision': 8}
+        self.assertFalse(conflicts(ag, earlier, checked, release, paused))
+        self.assertFalse(conflicts(ag, checked, dict(release, transferId='U', taskId='other', turnId='later')))
+        self.assertFalse(conflicts(ag, checked, {'transferId': 'T', 'executor': {'turnId': 'work'}}))
+        for field in ('taskId', 'turnId'):
+            other = {**release, field: 'different'}
+            self.assertEqual(conflicts(ag, other, earlier), {0, 1})
+            self.assertEqual(conflicts(ag, checked, other), {0, 1})
+            self.assertEqual(conflicts(ag, dict(other, receiverGuard=checked)), {0})
+            dispatch = dict(other, dispatchId='D')
+            del dispatch['transferId']
+            self.assertEqual(conflicts(ag, dispatch, checked, {'transferId': 'T', 'dispatchId': 'D'}), {0, 1, 2})
+
+        # A client may keep the source binding while a later correction
+        # goes to the same successor under its own request ID.
+        transfer = {'id': 'T', 'sourceId': 'one', 'phase': 'continued', 'receiverId': 'two'}
+        request = {'turnId': 'origin', 'originalId': 'initial', 'request': 'c' * 64}
+        original_state = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'origin', 'owner': 'two',
+                          'transfer': transfer, 'sourceRequest': request, 'revision': 11}
+        follow = {'turnId': 'amend', 'status': 'reserved', 'request': 'd' * 64}
+        reserved = dict(original_state, revision=12, followup=follow)
+        done = dict(original_state, revision=13, followup=dict(follow, status='reviewed', answer='e' * 64))
+        decision = {'transferId': 'T', 'taskId': 'task', 'sourceId': 'one', 'receiverId': 'two',
+                    'turnId': 'amend', 'stage': 'revised', 'revision': 12, 'answer': 'e' * 64}
+        guard_after = dict(checked, phase='revised', turnId='amend', revision=12, request='d' * 64)
+        chain = [earlier, checked, release, original_state, reserved, decision, done, {'receiverGuard': guard_after}]
+        for events in (chain, chain[::-1], [release, done, decision], [decision, reserved, release],
+                       [dict(reserved, receiverGuard=guard_after), release],
+                       [dict((k, v) for k, v in dict(decision, dispatchId='D').items() if k != 'transferId'),
+                        done, release, {'transferId': 'T', 'dispatchId': 'D'}]):
+            self.assertFalse(conflicts(ag, *events))
+        for wrong in (dict(decision, turnId='other'), dict(decision, answer='f' * 64),
+                      dict(decision, receiverId='other'), dict(decision, sourceId='other'),
+                      dict(decision, taskId='other'), dict(decision, stage='after'),
+                      dict(decision, stopped=True), dict(decision, turnId=None),
+                      dict(decision, revision=14), dict(decision, revision=True),
+                      {k: v for k, v in decision.items() if k != 'answer'},
+                      {'receiverGuard': {k: v for k, v in guard_after.items() if k != 'owner'}},
+                      dict(done, followup=dict(done['followup'], request='e' * 64)),
+                      dict(reserved, followup=dict(follow, turnId='moved')),
+                      dict(decision, phase='working'), dict(decision, stage='check', phase='revised'),
+                      {'receiverGuard': dict(guard_after, owner='one')},
+                      {'receiverGuard': dict(guard_after, request='f' * 64)},
+                      dict(done, sourceRequest=dict(request, originalId='other')),
+                      dict(done, sourceRequest=dict(request, request='f' * 64))):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(conflicts(ag, *chain, wrong), set(range(len(chain) + 1)))
+        # One word cannot move a conflicting original into another turn.
+        self.assertEqual(conflicts(ag, release, decision), {0, 1})
+        extra = dict(follow, turnId='another', request='f' * 64)
+        later = dict(reserved, revision=14, followup=extra)
+        self.assertFalse(conflicts(ag, *chain, later, dict(decision, revision=14, turnId='another')))
 
         cx = 'v33-autonomous-continuity-live-development-01'
 
@@ -989,7 +1044,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 supported, _ = self.handoff_review(current, case, observe, receipts)
                 self.assertEqual(supported, set() if change else set(receipts))
 
-    def check_completed_handoff(self, host, finished, changes):
+    def check_completed_handoff(self, host, finished, changes, *, takeover=None):
         codex = host == 'codex'
         base = 'v33-autonomous-continuity-live-development-01' if codex else 'v33-ag-continuity-01'
         prefix = 'a05-' if codex else 'a05-ag-'
@@ -999,7 +1054,7 @@ class ContemporaryContributionTests(unittest.TestCase):
             function_case=base, selected=take, graph_subject='candidate')
         source = {'transferId': 'T', 'sourceThreadId' if codex else 'sourceId': 'one'}
         received = {'transferId': 'T', 'targetThreadId' if codex else 'receiverId': 'two'}
-        receipts = {need: [source], take: [received], use: [finished]}
+        receipts = {need: [source], take: [received if takeover is None else takeover], use: [finished]}
         supported, report = self.handoff_review(current, case, observe, receipts)
         self.assertEqual(supported, set(receipts))
         criteria = {o['id']: o for o in fixtures.admission_row(
@@ -1079,8 +1134,14 @@ class ContemporaryContributionTests(unittest.TestCase):
         record['lastNativeReceipt'] = {
             'method': 'turn/start', 'request': {'method': 'turn/start', 'params': {'threadId': 'two'}},
             'response': {'turn': {'id': 'post', 'status': 'inProgress'}}}
+        record['priorNative'] = {'intakeReceipt': {'method': 'turn/start', 'response': {
+            'turn': {'id': 'supplement', 'status': 'completed', 'error': None}}}}
         self.check_completed_handoff('codex', record, (
             ('lastNativeReceipt.response.turn.status', 'interrupted'),
+            ('priorNative.intakeReceipt.response.turn.error', {}),
+            ('postReleaseTurn.error', {}), ('firstContinuation.error', {'message': 'failed'}),
+            ('intake.error', {}), ('intakeSupplements.1.error', False),
+            ('lastNativeReceipt.response.turn', {'id': 'post', 'status': 'completed', 'error': {}}),
             ('lastNativeReceipt.response.turn.id', 'first'),
             ('lastNativeReceipt.request.params.threadId', 'one'),
             ('intake.events', [intake['events'][0], *intake['events']]),
@@ -1183,7 +1244,7 @@ class ContemporaryContributionTests(unittest.TestCase):
 
         def terminal(name):
             return {'method': 'turn/completed', 'params': {
-                'threadId': 'two', 'turn': {'id': name, 'status': 'completed'}}}
+                'threadId': 'two', 'turn': {'id': name, 'status': 'completed', 'error': None}}}
 
         attempt = {'kind': 'verified-continuation-release', 'transferId': 'T', 'sourceThreadId': 'one',
                    'targetThreadId': 'two', 'continuationTurn': turn('first'),
@@ -1191,6 +1252,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                    'request': {'method': 'thread/unsubscribe', 'params': {'threadId': 'one'}}}
         turns = [dict(turn(name), status='completed') for name in ('read', 'updated')]
         state = {'phase': 'source-subscription-released', 'transferId': 'T', 'normalReleaseAttempt': attempt,
+                 'proposal': {'sourceTerminal': {'threadId': 'one', 'turnId': 'source', 'status': 'completed'}},
                  'sourceRead': {'id': 'one'}, 'targetRead': {'id': 'two'},
                  'intakeTerminals': turns, 'continuationTurn': turn('first'), 'pendingEffect': None}
         record = {'status': 'handed-off', 'transferId': 'T', 'releasedRecord': {'state': state},
@@ -1199,6 +1261,13 @@ class ContemporaryContributionTests(unittest.TestCase):
                                'continuationTerminal': terminal('first'), 'unsubscribe': {'status': 'unsubscribed'}}}
         self.check_completed_handoff('codex', record, (
             ('releasedRecord.state.phase', 'release-held'),
+            ('evidence.continuationTerminal.params.turn.error', {'message': 'failed'}),
+            ('evidence.continuationTerminal.params.turn.threadId', 'one'),
+            ('evidence.intakeTerminal.params.turn.error', {}), ('evidence.intakeTerminals.0.error', False),
+            ('releasedRecord.state.intakeTerminals.1.error', {}),
+            ('releasedRecord.state.proposal.sourceTerminal.error', {}),
+            ('releasedRecord.state.normalReleaseAttempt.continuationTerminal.params.turn.error', {}),
+            ('releasedRecord.state.continuationTurn', dict(turn('first'), status='completed', error={})),
             ('releasedRecord.state.pendingEffect', attempt['request']),
             ('evidence.intakeTerminals.0.status', 'failed'), ('evidence.intakeTerminals.1.status', None),
             ('evidence.intakeTerminal.params.turn.status', 'interrupted'),
@@ -1226,6 +1295,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                  'releaseObservation': {'response': None, 'nativeStatus': None}}
         self.check_completed_handoff('codex', state, (
             ('reconciliation.turn.threadId', 'one'), ('reconciliation.turn.turnId', 'read'),
+            ('reconciliation.turn.error', {}),
             ('phase', 'release-held'), ('phase', 'checking-release'), ('phase', 'release-observed'),
             ('phase', 'continuation-reconciled'), ('phase', 'continuation-started'),
             ('reconciliation.originalPendingEffect.params.threadId', 'one'), ('releaseIntent.threadId', 'two'),
@@ -1256,6 +1326,35 @@ class ContemporaryContributionTests(unittest.TestCase):
             ('owner', 'one'), ('owner', None), ('transfer.observedPhase', 'checking')))
         release = {'sourceId': 'one', 'receiverId': 'two', 'transferId': 'T', 'stopped': True}
         self.check_completed_handoff('antigravity', release, (('stopped', False), ('stopped', 1)))
+
+    @fixtures.with_fixture_history
+    def test_post_release_correction_has_its_own_request(self):
+        receipt = {'transferId': 'T', 'taskId': 'task', 'sourceId': 'one', 'receiverId': 'two',
+                   'revision': 12, 'stage': 'revised', 'turnId': 'change', 'answer': 'c' * 64}
+        completed = {'taskId': 'task', 'sourceId': 'one', 'owner': 'two', 'turnId': 'source', 'revision': 13,
+                     'sourceRequest': {'turnId': 'source'},
+                     'transfer': {'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'},
+                     'followup': {'status': 'reviewed', 'turnId': 'change', 'answer': 'c' * 64}}
+        self.check_completed_handoff('antigravity', receipt, (
+            ('turnId', 'other'), ('answer', 'd' * 64), ('taskId', 'other'), ('stage', 'next'),
+            ('receiverId', 'one'), ('stopped', True)), takeover=completed)
+
+
+    @fixtures.with_fixture_history
+    def test_antigravity_transfer_binds_the_original_task_and_source_turn(self):
+        guard = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'source', 'transferId': 'T',
+                 'receiverId': 'two', 'revision': 7, 'phase': 'working', 'owner': 'two', 'request': 'a' * 64}
+        release = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'source', 'transferId': 'T',
+                   'receiverId': 'two', 'revision': 8, 'stopped': True}
+        self.check_completed_handoff('antigravity', release, (
+            ('taskId', 'other'), ('turnId', 'other'), ('turnId', None)), takeover={'receiverGuard': guard})
+        record = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'source', 'revision': 10, 'owner': 'two',
+                  'sourceRequest': {'turnId': 'source', 'previous': {'turnId': 'prior'}},
+                  'transfer': {'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued',
+                               'pendingRequest': {'turnId': 'next'}}}
+        self.check_completed_handoff('antigravity', record, (
+            ('sourceRequest.turnId', 'other'), ('taskId', 'other'), ('turnId', 'other'),
+            ('sourceRequest', {'turnId': 'next'})), takeover=release)
 
     @fixtures.with_fixture_history
     def test_antigravity_queued_receiver_guard_keeps_the_checked_writer(self):
@@ -1330,6 +1429,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ('later intake', take, ('handoff', 'target', 'intakeTurnIds', 1), 'other', {need}),
                 ('evidence intake', take, ('handoff', 'evidence', 'intakeTurnIds', 0), 'other', {need}),
                 ('terminal owner', take, ('handoff', 'evidence', 'intakeTerminals', 0, 'threadId'), 'one', {need}),
+                ('terminal error', take, ('handoff', 'evidence', 'intakeTerminal', 'params', 'turn', 'error'),
+                 {'message': 'failed'}, {need}),
                 ('terminal id', take, ('handoff', 'evidence', 'intakeTerminal', 'params', 'turn', 'id'),
                  'read', {need}),
                 ('ledger intake', take, ('record', 'state', 'intakeTurns', 0, 'turnId'), 'continuation', {need}),
@@ -1366,7 +1467,8 @@ class ContemporaryContributionTests(unittest.TestCase):
                 pins[event['source']]['sha256'] = digest(event['facts'])
                 findings = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
                 self.assertEqual(set(findings['derivedOutcomes']), expected)
-                if name in ('outer target', 'target intake', 'wrong source', 'restored', 'held', 'decision'):
+                if name in ('outer target', 'target intake', 'wrong source', 'restored', 'held', 'decision',
+                            'terminal error'):
                     self.assertEqual(self.pinned_graph(current, changed, 'A05')['valid'], expected == set(receipts))
 
     def check_reviewed_package_change(self, base, change):
@@ -1957,6 +2059,76 @@ class ContemporaryContributionTests(unittest.TestCase):
                     a08 = result['acceptanceRequirements']['A08']
                     self.assertEqual(key in a08['missingObligations'], origin == 'foreign')
                     self.assertFalse(a08['complete'])
+
+    @fixtures.with_fixture_history
+    def test_a02_managed_writer_needs_its_own_execution_site_on_admission_and_replay(self):
+        selection = 'a02-delegated-managed-selection'
+        adoption = 'a02-explicit-policy-native-adoption'
+        base = 'v33-dynamic-routing-current-development-02'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=selection, graph_subject='candidate')
+        criteria = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A02')['outcomeObligations']}
+        local = {'entry': case['entry'], 'actor': 'A'}
+        worker = {**local, 'actor': 'B'}
+        link = {**local, 'profile': {'mode': 'remote'}}
+        phone = {**link, 'entry': 'chatgpt-mobile'}
+        roles = {'coordinator': link, 'executor': worker}
+
+        def retain(item, binding, key):
+            row = item['contemporary']['derivedOutcomes'][0]
+            row.update(obligation=key, criterion=criteria[key]['source'])
+            _, facet, group, leaf = criteria[key]['pointer'].split('/')
+            # Neither a previous operation nor a sibling comparison supplies
+            # an execution site for the writer of this observation.
+            row['chain'][0]['facts'] = {'operationId': 'earlier', 'executor': local}
+            row['chain'][-1]['facts'] = {**binding, 'operationId': 'current',
+                                          'comparison': {'consumer': local}, facet: {group: {leaf: True}}}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(binding, key, supported):
+            report = self.fixture.assess(current, self.mutate(observe, lambda item: retain(item, binding, key)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            item = report['currentApplicability'][base]
+            self.assertEqual(key in item['derivedOutcomes'], supported)
+            self.assertEqual(key in item.get('unsupportedOutcomes', []), not supported)
+            self.assertEqual(key in report['acceptanceRequirements']['A02']['missingObligations'], not supported)
+            return report
+
+        only_link = {'execution': {'oneWriter': 'A', 'roles': roles}}
+        adopted = {'execution': {'oneWriter': 'A', 'roles': {**roles, 'coordinator': phone, 'consumer': local}}}
+        valid = assess(adopted, selection, True)
+        rejected = assess(only_link, selection, False)
+        for report in (valid, rejected):
+            graph = self.pinned_graph(current, report, 'A02')
+            self.assertTrue(graph['valid'], graph.get('error'))
+        assess({'roles': {**roles, 'executor': local}}, adoption, True)
+        assess({'roles': {**roles, 'cleanup': local}}, adoption, False)
+        assess(only_link, 'a02-ecosystem-discovery-and-choice', True)
+
+        for name, binding, supported in (
+                ('legacy', {}, True),
+                ('executor only', {'roles': {'executor': worker}}, True),
+                ('local coordination', {'roles': {**roles, 'coordinator': local}}, True),
+                ('link only', only_link, False),
+                ('same actor loads', {'roles': {**roles, 'executor': local}}, True),
+                ('another actor adopts', {'roles': {**roles, 'consumer': worker}}, False),
+                ('planned only', {'roles': roles, 'expectedRoles': {**roles, 'consumer': local}}, False),
+                ('unknown site', {'roles': {**roles, 'consumer': {'actor': 'A'}}}, False),
+                ('split observation', {'roles': {**roles, 'consumer': {'actor': 'A'}},
+                                       'execution': {'consumer': {'entry': case['entry']}}}, True),
+                ('plan supplies site', {'roles': {**roles, 'consumer': {'actor': 'A'}},
+                                        'expectedRoles': {**roles, 'consumer': local}}, False),
+                ('undeclared link', {'roles': {**roles, 'coordinator': {**link, 'entry': 'cx-sdk'},
+                                               'consumer': local}}, False),
+                ('profile', {'roles': {**roles, 'consumer': {'profile': local}}}, True),
+                ('writer mismatch', {'oneWriter': 'B', 'roles': {**roles, 'coordinator': local}}, False),
+                ('remote executor', {'roles': {'coordinator': local, 'executor': link}}, False),
+                ('conflict', {'roles': {**roles, 'coordinator': {**link, 'mode': 'local'}}}, False)):
+            with self.subTest(replay=name):
+                changed = copy.deepcopy(valid)
+                retain(changed['currentApplicability'][base], binding, selection)
+                self.assertEqual(self.pinned_graph(current, changed, 'A02')['valid'], supported)
 
     def test_a02_current_interpretation_preserves_phase_identity(self):
         key = 'a02-ecosystem-discovery-and-choice'
