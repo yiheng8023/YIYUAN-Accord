@@ -1503,6 +1503,104 @@ class ReleaseGraphTests(unittest.TestCase):
         with patch.dict(report, packageReuse={'unrelated': row}), self.assertRaises(ValueError):
             check()
 
+    def test_repinning_package_reuse_rechecks_both_git_snapshots_before_filtering(self):
+        from tests.product.test_admission import CurrentDevelopmentEvidenceTests
+
+        class OwnedFixture(CurrentDevelopmentEvidenceTests):
+            pass
+
+        self.addCleanup(OwnedFixture.doClassCleanups)
+        OwnedFixture.setUpClass()
+        fixture = OwnedFixture()
+        root, contract = fixture.root, fixture.contract
+        policy = contract['acceptance']['admission']
+        keys = {'v33-resource-pressure-current-capacity-02', 'v33-environment-adaptation-current-capacity-02'}
+        cases = {c['id']: c for c in policy['cases'] if c['id'] in keys}
+        self.assertEqual(cases.keys(), keys)
+        projection = next(p for p in contract['delivery']['hostProjections'] if p['id'] == 'codex')
+        key = next(iter(cases))
+        selected = root / projection['skill']
+        original = selected.read_bytes()
+
+        def commit():
+            fixture.update_package_identity(contract)
+            fixture.commit(contract)
+            return {'evaluatedRevision': fixture.git('rev-parse', 'HEAD'),
+                    'evaluatedPackageSha256': projection['packageSha256']}
+
+        projection['packageSha256'] = 'd' * 64
+        fixture.commit(contract)
+        stale = {'evaluatedRevision': fixture.git('rev-parse', 'HEAD'), 'evaluatedPackageSha256': 'd' * 64}
+        selected.write_bytes(original + b'Changed selected file.\n')
+        changed = commit()
+        selected.write_bytes(original)
+        selected.chmod(0o755)
+        fixture.git('add', '--chmod=+x', '--', projection['skill'])
+        mode = commit()
+        selected.chmod(0o644)
+        fixture.git('add', '--chmod=-x', '--', projection['skill'])
+        oracle = root / 'yiyuan_accord/admission.py'
+        before = oracle.read_bytes()
+        oracle.write_bytes(before + b'\n# different execution oracle\n')
+        wrong = commit()
+        historical, history = fixture.capture()
+        fixture.assess(contract, historical)
+        oracle.write_bytes(before)
+        prior = commit()
+        self.assertEqual(wrong['evaluatedPackageSha256'], prior['evaluatedPackageSha256'])
+        self.assertEqual(mode['evaluatedPackageSha256'], prior['evaluatedPackageSha256'])
+        capture, records = fixture.capture()
+        fixture.assess(contract, capture)
+        notice = root / projection_package(projection) / 'NOTICE'
+        notice.write_bytes(notice.read_bytes() + b'Unselected file.\n')
+        commit()
+        observed = [r for r in records() if r['case'] in cases]
+        initial = fixture.assess(contract, fixture.replay([r for r in history() if r['case'] in cases]))
+        for case in cases:
+            self.assertIn('execution-dependency-changed', initial['caseRejections'][case])
+        result = fixture.assess(contract, fixture.replay(observed))
+        self.assertEqual(result['packageReuse'].keys(), cases.keys(), result['errors'])
+        self.assertNotIn('currentApplicability', result)
+        packages = {p['id']: p['packageSha256'] for p in contract['delivery']['hostProjections']}
+        report, view = self._observation(admission.evidence_subject(root), contract['delivery']['version'],
+                                         packages, result['acceptedCases'])
+        report.update(productId=contract['productId'], evidenceAdmission=result)
+        mapping = {o['id']: sorted(admission.obligation_sources(cases, cases, o, {}, {})[0])
+                   for req in policy['acceptanceRequirements'] for o in req['outcomeObligations']
+                   if o['id'] not in result['acceptanceRequirements'][req['id']]['missingObligations']}
+        view.update(caseBindings=result['caseBindings'], candidateEligible=False, progress=result['progress'],
+                    obligationToCase=mapping, observedObligations=list(mapping), obligationCount=len(mapping))
+
+        def pin(name, record):
+            data = json.dumps(record).encode()
+            (root.parent / name).write_bytes(data)
+            return hashlib.sha256(data).hexdigest()
+
+        def replay():
+            view['reportSha256'] = pin('report.json', report)
+            return query_release_graph(root, run=root.parent, report_sha256=view['reportSha256'],
+                                       readback_sha256=pin('readback.json', view), labels=['host=antigravity'])
+
+        with patch.object(admission, '_PACKAGE_ASSESSMENT_CALLS', 6):
+            graph = replay()
+            self.assertTrue(graph['valid'], graph.get('error'))
+        with self.subTest(reason='shared budget'), patch.object(admission, '_PACKAGE_ASSESSMENT_CALLS', 5):
+            self.assertFalse(replay()['valid'])
+        unrelated = fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                'commit-tree', prior['evaluatedRevision'] + '^{tree}', '-m', 'Other history')
+        fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                    'tag', '-a', 'reuse-fixture', '-m', 'Not a commit', prior['evaluatedRevision'])
+        tag = fixture.git('rev-parse', 'refs/tags/reuse-fixture')
+        for reason, damage in (
+                ('execution oracle', wrong),
+                ('stale declaration', stale), ('tag', {'evaluatedRevision': tag}),
+                ('bytes', changed), ('mode', mode), ('unrelated', {'evaluatedRevision': unrelated}),
+                ('missing', {'evaluatedRevision': 'f' * 40}), ('digest', {'evaluatedPackageSha256': 'a' * 64})):
+            with self.subTest(reason=reason), patch.dict(result['packageReuse'][key], damage):
+                invalid = replay()
+                self.assertFalse(invalid['valid'])
+                self.assertEqual(invalid['nodes'], [])
+
     def test_direct_desktop_recall_matches_the_separately_pinned_episode_and_record(self):
         from tests.product.test_admission import recall_fixture
         contract = json.loads((ROOT / DEVELOPMENT_FILE).read_bytes())
@@ -2291,6 +2389,12 @@ class ReleaseGraphTests(unittest.TestCase):
                 self.assertIn("no applicable", preview.get("error", ""))
             self.assertEqual(observed["acceptance"]["host"], "codex")
 
+            with patch.dict(report["evidenceAdmission"], packageReuse={"example": {}}):
+                altered = write(report_path, report)
+                pin = write(readback_path, {**readback, "reportSha256": altered})
+                invalid = query_release_graph(root, run=run, report_sha256=altered, readback_sha256=pin)
+                self.assertIn("package reuse", invalid.get("error", ""))
+            write(report_path, report)
             altered = write(readback_path, {**readback, "subject": {"threadId": "an-application-task"}})
             foreign = query_release_graph(root, run=run, **{**pins, "readback_sha256": altered})
             self.assertEqual(foreign["state"], "unavailable", foreign)

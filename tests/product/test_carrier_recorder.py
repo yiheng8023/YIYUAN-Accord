@@ -767,7 +767,7 @@ function stoppedReceipt(state, revision, lease, sourceId, requestedScope) {
       snapshotRef: 'a'.repeat(64), protectedInputsDigest: 'b'.repeat(64), revision: 1,
     },
     scopeBinding: {scopeRef: state.scopeRef, sourceThreadId: sourceId, cwd: process.cwd(), requestedScope},
-    readerClosed: closed, sourceRef: 'rev', observationSha256: 'a'.repeat(64),
+    readerClosed: {...closed, receiverCheck: 'unchanged'}, sourceRef: 'rev', observationSha256: 'a'.repeat(64),
     decisionEvidence: 'a'.repeat(64), materialSha256: 'a'.repeat(64), nativeFactsSha256: 'a'.repeat(64),
   };
 }
@@ -890,14 +890,20 @@ if(sourceIntake){
 }
 if(mode==='forced')state.nativeClosed.forced=true;
 if(mode==='unknown-resource')state.nativeClosed.closeObserved=false;
+if(mode==='source-intake-unresolved-change'||mode==='source-intake-reviewed-change')state.nativeClosed.receiverCheck='changed';
+if(mode==='source-intake-interruption')state.receiverInterruption={connectionId:'reader',closure:{receiverCheck:'changed'}};
 const moved=r.compareAndSet('transfer',begun.revision,state,begun.lease);
 let exact=r.read('transfer',scopeBinding.scopeRef);
 const receipt={kind:'external-known-stopped-target',recordRevision:exact.revision,recordSha256:hash(exact.state),leaseSha256:hash(exact.lease),
  originalDeadlineMs:100,originalFailure:state.failure,currentSource:{...source,turnId:'new-turn',callId:'new-call'},
  currentBasis:{epoch:'new',revision:2,authorityRef:'current-authority',snapshotRef:'a'.repeat(64),protectedInputsDigest:'b'.repeat(64),inputComplete:true,paused:false,recoveryRequired:false},
  decision:'allow',sourceRef:'independent-effect-actor-authority-judgment',writerDisposition:['retain','source-intake-retain'].includes(mode)?'target-retained':'source-current',
- scopeBinding,readerClosed:closed,observationSha256:'c'.repeat(64),decisionEvidence:'d'.repeat(64),materialSha256:'e'.repeat(64),nativeFactsSha256:'f'.repeat(64),
+ scopeBinding,readerClosed:{...closed,receiverCheck:'unchanged'},observationSha256:'c'.repeat(64),decisionEvidence:'d'.repeat(64),materialSha256:'e'.repeat(64),nativeFactsSha256:'f'.repeat(64),
  originalStateEvidence:hash(exact.state),recoveryDeadlineMs:Date.now()+10000};
+if(mode==='reader-changed')receipt.readerClosed.receiverCheck='changed';
+if(mode==='reader-unverified')receipt.readerClosed.receiverCheck='unverified';
+if(mode==='reader-unchecked')delete receipt.readerClosed.receiverCheck;
+if(mode==='source-intake-reviewed-change')receipt.receiverChangeSourceRef='checked against the latest authorized source';
 if(mode==='wrong-source')receipt.currentSource.threadId='other';
 if(mode==='expired')receipt.recoveryDeadlineMs=Date.now()-1;
 if(mode==='stale')r.compareAndSet('transfer',exact.revision,exact.state,exact.lease);
@@ -914,6 +920,8 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
         with tempfile.TemporaryDirectory(prefix='accord-target-settlement-') as directory:
             modes = (
                 'source', 'retain', 'stale', 'wrong-source', 'expired', 'forced', 'unknown-resource', 'atomic-fault',
+                'source-intake-unresolved-change', 'source-intake-reviewed-change', 'source-intake-interruption',
+                'reader-changed', 'reader-unverified', 'reader-unchecked',
                 'source-intake', 'source-intake-retain', 'source-intake-wrong-thread', 'source-intake-wrong-turn',
                 'source-intake-missing-receipt', 'source-intake-wrong-receipt-method',
                 'source-intake-wrong-request-method', 'source-intake-wrong-receipt-thread',
@@ -942,7 +950,7 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
                 with self.subTest(mode=mode):
                     result = self.run_fixture(script, Path(directory) / (mode + '.sqlite'), mode, timeout=10)
                     if mode in ('source', 'retain', 'source-intake', 'source-intake-policy',
-                                'source-intake-policy-no-resume', 'source-intake-policy-closed'):
+                                'source-intake-policy-no-resume', 'source-intake-policy-closed', 'source-intake-reviewed-change'):
                         self.assertIsNone(result['error'])
                         self.assertEqual(result['after']['state']['phase'], 'external-target-reconciled')
                         self.assertEqual(result['after']['lease']['writerThreadId'], 'target' if mode=='retain' else 'source')
@@ -1017,6 +1025,18 @@ const settledState = {
   verification: {prepare: 'e1', targetCreated: 'e2', commit: 'e3', release: 'e4', result: 'e5', closed: 'e6'},
   nativeClosed: {closed: true, primaryProcessClosed: true, exitObserved: true, closeObserved: true, exitCode: 0, forced: false, signal: null, recoveryRequired: false, terminationAttempt: null},
 };
+for (const [index, problem] of [{nativeClosed: {...settledState.nativeClosed, receiverCheck: 'unverified'}},
+    {priorNative: {closure: {receiverCheck: 'changed'}}}].entries()) {
+  const rejected = openCarrierRecorder({path: process.argv[2] + '.changed-' + index, create: true});
+  const start = rejected.beginWithScope(initial.transferId, initial.planDigest, initial);
+  const held = rejected.compareAndSet(initial.transferId, start.revision, {...settledState, ...problem}, start.lease);
+  const assert = require('node:assert/strict');
+  assert.throws(() => rejected.settleExternal(initial.transferId, held.revision, held.lease),
+    {code: 'EXTERNAL_TRANSFER_NOT_SETTLEABLE'});
+  assert.throws(() => rejected.compareAndSet(initial.transferId, held.revision, settledState, held.lease),
+    {code: 'CAS_CONFLICT'});
+  rejected.close();
+}
 const cas = rw.compareAndSet('transfer-list-1', begun.revision, settledState, begun.lease);
 rw.settleExternal('transfer-list-1', cas.revision, cas.lease);
 rw.close();
@@ -1181,6 +1201,67 @@ console.log(JSON.stringify({scopesBefore, indepCreated: indepBegun.created, coun
             self.assertTrue(checked['indepCreated'])
             self.assertEqual(checked['counts'], {'scopes': 2, 'transfers': 2, 'reserved': 2})
 
+    def test_old_creation_receipt_cannot_release_an_output_or_clear_itself(self):
+        script = RECORDER_FIXTURE + r"""
+const assert = require('node:assert/strict');
+const db = openCarrierRecorder({path: process.argv[2], create:true});
+const source = {kind:'codex-mcp-request-metadata',threadId:'one',sessionTreeId:'one',turnId:'t',callId:'c'};
+const basis = {epoch:'old'};
+function planFor(id, output) {
+  const plan = {scopeRef:id,transferId:id,model:'fixture',cwd:process.cwd(),deadlineMs:5000,
+    sandbox:'workspace-write',writeScope:{authoritySourceRef:'authority',outputs:[
+      {path:output,expectedSha256:null,expectedEffect:'write'}]}};
+  return {kind:'external-source-handoff/v1',phase:'prepared',transferId:id,scopeRef:id,
+    writer:'source',writerThreadId:'one',source,basis,plan,planDigest:hash({plan,source,basis})};
+}
+const alter = [
+  s => s.lastNativeReceipt.request.requestRef.requestId = 'other',
+  s => s.connection.hostVersion = 'other',
+  s => s.failure.priorPhase = 'target-created',
+  s => s.pendingEffect.identityUnknown = true,
+  s => s.lastNativeReceipt.response.thread.id = 'one',
+  s => s.lastNativeReceipt.response.thread.turns = [{id:'unseen'}],
+  s => s.lastNativeReceipt.response.thread.ephemeral = true,
+  s => s.nativeClosed.forced = true,
+  s => s.turnStarts = 1,
+  s => delete s.lastNativeReceipt,
+  s => s.pendingEffect.sequence = s.lastNativeReceipt.request.sequence = 2,
+  s => s.pendingEffect.params.sandbox = s.lastNativeReceipt.request.params.sandbox = 'workspace-write',
+  null
+];
+for (const [index, change] of alter.entries()) {
+  const id = 'tr-' + index, output = id + '.txt', base = planFor(id, output);
+  const start = db.beginWithScope(id, base.planDigest, base);
+  const connection = {connectionId:'connection',hostVersion:'fixture'};
+  const pendingEffect = {kind:'native-request',sequence:1,method:'thread/start',
+    requestRef:{...connection,requestId:'request',method:'thread/start'},
+    params:{cwd:process.cwd(),model:'fixture',ephemeral:false,sandbox:'read-only',approvalPolicy:'never'}};
+  const state = {...base,phase:'cancelled-held',target:null,connection,pendingEffect,turnStarts:0,sourceRecovery:'retained',
+    failure:{code:'CANCELLED',priorPhase:'prepared'},lastNativeReceipt:{method:'thread/start',
+      request:structuredClone(pendingEffect),response:{thread:{id:'two',ephemeral:false},cwd:process.cwd(),
+        approvalPolicy:'never',sandbox:{type:'readOnly'}}},
+    nativeClosed:{closed:true,primaryProcessClosed:true,pid:123,exitObserved:true,closeObserved:true,
+      exitCode:0,signal:null,forced:false,terminationAttempt:null,recoveryRequired:false}};
+  change?.(state);
+  const stopped = db.compareAndSet(id,start.revision,state,start.lease);
+  if (change) {
+    assert.throws(() => db.inspectExternalStopped(id,id), {code:'EXTERNAL_STOPPED_NOT_APPLICABLE'});
+    continue;
+  }
+  const seen = db.inspectExternalStopped(id,id);
+  assert.deepEqual(seen.state,state);
+  const retry = planFor('independent-scope',output);
+  assert.throws(() => db.beginWithScope(retry.transferId,retry.planDigest,retry), {code:'SCOPE_BUSY'});
+  assert.throws(() => db.compareAndSet(id,stopped.revision,{...state,pendingEffect:null,target:{threadId:'two'}},
+    stopped.lease), {code:'CAS_CONFLICT'});
+  assert.deepEqual(db.read(id,id),seen);
+}
+db.close();
+console.log(JSON.stringify(alter.length));
+"""
+        with tempfile.TemporaryDirectory(prefix='accord-start-') as directory:
+            self.assertEqual(self.run_fixture(script, Path(directory)/'old.sqlite', timeout=10), 13)
+
     def test_clean_source_hold_vs_unclean_hold_and_v1_readonly_compatibility(self):
         script = LEGACY_V1_DB + r'''
 
@@ -1223,6 +1304,17 @@ try {
 const p2 = {scopeRef: 'scope-takeover', cwd: process.cwd(), deadlineMs: 4000, sandbox: 'workspace-write', intake: 'Takeover.', writeScope: {authoritySourceRef: 'drain.json', outputs: [{path: 'shared.json', expectedSha256: null, expectedEffect: 'Takeover'}]}};
 const pd2 = hash({plan: p2, source: src, basis});
 const s2 = {kind: 'external-source-handoff/v1', transferId: 't-takeover', scopeRef: 'scope-takeover', plan: p2, source: src, basis, planDigest: pd2, writer: 'source', writerThreadId: 'source', phase: 'prepared'};
+// A new scope name cannot erase an unresolved receiver notice. Only
+// the affected output remains reserved. This is a separate recorder.
+const observed = openCarrierRecorder({path: process.argv[2] + '.interruption', create: true});
+const start = observed.beginWithScope('t-hold', pd1, s1);
+observed.compareAndSet('t-hold', start.revision, {...cleanHeld, receiverInterruption: {
+  connectionId: 'reader', closure: {...cleanClosed, receiverCheck: 'changed'}}}, start.lease);
+const assert = require('node:assert/strict');
+assert.equal(observed.listScopes()[0].cleanSourceHold, false);
+assert.equal(observed.beginWithScope('t-unclean', pdUnclean, sUnclean).created, true);
+assert.throws(() => observed.beginWithScope('t-takeover', pd2, s2), {code:'SCOPE_BUSY'});
+observed.close();
 const b2 = rw.beginWithScope('t-takeover', pd2, s2);
 const beforeSettleState = rw.read('t-hold', 'scope-hold');
 rw.settleExternalStopped('t-hold', beforeSettleState.revision, beforeSettleState.lease, {

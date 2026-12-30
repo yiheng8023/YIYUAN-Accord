@@ -244,6 +244,13 @@ current MCP identity or write ownership.
    may deliver a file silently if the task permits it. Verify the requested
    result and process closure before settlement. If the receipt is missing
    or differs, keep the writer and inspect possible effects before retrying.
+   Keep listening to each owned peer until its output ends, including
+   the interval after closing input. Check `receiverCheck` alongside
+   process closure. A same-target notice or an incomplete stream holds
+   the write transition or final settlement. Check for work already done.
+   If a turn stops mid-flight, follow its original request through the
+   end of the stream. An unchanged interval does not settle a missing
+   acknowledgment. Verify any work already done and the current writer.
    Completion requires the recorder to return the same
    completed transfer and the final scope writer. If settlement might have
    applied before the response was lost, reread the recorder and actual effects
@@ -295,13 +302,25 @@ The shared recorder database and retained evidence are not disposable residue.
 MCP restart retains inspectable records but does not recreate a lost controller or
 authorize replay. For a verified stopped attempt that never dispatched a target
 turn and still retains the source writer, `inspect` may expose
-`reconciliationBasis: {recordRevision, recordSha256, leaseSha256}`. This branch also
-requires recorded natural target closure, no pending effect and a consistent lease.
+`reconciliationBasis: {recordRevision, recordSha256, leaseSha256}`. Verify
+natural closure and a consistent lease. An unresolved request blocks
+settlement. A previous controller may have saved a successful first
+`thread/start` reply before rechecking the source. Match the request
+and reply to the original peer, host version, model request, workspace,
+read-only policy and persistent target. The request still reserves the
+output. Settlement moves it to `reconciliation.originalPendingEffect`
+and clears the active slot.
+A cancellation still applies. Never send the first input to settle a record.
 Use `reconcile` with those exact fields, `operationId`, the current checkpoint
 `epoch`/`expectedRevision` and a separate future `deadlineMs` of at most five minutes.
 Read its `external-known-stopped` review observation; independently verify old actor
 quiescence, initialization effects, original pause disposition and current authority
-before the exact `review` decision. This settles only the stopped attempt and
+before the exact `review` decision. If the request marks
+`receiverChangeSourceRequired: true`, investigate the receiver's
+notice or missing observations first. An `allow` decision must include
+`receiverChangeSourceRef` naming that evidence. Check its contents
+independently. Denial needs no resolution of the notice.
+This settles only the stopped attempt and
 retains its original failure and deadline. After readback confirms source ownership
 and no active transfer, a newly justified `prepare` can use the same scope and
 current basis. Transferred writers, unknown turn dispatch, forced/unverified closure
@@ -335,8 +354,18 @@ Existing protected-input sources remain supported. That JSON must be
 `kind: "external-target-effects/v1"`, bind the
 operation and `recordSha256`, and contain `actorSourceRef`, `authoritySourceRef`,
 `effects: [{disposition: "no-effect-verified" | "applied-verified" |
-"partial-effects-reviewed", sourceRef}]` and `unresolved: []`. These are review
-inputs, not proof that effects or other actors are absent.
+"partial-effects-reviewed", sourceRef}]` and `unresolved: []`. Independently
+verify each reference and check for other actors.
+
+If a reader observes a receiver change or cannot verify its stream, check
+`receiverInterruption` and inspect the latest basis again. The prior state
+remains available through `priorRecordSha256`. A queue notice does not reveal
+the user's words. Check the host's delivered input and actual effects.
+Ask only for any consequential detail that remains unavailable.
+For a recorded interruption, a receiver hold or an unverified receiver check,
+include `receiverChangeSourceRef` in the updated effects document. It must
+identify the evidence resolving that change. Review it before settlement.
+A new read of identical history cannot clear an earlier queue notice.
 
 Both recovery routes require an active source with complete input. They can
 verify the retained source beyond the ordinary read window when the current
@@ -633,6 +662,16 @@ only for the same guarded creation, before any turn request, with two exact
 matching replies for that thread and no other history. Only in this case
 can all three equal creation, update and recency times move forward together.
 A generic error, mixed result or truncated page cannot establish emptiness.
+An ordinary empty page also requires the live receiver check. It grants
+no exception for timestamps. An owned transport supplies its own
+`ownedReceiverGuard` through handoff, reconciliation and release. Keep it
+paired with its original reader. A new reader can attest only to activity
+since it opened. Custom adapters must preserve that binding themselves.
+When rebuilding from an owned request, an additional local check can
+stop a transfer. It cannot replace the request's native journal.
+A conflicting override of the declared owned guard is invalid.
+If a change races a write, read back the committed facts and writer
+before deciding what remains blocked.
 
 For either a proposal or an owner decision, pin the source once the exact
 terminal is known. Keep the tip check through reviews. At the initial check

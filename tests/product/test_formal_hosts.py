@@ -227,6 +227,14 @@ class FormalHostTests(unittest.TestCase):
                              '.agents/plugins/yiyuan-accord-antigravity', 'build.json', 'PreInvocation'):
                     self.assertIn(item, invitation)
                 self.assertNotIn('refs/tags/', invitation)
+                cli = invitation.split('codex plugin add ', 1)[1]
+                controls = ('`/plugins`', '`/hooks`', '.codex-plugin/plugin.json', '`status.storage`')
+                for item in controls:
+                    self.assertIn(item, cli)
+                positions = [cli.index(item) for item in controls]
+                self.assertEqual(positions, sorted(positions))
+                self.assertIn('拒绝' if anchor.endswith('-zh') else 'decline',
+                              cli[positions[1]:positions[2]].lower())
         cases = [c for c in self.policy['cases'] if 'readme-first-use' in c['scenarios']]
         self.assertEqual({c['entry'] for c in cases}, {'ag-desktop', 'cx-cli'})
         for case in cases:

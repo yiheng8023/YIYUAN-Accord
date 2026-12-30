@@ -13,7 +13,7 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {operate, recoverLongExecutionSource, nativeInputDiagnostic} = require('./task-checkpoint.cjs');
 const capabilities = require('./codex-capabilities.cjs');
 const {createExternalHandoff, createOwnedNativeRunner} = require('./external-handoff.cjs');
-const {openCarrierRecorder, verifiedIntakeTurns} = require('./carrier-recorder.cjs');
+const {openCarrierRecorder, verifiedIntakeTurns, receiverReviewRequired} = require('./carrier-recorder.cjs');
 const {readRecoveryThread} = require('./carrier-handoff.cjs');
 const MAX_EVIDENCE = 4 * 1024 * 1024, MAX_TOTAL = 16 * 1024 * 1024;
 const OWNERSHIP_CLAIM_LIMIT = 'Observed from this task scope recorder main database and protocol state only (SQLite read-only opens may still create or read WAL/SHM sidecar files); reflects recorded cooperative transfer state and does not by itself grant authority or prove target process liveness.';
@@ -758,6 +758,7 @@ const TOOL = Object.freeze({name: 'coordinate_task_execution',
     operationId: string, reviewId: string, observationSha256: {type: 'string', pattern: '^[a-f0-9]{64}$'},
     recordRevision: {type: 'integer', minimum: 0}, recordSha256: string, leaseSha256: string,
     effectSourceRef: string, writerDisposition: {type: 'string', enum: ['source-current', 'target-retained']},
+    receiverChangeSourceRef: {...string, description: 'Evidence resolving a receiver notice before first intake. Only for allow when external-known-stopped asks for it.'},
     decision: {type: 'string', enum: ['allow', 'deny']}, sourceRef: string, reason: string,
     evidenceId: {type: 'string', pattern: '^[a-f0-9]{64}$'}, offset: {type: 'integer', minimum: 0},
     maxChars: {type: 'integer', minimum: 1, maximum: 16000},
@@ -1030,6 +1031,7 @@ function createNativeTaskExecution(options) {
         requestRef: view.pendingEffect.requestRef || null} : null,
       nativeClosed: view?.nativeClosed || null, failure: slot.failure || view?.failure?.code || null,
       reviewRequest: slot.review ? {reviewId: slot.review.id, stage: slot.review.stage,
+        ...(slot.review.receiverChangeSourceRequired ? {receiverChangeSourceRequired: true} : {}),
         observationSha256: slot.review.evidence.sha256, evidence: slot.review.evidence} : null,
       lastDeniedReview: slot.lastDeniedReview || null,
       stateEvidence: slot.stateEvidence || null, controllerState: slot.recovery ? 'reconciliation-only-current-process' : 'owned-current-process',
@@ -1048,7 +1050,8 @@ function createNativeTaskExecution(options) {
   }
   function stoppedRecord(slot, target = false) {
     const locator = slot.stateEvidence || slot.saved?.stateEvidence;
-    if (!locator) fail('stopped-record-unavailable');
+    if (!/^[a-f0-9]{64}$/.test(locator?.evidenceId || '') || locator.evidenceId !== locator.sha256)
+      fail('stopped-record-unavailable');
     const bytes = readFile(path.join(slot.dir, locator.evidenceId + '.json'));
     if (hash(bytes) !== locator.sha256) fail('execution-evidence-changed');
     const view = JSON.parse(bytes), borrowed = slot.recorder && !slot.recorderClosed;
@@ -1056,6 +1059,8 @@ function createNativeTaskExecution(options) {
     try {
       const record = recorder[target ? 'inspectExternalStoppedTarget' : 'inspectExternalStopped'](slot.id, view.scopeRef);
       if (record.state.source.threadId !== slot.source.threadId) fail('operation-owner-mismatch');
+      if (record.state.transferId !== slot.id || record.state.scopeRef !== view.scopeRef ||
+          !text(record.state.plan?.cwd) || !samePath(record.state.plan.cwd, slot.cwd)) fail('operation-owner-mismatch');
       return {record, basis: {recordRevision: record.revision, recordSha256: hash(JSON.stringify(record.state)),
         leaseSha256: hash(JSON.stringify(record.lease))}};
     } finally { if (!borrowed) recorder.close(); }
@@ -1121,11 +1126,13 @@ function createNativeTaskExecution(options) {
         recovery.materialSha256 = hash(JSON.stringify(recovery.material));
         recovery.reading = true;
       } else {
+        const receiverChangeSourceRequired = receiverReviewRequired(original.record.state);
         const evidence = putEvidence(fresh, {stage: 'external-known-stopped', original: {state: original.record.state, ...original.basis},
           currentSource: source, currentBasis: current, currentContract: currentObserved.snapshot.checkpoint,
           currentContractSource: currentObserved.snapshot.checkpointSource, reconciliationDeadlineMs: args.deadlineMs,
-          requiredJudgment: 'Independently verify current authority and original pause disposition, old actor quiescence, target initialization effects, resource closure and source-retained ownership. No target turn is replayed.'});
-        fresh.review = {id: crypto.randomUUID(), stage: 'external-known-stopped', evidence, reject() {}};
+          ...(receiverChangeSourceRequired ? {receiverChange: 'Check the pending notice against delivered input and effects. Cite the result with receiverChangeSourceRef before approving.'} : {}),
+          requiredJudgment: 'Independently verify current authority and original pause disposition, old actor quiescence, target initialization effects (including any interrupted creation and its exact receipt), resource closure and source-retained ownership. No target turn is replayed.'});
+        fresh.review = {id: crypto.randomUUID(), stage: 'external-known-stopped', evidence, receiverChangeSourceRequired, reject() {}};
       }
       if (slot.recorder) {
         slot.guardCancellation?.abort();
@@ -1137,7 +1144,7 @@ function createNativeTaskExecution(options) {
       if (target) fresh.running = prepareTargetReview(fresh).catch(async error => {
         retainSourceFailure(fresh, error);
         fresh.failure ||= recovery.cancelled && safeCode(error) === 'CANCELLED' ? 'reconciliation-cancelled' : safeCode(error);
-        recovery.view = original.record.state;
+        recovery.view = recovery.interruptedState || original.record.state;
         if (!recovery.reader) fresh.targetRecoveryResource = {state: 'unverified',
           startupFailure: clone(error.startupFailure || null), process: error.processState || null};
         try { await closeTargetReader(fresh); } finally { closeRecorder(fresh); }
@@ -1205,6 +1212,7 @@ function createNativeTaskExecution(options) {
         !text(effects.actorSourceRef) || !text(effects.authoritySourceRef) || !Array.isArray(effects.unresolved) || effects.unresolved.length ||
         !Array.isArray(effects.effects) || !effects.effects.length || effects.effects.length > 64 || effects.effects.some(row =>
           !text(row.sourceRef) || !['no-effect-verified', 'applied-verified', 'partial-effects-reviewed'].includes(row.disposition))) fail('target-effects-unresolved');
+    if (receiverReviewRequired(state) && !text(effects.receiverChangeSourceRef)) fail('receiver-change-unresolved');
     const outputs = state.plan.writeScope?.outputs || packet.checkpoint.outputs;
     if (state.plan.writeScope) evidenceObject(slot, packet.writes.baseline.evidence.sha256);
     const files = outputFiles(slot.cwd, outputs);
@@ -1217,17 +1225,41 @@ function createNativeTaskExecution(options) {
   async function closeTargetReader(slot) {
     const recovery = slot.recovery;
     if (!recovery.reader) return;
-    recovery.closing ||= recovery.reader.close();
-    const closure = await recovery.closing;
+    // Cancellation and review share both the close and its durable outcome.
+    recovery.closing ||= drainTargetReader(slot);
+    return recovery.closing;
+  }
+  async function drainTargetReader(slot) {
+    const recovery = slot.recovery;
+    const closure = await recovery.reader.close(recovery.checkReceiver);
     const closed = closure.closed === true && closure.primaryProcessClosed === true && closure.exitObserved === true &&
       closure.closeObserved === true && closure.forced === false && closure.exitCode === 0 && closure.signal === null &&
       closure.recoveryRequired === false && closure.terminationAttempt === null;
-    slot.targetRecoveryResource = {...slot.targetRecoveryResource, state: closed ? 'closed' : 'unverified', closure};
+    const resource = {...slot.targetRecoveryResource, state: closed ? 'closed' : 'unverified', closure};
+    if (recovery.checkReceiver && closure.receiverCheck !== 'unchanged') {
+      // No business turn ran here. Invalidate stale effect reviews, never
+      // change the writer or replace the original failure and pending work.
+      const {record, basis} = recovery.original;
+      const next = {...record.state, receiverInterruption: {
+        connectionId: resource.connectionId, hostVersion: resource.hostVersion,
+        priorRecordSha256: basis.recordSha256, closure}};
+      try {
+        if (putEvidence(slot, record.state).sha256 !== basis.recordSha256) fail('stopped-record-basis-changed');
+        slot.recorder.compareAndSet(slot.id, record.revision, next, record.lease);
+        recovery.view = recovery.interruptedState = next;
+      } catch (error) {
+        slot.targetRecoveryResource = {...resource, state: 'unverified', interruptionError: safeCode(error)};
+        save(slot);
+        throw error;
+      }
+    }
+    slot.targetRecoveryResource = resource;
     save(slot); return closure;
   }
   async function targetFacts(slot, signal) {
     await slot.current('before-target-recovery-read', {signal});
     const recovery = slot.recovery, state = recovery.original.record.state;
+    recovery.checkReceiver();
     const sameReader = () => ['connectionId', 'hostVersion'].every(key => recovery.reader?.[key] === recovery.nativeReader[key]);
     if (!sameReader()) fail('target-reader-identity-changed');
     const end = performance.now() + Math.max(1, recovery.deadlineMs - Date.now());
@@ -1235,6 +1267,7 @@ function createNativeTaskExecution(options) {
     const reply = await readRecoveryThread(state.target.threadId, async (method, params) => {
       if (closing || signal?.aborted) fail(cancellationCode(signal));
       if (!sameReader()) fail('target-reader-identity-changed');
+      recovery.checkReceiver();
       let armed = false;
       const result = await recovery.reader.request(method, params, end, ref => {
         if (armed || !sameReader() || ref?.connectionId !== recovery.nativeReader.connectionId ||
@@ -1246,9 +1279,11 @@ function createNativeTaskExecution(options) {
         slot.targetRecoveryResource.lastReadRequest = clone(ref); save(slot);
       });
       if (!armed || !sameReader()) fail('target-reader-identity-changed');
+      recovery.checkReceiver();
       return result;
     });
     await slot.current('after-target-recovery-read', {signal});
+    recovery.checkReceiver();
     if (!reads.length || !sameReader()) fail('target-reader-identity-changed');
     recovery.readRequest = {...reads.at(-1), sequence: putEvidence(slot, reads)};
     const thread = reply?.thread;
@@ -1273,6 +1308,13 @@ function createNativeTaskExecution(options) {
     recovery.reader = await factory({cwd: slot.cwd, source: slot.caller,
       deadlineMs: Math.min(recovery.deadlineMs, Date.now() + 10000), signal: recovery.startCancellation.signal});
     slot.targetRecoveryResource = {state: 'open', connectionId: recovery.reader.connectionId, hostVersion: recovery.reader.hostVersion}; save(slot);
+    // A queued pause need not be present in either history snapshot.
+    // Cover initialization, review, every page and the final stdout drain.
+    const check = recovery.reader.receiverGuard?.(recovery.original.record.state.target.threadId, null, 'restore-prepare');
+    if (typeof check !== 'function') fail('target-reader-unverified');
+    recovery.checkReceiver = () => {
+      try { check(); } catch { fail('target-reader-basis-changed'); }
+    };
     await slot.current('after-target-recovery-start');
     if (!text(recovery.reader.connectionId) || recovery.reader.connectionId === recovery.original.record.state.connection.connectionId ||
         recovery.reader.connectionId === recovery.original.record.state.priorNative?.connection?.connectionId ||
@@ -1285,7 +1327,7 @@ function createNativeTaskExecution(options) {
       originalStateEvidence: putEvidence(slot, recovery.original.record.state), currentSource: slot.caller,
       currentBasis: recovery.current, material: recovery.material, nativeFactsEvidence: putEvidence(slot, recovery.nativeFacts),
       nativeReader: recovery.nativeReader, readRequest: recovery.readRequest, writerDisposition: recovery.args.writerDisposition,
-      requiredJudgment: 'Independently verify this current reader can completely read the original target facts, including any reported version change; a version label alone proves no protocol equivalence. Verify original actors cannot dispatch, all material local/external effects and pauses, unchanged original inputs, current authority and explicit writer disposition. notLoaded is connection-local, not proof of no other controller. Statements/selected bytes are not authorization or whole-workspace proof. No resume, replay, business completion or source release is inferred.'});
+      requiredJudgment: 'Independently verify this current reader can completely read the original target facts, including any reported version change; a version label alone proves no protocol equivalence. Check any receiver interruption against its source, including earlier notices. Empty history does not resolve a queue change. Verify original actors cannot dispatch, all material local/external effects and pauses, unchanged original inputs, current authority and explicit writer disposition. notLoaded is connection-local, not proof of no other controller. Statements/selected bytes are not authorization or whole-workspace proof. No resume, replay, business completion or source release is inferred.'});
     recovery.view = {...recovery.view, phase: 'awaiting-target-effect-review'};
     slot.review = {id: crypto.randomUUID(), stage: 'external-known-stopped-target', evidence, reject() {}};
   }
@@ -1299,10 +1341,13 @@ function createNativeTaskExecution(options) {
       if (hash(JSON.stringify(facts)) !== hash(JSON.stringify(recovery.nativeFacts))) fail('target-facts-changed');
       const readerClosed = await closeTargetReader(slot);
       if (slot.targetRecoveryResource.state !== 'closed') fail('recovery-resource-unverified');
+      if (readerClosed.receiverCheck === 'changed') fail('target-reader-basis-changed');
+      if (readerClosed.receiverCheck !== 'unchanged') fail('target-reader-unverified');
       if (['connectionId', 'hostVersion'].some(key => recovery.reader[key] !== recovery.nativeReader[key])) fail('target-reader-identity-changed');
       const current = await slot.current('target-recovery-settlement', {signal}), exact = stoppedRecord(slot, true);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
       const state = exact.record.state, receipt = {kind: 'external-known-stopped-target', ...exact.basis,
+        ...(receiverReviewRequired(state) ? {receiverChangeSourceRef: recovery.material.effects.receiverChangeSourceRef} : {}),
         originalFailure: state.failure, originalDeadlineMs: state.plan.deadlineMs,
         originalStateEvidence: putEvidence(slot, state).sha256, currentSource: source, currentBasis: current,
         recoveryDeadlineMs: recovery.deadlineMs,
@@ -1343,6 +1388,8 @@ function createNativeTaskExecution(options) {
       const current = await slot.current('source-recovery-settlement', {signal}), exact = stoppedRecord(slot);
       if (JSON.stringify(exact.basis) !== JSON.stringify(recovery.original.basis)) fail('stopped-record-basis-changed');
       const record = exact.record, receipt = {kind: 'external-known-stopped', ...exact.basis,
+        ...(record.state.pendingEffect ? {originalPendingEffect: record.state.pendingEffect} : {}),
+        ...(review.receiverChangeSourceRequired ? {receiverChangeSourceRef: args.receiverChangeSourceRef} : {}),
         originalPhase: record.state.phase, originalFailure: record.state.failure,
         originalDeadlineMs: record.state.plan.deadlineMs, currentSource: source, currentBasis: current,
         decision: args.decision, sourceRef: args.sourceRef, observationSha256: review.evidence.sha256,
@@ -1492,7 +1539,7 @@ function createNativeTaskExecution(options) {
       inspect: ['operationId', 'applicationGraph'], 'read-evidence': ['operationId', 'evidenceId', 'offset', 'maxChars'],
       'supplement-intake': ['operationId', 'intake', 'sourceRef'],
       commit: ['operationId', 'supplementSha256', 'continuation', 'postRelease'], release: ['operationId'],
-      review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef'], cancel: ['operationId', 'reason'],
+      review: ['operationId', 'reviewId', 'observationSha256', 'decision', 'sourceRef', 'receiverChangeSourceRef'], cancel: ['operationId', 'reason'],
       reconcile: ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs'],
       'reconcile-target': ['operationId', 'epoch', 'expectedRevision', 'recordRevision', 'recordSha256', 'leaseSha256', 'deadlineMs', 'writerDisposition', 'effectSourceRef'],
     };
@@ -1554,7 +1601,7 @@ function createNativeTaskExecution(options) {
       if (recovery.target) await closeTargetReader(slot);
       try { await slot.running; } catch (_) { /* Retain the observed or unresolved settlement. */ }
       if (['awaiting-stopped-review', 'reading-stopped-target', 'awaiting-target-effect-review'].includes(recovery.view.phase)) {
-        recovery.view = recovery.original.record.state;
+        recovery.view = recovery.interruptedState || recovery.original.record.state;
       }
     } else {
       if (!slot.recorderClosed) await slot.engine.cancel(reason);
@@ -2083,10 +2130,14 @@ function createNativeTaskExecution(options) {
         const review = slot.review;
         if (!review || args.reviewId !== review.id || args.observationSha256 !== review.evidence.sha256 ||
             !['allow', 'deny'].includes(args.decision) || !text(args.sourceRef)) fail('review-basis-mismatch');
+        const resolving = review.receiverChangeSourceRequired && args.decision === 'allow';
+        if (resolving && !text(args.receiverChangeSourceRef)) fail('receiver-change-unresolved');
+        if (!resolving && Object.hasOwn(args, 'receiverChangeSourceRef')) fail('review-basis-mismatch');
         const bytes = readFile(path.join(slot.dir, review.evidence.evidenceId + '.json'));
         if (hash(bytes) !== args.observationSha256) fail('execution-evidence-changed');
         const decision = putEvidence(slot, {reviewId: review.id, observationSha256: args.observationSha256,
           stage: review.stage, decision: args.decision, sourceRef: args.sourceRef,
+          ...(resolving ? {receiverChangeSourceRef: args.receiverChangeSourceRef} : {}),
           ...(args.decision === 'deny' && slot.lastDeniedReview ? {previousDenialSha256: slot.lastDeniedReview.sha256} : {}),
           nativeSource: {threadId: source.threadId, turnId: source.turnId, callId: source.callId}});
         if (args.decision === 'deny') slot.lastDeniedReview = decision;

@@ -22,17 +22,17 @@ except ImportError:  # unittest discovery loads this directory as top-level modu
 
 try:
     from .test_native_state_mcp import (NativeStateMcpFixture, append_assistant_padding,
-                                      assert_fields, rollout_record, utc_stamp, write_fixture_json)
+                                      assert_fields, read_fixture_json, rollout_record, utc_stamp, write_fixture_json)
 except ImportError:
     from test_native_state_mcp import (NativeStateMcpFixture, append_assistant_padding,
-                                      assert_fields, rollout_record, utc_stamp, write_fixture_json)
+                                      assert_fields, read_fixture_json, rollout_record, utc_stamp, write_fixture_json)
 
 
 RECOVERY_READ = r'''
-function recovery(path,transfer,scope){
+function recovery(path,transfer,scope,beforeTurn=false){
  const reopened=openCarrierRecorder({path});
  try{
-  const {state,revision,lease,settled}=reopened.inspectExternalStoppedTarget(transfer,scope);
+  const {state,revision,lease,settled}=reopened[beforeTurn?'inspectExternalStopped':'inspectExternalStoppedTarget'](transfer,scope);
   return {revision,writer:lease.writerThreadId,turns:state.turnStarts,settled};
  }catch(error){if(!error.code)throw error;return {failure:error.code};}
  finally{reopened.close();}
@@ -80,7 +80,7 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
    requestId:'native-'+(calls.length+1),method};
   if(beforeSend && mode!=='missing-request-ref')beforeSend(requestRef);
   calls.push({method,params});
-  if(method==='thread/start')return {thread:{id:'fresh-target',ephemeral:false,status:{type:'idle'}},
+  if(method==='thread/start')return {thread:{id:mode==='unknown-after-create'?source.threadId:'fresh-target',ephemeral:false,status:{type:'idle'}},
    cwd:mode==='different-checkout'?path.join(cwd,'other-checkout'):cwd,
    approvalPolicy:'never',sandbox:{type:'readOnly'}};
   if(method==='configRequirements/read')return {requirements:null};
@@ -142,7 +142,13 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      const observed=recorder.read(...args);
      if(mode==='settlement-readback-changed' && observed.settled)return {...observed,revision:observed.revision-1};
      return observed;
-    }},current:async()=>JSON.parse(JSON.stringify(basis)),
+    }},current:async stage=>{
+     if(stage==='after-thread/start'&&mode.endsWith('-after-create')){
+       if(mode==='cancel-after-create')cancellation=operation.cancel('stop on confirmed creation');
+       else basis.revision++;
+     }
+     return JSON.parse(JSON.stringify(basis));
+    },
      nativeFactory:async()=>{factoryStarted=true;factoryCount++;factoryEntered();
        if(factoryCount===2)correction('opening');
      if(mode==='late-factory')return factoryGate;
@@ -203,7 +209,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
      activeTransferId:readback.lease.transferId};}
  recorder.close();
  const stopped=mode.startsWith('transition-')||mode==='cancel-write-transition'
-    ? recovery(process.argv[3],'transfer-1','review-scope') : null;
+    ? recovery(process.argv[3],'transfer-1','review-scope')
+    : mode.endsWith('-after-create') ? recovery(process.argv[3],'transfer-1','review-scope',true) : null;
  console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
       state:operation?.inspect()??null,settlements,scope,stopped}));
 })().catch(e=>{console.error(e);process.exitCode=1});
@@ -214,28 +221,52 @@ const {createExternalHandoff,createOwnedNativeRunner}=require(process.argv[1]);
 const {openCarrierRecorder}=require(process.argv[2]);
 const source={kind:'codex-mcp-request-metadata',threadId:'source',sessionTreeId:'source',turnId:'source-turn',callId:'source-call'};
 const recorder=openCarrierRecorder({path:process.argv[3],create:true});
-let rawClosed=null;
-const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-intent',recorder,current:async()=>({sourceThreadId:'source',sourceTurnId:'source-turn',
- epoch:'input-1',revision:1,authorityRef:'authority',snapshotRef:'candidate',protectedInputsDigest:'a'.repeat(64),
+let rawClosed=null, opened=0;
+const simultaneous=/^replacement-revise-(created|connected|resumed)-/.exec(process.argv[6]);
+function revised(stage) {
+ return simultaneous && stage === ({created:'after-thread/start', connected:'native-started',
+    resumed:'after-thread/resume'})[simultaneous[1]] && (simultaneous[1] === 'created' || opened===2);
+}
+const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-intent',recorder,current:async stage=>({sourceThreadId:'source',sourceTurnId:'source-turn',
+ epoch:'input-1',revision:revised(stage)?2:1,authorityRef:'authority',snapshotRef:'candidate',protectedInputsDigest:'a'.repeat(64),
  inputComplete:true,paused:false,recoveryRequired:false,quiescence:{noInFlightEffects:true,noOtherWriters:true,evidenceRef:'drained'}}),
+ prepareSkill:async()=>({schema:'yiyuan-accord-prepared-skill-input/v1',
+   source:{enabled:true,name:'sample',path:'sample/SKILL.md'},
+   nativeInput:[{type:'text',text:'Review'},{type:'skill',name:'sample',path:'sample/SKILL.md'}]}),
  verify:async()=>({decision:'allow',evidenceRef:'fixture-independent-verification'}),
  nativeFactory:async options=>{
+  opened++;
   const runner=await createOwnedNativeRunner({...options,executable:process.execPath,
    args:[process.argv[4],process.argv[5],process.argv[6]],hostVersion:'fixed-wire-fixture',cleanupTimeoutMs:5000});
-  return {...runner,close:async()=>{rawClosed=await runner.close();return rawClosed;}};
+  return {...runner,close:async(...args)=>{rawClosed=await runner.close(...args);return rawClosed;}};
  }});
 (async()=>{let error=null;
  try{await op.prepare({transferId:'wire-transfer',scopeRef:'wire-scope',cwd:process.cwd(),model:'fixture',
+  ...(process.argv[6]?.includes('skill-') ? {skillRequest:{name:'sample'}} : {}),
   ...(process.argv[6]?.startsWith('replacement-') ? {sandbox:'workspace-write',
     writeScope:{authoritySourceRef:'wire-reviewed-user-intent',
       outputs:[{path:'review.json',expectedSha256:null,expectedEffect:'Save reviewed result'}]}} : {}),
  intake:'read the packet',continuation:'first useful chunk',postRelease:'remaining review',deadlineMs:Date.now()+25000});
  await op.commit({evidenceRef:'reviewed-intake'});await op.release({evidenceRef:'reviewed-first'});
  }catch(e){error={code:e.code,message:e.message};}
+ const ownership=simultaneous ? recorder.summarizeOwnership({sourceThreadId:'source',cwd:process.cwd(),
+     checkpointOutputs:['review.json']}) : null;
+ function reserve(id, path) {
+   const {state}=recorder.read('wire-transfer','wire-scope');
+   const plan={...state.plan,transferId:id,scopeRef:id};
+   plan.writeScope={...plan.writeScope,outputs:[{...plan.writeScope.outputs[0],path}]};
+   const {source,basis}=state;
+   const planDigest=require('node:crypto').createHash('sha256').update(JSON.stringify({plan,source,basis})).digest('hex');
+   const initial={kind:state.kind,phase:'prepared',transferId:id,scopeRef:id,
+     writer:'source',writerThreadId:'source',source,basis,plan,planDigest};
+   try { return recorder.beginWithScope(id,planDigest,initial).created; }
+   catch(e) { if (e.code!=='SCOPE_BUSY') throw e; return e.code; }
+ }
+ const reservations=simultaneous ? [reserve('same','review.json'), reserve('distinct','other.json')] : null;
  recorder.close();
- const stopped=process.argv[6]?.startsWith('replacement-')&&error
-   ? recovery(process.argv[3],'wire-transfer','wire-scope') : null;
- console.log(JSON.stringify({error,state:op.inspect(),rawClosed,stopped}));
+ const stopped=/^(replacement-|finalclose-)/.test(process.argv[6])&&error
+   ? recovery(process.argv[3],'wire-transfer','wire-scope',simultaneous?.[1]==='created') : null;
+ console.log(JSON.stringify({error,state:op.inspect(),rawClosed,stopped,ownership,reservations}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
 
@@ -581,7 +612,7 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
         self.assertFalse(result['state']['nativeStartPending'])
         self.assertEqual(result['calls'], [])
 
-    def check_receiver(self, view, change, n, *, replace=False, accepted=False):
+    def check_receiver(self, view, change, n, *, replace=False, accepted=False, error="TARGET_BASIS_CHANGED"):
         prefix = "received" if view == "history" else f"terminal-{view}"
         mode = ("replacement-" if replace else "") + f"{prefix}-{change}-{n}"
         with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
@@ -611,8 +642,95 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                 self.assertEqual(result["state"]["phase"], "completed")
             else:
                 self.assertIsNotNone(result["error"])
-                self.assertEqual(result["error"]["code"], "TARGET_BASIS_CHANGED")
+                self.assertEqual(result["error"]["code"], error)
                 self.assertEqual(result["state"]["phase"], "held")
+
+    def test_created_target_is_recoverable_when_source_stops_before_review(self):
+        for mode, code in (("changed-after-create", "SOURCE_BASIS_CHANGED"),
+                           ("cancel-after-create", "CANCELLED")):
+            with self.subTest(mode=mode):
+                result = self.run_scenario(mode)
+                state = result["state"]
+                self.assertEqual(result["error"]["code"], code)
+                self.assertEqual(state["target"], {"threadId": "fresh-target"})
+                self.assertIsNone(state["pendingEffect"])
+                self.assertEqual(state["failure"]["priorPhase"], "target-created")
+                self.assertEqual(result["stopped"], {"writer": "external-root", "turns": 0,
+                    "revision": state["revision"], "settled": False})
+                self.assertEqual([row["method"] for row in result["calls"]], ["thread/start"])
+        result = self.run_scenario("unknown-after-create")
+        self.assertEqual(result["error"]["code"], "SOURCE_BASIS_CHANGED")
+        self.assertIsNone(result["state"]["target"])
+        self.assertTrue(result["state"]["pendingEffect"]["identityUnknown"])
+        self.assertEqual(result["stopped"]["failure"], "EXTERNAL_STOPPED_NOT_APPLICABLE")
+
+    def test_receiver_notices_survive_a_simultaneous_source_revision(self):
+        for point in ('created', 'connected', 'resumed'):
+            for when in ('early', 'close'):
+                for actor in ('target', 'other'):
+                    mode = f'replacement-revise-{point}-{when}-{actor}'
+                    with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                        work = Path(folder)
+                        log = work / 'wire.jsonl'
+                        completed = owned_run(
+                            ['node', '-e', WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                             str(work / 'recorder.sqlite'), str(HOST), str(log), mode],
+                            cwd=work, text=True, encoding='utf-8', timeout=30)
+                        self.assertEqual(completed.returncode, 0, completed.stderr)
+                        result = json.loads(completed.stdout)
+                        state, owner = result['state'], result['ownership']
+                        self.assertEqual(state['writer'], 'source')
+                        self.assertEqual(state['target']['threadId'], 'wire-target')
+                        self.assertEqual(state['turnStarts'], int(point != 'created'))
+                        self.assertEqual(result['error']['code'], 'SOURCE_BASIS_CHANGED')
+                        self.assertEqual(result['stopped']['settled'], False)
+                        self.assertEqual(state['nativeClosed'].get('receiverCheck'),
+                                         'changed' if actor == 'target' else 'unchanged')
+                        self.assertEqual(owner['reservedCheckpointOutputs'], ['review.json'] if actor == 'target' else [])
+                        self.assertEqual(result['reservations'], ['SCOPE_BUSY' if actor == 'target' else True, True])
+                        self.assertFalse((work / 'review.json').exists())
+
+    def test_close_checks_last_output_before_replacement_or_settlement(self):
+        for closing in ("replacement-intakeclose", "replacement-finalclose", "finalclose"):
+            for tail in ("target", "other", "partial"):
+                with self.subTest(closing=closing, tail=tail), tempfile.TemporaryDirectory() as directory:
+                    work = Path(directory)
+                    log = work / "wire.jsonl"
+                    completed = owned_run(
+                        ["node", "-e", WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                         str(work / "recorder.sqlite"), str(HOST), str(log), f"{closing}-{tail}"],
+                        cwd=work, text=True, encoding="utf-8", timeout=30,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    result = json.loads(completed.stdout)
+                    state = result["state"]
+                    methods = [json.loads(line)["method"] for line in log.read_text(encoding="utf-8").splitlines()]
+                    stopped_early = closing.endswith("intakeclose") and tail != "other"
+                    writing = closing.startswith("replacement-") and not stopped_early
+                    self.assertEqual(methods.count("turn/start"), 1 if stopped_early else 3)
+                    self.assertEqual(methods.count("initialize"), 1 + int(writing))
+                    self.assertEqual(methods.count("thread/resume"), int(writing))
+                    self.assertEqual((work / "review.json").exists(), writing)
+                    self.assertTrue(result["rawClosed"]["closed"])
+                    if tail == "other":
+                        self.assertIsNone(result["error"])
+                        self.assertTrue(state["settled"])
+                    else:
+                        self.assertEqual(state["phase"], "held")
+                        self.assertEqual(result["error"]["code"],
+                                         "TARGET_BASIS_CHANGED" if tail == "target" else "TARGET_CLOSE_UNVERIFIED")
+                        self.assertEqual(state["nativeClosed"]["receiverCheck"],
+                                         "changed" if tail == "target" else "unverified")
+                        self.assertNotIn("closed", state["verification"])
+                        self.assertEqual(result["stopped"], {"writer": "source" if stopped_early else "wire-target",
+                            "turns": 1 if stopped_early else 3, "revision": state["revision"], "settled": False})
+
+    def test_receiver_agreement_cannot_add_fields_to_the_original_request(self):
+        for replace in (False, True):
+            for n in (1, 2, 3):
+                self.check_receiver("full", "alltext", n, replace=replace, error="TARGET_INPUT_UNVERIFIED")
+            self.check_receiver("full", "allskill", 2, replace=replace, error="TARGET_INPUT_UNVERIFIED")
+            self.check_receiver("full", "skill", 2, replace=replace, accepted=True)
 
     def test_reviewed_receiver_output_and_effects_must_match_the_completed_items(self):
         for n in range(1, 4):
@@ -674,7 +792,7 @@ assert.equal(input({...message({}), content:[...message({}).content, ...message(
                     )
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     result = json.loads(completed.stdout)
-                    methods = [json.loads(line)["method"] for line in log.read_text().splitlines()]
+                    methods = [json.loads(line)["method"] for line in log.read_text(encoding='utf-8').splitlines()]
                     self.assertTrue(result["rawClosed"]["closed"])
                     if thread == "target":
                         self.assertEqual(result["state"]["phase"], "held")
@@ -704,7 +822,7 @@ assert.equal(input({...message({}), content:[...message({}).content, ...message(
             self.assertEqual(result["state"]["postReleaseTurn"]["output"], "固定协议测试：未调用模型。")
             self.assertTrue(result["rawClosed"]["closed"])
             self.assertFalse(result["rawClosed"]["forced"])
-            requests = [json.loads(line) for line in log.read_text().splitlines()]
+            requests = [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
             turns = [x for x in requests if x["method"] == "turn/start"]
             self.assertEqual(len(turns), 3)
             receipt = result["state"]["postReleaseTurn"]["receipt"]
@@ -1647,8 +1765,8 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 case.execution_accept(call, op, 'prepare')
                 case.wait_for_execution_review(call, op, stage='target-created')
                 late = dict(type='userMessage', id='other', content=[dict(type='text', text='Stop.')])
-                (case.root / 'native-wire.jsonl.turns.json').write_text(json.dumps([
-                    dict(id='another', status='completed', items=[late])]))
+                write_fixture_json(case.root / 'native-wire.jsonl.turns.json', [
+                    dict(id='another', status='completed', items=[late])])
                 case.execution_accept(call, op, 'target-created')
                 status = case.execution_at_phase(call, op, 'awaiting-intake-review', 'held')
                 self.assertFalse(any(row['method'] == 'turn/start' for row in case.execution_wire()))
@@ -1679,7 +1797,7 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                 if status['phase'] != 'held':
                     if change in ('extra-input', 'extra-turn', 'summary', 'item-changed'):
                         path = case.root / 'native-wire.jsonl.turns.json'
-                        rows = json.loads(path.read_text())
+                        rows = read_fixture_json(path)
                         late = dict(type='userMessage', id='later', content=[dict(type='text', text='Pause now.')])
                         if change == 'summary':
                             rows[-1]['itemsView'] = 'summary'
@@ -1689,7 +1807,7 @@ class NativeExecutionHandoffTests(NativeStateMcpFixture, unittest.TestCase):
                             rows.append(dict(id='later', status='completed', items=[late]))
                         else:
                             rows[-1]['items'].append(late)
-                        path.write_text(json.dumps(rows))
+                        write_fixture_json(path, rows)
                     case.assert_mcp_success(call(stage, operationId=op))
                     if write:
                         case.execution_accept(call, op, 'write-prepare')

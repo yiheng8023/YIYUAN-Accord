@@ -11,7 +11,11 @@ const paged = largePages || notice?.view === 'summary';
 const separate = process.argv[3] === 'independent-writers';
 const targetId = separate ? 'wire-target-' + process.pid : 'wire-target';
 const replacement = /^replacement-(initialize|requirements|resume)-(target|other)$/.exec(process.argv[3]);
-const mode = separate || replacement || notice?.replacement ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
+const closing = /^(replacement-)?(intakeclose|finalclose)-(target|other|partial)$/.exec(process.argv[3]);
+const simultaneous = /^replacement-revise-(created|connected|resumed)-(early|close)-(target|other)$/.exec(process.argv[3]);
+const interrupted = /^(write-interrupted|late-write-on-close|write-ack-loss):(target|other|steer|partial)$/.exec(process.argv[3]);
+const mode = interrupted?.[1] || (separate || simultaneous || closing?.[1] || replacement || notice?.replacement
+  ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3]);
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
     {stdio: mode === 'exited-parent' ? ['ignore', process.stdout, process.stderr] : 'ignore', windowsHide: true, detached: true});
@@ -23,6 +27,12 @@ const history = () => fs.existsSync(historyPath) ? JSON.parse(fs.readFileSync(hi
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const rl = readline.createInterface({input: process.stdin});
 let lateWrite = null;
+function noticeDuringStop(point) {
+  if (!simultaneous || simultaneous[2] !== point) return;
+  if (simultaneous[1] === 'created' ? turn !== 0 : turn !== 1 || !replacementPeer) return;
+  send({method:'thread/queue/changed', params:{threadId: simultaneous[3] === 'target' ? targetId : 'other'}});
+}
+const replacementPeer = turn > 0;
 rl.on('line', async line => {
   const request = JSON.parse(line);
   fs.appendFileSync(logPath, JSON.stringify({id: request.id ?? null, method: request.method,
@@ -32,10 +42,13 @@ rl.on('line', async line => {
     send({method:'thread/queue/changed', params:{threadId: replacement[2] === 'target' ? targetId : 'other'}});
   }
   if (request.method === 'initialize') {
+    if (simultaneous?.[1] === 'connected') noticeDuringStop('early');
+    if (mode === 'reader-queue-open') send({method:'thread/queue/changed', params:{threadId:targetId}});
     if (mode === 'reader-start-cancel') { fs.writeFileSync(logPath + '.reader-initializing', 'entered'); return; }
     return send({id: request.id, result: {platformFamily: 'fixture'}});
   }
   if (request.method === 'initialized') return;
+  if (request.method === 'thread/start') noticeDuringStop('early');
   if (request.method === 'thread/start') return send({id: request.id, result: {
     thread: {id: targetId, ephemeral: false, status: {type: 'idle'}},
     cwd: process.cwd(), model: 'fixture', approvalPolicy: 'never', sandbox: {type: 'readOnly'}}});
@@ -44,6 +57,7 @@ rl.on('line', async line => {
   if (request.method === 'thread/resume' && mode === 'resume-ack-loss') return;
   if (request.method === 'thread/resume' && mode === 'receive-during-resume')
     send({method: 'thread/queue/changed', params: {threadId:targetId}});
+  if (request.method === 'thread/resume' && simultaneous?.[1] === 'resumed') noticeDuringStop('early');
   if (request.method === 'thread/resume') return send({id: request.id, result: {
     thread: {id: targetId, ephemeral: false, status: {type: 'idle'}}, cwd: process.cwd(),
     model: 'fixture', approvalPolicy: 'never', sandbox: mode === 'policy-missing' ? undefined : mode === 'policy-readonly' ? {type: 'readOnly'} :
@@ -68,6 +82,10 @@ rl.on('line', async line => {
     fs.renameSync(logPath + '.drift', logPath + '.observed');
     fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'), 'separate edit');
   }
+  if (mode === 'reader-queue-review' && request.method === 'thread/read' &&
+      fs.existsSync(logPath + '.reader-reviewed')) {
+    send({method:'thread/queue/changed', params:{threadId:targetId}});
+  }
   if (request.method === 'thread/read') return send({id: request.id, result: {
     thread: {id: targetId, ephemeral: false, status: {type: mode === 'target-still-active' ? 'active' : 'idle'},
       ...(paged ? {historyMode:'paginated',turns:request.params.includeTurns ? history() : []} : request.params.includeTurns ? {turns: history()} : {})}}});
@@ -83,6 +101,9 @@ rl.on('line', async line => {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
     const change = notice?.turn === String(turn) ? notice.change : null;
+    // The host may agree with itself but differ from the original request.
+    if (change === 'alltext') request.params.input.at(-1).extra = [];
+    if (change === 'allskill') request.params.input.find(part => part.type === 'skill').extra = [];
     const annotations = change === 'camel' ? {textElements: []} : {text_elements: []};
     send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
@@ -133,6 +154,20 @@ rl.on('line', async line => {
   send({id: request.id, error: {code: -32601, message: 'unsupported fixture method'}});
 });
 rl.on('close', () => {
+  noticeDuringStop('close');
+  if (interrupted && turn === 2) {
+    const delivery = interrupted[2];
+    if (delivery === 'partial') process.stdout.write('{"method":"thread/queue/');
+    else if (delivery === 'steer') send({method:'item/completed', params:{threadId:targetId, turnId:'wire-turn-2',
+      item:{type:'userMessage', id:'additional', content:[{type:'text', text:'Please stop.'}]}}});
+    else send({method:'thread/queue/changed', params:{threadId:delivery === 'target' ? targetId : 'other'}});
+  }
+  if (mode === 'reader-queue-close' || mode === 'reader-queue-other')
+    send({method:'thread/queue/changed', params:{threadId:mode === 'reader-queue-close' ? targetId : 'another'}});
+  if (closing && turn === (closing[2] === 'intakeclose' ? 1 : 3)) {
+    if (closing[3] === 'partial') process.stdout.write('{"method":"thread/queue/');
+    else send({method:'thread/queue/changed', params:{threadId: closing[3] === 'target' ? targetId : 'other'}});
+  }
   if (lateWrite) {
     fs.writeFileSync(require('node:path').join(process.cwd(), 'review.json'),
       JSON.stringify({fixture: true, turn: lateWrite.turn, timing: 'after-stdin-close'}));

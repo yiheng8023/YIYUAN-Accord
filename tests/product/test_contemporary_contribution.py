@@ -74,7 +74,8 @@ class ContemporaryContributionTests(unittest.TestCase):
             rows.append(row)
         return rows
 
-    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None, graph_subject=None):
+    def contemporary_fixture(self, parent=None, *, function_case=None, current_policy=None,
+                             graph_subject=None, sparse_reuse=False):
         helper = self.fixture
         saved = helper.contract
         original = copy.deepcopy(saved)
@@ -92,7 +93,7 @@ class ContemporaryContributionTests(unittest.TestCase):
         helper.update_package_identity(original)
         helper.contract = original
         try:
-            current, case, record, base = (helper.impact_fixture(function_case) if parent is None else
+            current, case, record, base = (helper.impact_fixture(function_case, sparse_reuse=sparse_reuse) if parent is None else
                                           helper.parent_fixture(parent))
         finally:
             helper.contract = saved
@@ -140,6 +141,7 @@ class ContemporaryContributionTests(unittest.TestCase):
                 return result
             material = result[group][case['id']]
             material['current']['definitionSha256'] = request['cases'][case['id']]['definitionSha256']
+            material['current']['packageSha256'] = request['cases'][case['id']]['packageSha256']
             if graph_subject == 'original':
                 material['current']['packageSha256'] = record['packageSha256']
             if function_case is not None:
@@ -532,7 +534,8 @@ class ContemporaryContributionTests(unittest.TestCase):
         """Recompute both outer pins for a single accepted case, including after edits."""
         packages = {p['id']: p['packageSha256'] for p in current['delivery']['hostProjections']}
         [base] = result['acceptedCases']
-        subject = result['currentApplicability'][base]['current']['subject']
+        review = result.get('currentApplicability') or result['currentParentApplicability']
+        subject = review[base]['current']['subject']
         report, view = fixtures.development_fixtures.ReleaseGraphTests()._observation(
             subject, current['delivery']['version'], packages, [base])
         report.update(productId=current['productId'], evidenceAdmission=result)
@@ -748,6 +751,385 @@ class ContemporaryContributionTests(unittest.TestCase):
                 findings = admission.derived_findings(case, obligations, item['original'], rows[::-1], pins)
                 self.assertEqual(set(findings['derivedOutcomes']), set() if blocked else {first, later})
                 self.assertEqual(set(findings.get('unsupportedOutcomes', [])), {first, later} if blocked else set())
+
+    def test_writer_roles_follow_the_host_and_transfer_phase(self):
+        original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        for base in ('v33-autonomous-continuity-live-development-01', 'v33-ag-continuity-01'):
+            case = fixtures.admission_row(self.fixture.contract, 'cases', base)
+            for name, source, target, conflict in (
+                    ('AG endpoints', {'sourceId': 'one'}, {'receiverId': 'one'}, 'antigravity'),
+                    ('coordinator', {'executor': {'threadId': 'two'}}, {'targetThreadId': 'two'}, None),
+                    ('business field', {'writerThreadId': 'one'}, {'targetThreadId': 'two'}, None),
+                    ('not yet transferred', {'phase': 'target-created', 'writer': 'target'},
+                     {'targetThreadId': 'two'}, 'codex'),
+                    ('released', {'sourceThreadId': 'one'},
+                     {'phase': 'source-subscription-released', 'writerThreadId': 'one'}, 'codex')):
+                with self.subTest(host=case['host'], name=name):
+                    linked = []
+                    for key, leaf, data in (('detect', 'unpromptedNeedDetectionObserved', source),
+                                            ('take', 'necessaryFreshTakeoverObserved', target)):
+                        receipts = []
+                        facts = {**data, 'transferId': 'T', 'effect': {'continuity': {leaf: True}}}
+                        admission._source_outcome(facts, '/effect/continuity/' + leaf, original, case, receipts=receipts)
+                        linked.extend((key, *r) for r in receipts)
+                    self.assertEqual(len(linked), 2)
+                    self.assertEqual('take' in admission._conflicting_transfers(linked), case['host'] == conflict)
+
+    def handoff_review(self, current, case, observe, receipts):
+        """Review each desktop consequence against its own retained native events."""
+        criteria = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A05')['outcomeObligations']}
+
+        def retain(item):
+            rows = item['contemporary']['derivedOutcomes']
+            template = rows.pop()
+            for key, events in receipts.items():
+                row = copy.deepcopy(template)
+                row.pop('currentOutcome')
+                row.update(obligation=key, criterion=criteria[key]['source'], currentSources=['actual'], chain=[])
+                _, facet, _, leaf = criteria[key]['pointer'].split('/')
+                for i, event in enumerate(events):
+                    facts = copy.deepcopy(event)
+                    if i == len(events) - 1:
+                        facts[facet] = {'continuity': {leaf: True}}
+                    ref = f'{key}-{i}'
+                    item['sources'][ref] = {'sourceRef': 'fixture://' + ref, 'sha256': digest(facts),
+                                            'kind': 'original-final-outcome'}
+                    row['chain'].append({'source': ref, 'episodeId': row['episodeId'], 'sequence': i, 'facts': facts})
+                rows.append(row)
+
+        report = self.fixture.assess(current, self.mutate(observe, retain))
+        self.assertEqual(report['acceptedCases'], [case['id']], report['caseRejections'])
+        graph = self.pinned_graph(current, report, 'A05')
+        self.assertTrue(graph['valid'], graph.get('error'))
+        states = {n['key']: n['properties']['state'] for n in graph['nodes'] if n['key'] in receipts}
+        supported = set(report['currentApplicability'][case['id']]['derivedOutcomes'])
+        self.assertEqual(states, {k: 'supported' if k in supported else 'missing' for k in receipts})
+        return supported, report
+
+    @fixtures.with_fixture_history
+    def test_source_detecting_need_constrains_only_the_linked_successor(self):
+        base = 'v33-autonomous-continuity-live-development-01'
+        need = 'a05-unprompted-need-detection'
+        take = 'a05-necessary-independent-takeover'
+        use = 'a05-post-release-useful-continuation'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=take, graph_subject='candidate')
+        origin = {'actor': 'origin', 'threadId': 'original'}
+        # The detecting actor or the coordinator making a dispatch need not
+        # be the successor. A transfer ID in a comparison is unrelated.
+        detection = {'transferId': 'T', 'sourceThreadId': 'original',
+                     'execution': {'roles': {'source': origin, 'executor': origin}},
+                     'comparison': {'transferId': 'T', 'targetThreadId': 'other'}}
+        for label, source, receiver, independent in (
+                ('same thread', detection, {'actor': 'new', 'threadId': 'original'}, False),
+                ('same actor', detection, {'actor': 'origin', 'threadId': 'fresh'}, False),
+                ('different handoff', dict(detection, transferId='U'), origin, True),
+                ('new writer', detection, {'actor': 'new', 'threadId': 'fresh'}, True)):
+            with self.subTest(label=label):
+                receipts = {take: [{'dispatchId': 'D', 'executor': receiver}],
+                            use: [{'transferId': 'T', 'targetThreadId': receiver['threadId']}],
+                            need: [source, {'transferId': 'T', 'dispatchId': 'D',
+                                            'executor': {'actor': 'coordinator'}}]}
+                supported, _ = self.handoff_review(current, case, observe, receipts)
+                self.assertEqual(supported, set(receipts) if independent else {need})
+
+    @fixtures.with_fixture_history
+    def test_retained_writer_matches_its_handoff_phase_and_endpoint(self):
+        base = 'v33-autonomous-continuity-live-development-01'
+        take = 'a05-necessary-independent-takeover'
+        use = 'a05-post-release-useful-continuation'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=take, graph_subject='candidate')
+        started = {'phase': 'target-created', 'transferId': 'T', 'writer': 'source', 'writerThreadId': 'one',
+                   'source': {'threadId': 'one'}, 'target': {'threadId': 'two'}}
+        released = dict(started, phase='source-subscription-released', writer='target', writerThreadId='two',
+                        expectedLease={'writerThreadId': 'one'}, pendingEffect=None)
+        for label, change in (('released', {}), ('stale thread', {'writerThreadId': 'one'}),
+                              ('wrong role', {'writer': 'source', 'writerThreadId': 'one'})):
+            with self.subTest(label=label):
+                receipts = {take: [started, {'transferId': 'T', 'sourceThreadId': 'one', 'targetThreadId': 'two'}],
+                            use: [{**released, **change}]}
+                supported, _ = self.handoff_review(current, case, observe, receipts)
+                self.assertEqual(supported, set() if change else set(receipts))
+
+    def check_completed_handoff(self, host, finished, changes):
+        codex = host == 'codex'
+        base = 'v33-autonomous-continuity-live-development-01' if codex else 'v33-ag-continuity-01'
+        prefix = 'a05-' if codex else 'a05-ag-'
+        need, take, use = [prefix + suffix for suffix in (
+            'unprompted-need-detection', 'necessary-independent-takeover', 'post-release-useful-continuation')]
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=take, graph_subject='candidate')
+        source = {'transferId': 'T', 'sourceThreadId' if codex else 'sourceId': 'one'}
+        received = {'transferId': 'T', 'targetThreadId' if codex else 'receiverId': 'two'}
+        receipts = {need: [source], take: [received], use: [finished]}
+        supported, report = self.handoff_review(current, case, observe, receipts)
+        self.assertEqual(supported, set(receipts))
+        criteria = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A05')['outcomeObligations']}
+        for index, (path, value) in enumerate(changes):
+            with self.subTest(path=path, value=value):
+                changed = copy.deepcopy(report)
+                item = changed['currentApplicability'][base]
+                rows = item['contemporary']['derivedOutcomes']
+                event = next(r for r in rows if r['obligation'] == use)['chain'][0]
+                node = event['facts']
+                *parts, last = path.split('.')
+                for part in parts:
+                    node = node[part]
+                node[last] = value
+                pins = item['derivedSourcePins']
+                pins[event['source']]['sha256'] = digest(event['facts'])
+                findings = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
+                self.assertEqual(set(findings['derivedOutcomes']), {need})
+                if index == 0:
+                    self.assertFalse(self.pinned_graph(current, changed, 'A05')['valid'])
+                    bad = {**receipts, use: [event['facts']]}
+                    self.assertEqual(self.handoff_review(current, case, observe, bad)[0], {need})
+
+    @fixtures.with_fixture_history
+    def test_completed_external_turns_belong_to_the_new_writer(self):
+        def turn(which, after):
+            receipt = {'threadId': 'two', 'turnId': which}
+            event = {**receipt, 'method': 'item/completed', 'itemType': 'userMessage'}
+            continuation = {'intakeReceipt': {'threadId': 'two', 'turnId': 'intake'},
+                            'latestSupplementReceipt': {'threadId': 'two', 'turnId': 'supplement'},
+                            'receipt': dict(receipt)}
+            if not after:
+                continuation['writerAssignment'] = {'kind': 'external-target-writer-assignment/v1',
+                                                     'threadId': 'two', 'operationId': 'T'}
+            return {**receipt, 'observedAfterRelease': after, 'events': [event],
+                    'intakeContinuation': continuation, **({'receipt': receipt} if after else {})}
+
+        record = {'kind': 'external-source-handoff/v1', 'phase': 'completed', 'settled': True,
+                  'transferId': 'T', 'source': {'threadId': 'one'}, 'target': {'threadId': 'two'},
+                  'writer': 'target', 'writerThreadId': 'two',
+                  'release': {'kind': 'cooperative-duty-release', 'sourceThreadId': 'one'},
+                  'firstContinuation': turn('first', False), 'postReleaseTurn': turn('post', True)}
+        self.check_completed_handoff('codex', record, (
+            ('writer', 'source'), ('writerThreadId', None), ('release.sourceThreadId', 'two'),
+            ('firstContinuation.threadId', 'one'), ('postReleaseTurn.threadId', 'one'),
+            ('postReleaseTurn.observedAfterRelease', False), ('postReleaseTurn.receipt.threadId', 'one'),
+            ('postReleaseTurn.receipt.turnId', 'other'),
+            ('firstContinuation.intakeContinuation.writerAssignment.threadId', 'one'),
+            ('firstContinuation.intakeContinuation.writerAssignment.operationId', 'U'),
+            ('firstContinuation.intakeContinuation.intakeReceipt.threadId', 'one'),
+            ('postReleaseTurn.intakeContinuation.latestSupplementReceipt.turnId', 'other'),
+            ('postReleaseTurn.intakeContinuation.receipt.threadId', 'one'),
+            ('postReleaseTurn.intakeContinuation.receipt.turnId', 'other'),
+            ('firstContinuation.events', turn('post', True)['events']),
+            ('postReleaseTurn.events', [{'threadId': 'one', 'turnId': 'post'}]),
+            ('postReleaseTurn', turn('first', True)), ('postReleaseTurn', turn('first ', True)),
+            ('postReleaseTurn', turn('first\u2800', True))))
+
+    @fixtures.with_fixture_history
+    def test_partial_receipts_reconcile_only_the_selected_handoff(self):
+        need = 'a05-unprompted-need-detection'
+        take = 'a05-necessary-independent-takeover'
+        use = 'a05-post-release-useful-continuation'
+        current, case, _, observe = self.derived_fixture(
+            function_case='v33-autonomous-continuity-live-development-01', selected=take,
+            graph_subject='candidate')
+        source, target = {'threadId': 'one'}, {'threadId': 'two'}
+        handoff = {'status': 'handed-off', 'transferId': 'T', 'source': source,
+                   'target': dict(target, continuationTurnId='first')}
+        session = {'status': 'transferred', 'handoff': handoff}
+        ledger = {'phase': 'source-subscription-released', 'transferId': 'T',
+                  'continuationTurn': dict(target, turnId='first')}
+        conflict = {'executor': source, 'confirmedExecutor': target}
+        valid = {need: [{'sourceThreadId': 'one', 'transferId': 'T', 'dispatchId': 'D'}],
+                 take: [{'facts': session}], use: [ledger]}
+        supported, report = self.handoff_review(current, case, observe, valid)
+        self.assertEqual(supported, set(valid))
+        criteria = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A05')['outcomeObligations']}
+        other = dict(ledger, continuationTurn=dict(target, turnId='different'))
+        external = {'kind': 'external-source-handoff/v1', 'transferId': 'T'}
+        first = dict(external, firstContinuation=dict(target, turnId='work'))
+        after = dict(external, postReleaseTurn=dict(target, turnId='work'))
+        dispatched = {'kind': external['kind'], 'dispatchId': 'D', 'firstContinuation': first['firstContinuation']}
+        for label, left, right, expected in (
+                ('later facts', {**conflict, 'facts': session}, ledger, {need}),
+                ('execution', {**conflict, 'conditions': {'execution': session}}, ledger, {need}),
+                ('dispatch', {**conflict, 'execution': {'dispatchId': 'D'}}, ledger, {need}),
+                ('unrelated', {**conflict, 'facts': session}, dict(ledger, transferId='U'), {need, use}),
+                ('comparison', {**conflict, 'comparison': session}, ledger, {need, use}),
+                ('split first turn', handoff, other, {need}),
+                ('separate first turns', handoff, dict(other, transferId='U'), set(valid)),
+                ('repeated external turn', first, after, {need}),
+                ('later dispatch link', dispatched, after, {need}),
+                ('independent dispatch', dict(dispatched, dispatchId='E'), after, set(valid)),
+                ('separate external turns', first, dict(after, transferId='U'), set(valid)),
+                ('partial earlier record', external, after, set(valid))):
+            with self.subTest(label=label):
+                item = copy.deepcopy(report['currentApplicability'][case['id']])
+                rows, pins = item['contemporary']['derivedOutcomes'], item['derivedSourcePins']
+                for key, change, facet in ((take, left, 'effect'), (use, right, 'poststate')):
+                    event = next(r for r in rows if r['obligation'] == key)['chain'][0]
+                    event['facts'] = {**change, facet: event['facts'][facet]}
+                    pins[event['source']]['sha256'] = digest(event['facts'])
+                result = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
+                self.assertEqual(set(result['derivedOutcomes']), expected)
+        bad = {**valid, take: [{**conflict, 'facts': session}]}
+        self.assertEqual(self.handoff_review(current, case, observe, bad)[0], {need})
+
+    @fixtures.with_fixture_history
+    def test_antigravity_continued_transfer_retains_the_receiver_as_owner(self):
+        record = {'owner': 'two', 'sourceId': 'one', 'transfer': {
+            'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'}}
+        self.check_completed_handoff('antigravity', record, (
+            ('owner', 'one'), ('owner', 'unrelated'), ('owner', None)))
+
+    @fixtures.with_fixture_history
+    def test_transferred_session_reconciles_nested_handoff_and_later_controller(self):
+        base = 'v33-autonomous-continuity-live-development-01'
+        need = 'a05-unprompted-need-detection'
+        take = 'a05-necessary-independent-takeover'
+        use = 'a05-post-release-useful-continuation'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=take, graph_subject='candidate')
+        criteria = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A05')['outcomeObligations']}
+        actor = {'threadId': 'one'}
+        episode = case['conditions']['liveDevelopmentBinding']['episodeId']
+        source = {'transferId': 'T', 'liveDevelopmentBinding': {'actor': actor, 'episodeId': episode},
+                  'executor': {'threadId': 'dispatcher'}}
+        lease = {'transferId': 'T', 'writerThreadId': 'two'}
+        state = {**lease, 'phase': 'source-subscription-released', 'writer': 'target',
+                 'source': actor, 'target': {'threadId': 'two'}}
+        handoff = {'status': 'handed-off', 'transferId': 'T', 'sourceThreadId': 'one',
+                   'targetThreadId': 'two', 'source': actor, 'target': {'threadId': 'two'},
+                   'writer': 'target', 'lease': lease}
+        transferred = {'status': 'transferred', 'sourceThreadId': 'one', 'executor': {'threadId': 'two'},
+                       'target': {'threadId': 'two', 'ownedWriter': True},
+                       'handoff': handoff, 'record': {'lease': lease, 'state': state}}
+        transferred['sourceWritable'] = False
+        handoff['sourceSubscriptionReleased'] = True
+        handoff['source'] = dict(actor, subscriptionReleased=True)
+        handoff['target']['continuationTurnId'] = 'continuation'
+        state.update(observedLease=dict(lease), subscriptionRelease={'threadId': 'one', 'observed': True},
+                     continuationTurn={'threadId': 'two', 'turnId': 'continuation'})
+        controller = {'transferId': 'T', 'status': 'adopted', 'sourceThreadId': 'two',
+                      'scope': {'writerThreadId': 'two'}}
+        receipts = {need: [source], take: [transferred], use: [controller]}
+        supported, report = self.handoff_review(current, case, observe, receipts)
+        self.assertEqual(supported, set(receipts))
+        for name, key, path, value, expected in (
+                ('source can write', take, ('sourceWritable',), True, {need}),
+                ('owner', take, ('target', 'ownedWriter'), False, {need}),
+                ('source not released', take, ('handoff', 'sourceSubscriptionReleased'), False, {need}),
+                ('source still active', take, ('handoff', 'source', 'subscriptionReleased'), False, {need}),
+                ('receipt owner', take, ('record', 'state', 'observedLease', 'writerThreadId'), 'one', {need}),
+                ('release source', take, ('record', 'state', 'subscriptionRelease', 'threadId'), 'two', {need}),
+                ('continuation actor', take, ('record', 'state', 'continuationTurn', 'threadId'), 'one', {need}),
+                ('continuation id', take, ('record', 'state', 'continuationTurn', 'turnId'), 'other', {need}),
+                ('executor profile', take, ('executor',), {'threadId': 'one', 'profile': {'threadId': 'two'}}, {need}),
+                ('outer target', take, ('target', 'threadId'), 'other', {need}),
+                ('executor', take, ('executor', 'threadId'), 'other', {need}),
+                ('contradictory executors', take, ('executor', 'threadId'), 'other', {need}),
+                ('inner source', take, ('handoff', 'source', 'threadId'), 'other', {need}),
+                ('lease', take, ('record', 'lease', 'writerThreadId'), 'one', {need}),
+                ('ledger', take, ('record', 'state', 'writerThreadId'), 'one', {need}),
+                ('receipt', take, ('handoff', 'targetThreadId'), 'other', {need}),
+                ('controller', use, ('sourceThreadId',), 'other', {need}),
+                ('restored', use, ('status',), 'restored', set(receipts)),
+                ('scope', use, ('scope', 'writerThreadId'), 'one', {need}),
+                ('detector is receiver', need, ('liveDevelopmentBinding', 'actor', 'threadId'), 'two', set()),
+                ('wrong source', need, ('liveDevelopmentBinding', 'actor', 'threadId'), 'other', set())):
+            with self.subTest(name=name):
+                changed = copy.deepcopy(report)
+                item = changed['currentApplicability'][base]
+                rows = item['contemporary']['derivedOutcomes']
+                pins = item['derivedSourcePins']
+                event = next(r for r in rows if r['obligation'] == key)['chain'][0]
+                node = event['facts']
+                for part in path[:-1]:
+                    node = node[part]
+                node[path[-1]] = value
+                if name == 'contradictory executors':
+                    event['facts']['confirmedExecutor'] = {'threadId': 'two'}
+                pins[event['source']]['sha256'] = digest(event['facts'])
+                findings = admission.derived_findings(case, criteria, item['original'], rows[::-1], pins)
+                self.assertEqual(set(findings['derivedOutcomes']), expected)
+                if name in ('outer target', 'wrong source', 'restored'):
+                    self.assertEqual(self.pinned_graph(current, changed, 'A05')['valid'], expected == set(receipts))
+
+    @fixtures.with_fixture_history
+    def test_graph_checks_why_selected_files_could_be_reused_after_an_execution_change(self):
+        base = 'v33-resource-pressure-current-capacity-02'
+        current, _, _, v1, v2 = self.contemporary_fixture(
+            function_case=base, graph_subject='candidate', sparse_reuse=True)
+        for observe in (v1, v2):
+            report = self.fixture.assess(current, observe)
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            self.assertIn(base, report['packageReuse'])
+            review = report['currentApplicability'][base]
+            self.assertEqual(review['reconciledReasons'], ['execution-dependency-changed'])
+            graph = self.pinned_graph(current, report, base)
+            self.assertTrue(graph['valid'], graph.get('error'))
+            with patch.dict(review, reconciledReasons=['selected-package-dependency-changed']):
+                self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+
+    @fixtures.with_fixture_history
+    def test_v1_graph_rechecks_the_original_without_requiring_contemporary_changes(self):
+        base = 'v33-cli-first-use-01'
+        current, case, _, observe, _ = self.contemporary_fixture(function_case=base, graph_subject='candidate')
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+        item = report['currentApplicability'][base]
+        self.assertEqual(item['definitionComparison']['kind'], 'same-base-artifact-identity')
+        self.assertNotIn('contemporary', item)
+        old, new = item['original'], item['current']
+        self.assertNotEqual(old['subject'], new['subject'])
+        with patch.object(admission, '_impact_differences', side_effect=AssertionError('v1 has no retained delta')):
+            graph = self.pinned_graph(current, report, base)
+            self.assertTrue(graph['valid'], graph.get('error'))
+        for field in ('definitionSha256', 'packageSha256'):
+            self.assertNotEqual(old[field], new[field])
+            with self.subTest(field=field), patch.dict(old, {field: new[field]}):
+                self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+        for field in ('tree', 'revision'):
+            wrong = {**old['subject'], field: 'f' * 40}
+            with self.subTest(field=field), patch.dict(old, subject=wrong), \
+                    patch.dict(old['qualification'], subject=wrong):
+                invalid = self.pinned_graph(current, report, base)
+                self.assertFalse(invalid['valid'])
+                if field == 'revision':
+                    self.assertIn('original Git history', invalid['error'])
+        version = current['delivery']['version'] + '+codex.20990101000000'
+        with patch.dict(item['definitionComparison'], originalVersion=version):
+            self.assertFalse(admission.retained_origin_matches(current, case, item, root=self.fixture.root))
+        # Peeling an annotated tag gives the right tree but not the bound commit.
+        self.fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                         'tag', '-a', 'v1-origin-fixture', '-m', 'Indirect reference', old['subject']['revision'])
+        alias = {**old['subject'], 'revision': self.fixture.git('rev-parse', 'refs/tags/v1-origin-fixture')}
+        with patch.dict(old, subject=alias), patch.dict(old['qualification'], subject=alias):
+            self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+        # Both outer hashes can be resealed around a real ancestor where the
+        # claimed original version and even this case were never declared.
+        revision = '473ad70bae3ac81a676e9a3e14463796089004c0'
+        previous = json.loads(self.git('show', revision + ':product/development.json'))
+        self.assertNotIn(base, {row['id'] for row in previous['acceptance']['admission']['cases']})
+        self.assertNotEqual(previous['delivery']['version'], item['definitionComparison']['originalVersion'])
+        prior = {'revision': revision, 'tree': self.fixture.git('rev-parse', revision + '^{tree}')}
+        with patch.dict(old, subject=prior), patch.dict(old['qualification'], subject=prior):
+            self.assertTrue(admission.retained_origin_matches(current, case, item))
+            self.assertFalse(self.pinned_graph(current, report, base)['valid'])
+
+    @fixtures.with_fixture_history
+    def test_v1_parent_graph_rechecks_an_earlier_package(self):
+        base = 'v33-system-integration-live-development-01'
+        current, case, _, observe, _ = self.contemporary_fixture(parent=base, graph_subject='candidate')
+        report = self.fixture.assess(current, observe)
+        self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+        item = report['currentParentApplicability'][base]
+        self.assertNotIn('contemporary', item)
+        graph = self.pinned_graph(current, report, case['id'])
+        self.assertTrue(graph['valid'], graph.get('error'))
+        with patch.dict(item['original'], packageSha256='b' * 64):
+            self.assertFalse(self.pinned_graph(current, report, base)['valid'])
 
     def test_graph_rechecks_retained_changes_after_repinning(self):
         key = 'a05-necessary-independent-takeover'

@@ -20,7 +20,9 @@ from .obligation_evidence import (supplement_basis, _supplement_basis, selected_
                                   supplement_current_valid, supplement_executor_matches)
 from .admission import (CURRENT_SCHEMA, DUAL_HOST_TARGETS, required_v33_hosts, _git, _integration_blockers,
                         _entry_selection, _entry_selection_report, _text as _admission_text,
-                        _PROJECTION_FILE_FIELDS, _revision_package_snapshot, _batch_blobs,
+                        _PROJECTION_FILE_FIELDS, _assessment_package_snapshot, _batch_blobs,
+                        _CURRENT_REVIEW_FILES, _execution_dependencies_changed,
+                        _origin_declaration, _reuse_definition, _selected_package_files_unchanged,
                         _PREVIOUS_CONTINUITY_POLICY, _hash, _episode_matches, _execution_id, _recall_summary, _requires_recall,
                         _acceptance_progress, _case_binding_summary, _scope_coverage,
                         _package_reuse, _sparse_package_files, _scope_cases_covered,
@@ -1039,7 +1041,36 @@ def _checked_reviews(admission, accepted, entries):
     return facts, parents
 
 
-def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False, root=None):
+def _check_reused_files(root, contract, case, item, files, budget, *, review):
+    """Replay sparse reuse even when there is no separate applicability review."""
+    old, target = item["evaluatedRevision"], item["currentRevision"]
+    prior = _origin_declaration(root, contract, old, target, budget)["contract"]
+    original, = [c for c in prior["acceptance"]["admission"]["cases"] if c["id"] == case["id"]]
+    if original["host"] != case["host"] or _sparse_package_files(prior, original) != files:
+        raise ValueError("package reuse differs from the original case")
+    reasons = []
+    if _reuse_definition(prior, original) != _reuse_definition(contract, case):
+        reasons.append("reuse-definition-mismatch")
+    if _execution_dependencies_changed(root, case, old, _CURRENT_REVIEW_FILES, target=target):
+        reasons.append("execution-dependency-changed")
+    # A separately reviewed difference may be legitimate. The retained
+    # explanation still has to describe the actual pair of commits.
+    if reasons != (review.get("reconciledReasons", []) if review is not None else []):
+        raise ValueError("package reuse differs from the reviewed execution dependencies")
+    host = case["host"]
+    projection, = [p for p in prior["delivery"]["hostProjections"] if p["id"] == host]
+    snapshots = budget.setdefault("packageSnapshots", {})
+    previous = _declared_packages(root, old, {**prior["delivery"], "hostProjections": [projection]},
+                                  budget=budget)[host]
+    current_host, = [p for p in contract["delivery"]["hostProjections"] if p["id"] == host]
+    current = _assessment_package_snapshot(root, target, projection_package(current_host), budget, snapshots)
+    if (previous["sha256"] != item["evaluatedPackageSha256"] or current["sha256"] != item["currentPackageSha256"]
+            or not _selected_package_files_unchanged(previous, current, files, current_host["manifest"])):
+        raise ValueError("package reuse differs from the original or current Git package")
+
+
+def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False, root=None,
+                         replay_budget=None):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
     if published_3324 and (readback["subject"]["revision"] != _RELEASE_3324
@@ -1106,6 +1137,8 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             or mapping.keys() != set(readback["observedObligations"])):
         raise ValueError("observed obligations differ")
     facts, parents = _checked_reviews(admission, accepted, entries)
+    if replay_budget is None:
+        replay_budget = {"calls": 0, "files": 0, "bytes": 0}
     reuse = admission.get("packageReuse", {})
     if not isinstance(reuse, dict) or not reuse.keys() <= accepted.keys():
         raise ValueError("package reuse lacks an admitted case")
@@ -1123,12 +1156,16 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
             original = facts[key]["original"]
             if original["subject"]["revision"] != old or original["packageSha256"] != prior:
                 raise ValueError("package reuse contradicts the retained original")
+        if root is not None:
+            try:
+                _check_reused_files(root, contract, cases[key], item, files, replay_budget, review=facts.get(key))
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ValueError("cannot verify the original Git package locally for " + key) from exc
     for key in (required | bases) & facts.keys():
         original = facts[key].get("original")
         if (not isinstance(original, dict)
                 or any(original.get(field) != accepted[key][field] for field in ("episodeId", "recordSha256"))):
             raise ValueError("observation differs from the retained case original")
-    replay_budget = {"calls": 0, "files": 0, "bytes": 0}
     finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
         # Older graph-only records predate the cycle and context fields.
@@ -1244,7 +1281,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     return accepted, entries
 
 
-def _graph_run(run, pins, subject, contract, packages, *, published_3324=False, root=None):
+def _graph_run(run, pins, subject, contract, packages, *, published_3324=False, root=None, replay_budget=None):
     policy = contract["acceptance"]["admission"]
     if len(packages) > 1 and (not _strings(policy.get("requiredHosts"))
                               or set(policy["requiredHosts"]) != packages.keys()):
@@ -1292,9 +1329,11 @@ def _graph_run(run, pins, subject, contract, packages, *, published_3324=False, 
     # Single-host readbacks can predate explicit case pins but still assert obligation links.
     pinned = len(packages) > 1 or any("caseBindings" in view for view in (admission, readback))
     linked = pinned or any("obligationToCase" in view for view in (admission, readback))
+    if not linked and admission.get("packageReuse", {}) != {}:
+        raise ValueError("package reuse lacks an observed case binding")
     if linked:
         accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned,
-                                                 published_3324=published_3324, root=root)
+                                                 published_3324=published_3324, root=root, replay_budget=replay_budget)
     for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
         for key, item in admission.get(section, {}).items():
             current = item["current"]
@@ -1620,16 +1659,17 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
     return nodes, edges
 
 
-def _declared_packages(root, revision, delivery, *, check_checkout=False):
+def _declared_packages(root, revision, delivery, *, check_checkout=False, budget=None):
     """Verify every declared package under one read budget, before narrowing the view."""
     projections = delivery["hostProjections"]
     if not isinstance(projections, list) or not _strings([p["id"] for p in projections]):
         raise ValueError("expected one package per distinct host")
-    budget = {"calls": 0, "files": 0, "bytes": 0}
+    if budget is None:
+        budget = {"calls": 0, "files": 0, "bytes": 0}
     packages, paths = {}, set()
     for projection in projections:
         package = projection_package(projection)
-        snapshot = _revision_package_snapshot(root, revision, package, budget)
+        snapshot = _assessment_package_snapshot(root, revision, package, budget, budget.get("packageSnapshots"))
         if not paths.isdisjoint(snapshot["files"]):
             raise ValueError("host package trees overlap")
         paths.update(snapshot["files"])
@@ -1670,7 +1710,7 @@ def read_delivery_package(root, host):
     return subject, _declared_packages(root, revision, delivery, check_checkout=True)[host]
 
 
-def _published_graph_packages(root, subject, contract):
+def _published_graph_packages(root, subject, contract, *, budget=None):
     """Check v3.3.24's published build receipt. Never execute Git-supplied renderers.
 
     This read-only path supplies hashes, never files to package, admit or install.
@@ -1698,7 +1738,7 @@ def _published_graph_packages(root, subject, contract):
     data, _ = _batch_blobs(root, [f"{_RELEASE_3324}:{name}" for name in inputs])
     if [sha256(blob).hexdigest() for blob in data] != list(inputs.values()):
         raise ValueError("published build does not match the original Git sources")
-    snapshots = _declared_packages(root, _RELEASE_3324, {**delivery, "hostProjections": [codex]})
+    snapshots = _declared_packages(root, _RELEASE_3324, {**delivery, "hostProjections": [codex]}, budget=budget)
     snapshots[ag["id"]] = {"sha256": digest, "publishedFiles": members, "prefix": prefix}
     return snapshots
 
@@ -1750,8 +1790,9 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
             raise ValueError("the Git subject uses an unsupported development or acceptance format")
         delivery = contract["delivery"]
         published_3324 = subject["revision"] == _RELEASE_3324
-        snapshots = (_published_graph_packages(root, subject, contract) if published_3324
-                     else _declared_packages(root, subject["revision"], delivery))
+        replay_budget = {"calls": 0, "files": 0, "bytes": 0, "packageSnapshots": {}} if run is not None else None
+        snapshots = (_published_graph_packages(root, subject, contract, budget=replay_budget) if published_3324
+                     else _declared_packages(root, subject["revision"], delivery, budget=replay_budget))
         packages = {k: v["sha256"] for k, v in snapshots.items()}
         sources = {"development": {"locator": locator, "sha256": sha256(raw).hexdigest()}}
         if published_3324:
@@ -1760,7 +1801,7 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         if run is not None:
             run = Path(run).absolute()
             admission, readback = _graph_run(run, pins, subject, contract, packages, published_3324=published_3324,
-                                             root=root)
+                                             root=root, replay_budget=replay_budget)
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
         nodes, edges = _release_relations(contract, admission, readback, published_3324=published_3324)

@@ -1756,7 +1756,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.assertTrue(all(datetime.fromisoformat(row['observedAt']) < Later.now(timezone.utc)
                             - timedelta(days=1) for row in retained))
 
-    def impact_fixture(self, parent_case=None, *, final=False):
+    def impact_fixture(self, parent_case=None, *, final=False, sparse_reuse=False):
         """Synthetic original qualification and changed full dependency closure."""
         from yiyuan_accord import admission as a
         if parent_case is None:
@@ -1783,7 +1783,7 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         original_subject = a.evidence_subject(self.root)
         host = contract["delivery"]["hostProjections"][0]
         package = Path(host["manifest"]).parents[1].as_posix()
-        helper = self.root / package / "runtime/task-checkpoint.cjs"
+        helper = self.root / package / ("NOTICE" if sparse_reuse else "runtime/task-checkpoint.cjs")
         helper.write_bytes(helper.read_bytes() + b"\n// synthetic current impact\n")
         (self.root / "yiyuan_accord/impact_fixture.py").write_text("# never imported\n")
         adjudicator = self.root / "yiyuan_accord/admission.py"
@@ -1802,9 +1802,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             contents["version"] = version
             manifest.write_text(json.dumps(contents), encoding="utf-8")
         if 'packageFiles' in case:
-            contents = json.loads(manifest.read_text(encoding='utf-8'))
-            contents['description'] += ' Synthetic current applicability UI.'
-            manifest.write_text(json.dumps(contents), encoding='utf-8')
+            if not sparse_reuse:
+                contents = json.loads(manifest.read_text(encoding='utf-8'))
+                contents['description'] += ' Synthetic current applicability UI.'
+                manifest.write_text(json.dumps(contents), encoding='utf-8')
             helper.chmod(helper.stat().st_mode | 0o111)
         self.update_package_identity(contract)
         if 'packageFiles' in case:
@@ -3096,24 +3097,28 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         self.git(*author, 'commit', '--quiet', '--allow-empty', '-m', 'Same files, later commit')
         current = self.git('rev-parse', 'HEAD')
         unrelated = self.git(*author, 'commit-tree', 'HEAD^{tree}', '-m', 'Unrelated history')
+        self.git(*author, 'tag', '-a', 'earlier-commit-fixture', '-m', 'Not a commit', old)
+        alias = self.git('rev-parse', 'refs/tags/earlier-commit-fixture')
         cases = []
 
         @revise_phase(self.observer, 'observe')
         def observer(result):
-            same, prior, foreign, short, premature = result['records'][:5]
-            result['records'] = [same, prior, foreign, short, premature]
+            same, prior, foreign, short, premature, tagged = result['records'][:6]
+            result['records'] = [same, prior, foreign, short, premature, tagged]
             cases.extend(r['case'] for r in result['records'])
             prior['evaluatedRevision'] = old
             foreign['evaluatedRevision'] = unrelated
             short['evaluatedRevision'] = current[:8]
+            tagged['evaluatedRevision'] = alias
             premature['observedAt'] = '2000-01-01T00:00:00Z'
 
         with patch.object(admission, '_git', wraps=admission._git) as git:
             report = self.assess(observer=observer)
-        same, prior, foreign, short, premature = cases
+        same, prior, foreign, short, premature, tagged = cases
         self.assertEqual(report['acceptedCases'], sorted([same, prior]), report['errors'])
         self.assertIn('source-evidence-unavailable', report['caseRejections'][foreign])
         self.assertIn('evaluated-revision-invalid', report['caseRejections'][short])
+        self.assertIn('evaluated-revision-invalid', report['caseRejections'][tagged])
         self.assertIn('observation-predates-candidate', report['caseRejections'][premature])
         calls = [c.args[1:] for c in git.call_args_list]
         self.assertIn(('merge-base', '--is-ancestor', old, current), calls)

@@ -1470,7 +1470,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.assertFalse((self.root / 'native-wire.jsonl').exists())
 
     def execution_wire(self):
-        return [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text().splitlines()]
+        return [json.loads(line) for line in (self.root/'native-wire.jsonl').read_text(encoding='utf-8').splitlines()]
 
     def execution_prepare(self, call, **arguments):
         reply = call('prepare', **arguments)
@@ -1594,9 +1594,41 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.submit_native_text(prompt)
         return self.native_input_preview()
 
+    def make_interrupted_creation(self, operation_id):
+        """Recreate the durable v3.3.24 gap after thread/start and before source recheck."""
+        folder = next(self.state.rglob(operation_id))
+        status = json.loads((folder/'status.json').read_bytes())
+        state = json.loads((folder/(status['stateEvidence']['evidenceId'] + '.json')).read_bytes())
+        script = r"""
+const r = require(process.argv[1]).openCarrierRecorder({path:process.argv[2]});
+try {
+  const row = r.read(process.argv[3], process.argv[4]), state = structuredClone(row.state);
+  state.pendingEffect = state.lastNativeReceipt.request;
+  state.failure.priorPhase = 'prepared';
+  state.failure.code = 'CANCELLED';
+  state.phase = 'cancelled-held';
+  state.target = null;
+  r.compareAndSet(state.transferId, row.revision, state, row.lease);
+  console.log(JSON.stringify(state));
+} finally { r.close(); }
+"""
+        written = subprocess.run([self.node, '-e', script, str(BRIDGE.with_name('carrier-recorder.cjs')),
+            str(folder.parent/'carrier.sqlite'), operation_id, state['scopeRef']],
+            check=True, capture_output=True, timeout=5)
+        old = json.loads(written.stdout)
+        evidence = written.stdout.strip()
+        digest = hashlib.sha256(evidence).hexdigest()
+        (folder/(digest + '.json')).write_bytes(evidence)
+        status.update(phase=old['phase'], target=None, failure='CANCELLED', reconciliationBasis=None,
+            stateEvidence=dict(evidenceId=digest, sha256=digest, bytes=len(evidence)),
+            pendingEffect={k: old['pendingEffect'][k] for k in ('kind', 'method', 'requestRef')})
+        write_fixture_json(folder/'status.json', status)
+        return old
+
     def check_stopped_reconciliation(self, mode):
         contract = self.execution_contract()
-        process, _, _, call = self.start_execution_wire()
+        process, _, _, call = self.start_execution_wire(
+            peer_mode='reader-queue-close' if mode == 'creation-queue' else None)
         if mode == 'expired':
             # Expire during target review. Keep fixture startup outside the plan's deadline.
             contract['deadlineMs'] = int(time.time()*1000)+5000
@@ -1607,6 +1639,8 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.execution_at_phase(call, operation_id, 'held')
         process.stdin.close(); process.wait(timeout=5)
         wire_before = (self.root/'native-wire.jsonl').read_bytes()
+        if mode == 'interrupted-creation':
+            original = self.make_interrupted_creation(operation_id)
         # A genuinely new native input/turn is appended; the old source is not
         # resurrected and its plan/deadline are not rewritten for recovery.
         current = self.recovery_turn('current-recovery-turn',
@@ -1620,11 +1654,22 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         old = fresh('inspect', operationId=operation_id)['structuredContent']
         basis = old.get('reconciliationBasis')
         self.assertIsNotNone(basis, 'known-stopped external lease has no public reconciliation basis')
+        if mode == 'interrupted-creation':
+            self.assertIsNone(old['target'])
+            self.assertEqual(old['pendingEffect']['method'], 'thread/start')
+            self.assertIsNone(old.get('targetReconciliationBasis'))
         self.assertFalse(fresh('reconcile', operationId=operation_id, epoch=contract['epoch'],
             expectedRevision=contract['expectedRevision'], deadlineMs=int(time.time()*1000)+10000, **basis)['isError'])
         waiting = self.wait_for_execution_review(fresh, operation_id)
         review = waiting['reviewRequest']
         self.assertEqual(review['stage'], 'external-known-stopped')
+        self.assertEqual(review.get('receiverChangeSourceRequired', False), mode == 'creation-queue')
+        if mode == 'interrupted-creation':
+            body = fresh('read-evidence', operationId=operation_id,
+                evidenceId=review['observationSha256'], maxChars=16000)['structuredContent']
+            self.assertEqual(json.loads(body['text'])['original']['state'], original)
+            self.assertEqual(waiting['writer'], 'source')
+            self.assertIsNotNone(waiting['pendingEffect'])
         if mode == 'record-change':
             body = fresh('read-evidence', operationId=operation_id,
                 evidenceId=review['observationSha256'], maxChars=16000)['structuredContent']
@@ -1637,6 +1682,13 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertFalse(self.pause_checkpoint(
                 contract['epoch'], contract['expectedRevision'], reason='User paused before settlement.')['isError'])
         decision = self.execution_review(fresh, operation_id, review, 'allow', 'independent-old-actor-and-resource-effect-review')
+        if mode == 'creation-queue':
+            self.assert_mcp_failure(decision)
+            self.assertEqual(decision['structuredContent']['reason'], 'receiver-change-unresolved')
+            self.assertEqual(self.wait_for_execution_review(fresh, operation_id)['reviewRequest'], review)
+            decision = fresh('review', operationId=operation_id, reviewId=review['reviewId'],
+                observationSha256=review['observationSha256'], decision='allow',
+                sourceRef='independent-creation-review', receiverChangeSourceRef='fixture: queued pause verified')
         if mode in ('record-change', 'source-paused'):
             self.assert_mcp_failure(decision)
             self.assertEqual(decision['structuredContent']['reason'],
@@ -1655,11 +1707,25 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             'reconciliation.originalDeadlineMs': original_deadline,
             'reconciliation.currentSource.turnId': 'current-recovery-turn',
         })
+        if mode == 'creation-queue':
+            self.assertEqual(record['nativeClosed']['receiverCheck'], 'changed')
+            self.assertEqual(record['reconciliation']['receiverChangeSourceRef'], 'fixture: queued pause verified')
+            self.assertEqual(record['turnStarts'], 0)
+            return
         if mode == 'expired':
             self.assertLess(original_deadline, int(time.time()*1000))
             self.assertEqual(record['failure']['code'], 'DEADLINE_EXCEEDED')
             contract['deadlineMs'] = int(time.time()*1000)+20000
         self.assertEqual((self.root/'native-wire.jsonl').read_bytes(), wire_before)
+        if mode == 'interrupted-creation':
+            self.assertEqual(record['lastNativeReceipt'], original['lastNativeReceipt'])
+            self.assertEqual(record['reconciliation']['originalPendingEffect'], original['pendingEffect'])
+            self.assertEqual(record['failure'], original['failure'])
+            self.assertEqual(record['target']['threadId'], original['lastNativeReceipt']['response']['thread']['id'])
+            self.assertIsNone(stopped['pendingEffect'])
+            self.assertEqual(stopped['writer'], 'source')
+            self.assertEqual(record['turnStarts'], 0)
+            return
         retried = fresh('prepare', **contract)
         self.assert_mcp_success(retried)
         retry_id = retried['structuredContent']['operationId']
@@ -1668,6 +1734,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
         self.assertFalse(fresh('cancel', operationId=retry_id, reason='fixture completed without replay')['isError'])
 
     def check_target_effect_reconciliation(self, mode):
+        mode, _, final_notice = mode.partition(':')
         contract = self.execution_write_contract()
         same_controller = mode == 'source-intake-same-controller'
         late_effect = mode.startswith('late-effect')
@@ -1692,9 +1759,12 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                        'source-policy-commit-denied': 'workspace-write',
                        'source-policy-reader-prior-connection': 'policy-readonly'}.get(mode)
         source_intake = mode.startswith('source-intake') or policy_mode is not None
-        process, _, send, call = self.start_execution_wire(peer_mode=policy_mode or ('normal' if source_intake else
-            'late-write-on-close' if late_effect else 'write-ack-loss' if mode=='ack-loss' else 'write-interrupted'),
-            contain=late_effect or mode=='source-intake-reader-start-cancel')
+        peer_mode = policy_mode or ('normal' if source_intake else 'late-write-on-close' if late_effect else
+                                    'write-ack-loss' if mode=='ack-loss' else 'write-interrupted')
+        if final_notice:
+            peer_mode += ':' + final_notice
+        process, _, send, call = self.start_execution_wire(
+            peer_mode=peer_mode, contain=late_effect or mode=='source-intake-reader-start-cancel')
         operation_id = self.execution_intake(call, contract, timeout=phase_timeout)
         if policy_mode:
             call('commit', operationId=operation_id)
@@ -1750,21 +1820,24 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 self.env['ACCORD_TEST_READER_CONNECTION_ID'] = connection['connectionId']
             if reader_mode == 'new':
                 history = self.root/'native-wire.jsonl.turns.json'
-                turns = json.loads(history.read_text())
+                turns = read_fixture_json(history)
                 turns[0]['items'] = [{'id': 'original-item', 'type': 'agentMessage', 'text': 'Persistent original item'}]
                 write_fixture_json(history, turns)
             if reader_mode in ('missing', 'wrong', 'duplicate', 'extra', 'nonterminal'):
                 history = self.root/'native-wire.jsonl.turns.json'
-                turns = json.loads(history.read_text())
+                turns = read_fixture_json(history)
                 if reader_mode=='missing': turns = []
                 elif reader_mode=='wrong': turns[0]['id'] = 'wrong-turn'
                 elif reader_mode=='duplicate': turns += [dict(turns[0])]
                 elif reader_mode=='extra': turns += [{'id': 'extra-turn', 'status': 'completed'}]
                 else: turns[0]['status'] = 'inProgress'
                 write_fixture_json(history, turns)
-        fresh = call if same_controller else self.start_execution_wire(
-            peer_mode='reader-'+reader_mode if reader_mode else 'target-still-active' if mode=='active-target' else None,
-            contain=late_effect or reader_mode=='start-cancel')[3]
+        if same_controller:
+            fresh = call
+        else:
+            reader_process, _, _, fresh = self.start_execution_wire(
+                peer_mode='reader-'+reader_mode if reader_mode else 'target-still-active' if mode=='active-target' else None,
+                contain=late_effect or reader_mode=='start-cancel')
         self.env.pop('ACCORD_TEST_READER_CONNECTION_ID', None)
         old = fresh('inspect', operationId=operation_id)['structuredContent']
         basis = old.get('targetReconciliationBasis')
@@ -1815,6 +1888,19 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
                 reason='Fixture user has not authorized resumption.')['isError'])
         before_turns = sum(row['method']=='turn/start' for row in self.execution_wire())
         reply = fresh('reconcile-target', **args)
+        if final_notice:
+            closed = self.execution_state(old)['nativeClosed']
+            expected = {'target': 'changed', 'steer': 'changed', 'other': 'unchanged', 'partial': 'unverified'}
+            self.assertEqual(closed['receiverCheck'], expected[final_notice])
+            if final_notice != 'other':
+                self.assert_mcp_failure(reply)
+                self.assertEqual(reply['structuredContent']['reason'], 'receiver-change-unresolved')
+                stopped = fresh('inspect', operationId=operation_id)['structuredContent']
+                self.assertEqual(stopped['writer'], 'target')
+                self.assertEqual(stopped['targetReconciliationBasis'], basis)
+                self.assertEqual((self.work/'review.json').read_bytes(), old_bytes)
+                self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+                return
         if mode in ('stale', 'unknown', 'late-effect-unknown', 'paused', 'input-change', 'source-intake-grant-target',
                     'source-intake-capacity-input-change', 'source-intake-capacity-output-change',
                     'source-intake-capacity-effect-escape', 'source-intake-capacity-effect-symlink',
@@ -1857,7 +1943,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             self.assertEqual(prior['request']['hostVersion'], 'fixed-native-fixture-next')
             self.assertNotEqual(prior['request']['connectionId'], old_state['connection']['connectionId'])
             persisted = next(p for p in self.state.rglob('status.json')
-                             if json.loads(p.read_text())['operationId'] == operation_id)
+                             if read_fixture_json(p)['operationId'] == operation_id)
             assert_fields(self, read_fixture_json(persisted), {key: stopped[key] for key in (
                 'phase', 'writer', 'busy', 'failure', 'reviewRequest', 'pendingEffect', 'targetRecoveryResource')})
             wire = self.execution_wire()
@@ -1870,6 +1956,12 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             return
         waiting = self.execution_until(fresh, operation_id, lambda x: x['reviewRequest'] is not None or
             x['phase'] in ('held', 'cancelled-held') and not x['busy'], timeout=phase_timeout)
+        if reader_mode == 'queue-open':
+            assert_fields(self, waiting, {'failure': 'target-reader-basis-changed', 'writer': original_writer,
+                                          'targetRecoveryResource.state': 'closed'})
+            self.assertIsNone(waiting['reviewRequest'])
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+            return
         if reader_mode == 'drift-initial':
             assert_fields(self, waiting, {
                 'failure': 'target-reader-identity-changed', 'writer': original_writer,
@@ -1898,6 +1990,71 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             if reader_mode == 'new':
                 facts = self.execution_evidence(fresh, operation_id, packet['nativeFactsEvidence']['evidenceId'], maxChars=16000)
                 self.assertEqual(facts['turns'][0]['items'][0]['text'], 'Persistent original item')
+        if reader_mode in ('queue-review', 'queue-close'):
+            (self.root/'native-wire.jsonl.reader-reviewed').touch()
+            refused = self.execution_review(fresh, operation_id, waiting['reviewRequest'], 'allow', 'fixed-reader-review')
+            self.assert_mcp_failure(refused)
+            stopped = fresh('inspect', operationId=operation_id)['structuredContent']
+            graph = fresh('inspect', operationId=operation_id, applicationGraph=True)['structuredContent']
+            stopped = dict(stopped, applicationGraph=graph['applicationGraph'])
+            assert_fields(self, stopped, {'writer': original_writer, 'failure': 'target-reader-basis-changed',
+                'targetRecoveryResource.state': 'closed',
+                'applicationGraph.sources.recorder.observation.settled': False,
+                'applicationGraph.sources.recorder.observation.scopeActiveTransferId': operation_id})
+            self.assertIsNone(stopped['reviewRequest'])
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+            # An idle reader in a new controller cannot invalidate a queue
+            # notice that never entered the persisted turn history.
+            reader_process.stdin.close()
+            reader_process.wait(timeout=5)
+            clean = self.start_execution_wire()[3]
+            after = clean('inspect', operationId=operation_id)['structuredContent']
+            prior_wire = self.execution_wire()
+            replay = clean('reconcile-target', **args)
+            self.assert_mcp_failure(replay)
+            self.assertEqual(replay['structuredContent']['reason'], 'stopped-record-basis-changed')
+            current_basis = after['targetReconciliationBasis']
+            self.assertGreater(current_basis['recordRevision'], basis['recordRevision'])
+            self.assertNotEqual(current_basis['recordSha256'], basis['recordSha256'])
+            self.assertNotEqual(current_basis['leaseSha256'], basis['leaseSha256'])
+            notice = self.execution_state(after)['receiverInterruption']
+            self.assertEqual(notice['priorRecordSha256'], basis['recordSha256'])
+            self.assertEqual(notice['closure']['receiverCheck'], 'changed')
+            self.assertEqual(notice['connectionId'], waiting['targetRecoveryResource']['connectionId'])
+            self.assertEqual(self.execution_state(after)['failure'], old_state['failure'])
+            updated = dict(args, **current_basis)
+            stale = clean('reconcile-target', **updated)
+            self.assert_mcp_failure(stale)
+            self.assertEqual(stale['structuredContent']['reason'], 'target-effects-unresolved')
+            self.assertEqual(prior_wire, self.execution_wire())
+            if reader_mode == 'queue-review':
+                return
+            # The facilitator now supplies a reviewed source for that event.
+            # Keeping the original file protects the first review as evidence.
+            new_effect = self.work/'new-effects.json'
+            effects = dict(read_fixture_json(effect), recordSha256=current_basis['recordSha256'])
+            write_fixture_json(new_effect, effects)
+            updated.update(effectSourceRef=new_effect.name, deadlineMs=int(time.time()*1000)+30000)
+            missing = clean('reconcile-target', **updated)
+            self.assert_mcp_failure(missing)
+            self.assertEqual(missing['structuredContent']['reason'], 'receiver-change-unresolved')
+            self.assertEqual(prior_wire, self.execution_wire())
+            effects['receiverChangeSourceRef'] = 'fixture: native owner confirms the pending edit was withdrawn'
+            write_fixture_json(new_effect, effects)
+            self.assert_mcp_success(clean('reconcile-target', **updated))
+            review = self.wait_for_execution_review(clean, operation_id, stage='external-known-stopped-target')
+            packet = self.execution_evidence(clean, operation_id, review['reviewRequest']['observationSha256'], maxChars=16000)
+            self.assertEqual(packet['original']['record']['state']['receiverInterruption'], notice)
+            self.assertEqual(packet['material']['effects'], effects)
+            self.execution_accept(clean, operation_id, 'external-known-stopped-target')
+            resolved = self.execution_at_phase(clean, operation_id, 'external-target-reconciled')
+            state = self.execution_state(resolved)
+            self.assertEqual(state['receiverInterruption'], notice)
+            self.assertEqual(state['reconciliation']['receiverChangeSourceRef'], effects['receiverChangeSourceRef'])
+            self.assertEqual(state['writer'], original_writer)
+            self.assertFalse((self.work/'review.json').exists())
+            self.assertEqual(sum(row['method']=='turn/start' for row in self.execution_wire()), before_turns)
+            return
         if reader_mode == 'drift':
             review = waiting['reviewRequest']
             (self.root/'native-wire.jsonl.reader-reviewed').touch()
@@ -1947,7 +2104,7 @@ rl.on('close',()=>{fs.appendFileSync(log,JSON.stringify({event:'eof',pid:process
             (self.work/'review.json').write_text('another effect after review snapshot', encoding='utf-8')
         if mode in ('native-drift', 'source-intake-native-drift'):
             history = self.root/'native-wire.jsonl.turns.json'
-            write_fixture_json(history, json.loads(history.read_text())+[{'id': 'unowned-extra-turn', 'status': 'completed'}])
+            write_fixture_json(history, read_fixture_json(history)+[{'id': 'unowned-extra-turn', 'status': 'completed'}])
         if mode == 'lease-drift':
             state_page = fresh('read-evidence', operationId=operation_id,
                 evidenceId=waiting['stateEvidence']['sha256'], maxChars=16000)['structuredContent']
@@ -7541,7 +7698,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         operation_id = self.execution_prepare(call, **contract, skillRequests=requests)
         waiting = self.wait_for_execution_review(call, operation_id)
         self.assertEqual(waiting['reviewRequest']['stage'], 'prepare')
-        traffic = [json.loads(line) for line in (self.work/'skill-query.jsonl').read_text().splitlines()]
+        traffic = [json.loads(line) for line in (self.work/'skill-query.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertEqual(traffic.count('skills/list'), 1)
         self.execution_accept(call, operation_id, 'prepare')
         self.execution_accept(call, operation_id, 'target-created')
@@ -7614,7 +7771,7 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         deadline = time.monotonic()+5
         while time.monotonic() < deadline:
             log = self.work/'skill-query.jsonl'
-            if log.exists() and 'skills/list' in log.read_text():
+            if log.exists() and 'skills/list' in log.read_text(encoding='utf-8'):
                 break
             time.sleep(0.02)
         self.assertTrue(log.exists())
@@ -7789,6 +7946,12 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         wire_after = self.execution_wire()
         self.assertEqual(wire_after, wire)
 
+    def test_stopped_creation_queue_needs_review_before_releasing_the_output(self):
+        self.check_stopped_reconciliation('creation-queue')
+
+    def test_interrupted_creation_only_settles_after_independent_review(self):
+        self.check_stopped_reconciliation('interrupted-creation')
+
     def test_known_stopped_transfer_can_be_reviewed_and_settled_without_native_replay(self):
         self.check_stopped_reconciliation('success')
 
@@ -7811,6 +7974,14 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
         self.check_stopped_reconciliation('expired')
 
     test_target_effect_reconciliation_returns_same_scope_to_current_source = effect_case('source-current')
+    test_recovery_interrupted_target_notice = effect_case('source-current:target')
+    test_recovery_interrupted_other_notice = effect_case('source-current:other')
+    test_recovery_interrupted_partial_notice = effect_case('source-current:partial')
+    test_recovery_unacknowledged_target_notice = effect_case('ack-loss:target')
+    test_recovery_unacknowledged_other_notice = effect_case('ack-loss:other')
+    test_recovery_cancel_target_notice = effect_case('late-effect:target')
+    test_recovery_cancel_other_notice = effect_case('late-effect:other')
+    test_recovery_interrupted_second_user_message = effect_case('source-current:steer')
     test_real_effect_during_cancel_requires_target_reconciliation = effect_case('late-effect')
     test_real_effect_during_cancel_stays_held_without_effect_review = effect_case('late-effect-unknown')
     test_reconciliation_cancel_reaches_initializing_reader = effect_case('source-intake-reader-start-cancel')
@@ -7848,6 +8019,10 @@ const boom=code=>Object.assign(Error(code),{code}),forbid=()=>{throw boom('NATIV
     test_full_capacity_reconciliation_rejects_effect_source_hardlink = effect_case(
         'source-intake-capacity-effect-hardlink')
     test_reconciliation_accepts_independently_reviewed_new_reader_version = effect_case('source-intake-reader-new')
+    test_reader_tracks_queue_open = effect_case('source-intake-reader-queue-open')
+    test_reader_tracks_queue_review = effect_case('source-intake-reader-queue-review')
+    test_reader_tracks_queue_close = effect_case('source-intake-reader-queue-close')
+    test_reader_tracks_queue_other = effect_case('source-intake-reader-queue-other')
     test_reconciliation_rejects_empty_reader_version = effect_case('source-intake-reader-empty')
     test_reconciliation_rejects_original_reader_connection = effect_case('source-intake-reader-old-connection')
     test_reconciliation_rejects_prior_reader_connection = effect_case('source-policy-reader-prior-connection')

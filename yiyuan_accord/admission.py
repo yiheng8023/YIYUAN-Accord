@@ -269,21 +269,136 @@ _EXECUTION_SETTINGS = frozenset({
 })
 
 
-def _transfer_binding(node, participants, host):
+def _codex_handoff_records(node):
+    """Follow the session completion and its released record, never prior leases or history."""
+    status = node.get("status")
+    if status in ("adopted", "restored") and node.get("transferId"):
+        yield node.get("scope")
+        if isinstance(settle := node.get("settle"), dict):
+            yield settle.get("scope")
+        return
+    if status == "transferred" and isinstance(node.get("handoff"), dict) and node["handoff"].get("transferId"):
+        handoff = node["handoff"]
+        yield handoff
+        if isinstance(record := node.get("record"), dict):
+            yield record.get("state")
+            yield record.get("lease")
+    elif status == "handed-off" and node.get("transferId"):
+        handoff = node
+    else:
+        return
+    yield handoff.get("lease")
+    if isinstance(record := handoff.get("releasedRecord"), dict):
+        yield record.get("state")
+        yield record.get("lease")
+
+
+def _codex_handoff_roles(result, handoff):
+    """Bind explicit ownership on native receipts, leaving earlier leases alone."""
+    def identify(obj, key, role, field="threadId"):
+        if not isinstance(obj, dict):
+            return False
+        if key not in obj:
+            return True
+        value = obj[key]
+        bound = handoff if role is None else handoff.setdefault(role, {})
+        return _execution_id(value) and bound.setdefault(field, value) == value
+
+    def turn_matches(receipt, purpose):
+        return (identify(receipt, "threadId", "executor")
+                and identify(receipt, "turnId", "turns", purpose))
+
+    status, phase = result.get("status"), result.get("phase")
+    target = result.get("target", {})
+    if status in ("transferred", "handed-off"):
+        if (result.get("sourceWritable", False) is not False
+                or result.get("sourceSubscriptionReleased", True) is not True
+                or not isinstance(target, dict) or target.get("ownedWriter", True) is not True
+                or not identify(target, "intakeTurnId", "turns", "intake")
+                or not identify(target, "continuationTurnId", "turns", "first")):
+            return False
+        for key in ("source", "sourceRecovery"):
+            source = result.get(key)
+            if isinstance(source, dict) and source.get("subscriptionReleased", True) is not True:
+                return False
+    if phase == "source-subscription-released":
+        released = result.get("subscriptionRelease", {})
+        observed = result.get("observedLease", {})
+        if (not identify(released, "threadId", "source") or released.get("observed", True) is not True
+                or not identify(observed, "writerThreadId", "executor")
+                or not identify(observed, "transferId", None, "transferId")
+                or result.get("pendingEffect") is not None):
+            return False
+        if (not turn_matches(result.get("intakeTurn", {}), "intake")
+                or not turn_matches(result.get("continuationTurn", {}), "first")):
+            return False
+    if result.get("kind") == "external-source-handoff/v1":
+        release = result.get("release")
+        if release is not None and not identify(release, "sourceThreadId", "source"):
+            return False
+        if phase == "completed" and result.get("settled", True) is not True:
+            return False
+        for key, purpose in (("firstContinuation", "first"), ("postReleaseTurn", "after")):
+            turn = result.get(key)
+            if turn is None:
+                continue
+            after = purpose == "after"
+            if not turn_matches(turn, purpose) or turn.get("observedAfterRelease", after) is not after:
+                return False
+            # A revised post-release turn has both its own receipt and a
+            # continuation envelope. Earlier intake and supplement receipts
+            # identify the same receiver, but different native turns.
+            envelope = turn.get("intakeContinuation", {})
+            events = turn.get("events", [])
+            if (not isinstance(envelope, dict) or not isinstance(events, list)
+                    or not all(turn_matches(event, purpose) for event in events)
+                    or after and not turn_matches(turn.get("receipt", {}), purpose)
+                    or not turn_matches(envelope.get("receipt", {}), purpose)
+                    or not turn_matches(envelope.get("intakeReceipt", {}), "intake")
+                    or not turn_matches(envelope.get("latestSupplementReceipt", {}), "supplement")):
+                return False
+            assignment = envelope.get("writerAssignment", {})
+            if (not identify(assignment, "threadId", "executor")
+                    or not identify(assignment, "operationId", None, "transferId")):
+                return False
+    return True
+
+
+def _transfer_bindings(participants, host):
     """Keep explicit handoff and endpoint identifiers on the selected path."""
     def bind(owner, key, value):
         return value is None or _execution_id(value) and owner.setdefault(key, value) == value
 
-    transfer = node.get("transfer")
-    record = transfer if isinstance(transfer, dict) else {}
-    token = transfer.get("id") if isinstance(transfer, dict) else transfer
-    if not bind(participants, "transferId", token):
+    # A deeper selected node can identify a transfer or dispatch even when
+    # two declarations near the root already disagree about the writer.
+    bindings, valid = [], True
+    for node in participants["bindings"]:
+        transfer = node.get("transfer")
+        record = transfer if isinstance(transfer, dict) else {}
+        token = transfer.get("id") if isinstance(transfer, dict) else transfer
+        if not bind(participants, "transferId", token):
+            valid = False
+        # Only the persisted Antigravity record binds the outer owner. Its
+        # opening and read-only checking phases deliberately have no writer.
+        if host == "antigravity" and token and "owner" in node:
+            if record.get("phase") in ("working", "releasing", "continuing", "continued"):
+                if not _execution_id(node["owner"]) or not bind(
+                        participants.setdefault("executor", {}), "threadId", node["owner"]):
+                    valid = False
+            elif record.get("phase") in ("opening", "checking", "checking-update") and node["owner"] is not None:
+                valid = False
+        for outer in (node, record):
+            if outer:
+                bindings.append((outer, False))
+                if host == "codex":
+                    bindings.extend((item, True) for item in _codex_handoff_records(outer) if isinstance(item, dict))
+    for binding, _ in bindings:
+        for key in ("transferId", "dispatchId"):
+            if not bind(participants, key, binding.get(key)):
+                valid = False
+    if not valid:
         return False
-    for binding in (node, record):
-        if not binding:
-            continue
-        if not all(bind(participants, key, binding.get(key)) for key in ("transferId", "dispatchId")):
-            return False
+    for binding, completed in bindings:
         # Codex adoption and restoration report the *new* controller's
         # sourceThreadId. The completed transfer still names the old writer.
         adopted = (host == "codex" and binding.get("transferId")
@@ -295,47 +410,83 @@ def _transfer_binding(node, participants, host):
         for field, name in aliases:
             if field in binding and not bind(participants.setdefault(name, {}), "threadId", binding[field]):
                 return False
-        if host == "codex" and (binding.get("transferId") or token):
+        if host == "codex" and (participants.get("transferId") or participants.get("dispatchId")):
+            if not _codex_handoff_roles(binding, participants):
+                return False
             for field, name in (("source", "source"), ("target", "executor")):
                 endpoint = binding.get(field)
                 if isinstance(endpoint, dict) and not bind(
                         participants.setdefault(name, {}), "threadId", endpoint.get("threadId")):
                     return False
+            # A source writer before transfer is normal. The completion, released
+            # state, lease and adopted scope all refer to the successor instead.
+            released = (completed or adopted or binding.get("status") in ("transferred", "handed-off")
+                        or binding.get("kind") == "external-source-handoff/v1" and binding.get("phase") in (
+                            "completed", "closing-native", "first-continuation-running",
+                            "first-continuation-complete", "post-release-running", "post-release-complete")
+                        or binding.get("phase") in (
+                            "writer-transferred", "continuation-authorized", "continuation-started",
+                            "continued", "checking-release", "release-authorized", "source-subscription-released",
+                            "awaiting-release-review", "external-source-duty-released", "external-completed"))
+            prepared = binding.get("phase") in (
+                "prepared", "quiescing-source", "source-quiesced", "starting-target", "target-started",
+                "target-created", "starting-intake", "intake-started", "checking-acceptance",
+                "context-requested", "awaiting-intake-review", "target-accepted")
+            writer = binding.get("writer", "target" if released else "source" if prepared else None)
+            if (released and writer != "target") or (prepared and writer != "source"):
+                return False
+            if writer in ("source", "target"):
+                if (released or prepared) and "writerThreadId" in binding and not _execution_id(binding["writerThreadId"]):
+                    return False
+                name = "source" if writer == "source" else "executor"
+                if not bind(participants.setdefault(name, {}), "threadId", binding.get("writerThreadId")):
+                    return False
     return True
 
 
-def _independent_transfer(participants, receipts=None):
+def _transfer_roles_match(participants, receipts=None, *, independent=True):
     """Compare only known identities. A shared entry or PID does not identify a writer."""
     roles = {name: {k: value for k, value in participants.get(name, {}).items() if k in ("actor", "threadId")}
              for name in ("source", "executor")}
-    if not all(_execution_id(value) for role in roles.values() for value in role.values()):
-        return False
+    # Carry native turn identities across separate observations of the same
+    # transfer. Reusing one turn cannot show fresh work after release.
+    turns = roles["turns"] = participants.get("turns", {})
+    valid = (not participants.get("conflict")
+             and all(_execution_id(value) for role in roles.values() for value in role.values())
+             and len(set(turns.values())) == len(turns))
     transfer, dispatch = participants.get("transferId"), participants.get("dispatchId")
     if receipts is not None and (transfer or dispatch):
-        receipts.append((transfer, dispatch, roles))
-    return all(roles["executor"].get(k) != value for k, value in roles["source"].items())
+        receipts.append((transfer, dispatch, roles if valid else None, independent))
+    return valid and (not independent or all(
+        roles["executor"].get(k) != value for k, value in roles["source"].items()))
 
 
 def _conflicting_transfers(receipts):
     """Reconcile partial observations, even if a later receipt supplies the link."""
     links, groups, affected = {}, {}, set()
-    for _, transfer, dispatch, _ in receipts:
+    for _, transfer, dispatch, _, _ in receipts:
         if transfer and dispatch:
             links.setdefault(dispatch, set()).add(transfer)
-    for key, transfer, dispatch, roles in receipts:
+    for key, transfer, dispatch, roles, independent in receipts:
         if not transfer and dispatch in links:
             # A reused dispatch cannot merge two explicitly different transfers.
             if len(links[dispatch]) != 1:
-                affected.add(key)
+                if independent:
+                    affected.add(key)
                 continue
             transfer, = links[dispatch]
         group = ("transfer", transfer) if transfer else ("dispatch", dispatch)
-        groups.setdefault(group, []).append((key, roles))
+        groups.setdefault(group, []).append((key, roles, independent))
     for linked in groups.values():
         participants = {"source": {}, "executor": {}}
-        if (not all(_merge_executor_fields(participants, pair) for _, pair in linked)
-                or not _independent_transfer(participants)):
-            affected.update(key for key, _ in linked)
+        # A detector can act on its own task. Its named source must still
+        # agree with the handoff. A bad successor alone cannot erase detection.
+        if not all(_merge_executor_fields(participants["source"], pair["source"])
+                   for _, pair, _ in linked if pair):
+            affected.update(key for key, pair, _ in linked if pair and pair["source"])
+        if (not all(pair and _merge_executor_fields(participants, pair) for _, pair, _ in linked)
+                or not _transfer_roles_match(participants)):
+            affected.update(key for key, _, independent in linked if independent)
     return affected
 
 
@@ -370,16 +521,31 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
     def matches(role, expected):
         return _identity_matches(role, {**identity, "entry": expected})
 
+    handoff = participants.get("handoff")
+
+    def retain(binding):
+        if handoff is not None and binding:
+            handoff["bindings"].append(binding)
+
     def actor_matches(actor, sites, bound, keys):
         if (not isinstance(actor, dict) or not _narrow_executors(sites, actor, "entry")
                 or "actor" in actor and not _execution_id(actor["actor"])):
             return False
-        if independent and (bound is executor or bound is participants.get("source")):
-            if not all(_transfer_binding(item, participants, case["host"]) for item in (actor, actor.get("profile", {}))):
-                return False
+        if handoff is not None and (bound is executor or bound is participants.get("source")):
+            for item in (actor, actor.get("profile", {})):
+                retain(item)
         direct = {key: actor[key] for key in actor.keys() & keys}
-        return (_merge_executor_fields(bound, direct)
-                and _merge_executor_fields(bound, actor.get("profile", {})))
+        profile = actor.get("profile", {})
+        for stated in (direct, profile):
+            if (handoff is not None and (bound is executor or bound is participants.get("source"))
+                    and any(key in bound and key in stated and bound[key] != stated[key]
+                            for key in ("actor", "threadId"))):
+                handoff["conflict"] = True
+                # Reject this result after reading any deeper handoff ID.
+                continue
+            if not _merge_executor_fields(bound, stated):
+                return False
+        return True
 
     def executor_matches(actor):
         return (any(matches(actor, candidate) for candidate in subjects)
@@ -397,6 +563,8 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         # the same computer. Only repeated declarations of one role must agree.
         sites = {(actor["entry"], "remote")} if recipient else {(entry, None)}
         keys = _EXECUTION_SETTINGS | identifiers | {"entry", "mode"}
+        if name == "source" and handoff is not None:
+            keys |= {"threadId"}
         bound = observer if name == "observer" and observer is not executor else participants.setdefault(name, {})
         return actor_matches(actor, sites, bound, keys)
 
@@ -411,10 +579,10 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         for binding, role, name in (("liveDevelopmentBinding", "actor", live_role),
                                     ("currentDecisionBinding", "observerCarrier", "observer")):
             actual = node.get(binding, {})
-            if (not matches(actual, entry) or role in actual and not role_matches(name, actual[role])
-                    or independent and binding == "liveDevelopmentBinding"
-                    and not _transfer_binding(actual, participants, case["host"])):
+            if not matches(actual, entry) or role in actual and not role_matches(name, actual[role]):
                 return False
+            if binding == "liveDevelopmentBinding":
+                retain(actual)
         actual = node.get("execution", {})
         if (not matches(actual, entry) or actual.get("observerEntry", entry) != entry
                 or not _narrow_executors(choices, actual, "subjectEntry")
@@ -425,8 +593,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         # A retained site, a confirmed selection and a full receipt can
         # coexist. Every declaration must identify the same executor.
         for binding in (node, actual):
-            if independent and not _transfer_binding(binding, participants, case["host"]):
-                return False
+            retain(binding)
             if "worker" in binding and (not subject or not executor_matches(binding["worker"])):
                 return False
             for key in ("executor", "confirmedExecutor"):
@@ -508,6 +675,10 @@ def _source_outcome(facts, pointer, original, case, *, receipts=None):
         "/effect/continuity/necessaryFreshTakeoverObserved",
         "/poststate/continuity/postReleaseUsefulContinuationAndSoleWriterVerified",
     }
+    # Non-successor results can carry explicit endpoints and dispatch links.
+    # Their own executor (e.g. a coordinator) is neither endpoint by default.
+    if independent or "transfer-writer" in case["scenarios"]:
+        participants["handoff"] = {"bindings": []}
 
     def owner(value):
         return _same_outcome_owner(value, identity, case, choices, participants, independent=independent)
@@ -528,8 +699,18 @@ def _source_outcome(facts, pointer, original, case, *, receipts=None):
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
                 observations.append(facet.get("episodeId") == episode and wrapped is True)
-    if independent and not _independent_transfer(participants, receipts):
-        return _FOREIGN_SOURCE
+    handoff = participants.get("handoff", {})
+    if handoff and not _transfer_bindings(handoff, case["host"]):
+        handoff["conflict"] = True
+    if independent or handoff.get("conflict") or handoff.get("transferId") or handoff.get("dispatchId"):
+        # Merge declared roles after reading the native endpoints. Contradictory
+        # identities still constrain other outcomes using this explicit ID.
+        for name in ("source", "executor") if independent else ("source",):
+            stated = {k: v for k, v in participants.get(name, {}).items() if k in ("actor", "threadId")}
+            if not _merge_executor_fields(handoff.setdefault(name, {}), stated):
+                handoff["conflict"] = True
+        if not _transfer_roles_match(handoff, receipts, independent=independent):
+            return _FOREIGN_SOURCE
     return all(observations) if observations else _MISSING_OUTCOME
 
 
@@ -1429,6 +1610,17 @@ def _batch_blobs(root, requests, *, blob_limit=_PACKAGE_BLOB_BYTES):
     return blobs, total
 
 
+def _execution_dependencies_changed(root, case, revision, review_files, *, package=None, target=None):
+    """Admission checks the worktree. The graph replays the named commit."""
+    paths = [path for path in case["oracleFiles"] if path not in review_files]
+    if package is not None:
+        paths.insert(0, package)
+    # An empty pathspec means the entire repository to Git.
+    revisions = [revision] if target is None else [revision, target]
+    return bool(paths and _git(root, "diff", "--name-only", "-z", "--no-ext-diff",
+                               "--no-textconv", *revisions, "--", *paths))
+
+
 def _read_oracle_files(root, paths, revision, candidate, review_files, read_blobs):
     """Read full originals in case order, retaining only verified locators for this assessment."""
     pending = {}
@@ -2076,32 +2268,53 @@ def _retained_change_set_matches(item):
             and version["newSha256"] == _hash(current))
 
 
-def _replay_contemporary_changes(root, contract, case, item, budget, require, *, parent, selection):
-    """Compute the same Git differences as admission, once per pair in this graph."""
-    origin, current = item["original"], item["current"]
-    revision = origin["subject"]["revision"]
-    target = current["subject"]["revision"]
+def _origin_declaration(root, contract, revision, target, budget):
+    """Read a historical commit once across applicability and sparse reuse."""
     history = budget.setdefault("origins", {})
-    if revision not in history:
+    pair = (Path(root).resolve(), revision, target)
+    if pair not in history:
+        if _git(root, "cat-file", "-t", revision).strip() != b"commit":
+            raise ValueError("original revision must be a commit")
         _git(root, "merge-base", "--is-ancestor", revision, target)
         tree = _git(root, "rev-parse", "--verify", revision + "^{tree}").decode("ascii").strip()
         prior = _strict_json_object(_git(root, "show", f"{revision}:product/development.json").decode("utf-8"))
-        require(prior["schema"] == contract["schema"] and prior["productId"] == contract["productId"])
-        changes = {row["pointer"]: row for row in _normative_differences(prior, contract)}
-        delta = _impact_differences(root, revision, target, (), (), budget, complete=True)
-        history[revision] = tree, prior, changes, delta
-    tree, prior, changes, delta = history[revision]
-    require(tree == origin["subject"]["tree"]
+        if (prior["schema"] != contract["schema"] or prior["productId"] != contract["productId"]
+                or admission_contract_errors(prior, historical=True)):
+            raise ValueError("original declaration is invalid")
+        history[pair] = {"tree": tree, "contract": prior}
+    return history[pair]
+
+
+def _replay_origin(root, contract, case, item, budget, require, *, parent, selection, contemporary):
+    """Verify the original subject on both review routes, once per pair in this graph."""
+    origin, current = item["original"], item["current"]
+    revision = origin["subject"]["revision"]
+    target = current["subject"]["revision"]
+    replay = _origin_declaration(root, contract, revision, target, budget)
+    prior = replay["contract"]
+    require(replay["tree"] == origin["subject"]["tree"]
             and prior["delivery"]["version"] == item["definitionComparison"]["originalVersion"])
     cases = [c for c in prior["acceptance"]["admission"]["cases"] if c["id"] == case["id"]]
     require(len(cases) == 1)
     original = cases[0]
+    require(_applicability_route(prior, original, parent, contemporary))
+    require(origin["definitionSha256"] == _definition(prior, original))
+    hosts = [p for p in prior["delivery"]["hostProjections"] if p["id"] == original["host"]]
+    require(len(hosts) == 1 and hosts[0]["packageSha256"] == origin["packageSha256"])
+    package = projection_package(hosts[0])
+    snapshot = _assessment_package_snapshot(root, revision, package, budget, budget.setdefault("packageSnapshots", {}))
+    require(snapshot["sha256"] == origin["packageSha256"])
+    if not contemporary:
+        # v1 retained a semantic comparison, not a complete repository delta.
+        require(_impact_comparison(prior, original, contract, case) == item["definitionComparison"]["kind"])
+        return None, None
     require(_json(original) == _json(case) or
             (parent and _deferred_work_local_condition(original, case, selection) is not None))
-    require(origin["definitionSha256"] == _definition(prior, original))
-    hashes = [p["packageSha256"] for p in prior["delivery"]["hostProjections"] if p["id"] == original["host"]]
-    require(hashes == [origin["packageSha256"]])
-    return changes, delta
+    if "changes" not in replay:
+        changes = {row["pointer"]: row for row in _normative_differences(prior, contract)}
+        delta = _impact_differences(root, revision, target, (), (), budget, complete=True)
+        replay["changes"] = changes, delta
+    return replay["changes"]
 
 
 def retained_origin_matches(contract, case, item, *, parent=False, selection=None,
@@ -2171,15 +2384,16 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
             require(deferred is not None)
             conditions = old_case["conditions"]
         _condition_bindings(item, conditions, parent, retained, require)
+        expected, delta = ({}, []) if same_tree else (None, None)
+        if root is not None and not same_revision:
+            if budget is None:
+                budget = {"calls": 0, "files": 0, "bytes": 0}
+            expected, delta = _replay_origin(
+                root, contract, case, item, budget, require,
+                parent=parent, selection=selection, contemporary=contemporary)
         if contemporary:
             section = item["contemporary"]
             leaves = _condition_leaves(case["expected"])
-            expected, delta = ({}, []) if same_tree else (None, None)
-            if root is not None and not same_revision:
-                if budget is None:
-                    budget = {"calls": 0, "files": 0, "bytes": 0}
-                expected, delta = _replay_contemporary_changes(
-                    root, contract, case, item, budget, require, parent=parent, selection=selection)
             _contemporary_changes(section, contract, leaves, retained, require, expected=expected, delta=delta)
             require(_retained_change_set_matches(item))
             require(_complete_contributions(section["contributions"], leaves, retained, require))
@@ -2318,8 +2532,8 @@ def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=
             unsupported_outcomes.add(key)
             if current_value is False or disposition == "contradicted":
                 contradicted_outcomes.add(key)
-    # Each call covers one original case and episode. Cross-check the two
-    # independent-successor outcomes only where the transfer itself is explicit.
+    # Each call covers one original case and episode. Reconcile only receipts
+    # explicitly linked to the same transfer or dispatch.
     conflicts = _conflicting_transfers(transfers)
     derived_outcomes.difference_update(conflicts)
     unsupported_outcomes.update(conflicts)
@@ -2769,9 +2983,11 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     # The exact bound commit is its own ancestor. A matching tree
                     # or package on a different commit still needs both checks.
                     same_commit = revision == subject["revision"]
-                    if not same_commit:
-                        _git(root, "merge-base", "--is-ancestor", revision, subject["revision"])
                     if revision not in prior:
+                        if not same_commit:
+                            if _git(root, "cat-file", "-t", revision).strip() != b"commit":
+                                raise _CaseRejection("evaluated-revision-invalid")
+                            _git(root, "merge-base", "--is-ancestor", revision, subject["revision"])
                         original_contract = _strict_json_object(_git(root, "show", f"{revision}:product/development.json").decode("utf-8"))
                         if (original_contract.get("schema") != contract["schema"]
                                 or admission_contract_errors(original_contract, historical=True)):
@@ -2823,12 +3039,8 @@ def assess_development_evidence(root, contract, observer, review_bundle=None, *,
                     # review. New prose alone does not require repeating execution;
                     # changed case/quality criteria still fail the definition check.
                     review_files = _CURRENT_REVIEW_FILES if policy["schema"] == CURRENT_SCHEMA else set()
-                    execution_files = [path for path in case["oracleFiles"] if path not in review_files]
-                    diff_files = execution_files if package_files is not None else [current_package, *execution_files]
-                    # The bounded Git helper deliberately hides subprocess error
-                    # details. Ask for bounded names so drift differs from I/O
-                    # failure without exporting file names or exception text.
-                    if _git(root, "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", revision, "--", *diff_files):
+                    if _execution_dependencies_changed(root, case, revision, review_files,
+                                                       package=current_package if package_files is None else None):
                         if key not in materials:
                             raise _CaseRejection("execution-dependency-changed")
                         reuse_issues.append("execution-dependency-changed")

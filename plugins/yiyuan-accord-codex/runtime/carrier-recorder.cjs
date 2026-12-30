@@ -176,11 +176,20 @@ function extractNormalizedOutputs(state, fallbackCwd = null) {
   return result;
 }
 
+// An idle history does not resolve a queue notice on a previous
+// connection. Preserve the reservation until its own review succeeds.
+function receiverReviewRequired(state) {
+  return Boolean(state.receiverInterruption) ||
+    ['TARGET_BASIS_CHANGED', 'TARGET_CLOSE_UNVERIFIED'].includes(state.failure?.code) ||
+    [state.nativeClosed, state.priorNative?.closure].some(closed =>
+      closed && Object.hasOwn(closed, 'receiverCheck') && closed.receiverCheck !== 'unchanged');
+}
+
 /**
  * 判断交接状态是否处于源端持写且关联子进程已明确干净退出的可安全接替停机态。
  */
 function isCleanSourceHold(state, lease) {
-  if (!state || !lease) return false;
+  if (!state || !lease || receiverReviewRequired(state)) return false;
   return externalStopped(state, lease) || (
     state.kind === 'external-source-handoff/v1' &&
     ['held', 'cancelled-held'].includes(state.phase) &&
@@ -729,10 +738,34 @@ function leaseView(scope) {
   });
 }
 
-function externalStopped(state, lease) {
-  const closed = state.nativeClosed, source = state.source, target = state.target;
+// Older controllers saved the successful first reply before rechecking
+// the source. The interrupted call is reviewable, never a clean hold.
+function interruptedCreation(state, lease) {
+  const {pendingEffect: pending, lastNativeReceipt: receipt, plan, connection, failure} = state;
+  const ref = pending?.requestRef, reply = receipt?.response, id = reply?.thread?.id;
+  if (!pending || state.target !== null || failure?.priorPhase !== 'prepared' ||
+      state.scopeRef !== lease.scopeRef || plan?.transferId !== state.transferId ||
+      plan?.scopeRef !== state.scopeRef ||
+      ![id, ref?.connectionId, ref?.hostVersion, ref?.requestId, plan?.cwd, plan?.model, failure.code]
+        .every(value => typeof value === 'string' && value.trim()) ||
+      id === state.source?.threadId || reply.thread.ephemeral !== false ||
+      reply.thread.turns?.length || reply.thread.status?.type === 'active' ||
+      !pathModule.isAbsolute(plan.cwd) || typeof reply.cwd !== 'string' || !pathModule.isAbsolute(reply.cwd) ||
+      normalizeOutputKey(plan.cwd, '.') !== normalizeOutputKey(reply.cwd, '.') ||
+      reply.sandbox?.type !== 'readOnly' || reply.approvalPolicy !== 'never' ||
+      ref.method !== 'thread/start' || ref.connectionId !== connection?.connectionId ||
+      ref.hostVersion !== connection?.hostVersion || receipt.method !== 'thread/start' ||
+      !isDeepStrictEqual(pending, receipt.request) ||
+      !isDeepStrictEqual(pending, {kind: 'native-request', sequence: 1, method: 'thread/start',
+        params: {cwd: plan.cwd, model: plan.model, ephemeral: false, sandbox: 'read-only', approvalPolicy: 'never'},
+        requestRef: ref})) return null;
+  return {threadId: id};
+}
+
+function externalStopped(state, lease, reviewedCreation = null) {
+  const source = state.source, target = reviewedCreation || state.target;
   return state.kind === 'external-source-handoff/v1' && ['held', 'cancelled-held'].includes(state.phase) &&
-    state.pendingEffect === null && state.turnStarts === 0 && state.writer === 'source' &&
+    (state.pendingEffect === null || reviewedCreation !== null) && state.turnStarts === 0 && state.writer === 'source' &&
     source?.kind === 'codex-mcp-request-metadata' && source.threadId === source.sessionTreeId &&
     ['threadId', 'sessionTreeId', 'turnId', 'callId'].every(key => typeof source[key] === 'string' && source[key].trim()) &&
     Number.isSafeInteger(state.plan?.deadlineMs) && state.plan.deadlineMs > 0 &&
@@ -741,10 +774,7 @@ function externalStopped(state, lease) {
     lease.transferId === state.transferId && state.sourceRecovery === 'retained' &&
     !state.intake && !state.firstContinuation && !state.postReleaseTurn && !state.release &&
     ['prepared', 'target-created'].includes(state.failure?.priorPhase) &&
-    closed?.closed === true && closed.primaryProcessClosed === true && closed.exitObserved === true &&
-    closed.closeObserved === true && closed.exitCode === 0 && closed.forced === false && closed.signal === null &&
-    Number.isSafeInteger(closed.pid) && closed.pid > 0 &&
-    closed.recoveryRequired === false && closed.terminationAttempt === null &&
+    externalNaturalClose(state.nativeClosed) &&
     (target === null && state.lastNativeReceipt == null || target?.threadId &&
       state.lastNativeReceipt?.method === 'thread/start' &&
       state.lastNativeReceipt.request?.method === 'thread/start' &&
@@ -2205,6 +2235,22 @@ function openCarrierRecorder(options) {
       // Reconstructing a row without the original owner must never turn a
       // guarded handoff into one that can be settled by an ordinary reader.
       const prior = parseState(transfer.state_json);
+      // A stopped creation cannot be completed by rewriting the pending
+      // request or substituting a receipt. Only settlement retires it.
+      if (prior.kind === 'external-source-handoff/v1' && ['held', 'cancelled-held'].includes(prior.phase) &&
+          prior.pendingEffect?.method === 'thread/start' &&
+          (!['held', 'cancelled-held'].includes(normalized.phase) ||
+            !isDeepStrictEqual({...prior, phase: normalized.phase}, normalized) ||
+            prior.phase === 'cancelled-held' && normalized.phase !== prior.phase)) {
+        reject('CAS_CONFLICT', 'an interrupted creation requires independent review');
+      }
+      if (prior.kind === 'external-source-handoff/v1' && receiverReviewRequired(prior) &&
+          (!receiverReviewRequired(normalized) || normalized.writerThreadId !== prior.writerThreadId ||
+           !isDeepStrictEqual(normalized.target, prior.target) ||
+           prior.receiverInterruption && !isDeepStrictEqual(normalized.receiverInterruption, prior.receiverInterruption) &&
+             normalized.receiverInterruption?.priorRecordSha256 !== stateDigest(prior))) {
+        reject('CAS_CONFLICT', 'a receiver interruption requires independent review');
+      }
       // Once the source is fixed, neither a later write nor recovery can
       // silently fall back to the older, unpinned observation format.
       for (const key of ['sourceTipDigest', 'sourceHistoryDigest']) {
@@ -2457,6 +2503,7 @@ function openCarrierRecorder(options) {
       const state = prepareSettlementState(transferId, revision, lease, 'external transfer lease or revision changed');
       const targetId = state.target?.threadId;
       const complete = state.kind === 'external-source-handoff/v1' && state.phase === 'external-completed' &&
+        !receiverReviewRequired(state) &&
         state.pendingEffect === null && state.writer === 'target' && state.writerThreadId === targetId &&
         targetId === lease.writerThreadId && state.sourceRecovery === 'controller-owned' &&
         state.source?.kind === 'codex-mcp-request-metadata' &&
@@ -2486,7 +2533,7 @@ function openCarrierRecorder(options) {
 
   function inspectExternalStopped(transferId, scopeRef) {
     const snapshot = read(transferId, scopeRef);
-    if (!externalStopped(snapshot.state, snapshot.lease)) reject('EXTERNAL_STOPPED_NOT_APPLICABLE', 'external effects or actor closure are not known stopped');
+    if (!externalStopped(snapshot.state, snapshot.lease, interruptedCreation(snapshot.state, snapshot.lease))) reject('EXTERNAL_STOPPED_NOT_APPLICABLE', 'external effects or actor closure are not known stopped');
     return snapshot;
   }
   function settleExternalStopped(transferId, revision, expectedLease, reconciliation) {
@@ -2495,7 +2542,18 @@ function openCarrierRecorder(options) {
     if (lease.transferId !== transferId) throw new TypeError('lease transfer differs');
     return runWriteTransaction(() => {
       const state = prepareSettlementState(transferId, revision, lease, 'external stopped lease changed');
-      if (!externalStopped(state, lease) || receipt.kind !== 'external-known-stopped' ||
+      const created = interruptedCreation(state, lease);
+      if (!externalStopped(state, lease, created) || receipt.kind !== 'external-known-stopped' ||
+          (receiverReviewRequired(state)
+            ? typeof receipt.receiverChangeSourceRef !== 'string' || !receipt.receiverChangeSourceRef.trim() ||
+              receipt.receiverChangeSourceRef.length > 4096 || receipt.receiverChangeSourceRef.includes('\0')
+            : Object.hasOwn(receipt, 'receiverChangeSourceRef')) ||
+          (created ? !isDeepStrictEqual(receipt.originalPendingEffect, state.pendingEffect) ||
+            receipt.currentBasis?.inputComplete !== true || receipt.currentBasis.paused !== false ||
+            receipt.currentBasis.recoveryRequired !== false ||
+            receipt.currentBasis.sourceThreadId !== state.source.threadId ||
+            receipt.currentBasis.sourceTurnId !== receipt.currentSource?.turnId :
+            Object.hasOwn(receipt, 'originalPendingEffect')) ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) ||
           receipt.leaseSha256 !== stateDigest(lease) || receipt.originalPhase !== state.phase ||
           !isDeepStrictEqual(receipt.originalFailure, state.failure) ||
@@ -2513,7 +2571,8 @@ function openCarrierRecorder(options) {
         reject('EXTERNAL_STOPPED_NOT_APPLICABLE', 'reconciliation evidence hashes are invalid');
       }
       if (revision === Number.MAX_SAFE_INTEGER) reject('REVISION_EXHAUSTED', 'transfer revision is exhausted');
-      const next = stateText({...state, phase: 'external-source-retained', reconciliation: receipt});
+      const next = stateText({...state, ...(created ? {target: created, pendingEffect: null} : {}),
+        phase: 'external-source-retained', reconciliation: receipt});
       const nextRevision = revision + 1, nextToken = rotatedToken(lease.token);
       database.prepare('UPDATE transfers SET revision = ?, state_json = ?, settled = 1 WHERE transfer_id = ?')
         .run(nextRevision, next.encoded, transferId);
@@ -2542,6 +2601,7 @@ function openCarrierRecorder(options) {
       const state = prepareSettlementState(transferId, revision, lease, 'target recovery lease changed');
       const current = receipt.currentSource;
       if (!externalStoppedTarget(state, lease) || receipt.kind !== 'external-known-stopped-target' ||
+          receiverReviewRequired(state) && (typeof receipt.receiverChangeSourceRef !== 'string' || !receipt.receiverChangeSourceRef.trim()) ||
           state.writer === 'source' && receipt.writerDisposition !== 'source-current' ||
           receipt.recordRevision !== revision || receipt.recordSha256 !== stateDigest(state) || receipt.leaseSha256 !== stateDigest(lease) ||
           receipt.originalStateEvidence !== receipt.recordSha256 || !Number.isSafeInteger(receipt.recoveryDeadlineMs) ||
@@ -2552,7 +2612,8 @@ function openCarrierRecorder(options) {
           receipt.currentBasis?.inputComplete !== true || receipt.currentBasis.paused !== false || receipt.currentBasis.recoveryRequired !== false ||
           receipt.scopeBinding?.scopeRef !== state.scopeRef || receipt.scopeBinding.sourceThreadId !== current.threadId ||
           receipt.scopeBinding.scopeRef !== stateDigest({threadId: current.threadId, cwd: receipt.scopeBinding.cwd, scope: receipt.scopeBinding.requestedScope}) ||
-          receipt.readerClosed?.closed !== true || receipt.readerClosed.primaryProcessClosed !== true ||
+          receipt.readerClosed?.closed !== true || receipt.readerClosed.receiverCheck !== 'unchanged' ||
+          receipt.readerClosed.primaryProcessClosed !== true ||
           receipt.readerClosed.exitObserved !== true || receipt.readerClosed.closeObserved !== true ||
           receipt.readerClosed.forced !== false || receipt.readerClosed.exitCode !== 0 || receipt.readerClosed.signal !== null ||
           receipt.readerClosed.recoveryRequired !== false || receipt.readerClosed.terminationAttempt !== null) reject('EXTERNAL_TARGET_NOT_SETTLEABLE', 'target recovery receipt does not bind the observed state');
@@ -2588,4 +2649,4 @@ function openCarrierRecorder(options) {
     inspectExternalStopped, settleExternalStopped, inspectExternalStoppedTarget, settleExternalStoppedTarget, close});
 }
 
-module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams, verifiedIntakeTurns};
+module.exports = {openCarrierRecorder, CarrierRecorderError, workspaceWriteResumeParams, verifiedIntakeTurns, receiverReviewRequired};

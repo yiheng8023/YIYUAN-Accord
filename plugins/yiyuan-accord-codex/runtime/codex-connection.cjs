@@ -28,6 +28,9 @@ const CONTEXT_OBSERVATION_TOOL = frozen({
 // The streams are supplied by an already-authorized owner. This object never
 // spawns, initializes, discovers, authenticates, closes, or persists a host.
 function createOwnedAppServerConnection(options) {
+  return ownedConnection(options);
+}
+function ownedConnection(options, liveGuard) {
   if (!options || typeof options !== 'object' || !options.stdin || !options.stdout || typeof options.stdin.write !== 'function' || typeof options.stdout.on !== 'function' || !text(options.connectionId) || !text(options.hostVersion)) throw new TypeError('owned stdin/stdout streams and fixed connection binding are required');
   const {stdin, stdout} = options;
   const connectionId = options.connectionId, hostVersion = options.hostVersion;
@@ -161,7 +164,13 @@ function createOwnedAppServerConnection(options) {
     }
   }
   function detach() { stdout.off?.('data', onData); stdout.off?.('end', onEnd); stdout.off?.('error', onEnd); stdin.off?.('error', onInputError); }
-  function onEnd() { if (!closed) fail(input.length ? 'native JSONL EOF with partial frame' : 'native JSONL EOF'); input = Buffer.alloc(0); listeners.clear(); detach(); }
+  // Only a complete output stream can close an otherwise valid activity
+  // watch. An error, a partial frame or an explicit disconnect is distinct.
+  const cleanEnd = new Error('native JSONL EOF');
+  function onEnd(error) {
+    if (!closed) fail(error || (input.length ? 'native JSONL EOF with partial frame' : cleanEnd));
+    input = Buffer.alloc(0); listeners.clear(); detach();
+  }
   function onInputError(error) { fail(error instanceof Error ? error : 'native stdin failed'); input = Buffer.alloc(0); listeners.clear(); detach(); }
   stdout.on('data', onData); stdout.once('end', onEnd); stdout.once('error', onEnd); stdin.on?.('error', onInputError);
   function write(value, deadline, label) { assertLive(); const body = Buffer.from(JSON.stringify(value) + '\n', 'utf8'); if (body.length > maxMessageBytes) return Promise.reject(new Error('outbound JSONL frame exceeds the message limit')); return bounded(deadline, label, (finish) => { try { stdin.write(body, (error) => finish(error || null)); } catch (error) { finish(error); } }); }
@@ -257,7 +266,7 @@ function createOwnedAppServerConnection(options) {
     guards.add(check);
     aborters.add(abort);
     check();
-    return Object.freeze({signal: controller.signal, close});
+    return Object.freeze({signal: controller.signal, close, endedCleanly: () => controller.signal.reason === cleanEnd});
   }
   // Correlate the actual turn/start request and reply on this connection.
   // An evicted anchor or a superseding turn is not permission to interrupt.
@@ -288,6 +297,29 @@ function createOwnedAppServerConnection(options) {
     if (terminal) return frozen({terminal: copy(terminal)});
     return result.turn.status === 'inProgress' ? frozen({active: true}) : null;
   }
+  // Bind an interrupted external dispatch before the request leaves this
+  // connection. A lost reply leaves the effect unresolved, but does not
+  // by itself prove a second input. Only trust a full, quiet interval.
+  function interruptedTurnGuard(threadId, requestId, input) {
+    const start = pending.get(requestId)?.start;
+    if (!start || start.threadId !== threadId || start.since !== sequence || !Array.isArray(input))
+      throw new Error('turn dispatch unavailable');
+    const sent = receiverItemDigest({type: 'userMessage', content: input});
+    const waiting = sourceGuardSince({sequence: start.since}, threadId, false);
+    let active;
+    return () => {
+      if (!active) {
+        const reply = journal.find(row => startedTurns.get(row) === start);
+        if (!reply) return waiting();
+        const {threadId: id, turn} = reply.message.result || {};
+        if (!text(turn?.id) || (id != null && id !== threadId) ||
+            (turn.threadId != null && turn.threadId !== threadId))
+          throw new Error('interrupted turn changed');
+        active = followTurn(threadId, turn.id, reply, start, null, sent);
+      }
+      active();
+    };
+  }
   // Follow just the turn issued by this client. Check buffered events as
   // well as live ones: a queue notice may precede the turn/start reply.
   function activeTurnGuard(threadId, turnId, pending) {
@@ -296,6 +328,9 @@ function createOwnedAppServerConnection(options) {
     const start = startedTurns.get(reply);
     if (!start || (!pending && !start.input) || !targetTurnState(threadId, turnId))
       throw new Error('active turn unavailable');
+    return followTurn(threadId, turnId, reply, start, pending);
+  }
+  function followTurn(threadId, turnId, reply, start, pending, sent) {
     // A pending approval owns a smaller interval than a receiver turn.
     // Start at the actual RPC, including events buffered before the callback.
     const anchor = pending && serverRequestAnchor(pending);
@@ -344,8 +379,11 @@ function createOwnedAppServerConnection(options) {
             const body = raw ? item?.content?.[0] : null;
             const input = raw && item?.content?.length === 1 && body?.type === 'input_text'
               ? body.text : item?.type === 'userMessage' && nativeInput({items: [item]});
-            if (terminal || p.turnId !== turnId || echoes.has(method) || !text(input) ||
-                createHash('sha256').update(input).digest('hex') !== start.input ||
+            const echo = method === 'item/started' || method === 'item/completed';
+            const matches = sent && item?.type === 'userMessage' && echo
+              ? receiverItemDigest({type: 'userMessage', content: item.content}) === sent
+              : (raw || echo) && text(input) && createHash('sha256').update(input).digest('hex') === start.input;
+            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches ||
                 (!raw && inputId !== undefined && item.id !== inputId))
               throw new Error('receiver changed during its active turn');
             echoes.add(method);
@@ -360,7 +398,26 @@ function createOwnedAppServerConnection(options) {
   function receiverGuard(threadId, terminal, opening = 'thread/start', boundary) {
     assertLive();
     if (opening === 'turn/start') return activeTurnGuard(threadId, boundary);
+    if (opening === 'turn/dispatch') return interruptedTurnGuard(threadId, boundary.requestId, boundary.input);
     if (!text(threadId)) throw new Error('receiver identity unavailable');
+    if (opening === 'recovery') {
+      // A page cannot account for queued input. A new controller can
+      // attest only to events since its own connection opened.
+      const {reader, original, turnId} = boundary;
+      if (reader !== request) throw new Error('recovery reader changed');
+      if (!original) return receiverGuard(threadId, null, 'restore-prepare');
+      if (turnId !== null) {
+        if (!targetTurnState(threadId, turnId)?.terminal) throw new Error('receiver terminal unavailable');
+        return activeTurnGuard(threadId, turnId);
+      }
+      const opened = threadModels.get(threadId);
+      const check = receiverGuard(threadId, null);
+      return () => {
+        if (opened !== threadModels.get(threadId) || opened.userTurnRequested)
+          throw new Error('new receiver opening changed');
+        check();
+      };
+    }
     // Guard only the interval before our own resume request. The resume
     // guard takes over at dispatch and accounts for its native echoes.
     if (!terminal && (opening === 'restore-prepare' || opening === 'replacement-prepare')) {
@@ -694,8 +751,13 @@ function createOwnedAppServerConnection(options) {
     return payload;
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
-  return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal}),
-    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, ownerRequestGuard: activeTurnGuard, receiverGuard, proposalGuard,
+  const ownedReceiverGuard = liveGuard ? (...args) => liveGuard(receiverGuard(...args)) : receiverGuard;
+  // Keep the native reader's identity when the transport is shallow-copied.
+  Object.defineProperty(request, 'ownedReceiverGuard', {value: ownedReceiverGuard});
+  return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal,
+      ownedReceiverGuard}),
+    receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, ownerRequestGuard: activeTurnGuard,
+    receiverGuard: ownedReceiverGuard, proposalGuard,
     completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,
     proposalChannel, context, replyContext, close});
 }
@@ -733,7 +795,7 @@ function createOwnedAppServerWebSocketConnection(options) {
     try { socket.send(bytes.toString('utf8')); done(); }
     catch (error) { stop('native WebSocket send failed'); done(error); }
   };
-  const connection = createOwnedAppServerConnection({...options, stdin, stdout});
+  const connection = ownedConnection({...options, stdin, stdout}, liveGuard);
   function onMessage(event) {
     if (released) return;
     if (typeof event.data !== 'string' || Buffer.byteLength(event.data, 'utf8') > maxMessageBytes) {
@@ -763,7 +825,6 @@ function createOwnedAppServerWebSocketConnection(options) {
       return frozen({...boundary, guard: liveGuard(boundary.guard)});
     },
     ownerRequestGuard(...args) { return liveGuard(connection.ownerRequestGuard(...args)); },
-    receiverGuard(...args) { return liveGuard(connection.receiverGuard(...args)); },
     completedTurnGuard(...args) { return liveGuard(connection.completedTurnGuard(...args)); },
     completedTurnContext(...args) {
       if (!released && socket.readyState !== 1) stop('native WebSocket is not open');

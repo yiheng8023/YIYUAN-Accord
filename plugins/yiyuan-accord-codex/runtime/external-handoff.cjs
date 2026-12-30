@@ -21,10 +21,12 @@ function inputDigest(input) {
   const normalized = [];
   for (const item of input) {
     if (item?.type === 'text' && typeof item.text === 'string' &&
+        Object.keys(item).every(key => ['type', 'text', 'text_elements', 'textElements'].includes(key)) &&
         ['text_elements', 'textElements'].every(key => !Object.hasOwn(item, key) ||
           (Array.isArray(item[key]) && item[key].length === 0))) {
       normalized.push({type: 'text', text: item.text});
-    } else if (item?.type === 'skill' && text(item.name) && text(item.path)) {
+    } else if (item?.type === 'skill' && text(item.name) && text(item.path) &&
+        Object.keys(item).every(key => ['type', 'name', 'path'].includes(key))) {
       normalized.push({type: 'skill', name: item.name, path: item.path});
     } else return null;
   }
@@ -71,11 +73,11 @@ function createExternalHandoff(options) {
   const seenTurns = new Set();
   const receivedTurns = [];
   let receiver = null;
-  function protectReceiver(terminal, opening) {
+  function armReceiver(terminal, opening) {
     if (!native?.receiverGuard) return;
     try { receiver = native.receiverGuard(state.target.threadId, terminal, opening); }
     catch { reject('TARGET_BASIS_CHANGED'); }
-    checkReceiver();
+    if (typeof receiver !== 'function') reject('TARGET_CLOSE_UNVERIFIED');
   }
   function checkReceiver(turn) {
     if (!receiver) return;
@@ -192,13 +194,19 @@ function createExternalHandoff(options) {
     } : undefined), deadline));
     if (intent) {
       if (!sentRef) reject('NATIVE_REQUEST_REFERENCE_MISSING');
-      // A confirmed resume is already an observed effect even if the next
-      // source check or receiver notification vetoes all further work.
-      record({lastNativeReceipt: {method, response, request: {...intent, requestRef: sentRef}},
-        ...checks?.receiptDetails?.(response, sentRef)});
+      // A confirmed native operation is already an effect. Keep the
+      // request, reply and any known identity in the same revision even
+      // when a subsequent source check vetoes all remaining work.
+      const request = {...intent, requestRef: sentRef};
+      record({lastNativeReceipt: {method, response, request},
+        ...checks?.receiptDetails?.(response, sentRef, request)});
+      // A source revision can stop us during the very next await.
+      // Bind the target before that check so close still drains its notices.
+      if (state.target && (method === 'thread/start' || method === 'thread/resume'))
+        armReceiver(null, method);
     }
     await guard('after-' + method, checks);
-    if (intent && state.pendingEffect) record({pendingEffect: null});
+    if (intent && state.pendingEffect && !state.pendingEffect.identityUnknown) record({pendingEffect: null});
     return response;
   }
   async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
@@ -291,7 +299,8 @@ function createExternalHandoff(options) {
     else if (continuation) observation.intakeContinuation = {...continuation, receipt};
     if (purpose === 'post-release') observation.receipt = receipt;
     receivedTurns.push({...receipt, output: digest(result.output), items: result.events});
-    protectReceiver(terminal);
+    armReceiver(terminal);
+    checkReceiver();
     activeTurn = null;
     if (supplementBinding) {
       record({phase: 'awaiting-intake-review', pendingEffect: null, intakeSupplements: [...(state.intakeSupplements || []), observation]});
@@ -333,8 +342,19 @@ function createExternalHandoff(options) {
   }
   async function closeNative() {
     if (!native) return null;
-    if (!closePromise) closePromise = Promise.resolve().then(() => native.close());
-    return copy(await closePromise);
+    if (!closePromise) closePromise = Promise.resolve().then(() => native.close(receiver));
+    const closure = copy(await closePromise);
+    // Cancellation can begin closing the reader before the creation
+    // receipt arrives. Do not infer a quiet target from that exit.
+    if (state.target && native.receiverGuard && closure && !Object.hasOwn(closure, 'receiverCheck'))
+      closure.receiverCheck = 'unverified';
+    return closure;
+  }
+  function finishReceiver(closed) {
+    if (!receiver) return;
+    if (closed?.receiverCheck === 'changed') reject('TARGET_BASIS_CHANGED');
+    if (closed?.receiverCheck !== 'unchanged') reject('TARGET_CLOSE_UNVERIFIED');
+    receiver = null;
   }
   async function startNative() {
     live();
@@ -362,6 +382,7 @@ function createExternalHandoff(options) {
     // during startup. No request to this peer is authorized by this record.
     record({connection: {connectionId: native.connectionId, hostVersion: native.hostVersion},
       ...(replacing ? {replacementStage: 'connected'} : {}), pendingEffect: null});
+    if (replacing) armReceiver(null, 'replacement-prepare');
     await guard('native-started');
   }
   async function prepareWritePolicy(revisionInput) {
@@ -377,14 +398,13 @@ function createExternalHandoff(options) {
     record({priorNative: {connection: priorConnection, closure: closed, intakeReceipt: state.lastNativeReceipt}, pendingEffect: null,
       replacementStage: 'intake-closed', verification: {...state.verification, writePrepare: evidenceRef}});
     live(); // Preserve the old closure; do not spawn its replacement after cancellation.
-    receiver = null;
+    finishReceiver(closed);
     // Closing the old peer can outlive a source revision or pause. Keep
     // its closure available until the replacement is still warranted.
     await guard('before-replacement');
     native = null; closePromise = null;
     await startNative();
     if (native.hostVersion !== priorConnection.hostVersion || native.connectionId === priorConnection.connectionId) reject('NATIVE_REPLACEMENT_MISMATCH');
-    protectReceiver(null, 'replacement-prepare');
     const requirements = await request('configRequirements/read', {});
     if (!requirements || !Object.hasOwn(requirements, 'requirements') ||
         requirements.requirements !== null && (typeof requirements.requirements !== 'object' || Array.isArray(requirements.requirements))) reject('NATIVE_REQUIREMENTS_UNAVAILABLE');
@@ -398,7 +418,6 @@ function createExternalHandoff(options) {
           'allowedPermissionProfiles', 'defaultPermissions', 'network'].filter(k => Object.hasOwn(limits, k)).map(k => [k, limits[k]])),
         requirementsSha256: digest(requirements), resumeRequest}}),
     });
-    protectReceiver(null, 'thread/resume');
     const sandbox = resumed?.sandbox;
     if (resumed?.thread?.id !== state.target.threadId || resumed.thread.ephemeral !== false ||
         !path.isAbsolute(resumed.cwd || '') || !samePath(resumed.cwd, plan.cwd) || resumed.model !== plan.model || resumed.approvalPolicy !== 'never' ||
@@ -471,14 +490,17 @@ function createExternalHandoff(options) {
       revision = begun.revision; lease = begun.lease;
       await startNative();
       const started = await request('thread/start', {cwd: plan.cwd, model: plan.model,
-        ephemeral: false, sandbox: 'read-only', approvalPolicy: 'never'}, true);
-      if (!text(started?.thread?.id) || started.thread.id === source.threadId || started.thread.ephemeral !== false) {
-        record({pendingEffect: {...state.lastNativeReceipt.request, identityUnknown: true, receipt: started}}); reject('TARGET_IDENTITY_UNKNOWN');
-      }
-      record({target: {threadId: started.thread.id}, phase: 'target-created'});
+        ephemeral: false, sandbox: 'read-only', approvalPolicy: 'never'}, true, {
+        receiptDetails(reply, ref, request) {
+          const id = reply?.thread?.id;
+          if (!text(id) || id === source.threadId || reply.thread.ephemeral !== false)
+            return {pendingEffect: {...request, identityUnknown: true, receipt: reply}};
+          return {target: {threadId: id}, pendingEffect: null, phase: 'target-created'};
+        },
+      });
+      if (!state.target) reject('TARGET_IDENTITY_UNKNOWN');
       if (!path.isAbsolute(started.cwd || '') || !samePath(started.cwd, plan.cwd) ||
           started.sandbox?.type !== 'readOnly' || started.approvalPolicy !== 'never') reject('NATIVE_INITIAL_POLICY_UNVERIFIED');
-      protectReceiver(null, 'thread/start');
       const targetEvidence = await review('target-created', started);
       record({verification: {...state.verification, targetCreated: targetEvidence}});
       const coldBinding = {kind: 'external-target-cold-intake/v1', inputOrigin: 'controller-delegated',
@@ -549,9 +571,9 @@ function createExternalHandoff(options) {
       if (idle?.thread?.id !== state.target.threadId || idle.thread.ephemeral !== false || idle.thread.status?.type !== 'idle') reject('TARGET_NOT_IDLE');
       const resultEvidence = await review('result', {postReleaseTurn: state.postReleaseTurn, idle});
       record({phase: 'closing-native', verification: {...state.verification, result: resultEvidence}});
-      receiver = null;
       const closure = await closeNative();
       if (closure?.closed !== true || !Number.isInteger(closure.exitCode) || closure.forced !== false || closure.exitCode !== 0) reject('NATIVE_CLOSE_UNVERIFIED');
+      finishReceiver(closure);
       await guard('closed');
       const closedEvidence = await review('closed', closure);
       record({phase: 'external-completed', pendingEffect: null, nativeClosed: closure,
@@ -617,6 +639,7 @@ async function createOwnedNativeRunner(options) {
   proc.stderr.on('data', () => {});
   proc.stdin.on('error', () => {});
   let armed = null, closedPromise = null, parseBuffer = '', collectorFailure = null, outputBytes = 0;
+  let interrupted = null;
   const decoder = new StringDecoder('utf8');
   const messages = [], events = [];
   const input = new EventEmitter();
@@ -626,7 +649,11 @@ async function createOwnedNativeRunner(options) {
       if (armed && frame.method) {
         const expected = armed; armed = null;
         if (frame.method !== expected.method || digest(frame.params) !== expected.paramsDigest) reject('OUTBOUND_REQUEST_MISMATCH');
+        const watch = frame.method === 'turn/start'
+          ? connection.receiverGuard(frame.params.threadId, null, 'turn/dispatch',
+            {requestId: frame.id, input: frame.params.input}) : null;
         expected.callback({connectionId, hostVersion: options.hostVersion, requestId: String(frame.id), method: frame.method});
+        interrupted = watch;
       }
       proc.stdin.write(bytes, done);
     } catch (error) { done(error); }
@@ -656,10 +683,25 @@ async function createOwnedNativeRunner(options) {
     }
   }
   proc.stdout.on('data', collect);
-  async function close() {
+  async function close(checkReceiver) {
     if (closedPromise) return closedPromise;
+    // While a turn is in flight its final receipt does not yet exist.
+    // Fall back to this connection's dispatch, never to a previous turn.
+    checkReceiver ??= interrupted;
     closedPromise = (async () => {
       let forced = false, terminationAttempt = null, terminationExitCode = null, terminationError = null;
+      // stdin EOF asks the peer to finish. It can still deliver a queued
+      // correction before stdout EOF. Observe the same ordered journal
+      // until its final complete frame, without starting a second reader.
+      let watch = null, receiverCheck = 'unverified';
+      if (checkReceiver) {
+        try {
+          watch = connection.watchActivity(() => {
+            try { checkReceiver(); }
+            catch (error) { receiverCheck = 'changed'; throw error; }
+          });
+        } catch { /* A lost connection cannot confirm the final interval. */ }
+      }
       if (!exited) proc.stdin.end();
       let timer;
       try { await Promise.race([exitedPromise, new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })]); }
@@ -682,6 +724,8 @@ async function createOwnedNativeRunner(options) {
         }
         try { await bounded(() => exitedPromise, performance.now() + timeoutMs); } catch (_) { /* Retain the unknown post-state below. */ }
       }
+      if (watch?.endedCleanly() && !collectorFailure) receiverCheck = 'unchanged';
+      watch?.close();
       connection.close(); proc.stdout.off('data', collect);
       if (!closeObserved) {
         // A launcher may have exited while descendants keep inherited pipes.
@@ -691,6 +735,7 @@ async function createOwnedNativeRunner(options) {
       }
       const primaryProcessClosed = exited && closeObserved;
       return {closed: primaryProcessClosed && !forced, primaryProcessClosed,
+        ...(checkReceiver ? {receiverCheck} : {}),
         pid: ownedPid, exitObserved: exited, closeObserved, exitCode, signal: exitSignal,
         forced, terminationAttempt, terminationExitCode, terminationError,
         closureScope: 'owned-launcher-and-stdio; descendant effects require independent verification',

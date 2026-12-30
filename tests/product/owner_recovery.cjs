@@ -7,7 +7,8 @@ const {createHash} = require('node:crypto');
 const {openCarrierRecorder} = require('../../runtime/carrier-recorder.cjs');
 const {restoreCodexSourceSession} = require('../../runtime/codex-session.cjs');
 const {PassThrough, Writable} = require('node:stream');
-const {CONTEXT_OBSERVATION_TOOL, createOwnedAppServerConnection} = require('../../runtime/codex-connection.cjs');
+const {CONTEXT_OBSERVATION_TOOL, createOwnedAppServerConnection,
+  createOwnedAppServerWebSocketConnection} = require('../../runtime/codex-connection.cjs');
 const core = require('../../runtime/carrier-handoff.cjs');
 
 async function scenario(mode, recorder) {
@@ -148,70 +149,185 @@ async function scenario(mode, recorder) {
   };
   if (mode.startsWith('empty-')) {
     const effects = [];
-    let reviews = 0, pages = 0, headers = 0;
-    const pauseTarget = () => send({method:'thread/queue/changed',params:{threadId:'target'}});
+    const direct = mode.startsWith('empty-direct-');
+    const lost = mode.startsWith('empty-direct-loss-');
+    const intake = direct || mode.startsWith('empty-intake-');
+    const failedIntake = mode.startsWith('empty-intake-failed-');
+    const materialized = intake || mode.includes('-page-') || mode==='empty-new-history';
+    const web = mode.includes('-socket-');
+    let reviews = 0, pages = 0, headers = 0, recovering = false;
+    const pauseTarget = () => reader.send({method:'thread/queue/changed',params:{threadId:'target'}});
     function open(connectionId) {
       const stdout = new PassThrough();
-      const send = message => stdout.write(JSON.stringify(message)+'\n');
-      const stdin = new Writable({write(chunk, encoding, done) {
+      const socket = Object.assign(new EventTarget(),{readyState:1,bufferedAmount:0,send:respond});
+      const send = message => web
+        ? socket.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(message)}))
+        : stdout.write(JSON.stringify(message)+'\n');
+      function respond(chunk) {
         const {id,method,params:p} = JSON.parse(chunk);
         const reply = result => send({id,result});
         const head = {id:p.threadId,ephemeral:false,status:{type:'idle'},historyMode:'paginated',turns:[]};
         if (method==='thread/start') {
           effects.push(method);
           reply({thread:{...head,id:'target'}, model:plan.target.model});
+        } else if (method==='thread/unsubscribe' && direct) {
+          effects.push(method);
+          recovering = true;
+          reply({status:'unsubscribed'});
+          if (mode.endsWith('-in-flight')) pauseTarget();
         } else if (method==='thread/read') {
           if (p.threadId==='target') {
             ++headers;
-            const fixed = ['empty-new-history','empty-changed','empty-reverse'].includes(mode);
-            const at = fixed ? 100 : mode==='empty-backwards' && headers===4 ? 2 : 100+headers;
+            const fixed = materialized || ['empty-changed','empty-reverse'].includes(mode);
+            const at = fixed ? (mode==='empty-page-clock' && headers>3 ? 101 : 100)
+              : mode==='empty-backwards' && headers===4 ? 2 : 100+headers;
             Object.assign(head,{preview:'',createdAt:at,updatedAt:at,recencyAt:at});
             if (mode==='empty-drift' && headers>3) head.title='changed';
             if (mode==='empty-fork') head.forkedFromId='peer';
           }
           reply({thread:head});
+          if (recovering && p.threadId==='target' && pages===4) {
+            if (mode.endsWith('-last-header')) pauseTarget();
+            if (mode.endsWith('-socket-closing')) socket.readyState=2;
+          }
+        } else if (method==='turn/start' && intake) {
+          effects.push(method);
+          const turn = {id:'turn-'+turns.length,status:failedIntake ? 'failed' : 'completed',itemsView:'full',
+            items:[{type:'userMessage',id:'input',content:p.input}]};
+          turns.push(turn);
+          const result = {turn:{...turn,status:'inProgress',items:[]}};
+          if (lost && turns.length===2) receipt = {requestRef:{...binding,method,requestId:id},
+            request:{id,method,params:p},response:{id,result}};
+          reply(result);
+          send({method:'turn/completed',params:{threadId:'target',turn}});
         } else if (method==='thread/turns/list' && p.threadId==='source') {
           reply({data:[{...sourceTurns[0],itemsView:'full'}],nextCursor:null});
         } else if (method==='thread/turns/list' && p.threadId==='target') {
-          pages++;
-          if (mode==='empty-new-history' || mode==='empty-mixed' && pages===2 ||
+          if (recovering) pages++;
+          if (materialized || mode==='empty-mixed' && pages===2 ||
               mode==='empty-changed' && pages>2 || mode==='empty-reverse' && pages<=2) {
-            reply({data:[],nextCursor:null});
+            const i = Number(p.cursor || 0);
+            reply({data:turns.slice(i,i+1),nextCursor:i+1<turns.length ? String(i+1) : null});
           } else {
             send({id,error:{code:-32600,message:'thread target is not materialized yet; thread/turns/list is unavailable before first user message'}});
           }
-          if (mode==='empty-queued' && pages===4) pauseTarget();
+          if (mode.endsWith('-queued') && pages===4) pauseTarget();
+          if (mode.endsWith('-first-pass') && pages===1) pauseTarget();
         } else {
           effects.push(method);
           reply({});
         }
-        done();
-      }});
-      return {send,connection:createOwnedAppServerConnection({stdin,stdout,connectionId,hostVersion:binding.hostVersion})};
+      }
+      const opts = {connectionId,hostVersion:binding.hostVersion};
+      const stdin = new Writable({write(chunk, encoding, done) { respond(chunk); done(); }});
+      return {send,connection:web ? createOwnedAppServerWebSocketConnection({...opts,socket})
+        : createOwnedAppServerConnection({...opts,stdin,stdout})};
     }
-    const {connection,send} = open(binding.connectionId);
-    const reader = mode.startsWith('empty-new-') ? open('independent').connection : connection;
+    const original = open(binding.connectionId), {connection} = original;
+    const reader = mode.startsWith('empty-new-') || mode.endsWith('-foreign-override') ? open('independent') : original;
     try {
+      if (direct) {
+        const t = connection.transport;
+        const transport = lost ? {...t,async request(...args) {
+          const reply = await t.request(...args);
+          if (receipt && args[0]==='turn/start') throw Object.assign(Error('ack lost'),{rpcRequest:receipt.requestRef});
+          return reply;
+        }} : mode.includes('-explicit-') ? {...t,receiverGuard:connection.receiverGuard}
+          : mode.includes('-unset-') ? {...t,receiverGuard:undefined}
+          : mode.endsWith('-foreign-override') ? {...t,request:reader.connection.transport.request}
+          : mode.endsWith('-native-override') ? {...t,ownedReceiverGuard:undefined}
+          : mode.includes('-rebuilt-extra-') ? {...binding,request:t.request,waitTerminal:t.waitTerminal,
+              receiverGuard:()=>()=>{ if (mode.endsWith('-local-hold') && effects.length) throw Error('local hold'); }}
+          : mode.includes('-rebuilt-') ? {...binding,request:t.request,waitTerminal:t.waitTerminal}
+          : mode.includes('-override') ? {...t,receiverGuard:()=>()=>{}}
+          : mode.includes('-wrapped-') ? {...t,async request(...args) { return t.request(...args); }} : t;
+        const run = () => core.handoff(plan,{transport,recorder:initial,verify:stage=>{
+          if (mode.endsWith('-'+stage)) pauseTarget();
+          return verify(stage);
+        }},completedSource);
+        if (lost) {
+          await assert.rejects(run(),{code:'NATIVE_EFFECT_UNKNOWN'});
+          const dependencies = {transport:t,recorder:{...recorder,read(...args) {
+            const value = recorder.read(...args);
+            if (mode.endsWith('-read-'+value.state.phase)) pauseTarget();
+            return value;
+          }},completedSource,verify(stage) {
+            if (mode.endsWith('-'+stage)) pauseTarget();
+            return verify(stage);
+          }};
+          const reconcile = () => core.reconcileContinuation({...refs,transferId,deadlineMs,receipt},dependencies);
+          const early = mode.endsWith('-continuation-reconcile') || mode.endsWith('-read-continuation-reconciled');
+          if (early) await assert.rejects(reconcile(),{code:'TARGET_BASIS_CHANGED'});
+          else {
+            assert.equal((await reconcile()).status,'continuation-reconciled');
+            const {state,revision,lease} = read();
+            const finish = () => core.finalizeReconciledHandoff({...refs,transferId,deadlineMs,
+              expectedRevision:revision,expectedLease:lease,receiptDigest:state.reconciliation.receiptDigest,
+              releaseKind:'native-unsubscribe'},dependencies);
+            if (mode.endsWith('-stable')) assert.equal((await finish()).status,'finalized');
+            else await assert.rejects(finish(),{code:'TARGET_BASIS_CHANGED'});
+          }
+          const before = early || mode.endsWith('-reconciled-release') || mode.endsWith('-read-release-authorized');
+          assert.deepEqual(effects,['thread/start','turn/start','turn/start',...(before ? [] : ['thread/unsubscribe'])]);
+          assert.equal(read().state.writer,'target');
+          assert.equal(read().state.phase,mode.endsWith('-continuation-reconcile') ? 'reconciliation-required'
+            : mode.endsWith('-read-release-authorized') ? 'release-authorized'
+            : before ? 'continuation-reconciled' : mode.endsWith('-stable') || mode.endsWith('-read-source-subscription-released')
+              ? 'source-subscription-released' : 'release-observed');
+          return;
+        }
+        if (mode.endsWith('-override')) {
+          await assert.rejects(run(),{code:'INVALID_INPUT'});
+          assert.deepEqual(effects,[]);
+          return;
+        }
+        const stable = mode.endsWith('-stable');
+        if (stable) assert.equal((await run()).status,'handed-off');
+        else await assert.rejects(run(),{code:'TARGET_BASIS_CHANGED'});
+        const early = mode.endsWith('-target-created') || mode.endsWith('-accepted') || mode.endsWith('-local-hold');
+        if (early) {
+          assert.deepEqual(effects,mode.endsWith('-accepted') ? ['thread/start','turn/start'] : ['thread/start']);
+          assert.equal(read().state.writer,'source');
+        } else {
+          assert.deepEqual(effects,['thread/start','turn/start','turn/start','thread/unsubscribe']);
+          assert.equal(read().state.writer,'target');
+          assert.equal(read().state.subscriptionRelease.observed,true);
+          assert.equal(read().state.phase,stable ? 'source-subscription-released' : 'reconciliation-required');
+          assert.equal(pages,4);
+        }
+        return;
+      }
       const unknown = mode==='empty-unknown-intake';
+      const denied = intake ? 'accepted' : 'target-created';
       await assert.rejects(core.handoff(plan, {transport:{...connection.transport,receiverGuard:connection.receiverGuard},
-        recorder:initial,verify:stage=>({...verify(stage),decision:!unknown && stage==='target-created'?'hold':'allow'})},completedSource),
-        unknown ? {code:'INVALID_NATIVE_RECEIPT'} : {code:'VERIFICATION_DENIED',stage:'target-created'});
+        recorder:initial,verify:stage=>({...verify(stage),decision:!unknown && stage===denied?'hold':'allow'})},completedSource),
+        unknown ? {code:'INVALID_NATIVE_RECEIPT'} : failedIntake ? {code:'TARGET_TURN_UNSUCCESSFUL'}
+          : {code:'VERIFICATION_DENIED',stage:denied});
+      recovering = true;
+      if (mode.endsWith('-before-read')) pauseTarget();
       const before=read();
-      const recoveryRecorder = {...recorder, settleFailedTransfer(...args) {
+      const readTransport = mode==='empty-new-page-foreign' ? {...reader.connection.transport,
+        ownedReceiverGuard:connection.transport.ownedReceiverGuard} : reader.connection.transport;
+      const recoveryRecorder = {...recorder, readScope(...args) {
+        const receipt = recorder.readScope(...args);
+        if (mode.endsWith('-readback')) pauseTarget();
+        return receipt;
+      }, settleFailedTransfer(...args) {
+        if (mode==='empty-page-at-commit') pauseTarget();
         const committed = recorder.settleFailedTransfer(...args);
-        if (mode==='empty-pause-after-commit') pauseTarget();
+        if (mode.endsWith('-after-commit')) pauseTarget();
         return committed;
       }};
       const resolve = () => core.reconcileFailedTransfer({...refs,transferId,deadlineMs,
-        expectedRevision:before.revision,expectedLease:before.lease},{transport:reader.transport,recorder:recoveryRecorder,completedSource,
+        expectedRevision:before.revision,expectedLease:before.lease},{transport:readTransport,recorder:recoveryRecorder,completedSource,
         verify(stage,facts) {
           reviews++;
-          assert.deepEqual(facts.targetRead.thread.turns,[]);
-          if (mode==='empty-pause') pauseTarget();
-          if (mode==='empty-peer') send({method:'thread/queue/changed',params:{threadId:'other'}});
+          assert.deepEqual(facts.targetRead.thread.turns,turns);
+          if (mode.endsWith('-pause')) pauseTarget();
+          if (mode.endsWith('-peer')) reader.send({method:'thread/queue/changed',params:{threadId:'other'}});
           if (mode==='empty-source') valid=false;
           return {...verify(stage),pendingEffectsReconciled:true,priorAttemptEvidenceRef:'quiesced',
-            effectsEvidenceRef:'no-write',sourceRecoveryEvidenceRef:'retained',targetEvidenceRef:'no-intake'};
+            effectsEvidenceRef:'no-write',sourceRecoveryEvidenceRef:'retained',targetEvidenceRef:intake?'intake-only':'no-intake'};
         }});
       if (unknown) {
         assert.equal(before.state.pendingEffect.method,'turn/start');
@@ -221,8 +337,9 @@ async function scenario(mode, recorder) {
         assert.deepEqual(effects,['thread/start','turn/start']);
         return;
       }
-      if (['empty-stable','empty-peer','empty-new-history','empty-pause-after-commit'].includes(mode)) {
-        if (mode==='empty-pause-after-commit') {
+      const duringCommit = mode.endsWith('-after-commit') || mode.endsWith('-readback');
+      if (mode.endsWith('-stable') || mode.endsWith('-peer') || mode==='empty-new-history' || duringCommit) {
+        if (duringCommit) {
           await assert.rejects(resolve(),error=>error.code==='TARGET_BASIS_CHANGED' &&
             error.details.recordedPhase==='failed-source-reconciled' && error.details.recorderRevision===read().revision);
         } else {
@@ -240,16 +357,19 @@ async function scenario(mode, recorder) {
         assert.deepEqual(read(),after);
         assert.equal(reviews,1);
       } else {
-        await assert.rejects(resolve(),error=>['RECOVERY_NATIVE_MISMATCH','RECONCILIATION_HELD',
-          'OWNER_BASIS_CHANGED','TARGET_BASIS_CHANGED'].includes(error.code));
+        await assert.rejects(resolve(),error=>mode==='empty-page-at-commit'
+          ? error.code==='RECORDER_COMMIT_UNKNOWN' : mode==='empty-new-page-foreign'
+            ? error.code==='INVALID_INPUT' : ['RECOVERY_NATIVE_MISMATCH','RECONCILIATION_HELD',
+            'OWNER_BASIS_CHANGED','TARGET_BASIS_CHANGED'].includes(error.code));
         assert.deepEqual(read(),before);
         assert.equal(recorder.readScope(refs.scopeRef).activeTransferId,transferId);
-        assert.equal(reviews,['empty-fork','empty-new-reader','empty-mixed'].includes(mode)?0:1);
+        const early = mode.endsWith('-before-read') || mode.endsWith('-first-pass') || mode.endsWith('-foreign');
+        assert.equal(reviews,early || ['empty-fork','empty-new-reader','empty-mixed'].includes(mode)?0:1);
       }
-      assert.deepEqual(effects,['thread/start']);
+      assert.deepEqual(effects,intake ? ['thread/start','turn/start'] : ['thread/start']);
       return;
     } finally {
-      if (reader!==connection) reader.close();
+      if (reader!==original) reader.connection.close();
       connection.close();
     }
   }
@@ -550,8 +670,19 @@ async function scenario(mode, recorder) {
 
 (async()=>{
   for (const mode of process.argv.slice(3)) {
-    const recorder = openCarrierRecorder({path:join(process.argv[2], mode+'.sqlite'), create:true});
-    try { await scenario(mode, recorder); console.log(mode); }
+    const path = join(process.argv[2], mode+'.sqlite');
+    let recorder = openCarrierRecorder({path, create:true});
+    try {
+      await scenario(mode, recorder);
+      if (mode.startsWith('empty-') && !mode.endsWith('-override')) {
+        const record = recorder.read('transfer','scope'), scope = recorder.readScope('scope');
+        recorder.close();
+        recorder = openCarrierRecorder({path});
+        assert.deepEqual(recorder.read('transfer','scope'), record);
+        assert.deepEqual(recorder.readScope('scope'), scope);
+      }
+      console.log(mode);
+    }
     catch (e) { console.error(mode,e); process.exitCode=1; }
     finally { recorder.close(); }
   }

@@ -2181,6 +2181,71 @@ def native_release_recovery_integration(codex, evidence):
                       'providerRequests': 4, 'evidence': str(root), 'claimLimit': manifest['claimLimit']}))
 
 
+def _guarded_release_reads(calls, replies, source, target):
+    """Rebuild the fixed successor's single source turn and two receiver turns from raw replies."""
+    pending = iter(calls)
+    seen = set()
+    def take(method, params):
+        call = next(pending, {})
+        key = call.get('id')
+        values = [r for r in replies if r.get('id') == key and 'method' not in r]
+        if (not isinstance(key,str) or not key or key in seen or call.get('method') != method or
+                call.get('params') != params or len(values) != 1 or 'error' in values[0] or
+                not isinstance(values[0].get('result'),dict)):
+            raise ValueError('successor read identity, scope, order or raw response differs')
+        seen.add(key)
+        return values[0]['result']
+
+    def history(thread_id, count):
+        params = {'threadId':thread_id}
+        def header(full=False):
+            result = take('thread/read', {**params, **({'includeTurns':True} if full else {})})
+            thread = result.get('thread',{})
+            if (thread.get('id') != thread_id or thread.get('ephemeral') is not False or
+                    thread.get('status',{}).get('type') not in ('idle','notLoaded')):
+                raise ValueError('successor read a different, active or ephemeral thread')
+            return result
+        first = header()['thread']
+        mode = first.get('historyMode')
+        if mode in (None,'legacy'):
+            result = header(True)
+            if result['thread'].get('historyMode') != mode or len(result['thread'].get('turns',[])) != count:
+                raise ValueError('successor legacy history differs')
+            return result
+        if mode != 'paginated':
+            raise ValueError('unknown successor history mode')
+        turns = []
+        for scan in range(2):
+            cursor = None
+            for index in range(count):
+                page = take('thread/turns/list', {**params,'sortDirection':'asc','itemsView':'full',
+                    'limit':1,**({'cursor':cursor} if cursor else {})})
+                if not scan and not index:
+                    revision = page.get('itemsRevision')
+                cursor = page.get('nextCursor', False)
+                if (not isinstance(page.get('data'),list) or len(page['data']) != 1 or
+                        revision is not None and (not isinstance(revision,str) or not revision.strip()) or
+                        page.get('itemsRevision') != revision or
+                        (cursor is not None if index+1 == count else not isinstance(cursor,str) or not cursor.strip())):
+                    raise ValueError('successor page, cursor or revision differs')
+                turn = dict(page['data'][0])
+                if turn.get('metadata') is None:
+                    turn.pop('metadata',None)
+                if turn.get('itemsView') != 'full' or not isinstance(turn.get('items'),list) or scan and turn != turns[index]:
+                    raise ValueError('successor turn changed across scans')
+                if not scan:
+                    turns.append(turn)
+        result = header()
+        if result['thread'] != first:
+            raise ValueError('successor header changed across scans')
+        return {**result,'thread':{**first,'turns':turns}}
+
+    initial, receiver, checked = history(source,1), history(target,2), history(target,2)
+    if next(pending,None) is not None or checked['thread']['turns'] != receiver['thread']['turns']:
+        raise ValueError('successor expanded reads or receiver changed after verification')
+    return [initial, receiver]
+
+
 def inspect_release_recovery_evidence(value):
     """Read retained evidence only; never launch a host or infer model judgment."""
     sys.path.insert(0, str(ROOT))
@@ -2338,10 +2403,25 @@ def inspect_release_recovery_evidence(value):
          request['id']==ref.get('requestId') and len(ack)==1 and ack[0].get('result')==fault.get('response') and
          fault['response'].get('status')=='unsubscribed','original native release ACK was not observed before loss')
     successor=traces['release-successor'];methods=[x['method'] for x in successor if 'method' in x]
-    need(methods==['initialize','initialized','thread/read','thread/read'],'successor repeated or expanded native effects')
-    reads=[x for x in successor if x.get('method')=='thread/read']
-    need([x['params'] for x in reads]==[{'threadId':source},{'threadId':target,'includeTurns':True}],
-         'successor does not read exact source/target history')
+    pins=['sourceTipDigest','sourceHistoryDigest','receiverHistory']
+    if any(key in state for key in pins):
+        need(methods[:2]==['initialize','initialized'] and all(key in state for key in pins),
+             'successor is missing guarded history or initialization')
+        histories=_guarded_release_reads(successor[2:],replies['release-successor'],source,target)
+        original_turn=histories[0]['thread']['turns'][0]
+        need(original_turn.get('id')==plan['source']['turnId'] and original_turn.get('status')=='completed',
+             'successor source turn differs')
+    else:
+        # Historical, unguarded evidence has exactly two reads. Never mix the paths.
+        need(methods==['initialize','initialized','thread/read','thread/read'],'successor repeated or expanded native effects')
+        reads=[x for x in successor if x.get('method')=='thread/read']
+        need([x['params'] for x in reads]==[{'threadId':source},{'threadId':target,'includeTurns':True}],
+             'successor does not read exact source/target history')
+        histories=[]
+        for call in reads:
+            values=[x.get('result') for x in replies['release-successor'] if x.get('id')==call['id'] and 'method' not in x]
+            need(len(values)==1,'successor readback differs from raw native response')
+            histories.append(values[0])
     recovery=new.get('releaseRecovery') or {};last=recovery.get('finalSnapshot') or {};final=recovery.get('finalized') or {}
     need(new.get('error') is None and new.get('result')==final and final.get('status')=='finalized' and
          final.get('subscriptionRelease',{}).get('kind')=='prior-controller-closed' and
@@ -2349,16 +2429,15 @@ def inspect_release_recovery_evidence(value):
          'successor normal-release finalization missing')
     after=last.get('record',{});end=after.get('state',{})
     preserved=['failure','normalReleaseAttempt','continuationTurn','continuationTerminal','planDigest','intakeTurns',
-               'connection','releaseIntent','releaseObservation']
+               'connection','releaseIntent','releaseObservation',*pins]
     need(all(end.get(k)==state.get(k) for k in preserved) and end.get('phase')=='source-subscription-released' and
          end.get('pendingEffect') is None and end.get('sourceRecovery')=='retained' and end.get('writerThreadId')==target and
          after.get('revision')==first.get('revision')+1 and after.get('lease',{}).get('token')!=first['lease']['token'],
          'same-recorder CAS lost original evidence or writer')
     expected_turns=[x['turnId'] for x in state['intakeTurns']]+[state['continuationTurn']['turnId']]
-    for read_call,field in zip(reads,['sourceRead','targetRead']):
-        values=[x.get('result') for x in replies['release-successor'] if x.get('id')==read_call['id'] and 'method' not in x]
-        need(len(values)==1 and values[0]==recovery.get(field),'successor readback differs from raw native response')
-        thread=values[0]['thread'];need(thread.get('ephemeral') is False and thread.get('status',{}).get('type') in ['idle','notLoaded'],
+    for history,field in zip(histories,['sourceRead','targetRead']):
+        need(history==recovery.get(field),'successor readback differs from raw native response')
+        thread=history['thread'];need(thread.get('ephemeral') is False and thread.get('status',{}).get('type') in ['idle','notLoaded'],
                                       'source/target still active or history not persistent')
         if field=='targetRead':
             need([x['id'] for x in thread.get('turns',[])]==expected_turns and all(x['status']=='completed' for x in thread['turns']),
@@ -2704,6 +2783,42 @@ class SyntheticReleaseRecoveryOracleTests(unittest.TestCase):
         self.assertTrue(verdict['valid'])
         self.assertEqual(verdict['scenario'], 'release-recovery')
         self.assertTrue(self.read('manifest.json')['synthetic'])
+
+    def test_guarded_successor_reads_exact_source_and_two_target_histories(self):
+        for paged in (False, True):
+            calls, replies = [], []
+            def send(method, params, value):
+                key = 'SYNTHETIC-' + str(len(calls))
+                calls.append({'id':key,'method':method,'params':params})
+                replies.append({'id':key,'result':value})
+            expected = []
+            for thread, count in [('s',1),('t',2),('t',2)]:
+                head = {'id':thread,'status':{'type':'notLoaded'},'ephemeral':False,'turns':[],
+                        'historyMode':'paginated' if paged else 'legacy'}
+                turns = [{'id':thread+str(i),'status':'completed','itemsView':'full','items':[]} for i in range(count)]
+                full = {'thread':{**head,'turns':turns}}
+                expected.append(full)
+                send('thread/read', {'threadId':thread}, {'thread':head})
+                if paged:
+                    for _ in range(2):
+                        for index, turn in enumerate(turns):
+                            send('thread/turns/list', {'threadId':thread,'sortDirection':'asc','itemsView':'full',
+                                'limit':1,**({'cursor':'next'} if index else {})},
+                                {'data':[dict(turn,metadata=None)],'nextCursor':None if index+1==count else 'next'})
+                    send('thread/read', {'threadId':thread}, {'thread':head})
+                else:
+                    send('thread/read', {'threadId':thread,'includeTurns':True}, full)
+            self.assertEqual(_guarded_release_reads(calls,replies,'s','t'), expected[:2])
+            for damaged in (calls[:-1], calls+calls[-1:], [*calls[:-1],{**calls[-1],'method':'turn/start'}]):
+                with self.assertRaises(ValueError):
+                    _guarded_release_reads(damaged,replies,'s','t')
+            replay = self.clone(replies)
+            if paged:
+                replay[-2]['result']['data'][0]['items'] = [{'type':'userMessage'}]
+            else:
+                replay[-1]['result']['thread']['turns'][0]['items'] = [{'type':'userMessage'}]
+            with self.assertRaises(ValueError):
+                _guarded_release_reads(calls,replay,'s','t')
 
     def test_source_direct_process_must_have_exited(self):
         old = self.read('retained/release-source-result.json'); old['nativeCloseCode'] = None

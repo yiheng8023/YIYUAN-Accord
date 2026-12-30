@@ -103,6 +103,14 @@ async function runOwnedConnection(config) {
       native.stdout.on('data',capture);
       const outgoing=new Writable({write(chunk,encoding,done){
         fs.writeSync(requests,chunk);
+        if(releaseRecoveryMode){
+          const {method,params}=JSON.parse(chunk.toString('utf8'));
+          const {source,target}=priorLoss.record.state;
+          if(!['initialize','initialized'].includes(method)&&
+              (!['thread/read','thread/turns/list'].includes(method)||
+               ![source.threadId,target.threadId].includes(params?.threadId)))
+            return done(Error('release successor only permits source/target history reads'));
+        }
         if(config.recoverReceipt||releaseCase){const frame=JSON.parse(chunk.toString('utf8'));if(frame.method && Object.hasOwn(frame,'id'))lastRpcRequest=frame;}
         native.stdin.write(chunk,encoding,done);
       }});
@@ -132,24 +140,21 @@ async function runOwnedConnection(config) {
         throw Error('durable source snapshot differs from prior done');
       const remaining=Math.floor(deadline-performance.now());
       if(remaining<=0)throw Error('native release recovery deadline expired');
-    // Preserve this older fixture's two authorized reads and exact wire evidence.
-      const recoveryTransport={...t,paginatedHistory:false,async request(method,params,limit){
-        const source=params?.threadId===basis.state.source?.threadId;
-        const target=params?.threadId===basis.state.target?.threadId;
-        if(method!=='thread/read'||(!source&&!target))
-          throw Error('release successor only permits source/target thread/read');
-        const value=await t.request(method,params,limit);
-        if(value?.thread?.ephemeral!==false)throw Error('release recovery requires observed persistent threads');
-        releaseRecovery[source?'sourceRead':'targetRead']=clone(value);
-        return value;
-      }};
+      // Keep the reader and live journal on the same native connection.
+      // The inspector rebuilds both histories and the final target recheck
+      // from the raw, scope-restricted requests above.
       releaseRecovery.finalized=await finalizeReconciledHandoff({transferId:plan.transferId,
         scopeRef:plan.scopeRef,authorityRef:plan.authorityRef,stateRef:plan.stateRef,
         deadlineMs:Date.now()+remaining,expectedRevision:basis.revision,expectedLease:basis.lease,
         receiptDigest:null,releaseKind:'prior-controller-closed'},
-        {transport:recoveryTransport,recorder:durableRecorder,
-          verify:(stage,facts,limit)=>remote('verify',[stage,facts,
-            Math.max(0,limit-performance.now()),prior])});
+        {transport:t,recorder:durableRecorder,
+          verify:(stage,facts,limit)=>{
+            for(const key of ['sourceRead','targetRead']){
+              if(facts[key]?.thread?.ephemeral!==false)throw Error('release recovery requires observed persistent threads');
+              releaseRecovery[key]=clone(facts[key]);
+            }
+            return remote('verify',[stage,facts,Math.max(0,limit-performance.now()),prior]);
+          }});
       releaseRecovery.finalSnapshot={record:clone(durableRecorder.read(plan.transferId,plan.scopeRef)),
         scope:clone(durableRecorder.readScope(plan.scopeRef))};
       result=releaseRecovery.finalized;

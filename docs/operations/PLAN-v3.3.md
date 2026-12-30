@@ -1,10 +1,12 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r435 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r436 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
+
+**宿主收到更正以后，下一步真的变了吗？** `752cd760` 的四项独审未通过。沿[通知、交接和最后一次写入](../../research/evaluations/continuity-3325.md#interrupted-creation-3325)查迟到的更正，分清宿主能确认的事实和 Accord 仍须判断的影响。用[整件事的收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)核对双方的实际得失。保留[原提交的托管检查](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52674348435)。修复后在同一候选上复查两个宿主、独审和共审。
 
 **停在哪一步，下一位还能做什么？** `971fe1c7` 的四项独审未通过。核对[原端停笔、接班与继续工作](../../research/evaluations/continuity-3325.md#stopped-policy-3325)，检查通知、历史和写权是否相符。在同一候选上复核两个宿主的实际入口、独立接管、版本差异和随包说明。对照[用户与执行者各自承担的工作](ACCEPTANCE-v3.3.md#tradeoffs-3325)，记录误报与不必要的停工。旧提交的[托管结果](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52667712396)归原提交。
 
@@ -241,6 +243,8 @@
 这些研究都从获准材料的离线对照开始，实验功能默认关闭，不设为发版前提。无净收益、归因错误或增加轻任务负担时收窄或撤回。
 
 **元指导沿用现版。** [通用版](https://github.com/yiheng8023/meta-guidance/blob/3d10f2f8ef1671702653d713a90bb261766330bd/guidance/general.zh-CN.md#L91-L117)与 [AI 版](https://github.com/yiheng8023/meta-guidance/blob/3d10f2f8ef1671702653d713a90bb261766330bd/guidance/ai/meta-guidance.md#L42-L87)已有反事实对照、结果核验和维护成本取舍。具体入口能看见什么、何时可以认定完成，由 Accord 在[宿主适配和验收](../architecture.md#duty-boundaries)中说清。若多个情境按现有原则执行、排查实现问题后，仍反复漏判重大失误或把中间信号当成最终结果，再向元指导源仓库提出澄清。仅涉及 AI 的问题单独评估。
+
+本项目也用这套原则检验自身。先说明哪项判断会因新证据而改变，再查实际行动及后果。优先让宿主提供原始输入、权限判定和执行回执。Accord 负责把变化追到相关的分工、交接、产物和说明。保存未达预期的对照，区分入口没送达、接收后没执行、执行后没解决问题。能由宿主独立办好的步骤，比较保留、简化和撤掉的影响。见[本轮两端的反例](../../research/evaluations/continuity-3325.md#interrupted-creation-3325)。
 
 <a id="correction-3323"></a>
 

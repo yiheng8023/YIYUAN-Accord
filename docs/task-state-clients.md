@@ -230,6 +230,8 @@ const next = await prompt.next(
 若 `failureEvidence` 列出原件变化或资源未核清，先核实对应来源和清理结果。
 复核中创建了空目标又停下时，检查原操作、目标和连接。核实确未派发且资源已释放后，
 按原操作的 `reconciliationBasis` 独立复核并对账。进程退出后也可能仍有占用。
+
+旧版可能已取得 `thread/start` 的目标，却仍把创建请求列在 `pendingEffect`。查原请求和回执的序号、连接、版本、只读策略、工作目录和目标，确认原进程正常退出、没有派发首轮，写权仍在原端。只有 `inspect` 给出上述依据时，才可用 `reconcile` 申请单独复核。确认实际效果及现行授权后，再提交本次 `review`。即使没有首轮，创建时也可能收到变化。复核请求标有 `receiverChangeSourceRequired: true` 时，先独立查明影响，再把可回查的依据写进这次批准的 `receiverChangeSourceRef`。仍有疑问就保留暂停，拒绝时无需填写该项。结清时原请求转存到 `reconciliation.originalPendingEffect`，原失败和回执仍可回查。取消继续有效。查不到目标或请求结果有疑问，保留占用，不重发。
 这个入口依赖有权使用的工作区、有效检查点和实际调用，不能替无项目桌面自动开会话。
 
 接管开始后，用 `coordinate_task_execution` 的 `inspect`，传
@@ -705,6 +707,10 @@ Codex 有一种[首轮开场](../research/evaluations/accord-toggle-v1.md#initia
 旧工具的终止回执只说明运行状态。已知无副作用的调用可从待查范围移出。对有可查询目标的动作，优先按原操作 ID、Git ref 或已知内容摘要回读。仅当查询覆盖原操作且旧请求已经无法落地时，才可判定效果缺席。在检查点保留仍无法确认的目标与依据，继续可独立完成的工作。通过现有合同修订记录核销证据。交接中的不确定写入通过所属操作的 `reconcile-target` 核对。[目标回读与交接](architecture.md)
 
 原端已核完材料，但在切换写入权限时叫停，先核对 `inspect` 返回的 `targetReconciliationBasis`。在旧进程正常退出、新进程尚未启动的间隙，要有 `intake-closed` 记录，且连接、退出凭据和最后一次只读回执都得对上。替代进程已接通时，另查两个不同连接及各自正常退出的凭据。恢复请求如已收到答复，核对请求、目标和实际策略。启动或恢复的结果仍不明时，不能重发或结案。确认没有业务续作后，还要独立核查效果、暂停和现行授权，按[持有原写权时的对账方法](../plugins/yiyuan-accord-codex/skills/deliver-demand-driven-outcome/references/native-handoff.md#stopped-policy-review)处理。这一步不把写权交给接班人。
+
+**接班会话有了新动静。** 关闭输入后仍要读完宿主输出，分别查退出状态和 `receiverCheck`。如果回合中断，从原连接上这次发出的请求查到输出结束。`unchanged` 只能说明这段观察没有发现变化。回执丢失时，写入结果仍要核实。队列有变化时，先看宿主实际送达了什么。空页、两次相同的历史和新连接接通都不能说明断线期间无人更正。只暂停受影响的操作，查已写入的结果和当前写者，其他工作继续。还有影响决定的缺口时，只问缺的那一点。
+
+对账读取期间收到变化或无法核实完整通知时，查看 `receiverInterruption`，按 `priorRecordSha256` 找上次记录。重新 `inspect`，用新的 `targetReconciliationBasis` 复核。记录中有此中断、接班会话变动导致的暂停，或已记录的接收检查未通过时，在 `effectSourceRef` 指向的同一份效果清单中填写 `receiverChangeSourceRef`。它指向本次核实变化的依据，须独立读原件，不能凭填了引用就认定事实。再核两次读取之间及关闭时的通知，仍有变化就保留待查状态。
 
 从开发候选 r191 起，如果当前普通输入已经保存到检查点，读取起点仍在较早轮次，根聊天可以显式查询 `includeNativeInputs: true`。核对会话、工作区以及当前轮次和模型后，读取器能沿原起点流式复核输入，并用 `read_task_input` 的 `sourcePart` 重读已审附件。记录与收据保持匹配时，`bind` 可继续保存原合同。MCP 摘要超过 128 KiB 时，原样使用返回的 `detailRead.request`。该只读请求绑定运行时版本、检查点摘要和原件游标，完整详情的返回上限为 8 MiB。超时、超出读取范围或原件已变时，保留相应未决项。[跨轮核验记录](operations/PLAN-v3.3.md#r191-work)
 
