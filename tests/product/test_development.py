@@ -191,9 +191,10 @@ class ImmutableGitReadTests(unittest.TestCase):
                 git('replace', original[kind], replacement[kind])
                 self.assertEqual(git('show', locator), b'replacement source\n')
                 self.assertEqual(git('--no-replace-objects', 'show', locator), b'original source\n')
-                with scoped_environment({'GIT_NO_REPLACE_OBJECTS': '0',
+                with scoped_environment({'GIT_NO_REPLACE_OBJECTS': '0', 'GIT_NO_LAZY_FETCH': '0',
                                          'GIT_REPLACE_REF_BASE': 'refs/foreign-replacements'}):
                     before = dict(os.environ)
+                    self.assertEqual(identity._git_read_environment()['GIT_NO_LAZY_FETCH'], '1')
                     reads = {
                         'bounded': identity._bounded_git_bytes(root, ['show', locator]),
                         'uncached': control._snapshot_bytes(root, 'source.txt', original['commit']),

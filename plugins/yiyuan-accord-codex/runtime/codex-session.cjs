@@ -569,7 +569,7 @@ function createSession(options, restoreMode = false) {
   }
 
   async function ensureSource(deadline) {
-    if (state.sourceThreadId) return state.sourceThreadId;
+    if (state.sourceThreadId) return {sourceThreadId: state.sourceThreadId};
     if (!sourceStart) return lockFailure('RESTORED_SOURCE_MISSING',
       'restored session cannot create a replacement source', null, {phase: 'restored-source-missing'});
     state = {...state, status: 'starting', phase: 'scope-check'};
@@ -618,7 +618,7 @@ function createSession(options, restoreMode = false) {
           throw new Error('scope bind did not return the source writer');
         }
         state = {...state, status: 'ready', phase: 'ready', scope: immutable(binding.scope)};
-        return sourceThreadId;
+        return {sourceThreadId, opening: receipt};
       } catch (error) {
         let observedScope = null;
         try {
@@ -853,8 +853,19 @@ function createSession(options, restoreMode = false) {
     if (Object.hasOwn(turnOptions, 'threadId') || Object.hasOwn(turnOptions, 'input')) throw new TypeError('run.turn cannot override threadId or input');
     try {
       ensureBindings();
-      const sourceThreadId = await ensureSource(budget.monotonicDeadline);
+      const {sourceThreadId, opening} = await ensureSource(budget.monotonicDeadline);
       await requireWritableScope(sourceThreadId, budget.monotonicDeadline, 'source-scope-before-turn');
+      // A native queue change can precede the start reply or arrive while
+      // binding the writer. Keep that binding and stop before the first input.
+      if (opening && typeof bound.receiverGuard === 'function') {
+        try {
+          checkedGuard(Reflect.apply(bound.receiverGuard, undefined,
+            [sourceThreadId, null, 'thread/start', opening]))();
+        } catch (error) {
+          return lockFailure('SOURCE_BASIS_CHANGED', 'source changed before the first input', error,
+            {phase: 'source-opening-check'});
+        }
+      }
       // Re-read the adopted thread before using it for a new forecast,
       // and once more if the forecast yields while considering this input.
       if (nextForecast || adoptedGuard) {

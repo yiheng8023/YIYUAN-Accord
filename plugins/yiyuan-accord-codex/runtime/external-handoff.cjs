@@ -77,9 +77,9 @@ function createExternalHandoff(options) {
     catch { reject('TARGET_BASIS_CHANGED'); }
     checkReceiver();
   }
-  function checkReceiver() {
+  function checkReceiver(turn) {
     if (!receiver) return;
-    try { receiver(); }
+    try { receiver(turn); }
     catch { reject('TARGET_BASIS_CHANGED'); }
   }
   async function confirmReceiver() {
@@ -113,7 +113,9 @@ function createExternalHandoff(options) {
         expected.history = observed;
         return true;
         })) reject('TARGET_BASIS_CHANGED');
-    checkReceiver();
+    // The live guard also binds the terminal's own items to this turn.
+    // Checking just the item stream would miss a conflicting completion.
+    checkReceiver(thread.turns.at(-1));
   }
   const inspect = () => copy({...state, revision, busy, cancelRequested: cancelled,
     nativeStartPending, lateNativeClosed, skillPreparationPending,
@@ -190,10 +192,13 @@ function createExternalHandoff(options) {
     } : undefined), deadline));
     if (intent) {
       if (!sentRef) reject('NATIVE_REQUEST_REFERENCE_MISSING');
-      record({lastNativeReceipt: {method, response, request: {...intent, requestRef: sentRef}}});
+      // A confirmed resume is already an observed effect even if the next
+      // source check or receiver notification vetoes all further work.
+      record({lastNativeReceipt: {method, response, request: {...intent, requestRef: sentRef}},
+        ...checks?.receiptDetails?.(response, sentRef)});
     }
     await guard('after-' + method, checks);
-    if (intent) record({pendingEffect: null});
+    if (intent && state.pendingEffect) record({pendingEffect: null});
     return response;
   }
   async function turn(input, purpose, coldBinding = null, supplementBinding = null) {
@@ -333,7 +338,9 @@ function createExternalHandoff(options) {
   }
   async function startNative() {
     live();
-    record({pendingEffect: {kind: 'owned-native-start'}, nativeClosed: null});
+    const replacing = state.replacementStage === 'intake-closed';
+    record({pendingEffect: {kind: 'owned-native-start'}, nativeClosed: null,
+      ...(replacing ? {replacementStage: 'starting'} : {})});
     native = await bounded(async () => {
       try {
         live();
@@ -351,8 +358,11 @@ function createExternalHandoff(options) {
       } finally { nativeStartPending = false; }
     }, deadline);
     if (!native || !text(native.connectionId) || !text(native.hostVersion) || ['request', 'waitTurn', 'close'].some(key => typeof native[key] !== 'function')) reject('NATIVE_OWNER_INVALID');
+    // Persist the actual peer before checking for a correction that arrived
+    // during startup. No request to this peer is authorized by this record.
+    record({connection: {connectionId: native.connectionId, hostVersion: native.hostVersion},
+      ...(replacing ? {replacementStage: 'connected'} : {}), pendingEffect: null});
     await guard('native-started');
-    record({connection: {connectionId: native.connectionId, hostVersion: native.hostVersion}, pendingEffect: null});
   }
   async function prepareWritePolicy(revisionInput) {
     if (plan.sandbox !== 'workspace-write') return;
@@ -365,7 +375,7 @@ function createExternalHandoff(options) {
     if (closed?.closed !== true || closed.primaryProcessClosed !== true || closed.exitObserved !== true || closed.closeObserved !== true ||
         closed.exitCode !== 0 || closed.forced !== false || closed.signal !== null) reject('NATIVE_CLOSE_UNVERIFIED');
     record({priorNative: {connection: priorConnection, closure: closed, intakeReceipt: state.lastNativeReceipt}, pendingEffect: null,
-      verification: {...state.verification, writePrepare: evidenceRef}});
+      replacementStage: 'intake-closed', verification: {...state.verification, writePrepare: evidenceRef}});
     live(); // Preserve the old closure; do not spawn its replacement after cancellation.
     receiver = null;
     // Closing the old peer can outlive a source revision or pause. Keep
@@ -381,12 +391,15 @@ function createExternalHandoff(options) {
     const limits = requirements.requirements;
     if (limits?.allowedSandboxModes != null && (!Array.isArray(limits.allowedSandboxModes) || !limits.allowedSandboxModes.includes('workspace-write')) ||
         limits?.allowedApprovalPolicies != null && (!Array.isArray(limits.allowedApprovalPolicies) || !limits.allowedApprovalPolicies.includes('never'))) reject('NATIVE_REQUIREMENTS_DENIED');
-    const resumed = await request('thread/resume', workspaceWriteResumeParams(state.target.threadId), true);
+    const resumed = await request('thread/resume', workspaceWriteResumeParams(state.target.threadId), true, {
+      receiptDetails: (reply, resumeRequest) => ({pendingEffect: null, writePolicy: {
+        sandbox: reply?.sandbox || null, cwd: reply?.cwd || null, approvalPolicy: reply?.approvalPolicy || null,
+        requirements: limits === null ? null : Object.fromEntries(['allowedSandboxModes', 'allowedApprovalPolicies',
+          'allowedPermissionProfiles', 'defaultPermissions', 'network'].filter(k => Object.hasOwn(limits, k)).map(k => [k, limits[k]])),
+        requirementsSha256: digest(requirements), resumeRequest}}),
+    });
     protectReceiver(null, 'thread/resume');
     const sandbox = resumed?.sandbox;
-    record({writePolicy: {sandbox: sandbox || null, cwd: resumed?.cwd || null, approvalPolicy: resumed?.approvalPolicy || null,
-      requirements: limits === null ? null : Object.fromEntries(['allowedSandboxModes', 'allowedApprovalPolicies', 'allowedPermissionProfiles', 'defaultPermissions', 'network'].filter(k => Object.hasOwn(limits, k)).map(k => [k, limits[k]])),
-      requirementsSha256: digest(requirements), resumeRequest: state.lastNativeReceipt.request.requestRef}});
     if (resumed?.thread?.id !== state.target.threadId || resumed.thread.ephemeral !== false ||
         !path.isAbsolute(resumed.cwd || '') || !samePath(resumed.cwd, plan.cwd) || resumed.model !== plan.model || resumed.approvalPolicy !== 'never' ||
         sandbox?.type !== 'workspaceWrite' || sandbox.networkAccess !== false ||

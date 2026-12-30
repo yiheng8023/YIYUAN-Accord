@@ -276,7 +276,10 @@ function handle(frame) {
       const answer = () => emit({jsonrpc:'2.0', id:frame.id,
         result:{thread:{id:'source-1', status:{type:'idle'}, ephemeral:false},
           model:frame.params.model}});
+      if (mode === 'opening-before') lateNotice('queued');
       if (mode === 'concurrent') setTimeout(answer, 20); else queueMicrotask(answer);
+      if (mode === 'opening-after') queueMicrotask(() => lateNotice('correction'));
+      if (mode === 'opening-peer') queueMicrotask(() => lateNotice('queued','other'));
     } else {
       const id = `target-${++targetCreated}`;
       completedInputs.set(id, []);
@@ -554,6 +557,7 @@ const recorder = {...storedRecorder, settleOwnerTransfer(...args) {
   return settled;
 }, readScope(...args) {
   const scope = storedRecorder.readScope(...args);
+  if (mode === 'opening-scope' && !sourceTurn) lateNotice('settings');
   if (ordinary==='recheck' && ordinaryCalled) lateNotice('queued',pendingOrdinary.threadId);
   if (settleCalls) changeHistory('readback');
   return scope;
@@ -1573,6 +1577,11 @@ class CodexSourceSessionTests(unittest.TestCase):
                  'earlier-reconcile', 'earlier-release', 'paged-earlier-reconcile', 'paged-earlier-release',
                  'tip-read-prepare', 'tip-read-quiesced', 'tip-read-target-created',
                  'paged-tip-read-prepare', 'paged-tip-read-quiesced', 'paged-tip-read-target-created',
+                 'paged-tip-summary-target-created', 'paged-tip-revision-target-created',
+                 'paged-tip-cursor-target-created', 'tip-incomplete-target-created',
+                 'empty-stable', 'empty-peer', 'empty-fork', 'empty-mixed', 'empty-new-reader',
+                 'empty-new-history', 'empty-pause-after-commit', 'empty-reverse', 'empty-unknown-intake',
+                 'empty-queued', 'empty-pause', 'empty-source', 'empty-drift', 'empty-backwards', 'empty-changed',
                  'paged-recovery', 'paged-failed', 'paged-changed',
                  'source-duplicated', 'unavailable-history',
                  'receiver-read-release-authorized', 'receiver-ack-release-authorized',
@@ -2422,6 +2431,19 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 assert_fields(self, result, {'scopeReadCode': 'SCOPE_NOT_FOUND', 'second': 'SESSION_FAILED'})
                 self.assertEqual(sum(frame.get("method") == "thread/start" for frame in result["sent"]), 1)
                 self.assertFalse(any(frame.get("method") == "turn/start" for frame in result["sent"]))
+
+    def test_new_source_keeps_scope_but_stops_for_a_change_before_first_input(self):
+        for mode in ('opening-before', 'opening-after', 'opening-scope'):
+            with self.subTest(mode=mode):
+                result = self.run_case(mode)
+                self.assertEqual([m.get('method') for m in result['sent']], ['thread/start'])
+                assert_fields(self, result, {
+                    'error.code': 'SOURCE_BASIS_CHANGED', 'second': 'SESSION_FAILED',
+                    'snapshot.sourceThreadId': 'source-1', 'snapshot.scope.writerThreadId': 'source-1',
+                    'snapshot.lastSafeReceipt.thread.id': 'source-1', 'snapshot.scope.activeTransferId': None,
+                })
+        peer = self.run_case('opening-peer')
+        self.assertEqual(peer['first']['status'], 'transferred')
 
     def test_concurrent_run_is_rejected_without_poisoning_the_active_turn(self):
         result = self.run_case("concurrent")

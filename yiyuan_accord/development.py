@@ -1039,7 +1039,7 @@ def _checked_reviews(admission, accepted, entries):
     return facts, parents
 
 
-def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False):
+def _check_case_bindings(contract, packages, admission, readback, pinned, *, published_3324=False, root=None):
     """Compare both pinned views with the original case, scope and entry owners."""
     policy = contract["acceptance"]["admission"]
     if published_3324 and (readback["subject"]["revision"] != _RELEASE_3324
@@ -1128,6 +1128,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
         if (not isinstance(original, dict)
                 or any(original.get(field) != accepted[key][field] for field in ("episodeId", "recordSha256"))):
             raise ValueError("observation differs from the retained case original")
+    replay_budget = {"calls": 0, "files": 0, "bytes": 0}
     finding_fields = {"derivedOutcomes", "unsupportedOutcomes", "contradictedOutcomes", "derivedSourcePins"}
     for case, item in facts.items():
         # Older graph-only records predate the cycle and context fields.
@@ -1139,7 +1140,14 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
                                                  readback.get("subject"), packages[cases[case]["host"]]):
                 raise ValueError("applicability differs from the current subject, entry or definition")
             selection = _entry_selection(policy, entries, surfaces.get("modeCatalog")) if case in parents else None
-            if not retained_origin_matches(contract, cases[case], item, parent=case in parents, selection=selection):
+            try:
+                matched = retained_origin_matches(
+                    contract, cases[case], item, parent=case in parents, selection=selection,
+                    root=None if published_3324 else root, budget=replay_budget)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ValueError("cannot verify the original Git history locally for " + case
+                                 + ". Retained fields alone cannot establish the complete change set.") from exc
+            if not matched:
                 raise ValueError("applicability differs from the original qualification, assigned roles or changes")
         section = item.get("contemporary", {})
         if not isinstance(section, dict):
@@ -1236,7 +1244,7 @@ def _check_case_bindings(contract, packages, admission, readback, pinned, *, pub
     return accepted, entries
 
 
-def _graph_run(run, pins, subject, contract, packages, *, published_3324=False):
+def _graph_run(run, pins, subject, contract, packages, *, published_3324=False, root=None):
     policy = contract["acceptance"]["admission"]
     if len(packages) > 1 and (not _strings(policy.get("requiredHosts"))
                               or set(policy["requiredHosts"]) != packages.keys()):
@@ -1286,7 +1294,7 @@ def _graph_run(run, pins, subject, contract, packages, *, published_3324=False):
     linked = pinned or any("obligationToCase" in view for view in (admission, readback))
     if linked:
         accepted, entries = _check_case_bindings(contract, packages, admission, readback, pinned,
-                                                 published_3324=published_3324)
+                                                 published_3324=published_3324, root=root)
     for section in ("currentApplicability", "currentParentApplicability", "obligationEvidence"):
         for key, item in admission.get(section, {}).items():
             current = item["current"]
@@ -1751,7 +1759,8 @@ def query_release_graph(root, revision="HEAD", *, run=None, report_sha256=None,
         admission = readback = None
         if run is not None:
             run = Path(run).absolute()
-            admission, readback = _graph_run(run, pins, subject, contract, packages, published_3324=published_3324)
+            admission, readback = _graph_run(run, pins, subject, contract, packages, published_3324=published_3324,
+                                             root=root)
             for name, digest in pins.items():
                 sources[name] = {"locator": str(run / f"{name}.json"), "sha256": digest}
         nodes, edges = _release_relations(contract, admission, readback, published_3324=published_3324)

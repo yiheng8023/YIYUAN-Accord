@@ -313,11 +313,18 @@ supplement must match the recorded target and connection, and the peer must
 have closed naturally. This source-retained branch requires a verified effect
 inventory, with no pending request or business continuation. Settle to
 `source-current` after verifying those facts.
-After a stopped workspace-write policy transition, retain the original intake
-receipt on its old connection and verify both peers' natural closure. A known
-resume receipt must bind the replacement connection and original persistent target;
-an unknown resume dispatch remains held. Policy rejection or a stopped commit
-review grants no business write, and recovery still needs the effect review below.
+
+<a id="stopped-policy-review"></a>
+
+If the source stopped while switching to workspace writes, check the
+original intake receipt and its peer's natural closure. Only the recorded
+`intake-closed` stage with that same connection, closure and intake receipt
+can establish a stop before replacement. Once a replacement connects,
+verify its distinct identity and natural closure too. A confirmed resume
+must bind that peer to the original persistent target. An unresolved start
+or resume stays on hold. A policy receipt grants no business write.
+Recovery still requires the effect review below.
+
 `inspect` may expose `targetReconciliationBasis` with the
 exact record revision and record/lease hashes. Supply those fields, `operationId`,
 current `epoch`/`expectedRevision`, a future `deadlineMs` of at most five minutes,
@@ -426,7 +433,10 @@ that every other native continuity route is unsuitable.
 
 `runtime/codex-session.cjs` exports `createCodexSourceSession(options)`. This is
 the caller for a newly created source on an already initialized, authorized
-connection; it is not an attachment to an existing GUI task. Supply `connection`,
+connection. The owned connection checks for changes from the start request
+through the first writer check. If the queue changes, retain the new source
+identity and scope for review without sending the first input. This entry
+cannot attach to an existing GUI task. Supply `connection`,
 `recorder`, `scopeRef`, explicit native `threadStart` settings, `planResolver`,
 `verify`, `current` and `ownerRequest`. Use receiver-free or pre-bound callbacks.
 It preserves the owner's canonical unnamespaced function tools and appends
@@ -635,9 +645,10 @@ connection delivers solicited history to its caller without replaying it
 as live activity or displacing the events needed for review. The same
 deadline and frame limits apply.
 
-Match the receiver's native completion events and the items actually
-shown by a terminal summary against the first complete history. A summary
-can omit earlier items. Pin the full history, including answers and effects,
+For both managed and external receivers, compare the completion events
+and terminal notification with the first full history. Match every item
+in a full notification and the listed items in order in a summary.
+Pin the full history, including answers and effects,
 then compare the reviewed prefix before any extension. Recheck both sides
 before the first unsubscribe after reconciliation. Preserve the actual
 writer and unknown effects on disagreement. Custom connections must supply
@@ -1158,10 +1169,16 @@ held. A null pending field, an idle thread or an RPC error alone proves no
 absence of effects. A budget expiry that left no durable failure record is also
 outside this entry; retain its original materials for owner reconciliation.
 
-Plain-text intake readback accepts the exact original `type`/`text` content,
-with `text_elements` either absent or an empty array. Text bytes remain exact;
-nonempty annotations, unknown fields and additional content or messages stay
-held. This wire-shape compatibility does not replace the other recovery checks.
+If a new target was denied before its first turn, only its original live
+connection can attest the host's specific before-first-message response.
+Verify the same empty opening twice per read, before and after review.
+A different reader must supply actual history. A last-page failure before
+any creation request leaves no target to read. Check the original attempt
+and source before settling it.
+
+For plain-text intake, require exact `type` and `text`. An empty
+`text_elements` or `textElements` array may be absent. Hold nonempty
+annotations, unknown fields and additional content or messages.
 
 Failed-transfer intake and continuation reconciliation hold an explicitly
 non-full `itemsView` on an input-bearing turn. Omitted legacy metadata remains

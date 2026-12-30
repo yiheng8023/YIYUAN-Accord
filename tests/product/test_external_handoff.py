@@ -28,7 +28,18 @@ except ImportError:
                                       assert_fields, rollout_record, utc_stamp, write_fixture_json)
 
 
-SCENARIO = r'''
+RECOVERY_READ = r'''
+function recovery(path,transfer,scope){
+ const reopened=openCarrierRecorder({path});
+ try{
+  const {state,revision,lease,settled}=reopened.inspectExternalStoppedTarget(transfer,scope);
+  return {revision,writer:lease.writerThreadId,turns:state.turnStarts,settled};
+ }catch(error){if(!error.code)throw error;return {failure:error.code};}
+ finally{reopened.close();}
+}
+'''
+
+SCENARIO = RECOVERY_READ + r'''
 const {createExternalHandoff}=require(process.argv[1]);
 const {openCarrierRecorder}=require(process.argv[2]);
 const {createHash}=require('node:crypto');
@@ -73,6 +84,10 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
    cwd:mode==='different-checkout'?path.join(cwd,'other-checkout'):cwd,
    approvalPolicy:'never',sandbox:{type:'readOnly'}};
   if(method==='configRequirements/read')return {requirements:null};
+  if(method==='thread/resume'){
+   correction('resume');
+   if(mode==='transition-resume-lost')throw Object.assign(Error('lost'),{code:'ACK_LOST'});
+  }
   if(method==='thread/resume')return {thread:{id:'fresh-target',ephemeral:false},cwd,model:'fixture',
    approvalPolicy:'never',sandbox:{type:'workspaceWrite',writableRoots:[],networkAccess:false,
     excludeSlashTmp:true,excludeTmpdirEnvVar:true}};
@@ -109,7 +124,8 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
     if(closeCount===1)correction('closing');
    if(mode==='cancel-write-transition'&&closeCount===1){
     queueMicrotask(()=>{cancellation=operation.cancel('cancel during old peer closure');});await new Promise(setImmediate);}
-   closed=true;return {closed:true,primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,signal:null,forced:false};}
+   closed=true;return {closed:true,pid:1200+closeCount,recoveryRequired:false,terminationAttempt:null,
+   primaryProcessClosed:true,exitObserved:true,closeObserved:true,exitCode:0,signal:null,forced:false};}
 };
 (async()=>{let error=null;
  try{
@@ -185,13 +201,15 @@ const native={connectionId:'fixture-connection',hostVersion:'fixture-no-model',
  if(settlements||operation?.inspect().release){const readback=recorder.read('transfer-1','review-scope');
    scope={settled:readback.settled,revision:readback.revision,writerThreadId:readback.lease.writerThreadId,
      activeTransferId:readback.lease.transferId};}
-   console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
-      state:operation?.inspect()??null,settlements,scope}));
  recorder.close();
+ const stopped=mode.startsWith('transition-')||mode==='cancel-write-transition'
+    ? recovery(process.argv[3],'transfer-1','review-scope') : null;
+ console.log(JSON.stringify({error,retry,calls,checks,closed,factoryStarted,factoryCount,closeCount,beforeFactoryReturn,
+      state:operation?.inspect()??null,settlements,scope,stopped}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
 
-WIRE_SCENARIO = r'''
+WIRE_SCENARIO = RECOVERY_READ + r'''
 const {createExternalHandoff,createOwnedNativeRunner}=require(process.argv[1]);
 const {openCarrierRecorder}=require(process.argv[2]);
 const source={kind:'codex-mcp-request-metadata',threadId:'source',sessionTreeId:'source',turnId:'source-turn',callId:'source-call'};
@@ -214,7 +232,10 @@ const op=createExternalHandoff({source,authoritySourceRef:'wire-reviewed-user-in
  intake:'read the packet',continuation:'first useful chunk',postRelease:'remaining review',deadlineMs:Date.now()+25000});
  await op.commit({evidenceRef:'reviewed-intake'});await op.release({evidenceRef:'reviewed-first'});
  }catch(e){error={code:e.code,message:e.message};}
- console.log(JSON.stringify({error,state:op.inspect(),rawClosed}));recorder.close();
+ recorder.close();
+ const stopped=process.argv[6]?.startsWith('replacement-')&&error
+   ? recovery(process.argv[3],'wire-transfer','wire-scope') : null;
+ console.log(JSON.stringify({error,state:op.inspect(),rawClosed,stopped}));
 })().catch(e=>{console.error(e);process.exitCode=1});
 '''
 
@@ -421,7 +442,7 @@ class ExternalHandoffTests(unittest.TestCase):
                 self.assertEqual((result["closed"], result["closeCount"]), (True, 1))
 
     def test_source_correction_while_switching_processes_never_dispatches_work(self):
-        for window, starts in (('closing', 1), ('opening', 2)):
+        for window, starts in (('closing', 1), ('opening', 2), ('resume', 2)):
             for change in ('pause', 'revision', 'protected'):
                 with self.subTest(window=window, change=change):
                     result = self.run_scenario(f'transition-{window}-{change}')
@@ -431,9 +452,22 @@ class ExternalHandoffTests(unittest.TestCase):
                         'state.sourceRecovery': 'retained', 'closed': True})
                     methods = [row['method'] for row in result['calls']]
                     self.assertEqual(methods.count('turn/start'), 1)
-                    self.assertNotIn('thread/resume', methods)
+                    self.assertEqual(methods.count('thread/resume'), int(window == 'resume'))
                     self.assertEqual(result['factoryCount'], starts)
                     self.assertEqual(result['closeCount'], starts)
+                    self.assertEqual(result['stopped'], {'writer': 'external-root', 'turns': 1,
+                        'revision': result['state']['revision'], 'settled': False})
+                    if window == 'resume':
+                        self.assertEqual(result['state']['writePolicy']['resumeRequest'],
+                                         result['state']['lastNativeReceipt']['request']['requestRef'])
+
+    def test_unknown_resume_outcome_stays_pending_without_dispatch_or_retry(self):
+        result = self.run_scenario('transition-resume-lost')
+        assert_fields(self, result, {'error.code': 'ACK_LOST', 'state.writer': 'source',
+                      'state.pendingEffect.method': 'thread/resume',
+                      'stopped.failure': 'EXTERNAL_TARGET_NOT_SETTLEABLE'})
+        self.assertEqual(sum(row['method'] == 'turn/start' for row in result['calls']), 1)
+        self.assertNotIn('writePolicy', result['state'])
 
     def test_cancel_during_old_peer_close_does_not_start_replacement(self):
         result = self.run_scenario('cancel-write-transition')
@@ -444,6 +478,8 @@ class ExternalHandoffTests(unittest.TestCase):
         self.assertTrue(state['nativeClosed']['closed'])
         self.assertEqual(state['priorNative']['closure'], state['nativeClosed'])
         self.assertIsNone(state['lateNativeClosed'])
+        self.assertEqual(result['stopped'], {'writer': 'external-root', 'turns': 1,
+                                              'revision': state['revision'], 'settled': False})
 
     def test_owned_start_preabort_and_racing_failure_keep_separate_evidence(self):
         script = r'''
@@ -545,25 +581,85 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
         self.assertFalse(result['state']['nativeStartPending'])
         self.assertEqual(result['calls'], [])
 
+    def check_receiver(self, view, change, n, *, replace=False, accepted=False):
+        prefix = "received" if view == "history" else f"terminal-{view}"
+        mode = ("replacement-" if replace else "") + f"{prefix}-{change}-{n}"
+        with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            log = work / "wire.jsonl"
+            completed = owned_run(
+                ["node", "-e", WIRE_SCENARIO, str(MODULE), str(RECORDER),
+                 str(work / "recorder.sqlite"), str(HOST), str(log), mode],
+                cwd=work, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            result = json.loads(completed.stdout)
+            methods = [json.loads(line)["method"] for line in log.read_text(encoding="utf-8").splitlines()]
+            self.assertTrue(result["rawClosed"]["closed"])
+            self.assertEqual("thread/turns/list" in methods, view == "summary")
+            turns = 3 if accepted else n
+            output = work / "review.json"
+            self.assertEqual(output.exists(), replace and turns > 1)
+            if output.exists():
+                self.assertEqual(json.loads(output.read_bytes()), {"fixture": True, "turn": turns})
+            self.assertEqual(methods.count("thread/resume"), int(replace and turns > 1))
+            self.assertEqual(methods.count("turn/start"), turns)
+            self.assertEqual(result["state"]["writer"], "source" if turns == 1 else "target")
+            self.assertEqual("release" in result["state"], turns == 3)
+            if accepted:
+                self.assertIsNone(result["error"])
+                self.assertEqual(result["state"]["phase"], "completed")
+            else:
+                self.assertIsNotNone(result["error"])
+                self.assertEqual(result["error"]["code"], "TARGET_BASIS_CHANGED")
+                self.assertEqual(result["state"]["phase"], "held")
+
     def test_reviewed_receiver_output_and_effects_must_match_the_completed_items(self):
         for n in range(1, 4):
             for change in ("reply", "id", "effect"):
-                with self.subTest(n=n, change=change), tempfile.TemporaryDirectory() as directory:
-                    work = Path(directory)
-                    log = work / "wire.jsonl"
-                    completed = owned_run(
-                        ["node", "-e", WIRE_SCENARIO, str(MODULE), str(RECORDER),
-                         str(work / "recorder.sqlite"), str(HOST), str(log), f"received-{change}-{n}"],
-                        cwd=work, text=True, encoding="utf-8", timeout=30,
-                    )
-                    self.assertEqual(completed.returncode, 0, completed.stderr)
-                    result = json.loads(completed.stdout)
-                    methods = [json.loads(line)["method"] for line in log.read_text().splitlines()]
-                    self.assertEqual(result["state"]["phase"], "held")
-                    self.assertEqual(result["error"]["code"], "TARGET_BASIS_CHANGED")
-                    self.assertEqual(methods.count("turn/start"), n)
-                    self.assertEqual(result["state"]["writer"], "source" if n == 1 else "target")
-                    self.assertTrue(result["rawClosed"]["closed"])
+                self.check_receiver("history", change, n)
+
+    def test_conflicting_terminal_cannot_transfer_write_or_settle(self):
+        for view in ("summary", "full"):
+            self.check_receiver(view, "same", 1, replace=True, accepted=True)
+            self.check_receiver(view, "order", 1)
+            for n in range(1, 4):
+                for change in ("reply", "id", "effect"):
+                    self.check_receiver(view, change, n, replace=True)
+        self.check_receiver("summary", "reply", 1)
+        for change in ("omission", "extra", "mixed"):
+            self.check_receiver("full", change, 1)
+
+    def test_empty_text_elements_in_event_history_or_terminal_are_equivalent(self):
+        for change in ("camel", "history", "empty"):
+            self.check_receiver("full", change, 1, replace=True, accepted=True)
+        self.check_receiver("summary", "camel", 2, accepted=True)
+
+    def test_receiver_only_normalizes_empty_annotations_on_user_text(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {nativeInput, receiverItemDigest} = require(process.argv[1]);
+const message = fields => ({type:'userMessage', id:'input', content:[{type:'text', text:'one', ...fields}]});
+const input = item => nativeInput({items:[item]});
+const digest = fields => receiverItemDigest(message(fields));
+for (const fields of [{text_elements:[]}, {textElements:[]}, {text_elements:[], textElements:[]}]) {
+  assert.equal(input(message(fields)), 'one');
+  assert.equal(digest(fields), digest({}));
+}
+for (const fields of [{text_elements:[{}]}, {textElements:[{}]}, {textElements:null}, {textElements:{}},
+    {textElements:[], text_elements:[{}]}, {extra:[], textElements:[]}]) {
+  assert.equal(input(message(fields)), null);
+  assert.notEqual(digest(fields), digest({}));
+}
+assert.notEqual(digest({type:'skill', textElements:[]}), digest({type:'skill'}));
+const reply = fields => receiverItemDigest({...message(fields), type:'agentMessage'});
+assert.notEqual(reply({textElements:[]}), reply({}));
+assert.equal(input({...message({}), content:[...message({}).content, ...message({}).content]}), null);
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            result = owned_run(["node", "-e", script, str(MODULE.with_name("carrier-handoff.cjs"))],
+                               cwd=directory, text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_replacement_connection_keeps_changes_from_open_through_resume(self):
         for point in ("initialize", "requirements", "resume"):
@@ -586,6 +682,8 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                         self.assertEqual(methods.count("thread/resume"), int(point == "resume"))
                         self.assertEqual(methods.count("turn/start"), 1)
                         self.assertFalse((work / "review.json").exists())
+                        self.assertEqual(result["stopped"], {"writer": "source", "turns": 1,
+                            "revision": result["state"]["revision"], "settled": False})
                     else:
                         self.assertIsNone(result["error"], result["error"])
                         self.assertEqual(result["state"]["phase"], "completed")

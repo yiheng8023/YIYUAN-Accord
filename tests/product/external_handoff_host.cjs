@@ -2,13 +2,16 @@
 // Fixed local protocol fixture. No model, network, credentials or user settings.
 const readline = require('node:readline');
 const fs = require('node:fs');
-const logPath = process.argv[2], paged = process.argv[3] === 'policy-readonly-paged';
+const logPath = process.argv[2], largePages = process.argv[3] === 'policy-readonly-paged';
+const notice = /^(?<replacement>replacement-)?terminal-(?<view>summary|full)-(?<change>[a-z]+)-(?<turn>[123])$/
+  .exec(process.argv[3])?.groups;
+const paged = largePages || notice?.view === 'summary';
 // The concurrent-scope fixture has a separate host per independent task.
 // A recovery reader in the other fixtures reopens its original target.
 const separate = process.argv[3] === 'independent-writers';
 const targetId = separate ? 'wire-target-' + process.pid : 'wire-target';
 const replacement = /^replacement-(initialize|requirements|resume)-(target|other)$/.exec(process.argv[3]);
-const mode = separate || replacement ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
+const mode = separate || replacement || notice?.replacement ? 'workspace-write' : paged ? 'policy-readonly' : process.argv[3];
 if (['owned-tree', 'exited-parent'].includes(mode)) {
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'],
     {stdio: mode === 'exited-parent' ? ['ignore', process.stdout, process.stderr] : 'ignore', windowsHide: true, detached: true});
@@ -79,12 +82,14 @@ rl.on('line', async line => {
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
       lateWrite = {id: turnId, turn}; return; // ACK received, real file effect deliberately still pending.
     }
+    const change = notice?.turn === String(turn) ? notice.change : null;
+    const annotations = change === 'camel' ? {textElements: []} : {text_elements: []};
     send({method: 'item/completed', params: {threadId: targetId, turnId,
       item: {id: 'user-item-' + turn, type: 'userMessage', content: request.params.input.map(item =>
-        item.type === 'text' ? {...item, text_elements: []} : item)}}});
-    // Each synthetic page is over half the frame budget. Publish its padding
+        item.type === 'text' ? {...item, ...annotations} : item)}}});
+    // Each large page is over half the frame budget. Publish its padding
     // once as a completed item so it cannot masquerade as an unseen reply.
-    const padding = paged && {type:'reasoning',id:'padding-'+turn,summary:['x'.repeat(540000)],content:[]};
+    const padding = largePages && {type:'reasoning',id:'padding-'+turn,summary:['x'.repeat(540000)],content:[]};
     if (padding) send({method:'item/completed', params:{threadId:targetId, turnId, item:padding}});
     const bytes = Buffer.from(JSON.stringify({method: 'item/completed', params: {
       threadId: targetId, turnId, item: {id: 'item-' + turn, type: 'agentMessage', text: '固定协议测试：未调用模型。'}}}) + '\n');
@@ -97,10 +102,26 @@ rl.on('line', async line => {
       const items = [{type: 'userMessage', id: 'user-item-' + turn, content: request.params.input},
         ...(padding ? [padding] : []),
       {type:'agentMessage', id:'item-' + turn, text:'固定协议测试：未调用模型。'}];
-    if (mode === 'received-reply-' + turn) items[1].text = 'Hold the handoff until the original is available.';
-    if (mode === 'received-id-' + turn) items[1].id = 'another-reply';
-    if (mode === 'received-effect-' + turn) items.push({type:'fileChange', id:'extra-effect', status:'completed'});
+      if (mode === 'received-reply-' + turn) items[1].text = 'Hold the handoff until the original is available.';
+      if (mode === 'received-id-' + turn) items[1].id = 'another-reply';
+      if (mode === 'received-effect-' + turn) items.push({type:'fileChange', id:'extra-effect', status:'completed'});
+      if (change === 'history') items[0].content[0].textElements = [];
       fs.writeFileSync(historyPath, JSON.stringify([...history(), {...completed, items}]));
+      // Vary the terminal independently of the item stream and saved history.
+      if (notice) {
+        const full = notice.view === 'full';
+        const shown = structuredClone(full || change === 'order' ? items : items.slice(-1));
+        if (full) completed.itemsView = 'full';
+        if (change === 'reply') shown.at(-1).text = 'Stop pending confirmation.';
+        if (change === 'id') shown.at(-1).id = 'different-item';
+        if (change === 'effect') shown.push({type:'fileChange', id:'extra-effect', status:'completed'});
+        if (change === 'order') shown.reverse();
+        if (change === 'omission') shown.shift();
+        if (change === 'extra') shown[0].content[0].extra = [];
+        if (change === 'mixed') Object.assign(shown[0].content[0], {text_elements: [], textElements: [{}]});
+        if (change === 'empty') shown[0].content[0].textElements = [];
+        completed.items = shown;
+      }
       if (turn === 1 && mode === 'receive-queue')
         send({method: 'thread/queue/changed', params: {threadId:targetId}});
       if (turn === 2 && ['receive-goal', 'receive-peer'].includes(mode))

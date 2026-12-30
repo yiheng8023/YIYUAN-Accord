@@ -269,6 +269,76 @@ _EXECUTION_SETTINGS = frozenset({
 })
 
 
+def _transfer_binding(node, participants, host):
+    """Keep explicit handoff and endpoint identifiers on the selected path."""
+    def bind(owner, key, value):
+        return value is None or _execution_id(value) and owner.setdefault(key, value) == value
+
+    transfer = node.get("transfer")
+    record = transfer if isinstance(transfer, dict) else {}
+    token = transfer.get("id") if isinstance(transfer, dict) else transfer
+    if not bind(participants, "transferId", token):
+        return False
+    for binding in (node, record):
+        if not binding:
+            continue
+        if not all(bind(participants, key, binding.get(key)) for key in ("transferId", "dispatchId")):
+            return False
+        # Codex adoption and restoration report the *new* controller's
+        # sourceThreadId. The completed transfer still names the old writer.
+        adopted = (host == "codex" and binding.get("transferId")
+                   and binding.get("status") in ("adopted", "restored"))
+        aliases = [("sourceThreadId", "executor" if adopted else "source"),
+                   ("receiverThreadId", "executor"), ("targetThreadId", "executor")]
+        if host == "antigravity":
+            aliases.extend((("sourceId", "source"), ("receiverId", "executor")))
+        for field, name in aliases:
+            if field in binding and not bind(participants.setdefault(name, {}), "threadId", binding[field]):
+                return False
+        if host == "codex" and (binding.get("transferId") or token):
+            for field, name in (("source", "source"), ("target", "executor")):
+                endpoint = binding.get(field)
+                if isinstance(endpoint, dict) and not bind(
+                        participants.setdefault(name, {}), "threadId", endpoint.get("threadId")):
+                    return False
+    return True
+
+
+def _independent_transfer(participants, receipts=None):
+    """Compare only known identities. A shared entry or PID does not identify a writer."""
+    roles = {name: {k: value for k, value in participants.get(name, {}).items() if k in ("actor", "threadId")}
+             for name in ("source", "executor")}
+    if not all(_execution_id(value) for role in roles.values() for value in role.values()):
+        return False
+    transfer, dispatch = participants.get("transferId"), participants.get("dispatchId")
+    if receipts is not None and (transfer or dispatch):
+        receipts.append((transfer, dispatch, roles))
+    return all(roles["executor"].get(k) != value for k, value in roles["source"].items())
+
+
+def _conflicting_transfers(receipts):
+    """Reconcile partial observations, even if a later receipt supplies the link."""
+    links, groups, affected = {}, {}, set()
+    for _, transfer, dispatch, _ in receipts:
+        if transfer and dispatch:
+            links.setdefault(dispatch, set()).add(transfer)
+    for key, transfer, dispatch, roles in receipts:
+        if not transfer and dispatch in links:
+            # A reused dispatch cannot merge two explicitly different transfers.
+            if len(links[dispatch]) != 1:
+                affected.add(key)
+                continue
+            transfer, = links[dispatch]
+        group = ("transfer", transfer) if transfer else ("dispatch", dispatch)
+        groups.setdefault(group, []).append((key, roles))
+    for linked in groups.values():
+        participants = {"source": {}, "executor": {}}
+        if (not all(_merge_executor_fields(participants, pair) for _, pair in linked)
+                or not _independent_transfer(participants)):
+            affected.update(key for key, _ in linked)
+    return affected
+
+
 def _source_roles_match(value, case, identity, choices, participants, *, independent):
     """Check explicit roles on the selected path, not peer observations."""
     declared = case["conditions"]
@@ -291,7 +361,7 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
     executor, observer = participants["executor"], participants["carrier"]
     if not worker and not subject and subjects == [entry]:
         # Only a single execution shares its settings with the observing entry.
-        executor = observer
+        participants["executor"] = executor = observer
         actor_fields |= fields
 
     def settings_match(actual):
@@ -304,6 +374,9 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         if (not isinstance(actor, dict) or not _narrow_executors(sites, actor, "entry")
                 or "actor" in actor and not _execution_id(actor["actor"])):
             return False
+        if independent and (bound is executor or bound is participants.get("source")):
+            if not all(_transfer_binding(item, participants, case["host"]) for item in (actor, actor.get("profile", {}))):
+                return False
         direct = {key: actor[key] for key in actor.keys() & keys}
         return (_merge_executor_fields(bound, direct)
                 and _merge_executor_fields(bound, actor.get("profile", {})))
@@ -338,7 +411,9 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         for binding, role, name in (("liveDevelopmentBinding", "actor", live_role),
                                     ("currentDecisionBinding", "observerCarrier", "observer")):
             actual = node.get(binding, {})
-            if not matches(actual, entry) or role in actual and not role_matches(name, actual[role]):
+            if (not matches(actual, entry) or role in actual and not role_matches(name, actual[role])
+                    or independent and binding == "liveDevelopmentBinding"
+                    and not _transfer_binding(actual, participants, case["host"])):
                 return False
         actual = node.get("execution", {})
         if (not matches(actual, entry) or actual.get("observerEntry", entry) != entry
@@ -350,6 +425,8 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
         # A retained site, a confirmed selection and a full receipt can
         # coexist. Every declaration must identify the same executor.
         for binding in (node, actual):
+            if independent and not _transfer_binding(binding, participants, case["host"]):
+                return False
             if "worker" in binding and (not subject or not executor_matches(binding["worker"])):
                 return False
             for key in ("executor", "confirmedExecutor"):
@@ -364,14 +441,6 @@ def _source_roles_match(value, case, identity, choices, participants, *, indepen
                 if (not isinstance(roles, dict) or "executor" not in roles
                         or not all(role_matches(name, actor) for name, actor in roles.items())):
                     return False
-    if independent:
-        # A shared entry or process says nothing about who took over. Check
-        # only explicit identities retained on this observation's own path.
-        source = participants.get("source", {})
-        for key in identifiers:
-            if (any(key in role and not _execution_id(role[key]) for role in (source, executor))
-                    or key in source and source[key] == executor.get(key)):
-                return False
     return True
 
 
@@ -405,7 +474,7 @@ def _outcome_value(expected, pointer, *, owner=None):
             return _MISSING_OUTCOME
 
 
-def _source_outcome(facts, pointer, original, case):
+def _source_outcome(facts, pointer, original, case, *, receipts=None):
     """Read the exact consequence in flat facts, a retained facet, or a full record."""
     facet_name = _outcome_pointer(pointer)[0]
     episode = original["episodeId"]
@@ -459,6 +528,8 @@ def _source_outcome(facts, pointer, original, case):
                 return wrapped
             if wrapped is not _MISSING_OUTCOME:
                 observations.append(facet.get("episodeId") == episode and wrapped is True)
+    if independent and not _independent_transfer(participants, receipts):
+        return _FOREIGN_SOURCE
     return all(observations) if observations else _MISSING_OUTCOME
 
 
@@ -1975,7 +2046,66 @@ def _applicability_route(contract, case, parent, contemporary):
             and case["claims"] == [claim])
 
 
-def retained_origin_matches(contract, case, item, *, parent=False, selection=None):
+def _retained_change_set_matches(item):
+    """Check facts retained on both sides, even when no checkout is supplied."""
+    old, new = item["original"], item["current"]
+    section, versions = item["contemporary"], item["definitionComparison"]
+    rows = {row["pointer"]: row for row in section["normativeDifferences"]}
+    # The original traversal stops at a deletion, addition or retyped value.
+    # A second row below that node cannot be part of the same comparison.
+    for pointer in rows:
+        parent = pointer.rpartition("/")[0]
+        while parent:
+            if parent in rows:
+                return False
+            parent = parent.rpartition("/")[0]
+    same_tree = old["subject"]["tree"] == new["subject"]["tree"]
+    if same_tree != (section["sourceDelta"]["sha256"] == _hash([])):
+        return False
+    if not rows and old["definitionSha256"] != new["definitionSha256"]:
+        return False
+    # Projections form one ordered array, not one change per host. A change
+    # to another host need not change this case's own package.
+    if old["packageSha256"] != new["packageSha256"] and "/delivery/hostProjections" not in rows:
+        return False
+    version = rows.get("/delivery/version")
+    previous, current = versions["originalVersion"], versions["currentVersion"]
+    if previous == current:
+        return version is None
+    return (version is not None and version["oldSha256"] == _hash(previous)
+            and version["newSha256"] == _hash(current))
+
+
+def _replay_contemporary_changes(root, contract, case, item, budget, require, *, parent, selection):
+    """Compute the same Git differences as admission, once per pair in this graph."""
+    origin, current = item["original"], item["current"]
+    revision = origin["subject"]["revision"]
+    target = current["subject"]["revision"]
+    history = budget.setdefault("origins", {})
+    if revision not in history:
+        _git(root, "merge-base", "--is-ancestor", revision, target)
+        tree = _git(root, "rev-parse", "--verify", revision + "^{tree}").decode("ascii").strip()
+        prior = _strict_json_object(_git(root, "show", f"{revision}:product/development.json").decode("utf-8"))
+        require(prior["schema"] == contract["schema"] and prior["productId"] == contract["productId"])
+        changes = {row["pointer"]: row for row in _normative_differences(prior, contract)}
+        delta = _impact_differences(root, revision, target, (), (), budget, complete=True)
+        history[revision] = tree, prior, changes, delta
+    tree, prior, changes, delta = history[revision]
+    require(tree == origin["subject"]["tree"]
+            and prior["delivery"]["version"] == item["definitionComparison"]["originalVersion"])
+    cases = [c for c in prior["acceptance"]["admission"]["cases"] if c["id"] == case["id"]]
+    require(len(cases) == 1)
+    original = cases[0]
+    require(_json(original) == _json(case) or
+            (parent and _deferred_work_local_condition(original, case, selection) is not None))
+    require(origin["definitionSha256"] == _definition(prior, original))
+    hashes = [p["packageSha256"] for p in prior["delivery"]["hostProjections"] if p["id"] == original["host"]]
+    require(hashes == [origin["packageSha256"]])
+    return changes, delta
+
+
+def retained_origin_matches(contract, case, item, *, parent=False, selection=None,
+                            root=None, budget=None):
     """Even an empty derivation retains an original verdict and role bindings."""
     original = item.get("original")
     if not _original_qualification_matches(case, original):
@@ -2014,11 +2144,12 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
                 and comparison["currentVersion"] == contract["delivery"]["version"])
         current = item["current"]
         same_revision = original["subject"]["revision"] == current["subject"]["revision"]
-        if same_revision:
-            # A release graph can lack the original checkout. Even then
-            # one revision cannot have two trees or host projections.
-            require(all(original[key] == current[key] for key in
-                        ("subject", "definitionSha256", "packageSha256"))
+        same_tree = original["subject"]["tree"] == current["subject"]["tree"]
+        require(not same_revision or same_tree)
+        if same_tree:
+            # A new commit with exactly the same files also keeps the same
+            # projections and original definition.
+            require(all(original[k] == current[k] for k in ("definitionSha256", "packageSha256"))
                     and comparison["originalVersion"] == comparison["currentVersion"])
         contemporary = comparison["kind"] == "contemporary-original-contribution"
         require(contemporary == ("contemporary" in item)
@@ -2043,8 +2174,14 @@ def retained_origin_matches(contract, case, item, *, parent=False, selection=Non
         if contemporary:
             section = item["contemporary"]
             leaves = _condition_leaves(case["expected"])
-            _contemporary_changes(section, contract, leaves, retained, require,
-                                  expected={} if same_revision else None, delta=[] if same_revision else None)
+            expected, delta = ({}, []) if same_tree else (None, None)
+            if root is not None and not same_revision:
+                if budget is None:
+                    budget = {"calls": 0, "files": 0, "bytes": 0}
+                expected, delta = _replay_contemporary_changes(
+                    root, contract, case, item, budget, require, parent=parent, selection=selection)
+            _contemporary_changes(section, contract, leaves, retained, require, expected=expected, delta=delta)
+            require(_retained_change_set_matches(item))
             require(_complete_contributions(section["contributions"], leaves, retained, require))
         if parent:
             _parent_bindings(item, None, case, retained, require, deferred_condition=deferred)
@@ -2084,7 +2221,7 @@ def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=
         if not condition:
             raise _CaseRejection("current-applicability-unsupported")
 
-    pins, events = {}, {}
+    pins, events, transfers = {}, {}, []
 
     def refs(values, kind):
         if not isinstance(values, list) or not values or not all(map(_text, values)):
@@ -2136,6 +2273,7 @@ def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=
         seen = set()
         previous = -1
         observed = _MISSING_OUTCOME
+        receipts = []
         for node in chain:
             require(isinstance(node, dict) and set(node) == {
                 "source", "episodeId", "sequence", "facts"})
@@ -2149,10 +2287,11 @@ def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=
             require(event not in seen)
             seen.add(event)
             previous = node["sequence"]
-            value = _source_outcome(node["facts"], obligation["pointer"], original, case)
+            value = _source_outcome(node["facts"], obligation["pointer"], original, case, receipts=receipts)
             # A later local result cannot bind a foreign source to this business.
             if observed is not _FOREIGN_SOURCE and value is not _MISSING_OUTCOME:
                 observed = value
+        transfers.extend((key, *receipt) for receipt in receipts)
         # A reviewed derivation may interpret historical facts in their native
         # form. Bind that interpretation to this obligation and the exact
         # ordered facts. A general configuration or static check cannot
@@ -2179,6 +2318,11 @@ def derived_findings(case, obligations, original, rows, sources, *, legacy_pins=
             unsupported_outcomes.add(key)
             if current_value is False or disposition == "contradicted":
                 contradicted_outcomes.add(key)
+    # Each call covers one original case and episode. Cross-check the two
+    # independent-successor outcomes only where the transfer itself is explicit.
+    conflicts = _conflicting_transfers(transfers)
+    derived_outcomes.difference_update(conflicts)
+    unsupported_outcomes.update(conflicts)
     return {"derivedOutcomes": sorted(derived_outcomes),
             **({"derivedSourcePins": pins} if pins else {}),
             **({"unsupportedOutcomes": sorted(unsupported_outcomes)} if unsupported_outcomes else {}),

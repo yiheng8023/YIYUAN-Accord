@@ -692,10 +692,14 @@ or queued message accepts pending edits in background files but leaves the activ
 inline diff open. The next message clears queued comments even with automatic
 acceptance off. See the [extension guide](https://antigravity.google/docs/ide/extensions/vscode/).
 
-In a new session, identify the active copy and check for version `{version}` in its root
-`plugin.json`. A menu entry or a successful task alone cannot identify the copy.
-Try “Review this draft and flag any numbers that do not match the source. Leave the files
-unchanged.” Check the result against your source in each app, terminal or editor you use.
+In each app, terminal or editor, start a new session. Follow the path of an active rule or Skill
+to the plugin folder. Check for version `{version}` in its `plugin.json`. Do not open the
+host’s personal settings. A menu entry or a successful task alone cannot identify the copy.
+If you cannot confirm the active copy and version, skip the exercise and continue unrelated work.
+
+Once you confirm the version, give the agent a non-sensitive practice draft and its source.
+Try “List any numbers that differ from the source. Leave the files unchanged.”
+Compare the answer with the source and check that the original files are unchanged.
 
 {ACP_GUIDE}
 

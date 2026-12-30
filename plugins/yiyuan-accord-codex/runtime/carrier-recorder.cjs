@@ -820,9 +820,19 @@ function externalStoppedIntake(state, lease) {
   if (state.failure?.priorPhase !== 'write-policy-transition' || state.plan?.sandbox !== 'workspace-write' ||
       typeof state.verification?.writePrepare !== 'string' || !state.verification.writePrepare.trim() ||
       !externalNaturalClose(prior?.closure) || typeof prior?.connection?.connectionId !== 'string' ||
-      !prior.connection.connectionId.trim() || prior.connection.connectionId === state.connection?.connectionId ||
+      !prior.connection.connectionId.trim() || state.nativeStartFailure ||
       prior.connection.hostVersion !== state.connection?.hostVersion ||
       !externalIntakeReceipt(state, prior.intakeReceipt, prior.connection, intake)) return false;
+  // The intake peer can be the only connection if the source stopped
+  // between peers. Never infer that gap from a repeated connection ID.
+  if (state.replacementStage === 'intake-closed') {
+    return isDeepStrictEqual(state.connection, prior.connection) &&
+      isDeepStrictEqual(state.nativeClosed, prior.closure) &&
+      isDeepStrictEqual(receipt, prior.intakeReceipt) && !Object.hasOwn(state, 'writePolicy');
+  }
+  // Records predating the stage marker required two distinct peers.
+  if ((Object.hasOwn(state, 'replacementStage') && state.replacementStage !== 'connected') ||
+      prior.connection.connectionId === state.connection?.connectionId) return false;
   if (isDeepStrictEqual(receipt, prior.intakeReceipt)) return !Object.hasOwn(state, 'writePolicy');
   const expectedResume = workspaceWriteResumeParams(state.target.threadId);
   // Older operations used CLI-style dotted keys. Preserve recovery for their exact recorded request.

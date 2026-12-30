@@ -2069,8 +2069,12 @@ async function test(mode) {
         self.assertEqual(manifest["version"], metadata["version"])
         self.assertEqual(files[manifest["logo"]], (builder.ROOT / builder.LOGO_SOURCE).read_bytes())
         self.assertEqual(set(files), {*preview, builder.LOGO})
-        self.require(files["README.md"].decode(), "agy plugin install", "same-name", "restore",
-                     "transition rules", f"version `{manifest['version']}`")
+        guide = " ".join(files["README.md"].decode().split())
+        self.require(guide, "agy plugin install", "same-name", "restore", "transition rules",
+                     f"version `{manifest['version']}`", "active rule or Skill", "Do not open the host’s personal settings",
+                     "skip the exercise", "unrelated work", "non-sensitive practice draft",
+                     "Leave the files unchanged", "original files")
+        self.assertLess(guide.index("skip the exercise"), guide.index("non-sensitive practice draft"))
         for package in (preview, files):
             self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
                          "For `prompt.next` and `observer.next`", "observer.next({turnId, originalId}",

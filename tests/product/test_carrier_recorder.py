@@ -848,7 +848,18 @@ if(sourceIntake){
   state.failure.priorPhase='write-policy-transition';state.verification={writePrepare:'independent-write-prepare'};
   state.priorNative={connection:{...state.connection},closure:{...closed},intakeReceipt:structuredClone(state.lastNativeReceipt)};
   state.connection={connectionId:'replacement-connection',hostVersion:'fixture'};
-  if(mode!=='source-intake-policy-no-resume'){
+  if(mode.startsWith('source-intake-policy-closed')){
+   state.replacementStage='intake-closed';state.connection={...state.priorNative.connection};
+   if(mode.endsWith('-missing'))delete state.replacementStage;
+   if(mode.endsWith('-started'))state.replacementStage='starting';
+   if(mode.endsWith('-pid'))state.nativeClosed.pid++;
+   if(mode.endsWith('-connection'))state.connection.connectionId='replacement-connection';
+   if(mode.endsWith('-receipt'))state.lastNativeReceipt.request.requestRef.requestId='unrelated-id';
+   if(mode.endsWith('-pending'))state.pendingEffect={kind:'owned-native-start'};
+   if(mode.endsWith('-committed'))state.verification.commit='commit';
+   if(mode.endsWith('-failure'))state.nativeStartFailure={code:'unresolved'};
+   if(mode.endsWith('-policy'))state.writePolicy={sandbox:{type:'workspaceWrite'}};
+  }else if(mode!=='source-intake-policy-no-resume'){
    const ref={connectionId:'replacement-connection',hostVersion:'fixture',method:'thread/resume',requestId:'resume-request'};
    const sandbox={type:'readOnly'};
    state.lastNativeReceipt={method:'thread/resume',response:{thread:{id:'target',ephemeral:false},sandbox},
@@ -913,6 +924,11 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
                 'source-intake-committed', 'source-intake-incomplete-terminal',
                 'source-intake-wrong-phase',
                 'source-intake-policy', 'source-intake-policy-no-resume',
+                'source-intake-policy-closed', 'source-intake-policy-closed-missing',
+                'source-intake-policy-closed-started', 'source-intake-policy-closed-pid',
+                'source-intake-policy-closed-connection', 'source-intake-policy-closed-receipt',
+                'source-intake-policy-closed-pending', 'source-intake-policy-closed-committed',
+                'source-intake-policy-closed-failure', 'source-intake-policy-closed-policy',
                 'source-intake-policy-old-forced', 'source-intake-policy-old-unknown',
                 'source-intake-policy-new-forced', 'source-intake-policy-new-unknown',
                 'source-intake-policy-same-connection', 'source-intake-policy-host-change',
@@ -925,7 +941,8 @@ console.log(JSON.stringify({mode,result,error,before:exact,beforeSettlement,afte
             for mode in modes:
                 with self.subTest(mode=mode):
                     result = self.run_fixture(script, Path(directory) / (mode + '.sqlite'), mode, timeout=10)
-                    if mode in ('source', 'retain', 'source-intake', 'source-intake-policy', 'source-intake-policy-no-resume'):
+                    if mode in ('source', 'retain', 'source-intake', 'source-intake-policy',
+                                'source-intake-policy-no-resume', 'source-intake-policy-closed'):
                         self.assertIsNone(result['error'])
                         self.assertEqual(result['after']['state']['phase'], 'external-target-reconciled')
                         self.assertEqual(result['after']['lease']['writerThreadId'], 'target' if mode=='retain' else 'source')

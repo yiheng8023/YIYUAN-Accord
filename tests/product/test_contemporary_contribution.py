@@ -605,6 +605,150 @@ class ContemporaryContributionTests(unittest.TestCase):
             with self.subTest(original=key):
                 self.assertIn(key, assess(source, key)['currentApplicability'][base]['derivedOutcomes'])
 
+    @fixtures.with_fixture_history
+    def test_independent_handoff_reconciles_split_receipts_on_admission_and_graph_readback(self):
+        key = 'a05-necessary-independent-takeover'
+        base = 'v33-autonomous-continuity-live-development-01'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=key, graph_subject='candidate')
+        origin = {'entry': case['entry'], 'actor': 'origin', 'threadId': 'one'}
+        receiver = {**origin, 'actor': 'receiver', 'threadId': 'two'}
+
+        def retain(item, actor):
+            row = item['contemporary']['derivedOutcomes'][0]
+            first, middle, last = row['chain']
+            first['facts'] = {'transfer': 'T', 'liveDevelopmentBinding': {
+                'episodeId': row['episodeId'], 'actor': origin}}
+            middle['facts'] = {'transferId': 'T', 'execution': {
+                'confirmedExecutor': {'actor': actor['actor']}}}
+            last['facts'] = {'transfer': 'T', 'executor': {'profile': {'threadId': actor['threadId']}},
+                             'effect': {'continuity': {'necessaryFreshTakeoverObserved': True}}}
+            bind_derived_chain({'sources': item.get('sources', item.get('derivedSourcePins'))}, row)
+
+        def assess(actor):
+            report = self.fixture.assess(current, self.mutate(observe, lambda m: retain(m, actor)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            return report
+
+        valid = assess(receiver)
+        self.assertIn(key, valid['currentApplicability'][base]['derivedOutcomes'])
+        self.assertTrue(self.pinned_graph(current, valid, key)['valid'])
+        for field in ('actor', 'threadId'):
+            same = {**receiver, field: origin[field]}
+            with self.subTest(admission=field):
+                report = assess(same)
+                self.assertIn(key, report['acceptanceRequirements']['A05']['missingObligations'])
+                self.assertIn(key, report['currentApplicability'][base]['unsupportedOutcomes'])
+                graph = self.pinned_graph(current, report, key)
+                self.assertTrue(graph['valid'], graph.get('error'))
+                node = next(n for n in graph['nodes'] if n['id'] == 'obligation:' + key)
+                self.assertEqual(node['properties']['state'], 'missing')
+            with self.subTest(repin=field):
+                changed = copy.deepcopy(valid)
+                retain(changed['currentApplicability'][base], same)
+                self.assertFalse(self.pinned_graph(current, changed, key)['valid'])
+
+    def test_antigravity_receipts_bind_the_sessions_named_in_the_transfer(self):
+        case = fixtures.admission_row(self.fixture.contract, 'cases', 'v33-ag-continuity-01')
+        original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        pointer = '/effect/continuity/necessaryFreshTakeoverObserved'
+        transfer = {'id': 'T', 'sourceId': 'source', 'receiverId': 'receiver'}
+        for change, expected in (({}, True), ({'receiverId': 'source'}, admission._FOREIGN_SOURCE),
+                                 ({'transferId': 'U'}, admission._FOREIGN_SOURCE),
+                                 ({'dispatchId': 'D '}, admission._FOREIGN_SOURCE),
+                                 ({'targetThreadId': 'another'}, admission._FOREIGN_SOURCE)):
+            with self.subTest(change=change):
+                facts = {'transfer': transfer, 'effect': {'continuity': {
+                    **change, 'necessaryFreshTakeoverObserved': True}}}
+                self.assertIs(admission._source_outcome(facts, pointer, original, case), expected)
+
+    @fixtures.with_fixture_history
+    def test_takeover_and_later_work_follow_the_same_identified_handoff(self):
+        first = 'a05-necessary-independent-takeover'
+        later = 'a05-post-release-useful-continuation'
+        base = 'v33-autonomous-continuity-live-development-01'
+        current, case, _, observe = self.derived_fixture(
+            function_case=base, selected=first, graph_subject='candidate')
+        obligations = {o['id']: o for o in fixtures.admission_row(
+            current, 'acceptanceRequirements', 'A05')['outcomeObligations']}
+        origin = {'actor': 'A', 'threadId': '1'}
+        receiver = {'actor': 'B', 'threadId': '2'}
+        other = {'actor': 'C', 'threadId': '3'}
+
+        def retain(item, successor):
+            rows = item['contemporary']['derivedOutcomes']
+            sources = item.get('sources', item.get('derivedSourcePins'))
+            if len(rows) == 1:
+                follow = copy.deepcopy(rows[0])
+                follow.update(obligation=later, criterion=obligations[later]['source'])
+                # A distinct original observation and interpretation for the later result.
+                for node in [*follow['chain'], follow['currentOutcome']]:
+                    old = node['source']
+                    node['source'] = ref = 'later-' + old
+                    sources[ref] = pin = copy.deepcopy(sources[old])
+                    pin['sourceRef'] = 'fixture://later/' + old
+                follow['currentSources'] = ['actual', follow['currentOutcome']['source']]
+                rows.append(follow)
+            for row, who in zip(rows, (receiver, successor), strict=True):
+                _, facet, _, leaf = obligations[row['obligation']]['pointer'].split('/')
+                start, result, extra = row['chain']
+                start['facts'] = {'transferId': 'T', 'expectedRoles': {'source': origin, 'executor': {}}}
+                link = {'transferId': 'T'} if row['obligation'] == first else {'dispatchId': 'D'}
+                result['facts'] = {**link, 'execution': {'roles': {'executor': who}}, facet: {'continuity': {leaf: True}}}
+                extra['facts'] = {'confirmed': row['obligation']}
+                if row['obligation'] == later:
+                    extra['facts'].update(transfer={'id': 'T'}, dispatchId='D')
+                bind_derived_chain({'sources': sources}, row)
+
+        def assess(who):
+            report = self.fixture.assess(current, self.mutate(observe, lambda item: retain(item, who)))
+            self.assertEqual(report['acceptedCases'], [base], report['caseRejections'])
+            return report
+
+        valid = assess(receiver)
+        self.assertEqual(set(valid['currentApplicability'][base]['derivedOutcomes']), {first, later})
+        self.assertTrue(self.pinned_graph(current, valid, later)['valid'])
+        invalid = assess(other)
+        self.assertEqual(set(invalid['currentApplicability'][base].get('unsupportedOutcomes', [])), {first, later})
+        self.assertTrue(self.pinned_graph(current, invalid, later)['valid'])
+        changed = copy.deepcopy(valid)
+        retain(changed['currentApplicability'][base], other)
+        self.assertFalse(self.pinned_graph(current, changed, later)['valid'])
+
+        # Recompute from the retained pins with both endpoint declarations
+        # on different paths. No case-wide assumption about who executes.
+        summary = {'transferId': 'T', 'sourceThreadId': '1', 'targetThreadId': '2'}
+        for name, left, right, successor, blocked in (
+                ('same transfer', {'transferId': 'T'}, {'transferId': 'T'}, other, True),
+                ('same dispatch', {'dispatchId': 'D'}, {'dispatchId': 'D'}, other, True),
+                ('role swap', {'transfer': 'T'}, {'transferId': 'T', 'sourceThreadId': '2'}, {}, True),
+                ('unrelated', {'transferId': 'T'}, {'transferId': 'U', 'sourceThreadId': '2'}, other, False),
+                ('reused dispatch', {'transferId': 'T', 'dispatchId': 'D'},
+                 {'transferId': 'U', 'dispatchId': 'D'}, other, False),
+                ('different namespaces', {'transferId': 'T'}, {'dispatchId': 'T'}, other, False),
+                ('native source', summary, {'transferId': 'T', 'source': {'threadId': '2'}}, {}, True),
+                ('native target', summary, {'transferId': 'T', 'target': {'threadId': '3'}}, {}, True),
+                ('adoption', summary, {'transferId': 'T', 'status': 'adopted', 'sourceThreadId': '2'}, {}, False),
+                ('restoration', summary, {'transferId': 'T', 'status': 'restored', 'sourceThreadId': '2'}, {}, False),
+                ('no link', {}, {}, other, False)):
+            with self.subTest(name=name):
+                item = copy.deepcopy(valid['currentApplicability'][base])
+                rows = item['contemporary']['derivedOutcomes']
+                pins = item['derivedSourcePins']
+                for row, link, actor in zip(rows, (left, right), (receiver, successor), strict=True):
+                    start, result, extra = row['chain']
+                    start['facts'] = {'comparison': {'transfer': 'T', 'executor': other}}
+                    value = result['facts']
+                    facet = 'effect' if row['obligation'] == first else 'poststate'
+                    result['facts'] = {facet: value[facet], 'facts': {
+                        'conditions': {'execution': {**link, 'confirmedExecutor': actor}}}}
+                    extra['facts'] = {'confirmed': row['obligation']}
+                    bind_derived_chain({'sources': pins}, row)
+                findings = admission.derived_findings(case, obligations, item['original'], rows[::-1], pins)
+                self.assertEqual(set(findings['derivedOutcomes']), set() if blocked else {first, later})
+                self.assertEqual(set(findings.get('unsupportedOutcomes', [])), {first, later} if blocked else set())
+
     def test_graph_rechecks_retained_changes_after_repinning(self):
         key = 'a05-necessary-independent-takeover'
         base = 'v33-autonomous-continuity-live-development-01'
@@ -645,6 +789,48 @@ class ContemporaryContributionTests(unittest.TestCase):
                     edits = {name: dict(section, normativeDifferences=[bad if r is row else r for r in rows])
                              for name, bad in damaged.items()}
                     edits['duplicate'] = dict(section, normativeDifferences=[*rows, row])
+                    self.assertNotEqual(item['original']['subject']['tree'], item['current']['subject']['tree'])
+                    self.assertNotEqual(item['original']['packageSha256'], item['current']['packageSha256'])
+                    source = section['sourceDelta']
+                    edits['no-source-change'] = dict(section, sourceDelta=dict(source, sha256=digest([])))
+                    edits['invented-source-change'] = dict(section, sourceDelta=dict(source, sha256='e' * 64))
+                    edits['no-contract-change'] = dict(section, normativeDifferences=[])
+                    edits['omitted-change'] = dict(section, normativeDifferences=[r for r in rows if r is not row])
+                    edits['invented-original'] = dict(section, normativeDifferences=[
+                        dict(r, oldSha256=digest('invented')) if r is row else r for r in rows])
+                    version = current['delivery']['version']
+                    self.assertEqual(version, item['definitionComparison']['originalVersion'])
+                    extra = dict(row, pointer='/delivery/version', oldSha256=digest('3.3.0'),
+                                 newSha256=digest(version))
+                    edits['invented-version-change'] = dict(section, normativeDifferences=[*rows, extra])
+                    parent = dict(row, pointer='/changeBoundary', oldSha256=None,
+                                  newSha256=digest(current['changeBoundary']))
+                    edits['ancestor-and-child'] = dict(section, normativeDifferences=[*rows, parent])
+                    edits['child-and-ancestor'] = dict(section, normativeDifferences=[parent, *rows])
+                    edits['omitted-package-change'] = dict(section, normativeDifferences=[
+                        r for r in rows if r['pointer'] != '/delivery/hostProjections'])
+                    case = next(c for c in current['acceptance']['admission']['cases'] if c['id'] == base)
+                    self.assertTrue(admission.retained_origin_matches(current, case, item))
+                    for name in ('no-source-change', 'no-contract-change', 'invented-version-change',
+                                 'ancestor-and-child', 'child-and-ancestor', 'omitted-package-change'):
+                        with self.subTest(retained=name), patch.dict(item, contemporary=edits[name]):
+                            self.assertFalse(admission.retained_origin_matches(current, case, item))
+                    # The file keys are credible in isolation, but do not identify this Git object.
+                    for field in ('tree', 'revision'):
+                        origin = item['original']
+                        bad = dict(origin['subject'], **{field: 'f' * 40})
+                        with self.subTest(origin=field), patch.dict(origin, subject=bad), \
+                                patch.dict(origin['qualification'], subject=bad):
+                            failed = self.pinned_graph(current, valid, key)
+                            self.assertFalse(failed['valid'])
+                            self.assertEqual(failed['nodes'], [])
+                            if field == 'revision':
+                                self.assertIn('original Git history', failed['error'])
+                    with patch.dict(item['definitionComparison'], originalVersion='3.3.9'):
+                        self.assertFalse(admission.retained_origin_matches(current, case, item))
+                    # The same change set in another order is still a complete review.
+                    with patch.dict(section, normativeDifferences=list(reversed(rows))):
+                        self.assertTrue(self.pinned_graph(current, valid, key)['valid'])
                 else:
                     self.assertEqual(rows, [])
                     self.assertEqual(section['sourceDelta']['sha256'], digest([]))
@@ -681,6 +867,20 @@ class ContemporaryContributionTests(unittest.TestCase):
         check(report)
         self.assertEqual(case['conditions']['liveDevelopmentBinding']['episodeId'],
                          report['currentApplicability'][base]['original']['episodeId'])
+        item = report['currentApplicability'][base]
+        section = item['contemporary']
+        rows = section['normativeDifferences']
+        version = next(row for row in rows if row['pointer'] == '/delivery/version')
+        self.assertEqual(version['oldSha256'], digest('3.3.1'))
+        self.assertEqual(version['newSha256'], digest('3.3.2-dev.1'))
+        self.assertTrue(admission.retained_origin_matches(current, case, item, root=self.fixture.root))
+        for label, changed in (
+                ('omitted', [r for r in rows if r is not version]),
+                ('old', [dict(r, oldSha256=digest('3.3.0')) if r is version else r for r in rows]),
+                ('current', [dict(r, newSha256=digest('3.3.2')) if r is version else r for r in rows])):
+            with self.subTest(version=label), patch.dict(section, normativeDifferences=changed):
+                with self.assertRaises(ValueError):
+                    check(report)
         for change in ('receipt', 'origin', 'pair'):
             with self.subTest(change=change):
                 broken = copy.deepcopy(report)

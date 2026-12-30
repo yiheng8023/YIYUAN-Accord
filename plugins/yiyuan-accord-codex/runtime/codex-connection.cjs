@@ -96,7 +96,16 @@ function createOwnedAppServerConnection(options) {
           !entry.opened.userTurnRequested && message.id === entry.id && message.error &&
           canonical(message) === canonical({id: entry.id, error: {code: -32600,
             message: `thread ${entry.freshId} is not materialized yet; thread/turns/list is unavailable before first user message`}})) {
-        entry.finish(new BeforeFirstMessage(entry.freshId));
+        // Only this live opening can prove the absence of a first dispatch.
+        // Keep the guard with the signal, never in the durable receipt.
+        const {freshId, opened} = entry;
+        const guard = sourceGuardSince({sequence: opened.since}, freshId, false, null, null, opened.record);
+        entry.finish(new BeforeFirstMessage(freshId, reader => {
+          if (reader !== request || opened !== threadModels.get(freshId) || opened.userTurnRequested) {
+            throw new Error('new receiver opening changed');
+          }
+          guard();
+        }));
         return;
       }
       entry.finish(Object.hasOwn(message, 'error') ? new Error('native RPC returned an error') : null, message.result); return;
@@ -363,6 +372,10 @@ function createOwnedAppServerConnection(options) {
     if (!terminal) {
       const opened = threadModels.get(threadId);
       if (!opened || opened.method !== opening) throw new Error('receiver binding unavailable');
+      if (opening === 'thread/start' && boundary &&
+          (opened.record.message.result !== boundary || opened.userTurnRequested)) {
+        throw new Error('source opening changed');
+      }
       let goalReset;
       if (opening === 'thread/resume' && boundary) {
         const idle = journal.find(row => row.message.result === boundary.idle);

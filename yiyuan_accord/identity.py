@@ -209,7 +209,7 @@ def _git_read_environment():
                    if not key.startswith('GIT_')}
     environment.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                        GIT_CONFIG_SYSTEM=os.devnull, GIT_OPTIONAL_LOCKS='0',
-                       GIT_NO_REPLACE_OBJECTS='1',
+                       GIT_NO_REPLACE_OBJECTS='1', GIT_NO_LAZY_FETCH='1',
                        GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='core.fsmonitor',
                        GIT_CONFIG_VALUE_0='false')
     return environment

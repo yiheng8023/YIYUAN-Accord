@@ -137,28 +137,32 @@ function digest(value) {
   return crypto.createHash('sha256').update(canonical(value)).digest('hex');
 }
 
-// Native reads can omit text_elements or return an empty array. Only the
-// exact single text message is recoverable by this plain-text protocol.
+// Native user text can omit empty annotations or use either wire spelling.
+// Keep nonempty annotations and every other field in the comparison.
+function normalizedUserPart(part) {
+  if (part?.type !== 'text') return part;
+  const text = {...part};
+  for (const key of ['text_elements', 'textElements']) {
+    if (Array.isArray(text[key]) && text[key].length === 0) delete text[key];
+  }
+  return text;
+}
+
+// Only the exact single text message is recoverable by this plain-text protocol.
 function nativeInput(turn) {
   if (!Array.isArray(turn?.items) || ![undefined, 'full'].includes(turn.itemsView)) return null;
   const messages = turn.items.filter(item => item?.type === 'userMessage');
   if (messages.length !== 1) return null;
   const content = messages[0].content, input = content?.[0]?.text;
   if (typeof input !== 'string' || !input.trim() || input.length > MAX_TEXT) return null;
-  return canonical(content) === canonical([{type: 'text', text: input}]) ||
-    canonical(content) === canonical([{type: 'text', text: input, text_elements: []}]) ? input : null;
+  return Array.isArray(content) && content.length === 1 &&
+    canonical(normalizedUserPart(content[0])) === canonical({type: 'text', text: input}) ? input : null;
 }
 
-// Bind every item, including identities, answers and tool effects. The two
-// native history methods may omit these empty presentation fields. Keep
-// nonempty annotations and every other part of the original turn intact.
+// Bind every item, including identities, answers and tool effects.
 function receiverItemDigest(item) {
   if (item?.type !== 'userMessage' || !Array.isArray(item.content)) return digest(item);
-  return digest({...item, content: item.content.map(part => {
-    if (part?.type !== 'text' || !Array.isArray(part.text_elements) || part.text_elements.length) return part;
-    const {text_elements, ...text} = part;
-    return text;
-  })});
+  return digest({...item, content: item.content.map(normalizedUserPart)});
 }
 
 function receiverHistoryDigest(turns) {
@@ -220,9 +224,10 @@ function matchesCompletedHistory(state, plan, turns, continuationId, {reconcilin
 // before the first user message. Keep that distinct from an empty page,
 // missing history and every other RPC failure.
 class BeforeFirstMessage extends Error {
-  constructor(threadId) {
+  constructor(threadId, check) {
     super('new receiver awaiting its first user message');
     this.threadId = threadId;
+    Object.defineProperty(this, 'check', {value: check});
   }
 }
 
@@ -241,7 +246,7 @@ function sameNewHeader(left, right) {
 // Recovery needs the ordered inputs, not a thread preview. Use one full
 // turn per frame and the caller's original deadline / connection guard.
 // Compare a second pass when the host has no usable snapshot guarantee.
-async function readRecoveryThread(threadId, request, {fresh = false} = {}) {
+async function readRecoveryThread(threadId, request, {fresh = false, onBeforeFirst} = {}) {
   const mismatch = () => fail('RECOVERY_NATIVE_MISMATCH', 'incomplete or changing native thread history');
   async function header(full = false) {
     const reply = immutable(await request('thread/read', {threadId, ...(full ? {includeTurns: true} : {})}));
@@ -282,6 +287,7 @@ async function readRecoveryThread(threadId, request, {fresh = false} = {}) {
         if (!(error instanceof BeforeFirstMessage) || error.threadId !== threadId ||
             !fresh || cursor || index || turns.length) throw error;
         if (compare && !waiting) mismatch();
+        onBeforeFirst?.(error, first.thread);
         waiting = true;
         return;
       }
@@ -324,7 +330,7 @@ async function readRecoveryThread(threadId, request, {fresh = false} = {}) {
 function recoveryHistory(call, transport, deadline) {
   const paginated = transport.paginatedHistory === true;
   const request = (method, params) => call('request', [method, params, deadline]);
-  return threadId => paginated ? readRecoveryThread(threadId, request)
+  return (threadId, options) => paginated ? readRecoveryThread(threadId, request, options)
     : request('thread/read', {threadId, includeTurns: true});
 }
 
@@ -1341,8 +1347,9 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     // Retain one digest per turn while streaming, never the whole chat.
     async function checkSourceTip(header = sourceReadBefore.thread, all = false) {
       if (!callbackBinding.receiverGuard || !expectedTurn) return;
+      const tipStage = stage + ':source-tip';
       const changed = () => fail('OWNER_BASIS_CHANGED', 'source history changed before dispatch', {
-        stage, transferId, reconciliationRequired: nativeMutation});
+        stage: tipStage, transferId, reconciliationRequired: nativeMutation});
       const complete = all || sourceHistory === undefined;
       const turns = [], seen = new Set();
       let tip, version;
@@ -1360,7 +1367,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         let cursor;
         for (;;) {
           const page = await request('thread/turns/list', {threadId: sourceId,
-            sortDirection: 'desc', itemsView: 'full', limit: 1, ...(cursor ? {cursor} : {})}, stage + ':source-tip');
+            sortDirection: 'desc', itemsView: 'full', limit: 1, ...(cursor ? {cursor} : {})}, tipStage);
           if (!plainObject(page) || !Array.isArray(page.data) || page.data.length !== 1 ||
               page.data[0]?.itemsView !== 'full') changed();
           const current = page.itemsRevision ?? null;
@@ -1375,8 +1382,8 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         }
       } else {
         const read = await request('thread/read', {threadId: sourceId, includeTurns: true},
-          stage + ':source-tip');
-        const full = observeSourceThread(read, stage);
+          tipStage);
+        const full = observeSourceThread(read, tipStage);
         if (full.historyMode !== sourceReadBefore.thread.historyMode ||
             ![undefined, 'legacy'].includes(full.historyMode) ||
             !['idle', 'notLoaded'].includes(full.status?.type) || !Array.isArray(full.turns)) changed();
@@ -1391,7 +1398,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       }
       sourceRevision = version;
       sourceTip = turns[0];
-      checkOwnerBasis(stage);
+      checkOwnerBasis(tipStage);
     }
     if (ownerDecision || sourceTerminal) await checkSourceTip();
     const prepared = await verifyStage('prepare', {
@@ -2181,9 +2188,31 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       reject('RECOVERY_EVIDENCE_CONFLICT', 'intake identities are unavailable or contradictory');
     }
     let targetRead = null;
+    // A denied, newly created target may have no storage yet. Require the
+    // original live connection's exact signal on both passes of both reads.
+    // A different reader can still present ordinary complete native history.
+    const fresh = !intakes.length && state.intakeTurn === null && state.failure.targetTurnId === null &&
+      state.failure.targetTurnTerminal === false && state.connection.connectionId === binding.connectionId &&
+      state.connection.hostVersion === binding.hostVersion;
+    let checkOpening;
+    async function readTarget() {
+      let waiting = false;
+      const result = await readHistory(targetId, {fresh, onBeforeFirst(error, header) {
+        if (header.status.type !== 'idle' || targetRead && (!checkOpening ||
+            canonical(targetRead.thread) !== canonical(header) && !sameNewHeader(targetRead.thread, header))) {
+          reject('RECOVERY_NATIVE_MISMATCH', 'new receiver header changed');
+        }
+        waiting = true;
+        assertOwnerCurrent(error.check, callbacks.request);
+        checkOpening ??= () => assertOwnerCurrent(error.check, callbacks.request);
+      }});
+      if (!waiting && checkOpening) reject('RECOVERY_NATIVE_MISMATCH', 'new receiver storage changed');
+      checkOpening?.();
+      return result;
+    }
     if (targetId !== null) {
       text(targetId, 'target thread');
-      targetRead = await readHistory(targetId);
+      targetRead = await readTarget();
       const target = threadFrom(targetRead, targetId, 'failed-transfer-reconcile', transferId);
       if (target.ephemeral !== false || !['idle', 'notLoaded'].includes(target.status?.type) ||
           !Array.isArray(target.turns) || target.turns.length !== intakes.length ||
@@ -2210,8 +2239,11 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
       text(verdict[key], `verdict.${key}`);
     }
     const sourceAfter = await readHistory(sourceId);
-    const targetAfter = targetId === null ? null : await readHistory(targetId);
-    if (canonical(sourceAfter) !== canonical(sourceRead) || canonical(targetAfter) !== canonical(targetRead)) {
+    const targetAfter = targetId === null ? null : await readTarget();
+    const sameTarget = canonical(targetAfter) === canonical(targetRead) ||
+      checkOpening && sameNewHeader(targetRead.thread, targetAfter.thread) &&
+      canonical({...targetAfter, thread: targetRead.thread}) === canonical(targetRead);
+    if (canonical(sourceAfter) !== canonical(sourceRead) || !sameTarget) {
       reject('RECOVERY_NATIVE_MISMATCH', 'native state changed during failed-transfer verification');
     }
     const reconciliation = immutable({kind: 'failed-transfer', originalPhase: state.phase,
@@ -2223,12 +2255,13 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     // The closure runs only after bounded()'s own deadline check. A late result
     // after invocation is unknown, even if SQLite already committed atomically.
     checkBinding(); before(deadline, 'failed settlement', transferId);
+    const checkSettlement = () => { basis?.check(); checkOpening?.(); };
     const committed = immutable(await bounded(() => {
       checkBinding(); before(deadline, 'failed settlement invoke', transferId);
-      basis?.check();
+      checkSettlement();
       commitInvoked = true;
       return Reflect.apply(callbacks.settle, undefined, [transferId, revision, lease, reconciliation,
-        ...(basis ? [basis.check] : [])]);
+        ...(basis || checkOpening ? [checkSettlement] : [])]);
     }, deadline, 'recorder.settleFailedTransfer'));
     const confirmOwner = basis?.afterCommit();
     checkBinding(); before(deadline, 'failed settlement acknowledgement', transferId);
@@ -2248,6 +2281,9 @@ async function reconcileFailedTransfer(rawInput, dependencies) {
     }
     commitInvoked = false;
     confirmOwner?.(confirmed);
+    try { checkOpening?.(); }
+    catch { reject('TARGET_BASIS_CHANGED', 'new receiver changed during failed settlement', {
+      recorderRevision: confirmed.revision, recordedPhase: confirmed.state.phase}); }
     return immutable({status: 'failed-transfer-reconciled', transferId, scopeRef: input.scopeRef,
       revision: confirmed.revision, scope, restore: {source: {threadId: sourceId,
         connectionId: state.connection.connectionId, authorityRef: input.authorityRef, stateRef: input.stateRef},
