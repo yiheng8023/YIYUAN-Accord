@@ -1099,10 +1099,18 @@ def _validate_prebound(manifest):
         raise ValueError("prepared standalone Skill changed")
 
 
-def _wait_job(job, deadline, *, exact_deadline=False):
+def _wait_job(job, deadline, *, exact_deadline=False, reserve_group_poll=False):
+    interval = 0.05
     sample = job.sample()
     while not _released(sample) and time.monotonic() < deadline:
-        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+        # Preserve the full EOF window for the root. After it exits, leave
+        # one polling interval to observe a surviving group before the cutoff.
+        if reserve_group_poll and sample.get("rootExitCode") is not None:
+            deadline -= interval
+            reserve_group_poll = False
+            if time.monotonic() >= deadline:
+                break
+        time.sleep(min(interval, max(0, deadline - time.monotonic())))
         sample = job.sample()
     return sample
 
@@ -1484,7 +1492,8 @@ class _App:
                         pass
             # The root can exit before its group. Its unforced group wait must
             # share the graceful deadline, reserving recovery after termination.
-            after = _wait_job(self.job, recovery_deadline if forced else graceful_deadline)
+            after = _wait_job(self.job, recovery_deadline if forced else graceful_deadline,
+                              reserve_group_poll=poll_group and not forced)
             after_grace = {"at": time.monotonic(), "sample": after}
             if not _released(after):
                 root_pending = poll_group and self.process.returncode is None

@@ -1623,6 +1623,53 @@ class CodexLifecycleTests(unittest.TestCase):
             self.assertTrue(lifecycle._observed_release(record, app.manifest))
             self.assertFalse(record["forced"])
 
+    def test_darwin_eof_reserves_a_group_poll_only_after_root_exit(self):
+        # The clock can advance past the requested sleep. Only an observation
+        # within grace or a genuine recovery can satisfy the existing reader.
+        cases = [
+            # root exit, group exit, extra sleep, forced, timely
+            (0, 7.505, 0.0152, True, True),
+            (0, 7.24, 0.0152, False, True),
+            (7.38, 7.38, 0, False, True),
+            (7.39, 7.505, 0.0152, True, True),
+            (7.55, 7.55, 0.40, False, False),
+        ]
+        for root_exit, group_exit, lag, forced, timely in cases:
+            with self.subTest(root=root_exit, group=group_exit, lag=lag), tempfile.TemporaryDirectory() as tmp:
+                job = Mock(spec=lifecycle.PosixProcessGroup)
+                job.diagnose_members.return_value = {"state": "unknown"}
+                app = self.closing_app(Path(tmp), job)
+                controller = app.manifest["resourceController"] = "posix-session-process-group"
+                app.manifest["limits"]["recoverySeconds"] = 15
+                clock = [0.0]
+
+                def sample():
+                    app.process.returncode = 0 if clock[0] >= root_exit else None
+                    gone = clock[0] >= group_exit or job.terminate.called
+                    return {"controller": controller, "activeProcesses": None, "processGroupId": 77,
+                            "rootPid": 77, "rootExitCode": app.process.returncode,
+                            "processGroupState": "absent" if gone else "alive"}
+
+                def advance(seconds):
+                    clock[0] += seconds + lag
+
+                job.sample.side_effect = sample
+                with patch.object(lifecycle.sys, "platform", "darwin"), \
+                        patch.object(lifecycle.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(lifecycle.time, "sleep", side_effect=advance):
+                    record = app.close()
+                self.assertEqual(record["exitCode"], 0)
+                self.assertEqual(record["forced"], forced)
+                self.assertEqual(job.terminate.call_count, int(forced))
+                self.assertEqual(lifecycle._observed_release(record, app.manifest), timely)
+                self.assertEqual(record["releaseObservation"]["gracefulDeadline"], 7.5)
+                self.assertEqual(record["releaseObservation"]["recoveryDeadline"], 15)
+                if forced:
+                    self.assertEqual(record["forceObservations"][0]["reason"], "job-not-empty")
+                    self.assertEqual(record["forceObservations"][0]["before"]["rootExitCode"], 0)
+                else:
+                    self.assertNotIn("forceObservations", record)
+
     def test_darwin_group_snapshot_cannot_suppress_force(self):
         for failure, released in ((None, True), (OSError("snapshot unavailable"), True), (None, False)):
             with self.subTest(failure=failure, released=released), tempfile.TemporaryDirectory() as tmp:
