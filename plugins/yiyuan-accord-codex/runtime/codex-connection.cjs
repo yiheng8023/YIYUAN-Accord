@@ -183,6 +183,15 @@ function ownedConnection(options, liveGuard) {
       ? content.filter(p => p.type === 'text').map(p => ({type: 'input_text', text: p.text})) : [];
     return raw.length ? receiverItemDigest({type: 'message', content: raw}) : null;
   }
+  // A later representation can cover an earlier input once, in order.
+  // Raw messages share the text sequence, not the native item IDs.
+  function orderedEchoes(values) {
+    let next = 0;
+    return value => {
+      while (next < values.length) if (values[next++] === value) return true;
+      return false;
+    };
+  }
   async function request(method, params, deadline) {
     assertLive(); if (!text(method) || pending.size >= MAX_PENDING) throw new Error('native request is unavailable');
     const id = `accord-owned:${++nextId}`; let entry;
@@ -392,26 +401,11 @@ function ownedConnection(options, liveGuard) {
         (pending.params?.turnId != null && pending.params.turnId !== turnId)))
       throw new Error('server request is not bound to the active turn');
     let cursor = anchor?.sequence ?? start.since, terminal = null;
-    let inputId = openingInput(reply.message.result.turn, start);
+    // Only the ordinary owner can have reviewed earlier steers. Freeze that
+    // prefix at the request, even if more input is buffered before delivery.
+    const prior = anchor && sourceInterval(reply, anchor.sequence, {inputsOnly: true});
+    let inputId = prior ? prior.id : openingInput(reply.message.result.turn, start);
     const echoes = new Set();
-    if (anchor) {
-      // A representation already seen before the request cannot be used
-      // again to excuse an identical second submission.
-      for (const row of journal) {
-        if (row.sequence <= start.since || row.sequence >= anchor.sequence) continue;
-        const {method, params: p} = row.message;
-        if (p?.threadId === threadId && method === 'turn/started' && p.turn?.id === turnId)
-          inputId = openingInput(p.turn, start, inputId);
-        if (p?.threadId === threadId && p.turnId === turnId && sourceBasisChanged(row.message) &&
-            (p.item?.type === 'userMessage' || method === 'rawResponseItem/completed')) {
-          echoes.add(method);
-          if (p.item.type === 'userMessage') {
-            if (inputId !== undefined && p.item.id !== inputId) throw new Error('receiver input changed');
-            inputId = p.item.id;
-          }
-        }
-      }
-    }
     // A terminal summary may omit the input. Reconcile any input it
     // does show, and the later full history, with the same dispatch.
     function checkInput(turn) {
@@ -456,15 +450,15 @@ function ownedConnection(options, liveGuard) {
             // representations. A steer can share its turn id, not its input.
             const raw = method === 'rawResponseItem/completed', item = p.item;
             const echo = method === 'item/started' || method === 'item/completed';
-            const matches = raw
+            const matches = prior ? prior.echo(method, item, inputId) : raw
               ? receiverItemDigest({type: 'message', content: item.content}) === start.raw
               : echo && item?.type === 'userMessage' && text(item.id) &&
                 (inputId === undefined || item.id === inputId) &&
                 receiverItemDigest({type: 'userMessage', content: item.content}) === start.sent;
-            if (terminal || p.turnId !== turnId || echoes.has(method) || !matches)
+            if (terminal || p.turnId !== turnId || !matches || !prior && echoes.has(method))
               throw new Error('receiver changed during its active turn');
             echoes.add(method);
-            if (!raw) inputId = item.id;
+            if (!raw) inputId ??= item.id;
           }
         }
         cursor = row.sequence;
@@ -601,9 +595,9 @@ function ownedConnection(options, liveGuard) {
   function sourceReceiptGuard(terminal, transferring = false, proposal) {
     const anchor = completedAnchor(terminal, transferring);
     const {threadId, turn} = terminal.params;
+    const starts = dispatchRecords(threadId, turn.id);
+    if (starts.length !== 1) throw new Error('source dispatch unavailable');
     if (transferring) {
-      const starts = dispatchRecords(threadId, turn.id);
-      if (starts.length !== 1) throw new Error('source dispatch unavailable');
       const start = startedTurns.get(starts[0]);
       let since = start.interruptedAt;
       if (proposal) {
@@ -621,6 +615,9 @@ function ownedConnection(options, liveGuard) {
         if (tip !== undefined) checkSourceDispatch(threadId, tip, anchor);
       };
     }
+    // Ordinary completion has no full history page. Check the dispatch and
+    // native inputs now, before the owner can retain a writable source.
+    const prior = sourceInterval(starts[0], anchor.sequence, {end: turn, inputsOnly: true});
     let cursor = anchor.sequence;
     return tip => {
       assertLive();
@@ -631,24 +628,28 @@ function ownedConnection(options, liveGuard) {
         if (terminalMatches(message, threadId, turn.id) &&
             canonical(message.params) !== canonical(terminal.params))
           throw Object.assign(new Error('source completion changed'), {conflictingTerminal: message});
+        const {method, params: p} = message;
+        if (p?.threadId === threadId && p.turnId === turn.id && sourceBasisChanged(message) &&
+            (p.item?.type === 'userMessage' || method === 'rawResponseItem/completed') &&
+            !prior.echo(method, p.item))
+          throw new Error('source input changed after completion');
         cursor = sequence;
       }
       if (tip !== undefined) checkSourceDispatch(threadId, tip, anchor);
     };
   }
 
-  // Check the interval the turn observer cannot see, from dispatch up
-  // to turn/started. Thread-wide changes matter through completion.
-  // A real steer after start can be covered by a later usage report.
-  function sourceInterval(reply, through, end, tip) {
+  // All source decisions reconcile the same user views. Only capacity
+  // and handoff also need a quiet thread from dispatch to turn/started.
+  function sourceInterval(reply, through, {end, tip, inputsOnly = false}) {
     const start = startedTurns.get(reply);
     const {threadId, since} = start, {turn} = reply.message.result;
     if (!journal.length || journal[0].sequence > since + 1 ||
         end && !matchesTurnStart(reply.message.result, threadId, turn.id, end.status))
       throw new Error('source dispatch interval unavailable');
     let id = openingInput(turn, start), began = false, pending = false;
-    const early = new Set();
-    const inputs = [];
+    const early = new Set(), ids = new Set();
+    const inputs = [], started = [], rawInputs = [];
     for (let i = since + 1 - journal[0].sequence; i < journal.length; ++i) {
       const row = journal[i];
       if (row.sequence >= through) break;
@@ -668,32 +669,50 @@ function ownedConnection(options, liveGuard) {
       if (!sourceBasisChanged(message)) continue;
       const native = method === 'item/started' || method === 'item/completed';
       const raw = method === 'rawResponseItem/completed';
+      const item = p.item, user = native && item?.type === 'userMessage';
+      if (inputsOnly && !user && !raw) continue;
       if (p.turnId !== turn.id || !(native || raw || method === 'model/rerouted' || method === 'thread/compacted'))
         throw new Error('source changed during dispatch');
-      if (method === 'item/completed' && p.item?.type === 'userMessage') inputs.push(p.item);
-      if (began && !(pending && method === 'item/completed' && p.item?.type === 'userMessage')) continue;
-      const item = p.item;
-      if (early.has(method) || !(raw || native && item?.type === 'userMessage'))
+      if (raw) rawInputs.push(receiverItemDigest({type: 'message', content: item.content}));
+      if (user) {
+        if (!text(item.id) || !Array.isArray(item.content) || !item.content.length)
+          throw new Error('source input identity or content unavailable');
+        if (method === 'item/started') started.push(item);
+        else {
+          if (ids.has(item.id)) throw new Error('repeated source input identity');
+          ids.add(item.id);
+          inputs.push(item);
+        }
+      }
+      if (inputsOnly || began && !(pending && method === 'item/completed' && user)) continue;
+      if (early.has(method) || !(raw || user))
         throw new Error('unexpected source event before turn start');
       early.add(method);
       if (raw) {
-        if (receiverItemDigest({type: 'message', content: item.content}) !== start.raw)
+        if (rawInputs.at(-1) !== start.raw)
           throw new Error('early raw input changed');
       } else {
-        if (!text(item.id)) throw new Error('early input identity unavailable');
         id = openingInput({items: [item]}, start, id);
         pending = !early.has('item/completed');
       }
     }
-    // Only a live input can put a correction before a capacity sample.
-    // A terminal summary may list the correction and omit the original.
+    // Completed inputs establish order. Started items and raw text can
+    // omit entries, but never replace or repeat them. Without a stream
+    // only the original dispatch can account for a visible input.
     if (inputs.length) id = openingInput({items: [inputs[0]]}, start, id);
+    else if (started.length) id = openingInput({items: started}, start, id);
+    const identities = inputs.map(inputIdentity);
+    const nextStart = orderedEchoes(identities);
+    const nextRaw = orderedEchoes(inputs.length ? inputs.map(user => rawInputDigest(user.content)) : [start.raw]);
+    if (inputs.length && !started.every(item => nextStart(inputIdentity(item))) || !rawInputs.every(nextRaw))
+      throw new Error('source input notifications differ from dispatch or completions');
+    // A terminal summary may list the correction and omit the original.
     for (const view of [end, tip]) {
       if (!view || view.items === undefined) continue;
       const users = view.items.filter(i => i?.type === 'userMessage');
       const full = view === tip || view.itemsView === 'full';
       if (inputs.length) {
-        if (!matchesReceiverItems(inputs.map(inputIdentity), users.map(inputIdentity), full))
+        if (!matchesReceiverItems(identities, users.map(inputIdentity), full))
           throw new Error('source inputs changed at completion');
       } else if (users.length) {
         if (id !== undefined && users[0].id !== id) throw new Error('source opening identity changed');
@@ -702,6 +721,21 @@ function ownedConnection(options, liveGuard) {
       if (full && users.length) pending = false;
     }
     if (pending) throw new Error('source input still pending');
+    // Freeze the decision's prefix. No new completion can extend it.
+    // If only the dispatch was visible, its own echoes can still arrive.
+    let sawStart = started.length > 0, sawEnd = inputs.length > 0;
+    function echo(method, item, known = id) {
+      if (method === 'rawResponseItem/completed' && item?.type === 'message' && item.role === 'user')
+        return nextRaw(receiverItemDigest({type: 'message', content: item.content}));
+      if (item?.type !== 'userMessage' || !text(item.id)) return false;
+      if (method === 'item/started' && identities.length) return nextStart(inputIdentity(item));
+      if (method === 'item/started' ? sawStart : method !== 'item/completed' || sawEnd) return false;
+      id = openingInput({items: [item]}, start, known);
+      if (method === 'item/started') sawStart = true;
+      else sawEnd = true;
+      return true;
+    }
+    return {id, echo};
   }
 
   // Only a handoff reads full history. Match it against the actual dispatch
@@ -710,14 +744,12 @@ function ownedConnection(options, liveGuard) {
     const starts = dispatchRecords(threadId, tip.id);
     const start = startedTurns.get(starts[0]);
     if (starts.length !== 1) throw new Error('source dispatch unavailable');
-    sourceInterval(starts[0], anchor.sequence, anchor.message.params.turn, tip);
+    sourceInterval(starts[0], anchor.sequence, {end: anchor.message.params.turn, tip});
     const users = tip.items.filter(item => item?.type === 'userMessage');
     if (!users.length || receiverItemDigest({type: 'userMessage', content: users[0].content}) !== start.sent)
       throw new Error('source input differs from dispatch');
-    // A started or raw input can arrive before the start RPC returns.
-    // Each view must be an ordered subset of the inputs the owner saw.
-    // Raw text lacks native item IDs, so compare its ordered text parts.
-    const items = [], started = [], raw = [];
+    // The full page must also preserve the non-user completions.
+    const items = [];
     let sawUser = false;
     for (const {message, sequence} of journal) {
       if (sequence <= start.since || sequence > anchor.sequence) continue;
@@ -727,16 +759,9 @@ function ownedConnection(options, liveGuard) {
       if (method === 'item/completed') {
         items.push(receiverItemDigest(item));
         if (item?.type === 'userMessage') sawUser = true;
-      } else if (method === 'item/started' && item?.type === 'userMessage') {
-        if (!text(item.id)) throw new Error('source input identity unavailable');
-        started.push(inputIdentity(item));
-      } else if (method === 'rawResponseItem/completed' && sourceBasisChanged(message)) {
-        raw.push(receiverItemDigest({type: 'message', content: item.content}));
       }
     }
-    if (!matchesReceiverItems(tip.items.map(receiverItemDigest), items, sawUser) ||
-        started.length && !matchesReceiverItems(users.map(inputIdentity), started) ||
-        raw.length && !matchesReceiverItems(users.map(user => rawInputDigest(user.content)), raw))
+    if (!matchesReceiverItems(tip.items.map(receiverItemDigest), items, sawUser))
       throw new Error('source history differs from input or completed items');
   }
 
@@ -748,6 +773,9 @@ function ownedConnection(options, liveGuard) {
     const anchor = requestAnchor(request);
     const {threadId, turnId} = request?.params || {};
     if (!anchor || !text(threadId) || !text(turnId)) throw new Error('proposal anchor unavailable');
+    const starts = dispatchRecords(threadId, turnId);
+    if (starts.length > 1) throw new Error('ambiguous proposal dispatch');
+    if (starts.length) sourceInterval(starts[0], anchor.sequence, {inputsOnly: true});
     return sourceGuardSince(anchor, threadId, {activeTurn: turnId});
   }
   function invalidatesSourceRpc(record, threadId, activeTurn) {
@@ -887,7 +915,7 @@ function ownedConnection(options, liveGuard) {
       try {
         if (starts.length > 1) return unknown('ambiguous-source-dispatch');
         if (starts.length) sourceInterval(starts[0], terminalSequence ?? sequence + 1,
-          terminal?.message.params.turn);
+          {end: terminal?.message.params.turn});
       } catch { return unknown('source-changed-before-terminal'); }
     }
     if (terminalSequence != null && sample.state === 'window-observed') {

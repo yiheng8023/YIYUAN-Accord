@@ -1234,6 +1234,7 @@ const {handoff,prepareHandoff}=require('./runtime/carrier-handoff.cjs');
 const proposal=process.argv[1]==='proposal';
 async function simulate(change, status) {
   const threadId='s', turnId='u', input=[{type:'text',text:'Draft'}], calls=[];
+  let snapshot, observed;
   const original={type:'userMessage',id:'one',content:input};
   const stop={type:'userMessage',id:'two',content:[{type:'text',text:'Stop.'}]};
   const history={id:turnId,status,itemsView:'full',items:[]};
@@ -1268,7 +1269,8 @@ async function simulate(change, status) {
         const turn=change==='lost'?{...history,items:[original,stop]}:
           change==='summary'?{id:turnId,status,items:[]}:history;
         result({});
-        event('turn/completed',{turn});
+        observed={method:'turn/completed',params:{threadId,turn}};
+        emit(observed);
         if (change==='late') late();
         if (change==='conflict') event('turn/completed',{turn:{...turn,status:'failed'}});
       } else if (method==='thread/read') {
@@ -1286,6 +1288,7 @@ async function simulate(change, status) {
       return {created:true,revision:0,lease:{scopeRef:initial.scopeRef,transferId,token:'lease',writerThreadId:threadId}};
     },
     async compareAndSet(id,current,next,lease) {
+      snapshot=next;
       return {revision:current+1,lease:{...lease,writerThreadId:next.writerThreadId}};
     },
   };
@@ -1324,7 +1327,7 @@ async function simulate(change, status) {
     emit(sourceTerminal);
     return await prepared.dispatch({toolCompleted,sourceTerminal,current:{...refs,writerThreadId:threadId}});
   } catch(e) {
-    return {change,status,calls,code:e.code,error:e.message};
+    return {change,status,calls,code:e.code,error:e.message, observed, failure:snapshot?.failure, state:e.state};
   } finally {c.close();}
 }
 (async()=>{
@@ -1355,6 +1358,20 @@ async function simulate(change, status) {
                 else:
                     self.assertNotIn('thread/start', row['calls'], row)
                     self.assertEqual(row['code'], 'OWNER_BASIS_CHANGED', row)
+
+    def test_known_source_stop_survives_a_later_veto(self):
+        for row in self._owned_dispatch_cases('direct'):
+            if row['change'] not in ('late', 'conflict', 'review', 'lost'):
+                continue
+            with self.subTest(change=row['change']):
+                self.assertEqual(row['code'], 'OWNER_BASIS_CHANGED')
+                self.assertNotIn('thread/start', row['calls'])
+                raw = json.dumps(row['observed'], sort_keys=True, separators=(',', ':')).encode()
+                for details in (row['failure'], row['state']):
+                    self.assertEqual(details.get('sourceTerminal'), {
+                        'threadId': 's', 'turnId': 'u', 'status': 'interrupted'})
+                    self.assertEqual(details.get('sourceTerminalDigest'), hashlib.sha256(raw).hexdigest())
+                    self.assertNotIn('Draft', json.dumps(details))
 
     def test_owned_interruption_reconciles_live_input_and_history_before_dispatch(self):
         for row in self._owned_dispatch_cases('direct'):

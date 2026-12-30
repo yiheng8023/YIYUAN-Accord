@@ -658,6 +658,12 @@ function terminalView(value) {
   return null;
 }
 
+// Keep the exact observed outcome addressable without copying turn text.
+// A reported stop alone does not establish quiescence or settle effects.
+function sourceStopReceipt(value) {
+  return {sourceTerminal: terminalView(value), sourceTerminalDigest: digest(value)};
+}
+
 function idleThread(value, stage, transferId) {
   const thread = threadFrom(value, null, stage, transferId);
   const kind = plainObject(thread.status) ? thread.status.type : null;
@@ -977,7 +983,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     }
   }
   const verificationSourceRefs = {};
-  const evidence = {};
+  let directStop = null;
 
   const ensureWork = (name) => before(workDeadlineMs, name, transferId);
   const ensureRecovery = (name) => before(recoveryDeadlineMs, name, transferId);
@@ -1365,6 +1371,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
           sourceRecovery: 'retained',
           pendingEffect: retainedPendingEffect,
           failure: {
+            ...directStop,
             code: original.code,
             stage: original.stage,
             targetThreadId,
@@ -1404,6 +1411,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       transferId,
       reconciliationRequired,
       state: {
+        ...directStop,
         targetThreadId,
         targetTurnId,
         targetTurnTerminal,
@@ -1545,10 +1553,11 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       await record({...recordState, phase: 'quiescing-source',
         pendingEffect: {method: 'turn/interrupt', threadId: plan.source.threadId,
           turnId: plan.source.turnId}});
-      evidence.sourceInterrupt = await request('turn/interrupt',
+      await request('turn/interrupt',
         {threadId: plan.source.threadId, turnId: plan.source.turnId}, stage, true);
       sourceTerminal = await waitTerminal(plan.source.threadId, plan.source.turnId,
         'quiesce-source:terminal');
+      directStop = sourceStopReceipt(sourceTerminal);
     }
 
     stage = 'quiesced';
@@ -2051,8 +2060,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
                 status: observed.toolCompleted.params.item.status,
                 success: observed.toolCompleted.params.item.success,
               },
-              sourceTerminalDigest: digest(observed.sourceTerminal),
-              sourceTerminal: terminalView(observed.sourceTerminal),
+              ...sourceStopReceipt(observed.sourceTerminal),
               current: observed.current,
             },
           });

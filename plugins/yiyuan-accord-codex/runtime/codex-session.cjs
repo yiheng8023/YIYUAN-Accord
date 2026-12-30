@@ -966,12 +966,15 @@ function createSession(options, restoreMode = false) {
           state = {...state, lastSafeReceipt: terminal};
           await requireWritableScope(sourceThreadId, budget.monotonicDeadline,
             'source-scope-after-terminal');
+          // A plain owner callback sees only the terminal. Reconcile the
+          // connection's earlier input views before it makes a decision.
+          if (bound.afterSourceTurn) checkReceipt(terminal);
           if (bound.afterSourceTurn || forecast) {
             const outcome = await afterTerminal(sourceThreadId, turnId, terminal, budget,
               turnOptions.collaborationMode?.settings?.model ?? turnOptions.model);
             if (outcome) return outcome;
           }
-          checkReceipt(terminal);
+          checkReceipt(bound.afterSourceTurn ? undefined : terminal);
           state = {...state, status: 'ready', phase: 'ready', lastSafeReceipt: terminal, pendingRequest: null};
           return immutable({status: 'completed', scopeRef, sourceThreadId, turnId, terminal,
             sourceWritable: true, claimLimit: 'This ordinary source turn completed under the borrowed owner connection and cooperative recorder scope. The owner must keep source writes serialized; no OS lock, handoff or broader acceptance is implied.'});

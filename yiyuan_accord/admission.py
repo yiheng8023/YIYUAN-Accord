@@ -281,6 +281,8 @@ _RECEIVER_PHASES = (
     "continuation-reconciled", "checking-release", "release-authorized", "release-observed",
     "release-held", "source-subscription-released",
 )
+_EXTERNAL_READS = ("intake-running", "supplement-running")
+_EXTERNAL_WORK = ("first-continuation-running", "post-release-running")
 
 
 def _codex_handoff_records(node):
@@ -424,6 +426,21 @@ def _valid_codex_input(fields):
                for k, v in fields.items())
 
 
+def _codex_visible_input(view):
+    """Opening and terminal summaries can omit the input, never replace or repeat it."""
+    items = view.get("items", [])
+    if not isinstance(items, list):
+        return None
+    users = [item for item in items if isinstance(item, dict) and item.get("type") == "userMessage"]
+    if not users:
+        return {}
+    if len(users) != 1 or not (fields := _codex_dispatched_input(users[0].get("content"))):
+        return None
+    if "id" in users[0]:
+        fields["itemId"] = users[0]["id"]
+    return fields
+
+
 def _codex_stopped_input(pending, observation, dispatched):
     """A completed terminal can still contain an unverified user message."""
     fields = dict(dispatched)
@@ -478,7 +495,7 @@ def _codex_handoff_roles(result, handoff, nested):
         return _valid_codex_input(fields) and _merge_executor_fields(
             handoff.setdefault("inputs", {}).setdefault(purpose, {}), fields)
 
-    def start_views(purpose, *views, pending=False, fields=None, managed=False, rejected=None):
+    def start_views(purpose, *views, pending=False, fields=None, managed=False, rejected=None, observation=None):
         # Bind the aliases within this dispatch before looking at another
         # snapshot. A failed attempt can only contradict the *same* turn.
         turn_id = None
@@ -495,6 +512,17 @@ def _codex_handoff_roles(result, handoff, nested):
             finished |= view.get("status") == "completed" or view.get("terminal") == "completed"
         if failed and (not pending or finished):
             return False
+        # Even an abbreviated start with no turn ID can contradict its
+        # own dispatch. Join that input before resolving the turn alias.
+        if not failed and not rejected:
+            for view in views:
+                if "items" not in view:
+                    continue
+                visible = _codex_visible_input(view)
+                fields = fields or {}
+                if (visible is None or not _valid_codex_input(visible)
+                        or not _merge_executor_fields(fields, visible)):
+                    return False
         if pending and (failed or purpose is None or rejected):
             if turn_id is None:
                 return not rejected
@@ -504,6 +532,12 @@ def _codex_handoff_roles(result, handoff, nested):
             if failed or finished:
                 handoff.setdefault("inputs", {}).setdefault(purpose, {})["failed" if failed else "finished"] = True
         elif turn_id is not None and not identify({"turnId": turn_id}, "turnId", "turns", purpose):
+            return False
+        # A stop can retain a completed reply before its effects are
+        # reviewed. Compare that same turn without certifying its work.
+        if observation and not failed and not rejected and not _bind_turn_evidence(
+                observation, observation.get("events", []),
+                handoff.setdefault("inputs", {}).setdefault(purpose, {}), purpose == "after"):
             return False
         if managed:
             for view in views:
@@ -542,7 +576,7 @@ def _codex_handoff_roles(result, handoff, nested):
         fields = _codex_dispatched_input(params["input"]) if "input" in params else {}
         if fields is None:
             return False
-        rejected = None
+        rejected = observation = None
         if stopped:
             pending, observation, stage = stopped
             failure = result.get("failure")
@@ -550,7 +584,7 @@ def _codex_handoff_roles(result, handoff, nested):
                     or not _codex_stopped_input(pending, observation, fields)):
                 rejected = purpose or stage or "unknown"
         return start_views(purpose, reply.get("turn", {}), *views, pending=purpose is None or bool(views),
-                           fields=fields, rejected=rejected)
+                           fields=fields, rejected=rejected, observation=observation)
 
     def terminal_matches(event, purpose):
         if not isinstance(event, dict) or event.get("method", "turn/completed") != "turn/completed":
@@ -734,7 +768,13 @@ def _codex_handoff_roles(result, handoff, nested):
             or not identify(cold.get("target", {}), "threadId", "executor")
             or not input_matches(cold.get("receipt", {}), "intake")):
         return False
-    if result.get("kind") == "external-source-handoff/v1":
+    external = result.get("kind") == "external-source-handoff/v1"
+    writer_phase = phase
+    if external:
+        # A hold changes the reported phase, not the assignment. A retained
+        # native turn also identifies its stage if priorPhase was omitted.
+        if phase in ("held", "cancelled-held") and isinstance(failure := result.get("failure"), dict):
+            writer_phase = failure.get("priorPhase", phase)
         release = result.get("release")
         if release is not None and not identify(release, "sourceThreadId", "source"):
             return False
@@ -806,13 +846,16 @@ def _codex_handoff_roles(result, handoff, nested):
                         or not identify(params := terminal.get("params", {}), "threadId", "executor")):
                     return False
                 views.extend((stopped, params.get("turn", {})))
-            running = ("intake-running", "supplement-running", "first-continuation-running", "post-release-running")
-            stage = phase.removesuffix("-running") if phase in running else None
+            running = _EXTERNAL_READS + _EXTERNAL_WORK
+            stage = writer_phase.removesuffix("-running") if writer_phase in running else None
             for view in views:
                 if isinstance(view, dict) and "purpose" in view:
                     if stage is not None and stage != view["purpose"]:
                         return False
                     stage = view["purpose"]
+            if (writer_phase in (None, "held", "cancelled-held") and isinstance(stage, str)
+                    and stage + "-running" in running):
+                writer_phase = stage + "-running"
             if views and purpose is None:
                 # A partial supplement need not reveal its ordinal.
                 if stage == "intake":
@@ -849,6 +892,25 @@ def _codex_handoff_roles(result, handoff, nested):
             if (not identify(assignment, "threadId", "executor")
                     or not identify(assignment, "operationId", None, "transferId")):
                 return False
+    # Intake is read-only on both routes. Opening a target, reading a
+    # supplement or preparing its write policy does not transfer the lease.
+    prepared = (writer_phase in (
+        "prepared", "quiescing-source", "source-quiesced", "starting-target", "target-started",
+        "target-created", "starting-intake", "intake-started", "checking-acceptance",
+        "context-requested", "awaiting-intake-review", "target-accepted")
+        or external and writer_phase in _EXTERNAL_READS + (
+            "new", "preparing", "intake-complete", "write-policy-transition", "external-source-retained"))
+    released = (nested is not None or status in _RECEIVER_STATUSES
+                or result.get("transferId") and status in ("adopted", "restored")
+                or writer_phase in _RECEIVER_PHASES + (
+                    "awaiting-release-review", "external-source-duty-released", "external-completed")
+                or external and writer_phase in _EXTERNAL_WORK + (
+                    "completed", "closing-native", "first-continuation-complete", "post-release-complete"))
+    writer = result.get("writer", "target" if released else "source" if prepared else None)
+    if released and writer != "target" or prepared and writer != "source":
+        return False
+    if writer in ("source", "target") and (released or prepared or result.get("writerThreadId") is not None):
+        return identify(result, "writerThreadId", "source" if writer == "source" else "executor")
     return True
 
 
@@ -929,7 +991,19 @@ def _ag_request_matches(node, record, participants):
     revision = node.get("revision")
     stage, phase = node.get("stage"), node.get("phase")
     review = isinstance(stage, str) and stage in _AG_RESULTS
-    guard = isinstance(phase, str) and phase in _AG_GUARDS and ("request" in node or "revision" in node)
+    dispatch = isinstance(phase, str) and phase in _AG_GUARDS
+    guard = dispatch and ("request" in node or "revision" in node)
+
+    # The original route is fixed across intake, its correction and both
+    # pieces of work. The individual requests and revisions are not.
+    def same_grant(view):
+        grant = view.get("authorityRef")
+        return ("authorityRef" not in view or isinstance(grant, str) and grant.strip() and "\0" not in grant
+                and stages.setdefault("authorityRef", grant) == grant)
+
+    if (dispatch and not same_grant(node)
+            or record and isinstance(route := node.get("route"), dict) and not same_grant(route)):
+        return False
     # A review before opening has null endpoints. Only the correction
     # reviewed during intake can replace the first read on this transfer.
     correction_fields = ("previousRevision", "revision", "evidence", "inputEstimate")
@@ -946,9 +1020,11 @@ def _ag_request_matches(node, record, participants):
         if (previous >= revision or node.get("decision", "allow") != "allow"
                 or node.get("paused", False) is not False or "inputEstimate" in node and not priced):
             stages.setdefault("deniedAt", {})[revision] = True
+        elif not same_grant(node):
+            return False
         elif (priced and "decision" in node and "paused" in node and _text(node.get("evidence"))
               and _text(node.get("authorityRef"))):
-            proof = {key: node[key] for key in (*correction_fields, "authorityRef")}
+            proof = {key: node[key] for key in correction_fields}
             if not _merge_executor_fields(stages.setdefault("correction", {}), proof):
                 return False
     if record.get("phase") == "checking-update" or "correctedAt" in record:
@@ -989,8 +1065,6 @@ def _ag_request_matches(node, record, participants):
         item = stages.setdefault("checking", {}).setdefault(revision, {})
         if revision is not None:
             item["revision"] = revision
-        if "authorityRef" in node and not _merge_executor_fields(item, {"authorityRef": node["authorityRef"]}):
-            return False
         if not bind_message(item, node):
             return False
     if review or guard and phase != "checking":
@@ -1026,10 +1100,7 @@ def _ag_reviews_match(roles):
     previous = correction.get("previousRevision")
     if (correction.get("revision", corrected) != corrected
             or previous is not None and (corrected is not None and previous >= corrected
-                or any(r is not None for r in guards) and previous not in guards)
-            or "authorityRef" in correction and any(
-                item.get("authorityRef", correction["authorityRef"]) != correction["authorityRef"]
-                for item in guards.values())):
+                or any(r is not None for r in guards) and previous not in guards)):
         return False
     if corrected is not None and (not 0 <= corrected < 2**53 - 1
                                   or check.setdefault("revision", corrected + 1) != corrected + 1):
@@ -1137,27 +1208,6 @@ def _transfer_bindings(participants, host):
                 if isinstance(endpoint, dict) and not bind(
                         participants.setdefault(name, {}), "threadId", endpoint.get("threadId")):
                     return False
-            # A source writer before transfer is normal. The completion, released
-            # state, lease and adopted scope all refer to the successor instead.
-            released = (nested is not None or adopted or binding.get("status") in _RECEIVER_STATUSES
-                        or binding.get("kind") == "external-source-handoff/v1" and binding.get("phase") in (
-                            "completed", "closing-native", "first-continuation-running",
-                            "first-continuation-complete", "post-release-running", "post-release-complete")
-                        or binding.get("phase") in _RECEIVER_PHASES + (
-                            "awaiting-release-review", "external-source-duty-released", "external-completed"))
-            prepared = binding.get("phase") in (
-                "prepared", "quiescing-source", "source-quiesced", "starting-target", "target-started",
-                "target-created", "starting-intake", "intake-started", "checking-acceptance",
-                "context-requested", "awaiting-intake-review", "target-accepted")
-            writer = binding.get("writer", "target" if released else "source" if prepared else None)
-            if (released and writer != "target") or (prepared and writer != "source"):
-                return False
-            if writer in ("source", "target"):
-                if (released or prepared) and "writerThreadId" in binding and not _execution_id(binding["writerThreadId"]):
-                    return False
-                name = "source" if writer == "source" else "executor"
-                if not bind(participants.setdefault(name, {}), "threadId", binding.get("writerThreadId")):
-                    return False
     return True
 
 
@@ -1210,7 +1260,8 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
                         inputs.get(name, {}).get("completedTurn") and (
                             name == rejected or isinstance(name, tuple) and name[0] == rejected) for name in turns):
                     valid = False
-            if not _merge_executor_fields(by_turn.setdefault(purpose[1], {}), fields):
+            combined = by_turn.setdefault(purpose[1], {})
+            if not _merge_executor_fields(combined, fields) or not _turn_items_agree(combined):
                 valid = False
         if purpose in turns:
             combined = by_turn.setdefault(turns[purpose], {})

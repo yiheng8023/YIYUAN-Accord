@@ -69,11 +69,23 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
     await call('thread/start',{},{thread:{id:threadId},model:'m'});
     await call('turn/start',{threadId,input},{turn:{id:turnId,status:'inProgress',items:mode==='tail'?[a]:[]}});
     emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
-    const seen=['tail','ordered','reversed','changed'].includes(mode);
-    for (const item of seen?[a,b]:[]) emit({method:'item/completed',params:{threadId,turnId,item}});
+    const notice=(method,item)=>emit({method,params:{threadId,turnId,item}});
+    const seen=['tail','ordered','reversed','changed','echoes','raw-order','start-order','same'].includes(mode);
+    const single=['one','raw-pause','started-pause','raw-repeat','no-stream','raw-only'].includes(mode);
+    const users=single?[a]:mode==='duplicate'?[a,a]:mode==='same'?[a,{...b,content:input}]:[a,b];
+    const raw=item=>notice('rawResponseItem/completed',{type:'message',role:'user',id:'raw-'+item.id,
+      content:item.content.map(part=>({type:'input_text',text:part.text}))});
+    if (mode==='started-pause') notice('item/started',{...b,id:'a'});
+    if (mode==='start-order'||mode==='echoes')
+      for (const item of mode==='start-order'?[b,a]:[a,b]) notice('item/started',{...item,completedAtMs:null});
+    if (seen||['raw-pause','started-pause','raw-repeat','duplicate'].includes(mode))
+      for (const item of users) notice('item/completed',item);
+    if (mode==='raw-pause'||mode==='raw-only'||mode==='echoes') raw(b);
+    if (mode==='raw-order'||mode==='raw-repeat') { raw(mode==='raw-order'?b:a); raw(a); }
+    if (mode==='no-stream') raw(a);
     emit({method:'thread/tokenUsage/updated',params:{threadId,turnId,
       tokenUsage:{modelContextWindow:1000,last:{totalTokens:100}}}});
-    const users=mode==='one'?[a]:[a,b];
+    r.live=c.context(threadId,turnId,1000).state;
     const summary=mode==='tail'||mode==='only'?[b]:mode==='reversed'?[b,a]:
       mode==='changed'?[a,{...b,content:input}]:users;
     const turn={id:turnId,status:'completed',items:summary,
@@ -81,6 +93,7 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
     const terminal={method:'turn/completed',params:{threadId,turn}};
     emit(terminal);
     r.state=c.completedTurnContext(terminal,1000).state;
+    try { c.transport.ownedSourceGuard(terminal)(); r.retain=true; } catch { r.retain=false; }
     try {
       c.transport.ownedSourceGuard(terminal,true)({...turn,items:users,itemsView:'full'});
       r.history=true;
@@ -326,6 +339,7 @@ async function replay(change, order='scr') {
   const notice = (method,item) => emit({method,params:{threadId,turnId,item}});
   try {
     const p = c.transport.request('turn/start',{threadId,input},performance.now()+1000);
+    const interrupted = c.receiverGuard(threadId,null,'turn/dispatch',{requestId:id,input});
     const event = {
       s:()=>notice('item/started',{...user,id:change==='different'?'another':user.id,completedAtMs:null}),
       c:()=>notice('item/completed',{...user,completedAtMs:1234}),
@@ -349,8 +363,9 @@ async function replay(change, order='scr') {
     const recover=()=>c.receiverGuard(threadId,null,'recovery',
       {reader:c.transport.request,original:true,turnId})();
     const watch=()=>c.receiverGuard(threadId,null,'turn/start',turnId)();
-    if (['stable','ack','notice'].includes(change)) { check(); recover(); watch(); }
+    if (['stable','ack','notice'].includes(change)) { check(); recover(); watch(); interrupted(); }
     else {
+      assert.throws(interrupted,/receiver/);
       if (change.startsWith('ack') || change.startsWith('notice')) assert.throws(watch,/receiver/);
       assert.throws(check,/receiver/);
       assert.throws(recover,/receiver/);
@@ -568,6 +583,16 @@ async function observe(which) {
                 valid = mode in ('one', 'ordered', 'tail')
                 self.assertEqual(reply['state'], 'window-observed' if valid else 'unknown')
                 self.assertEqual(reply['history'], valid)
+                self.assertEqual(reply['retain'], valid)
+
+    def test_fresh_usage_cannot_override_contradictory_source_notifications(self):
+        for mode in ('no-stream', 'echoes', 'same', 'started-pause', 'raw-pause', 'raw-only',
+                     'start-order', 'raw-order', 'raw-repeat', 'duplicate'):
+            with self.subTest(mode=mode):
+                result = self.run_case('terminal-' + mode)
+                valid = mode in ('no-stream', 'echoes', 'same')
+                sample = 'window-observed' if valid else 'unknown'
+                self.assertEqual(result, dict(live=sample, state=sample, retain=valid, history=valid))
 
     def test_late_pre_correction_usage_does_not_refresh_live_or_terminal_capacity(self):
         result = self.run_case('late-usage')

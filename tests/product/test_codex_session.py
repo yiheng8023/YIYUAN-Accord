@@ -101,10 +101,19 @@ function ordinaryRequest(frame, turnId) {
   const {threadId,input}=frame.params;
   pendingOrdinary={threadId,turnId,input};
   if (ordinary==='earlier') lateNotice('settings',threadId);
+  if (ordinary.startsWith('reviewed')) {
+    const a={type:'userMessage',id:'a',content:input};
+    const b={...a,id:'b',content:[{type:'text',text:'Revise the title only.'}]};
+    if (ordinary==='reviewed-incomplete') delete b.content;
+    for (const item of [a,b]) emit({method:'item/completed',params:{threadId,turnId,item}});
+    pendingOrdinary.correction=b;
+  }
   if (ordinary==='repeat'||ordinary==='new-id'||multipart && ['echo','edit','partial'].includes(ordinary)) emit({
     method:ordinary==='repeat'?'item/completed':'item/started',
     params:{threadId,turnId,item:{type:'userMessage',id:ordinary==='new-id'?'seen':'input',content:input}}});
   serverRequest(401,'item/fileChange/requestApproval',{threadId,turnId,itemId:'draft'});
+  if (ordinary==='reviewed-buffered') emit({method:'item/completed',params:{
+    threadId,turnId,item:{...pendingOrdinary.correction,id:'c'}}});
   if (ordinary==='buffered') lateNotice('queued',threadId);
 }
 function targetNotice(frame, id) {
@@ -248,6 +257,16 @@ function handle(frame) {
     if (frame.id === 100) queueMicrotask(() => serverRequest(101, 'approval/request', {
       threadId:'source-1', turnId:'source-turn-1', reason:'fixture-owner-decision'}));
     if (frame.id === 101) queueMicrotask(() => {
+      if (mode.startsWith('decline-input-')) {
+        const threadId='source-1', {id:turnId,items}=completedInputs.get(threadId).at(-1);
+        const original={...items[0],id:'a'};
+        const text=mode.endsWith('reviewed')?'Revise the title only.':'Hold.';
+        const change={...original,id:'b',content:[{type:'text',text}]};
+        for (const item of mode.endsWith('reviewed')?[original,change]:[original])
+          emit({method:'item/completed',params:{threadId,turnId,item}});
+        emit({method:'rawResponseItem/completed',params:{threadId,turnId,
+          item:{type:'message',role:'user',content:[{type:'input_text',text}]}}});
+      }
       serverRequest(102, 'item/tool/call', {
         threadId:'source-1', turnId:'source-turn-1', callId:'handoff-call',
         tool:'accord_request_handoff', namespace:null,
@@ -401,7 +420,8 @@ function handle(frame) {
       if (budgetMode==='early-queue' || budgetMode==='early-room') lateNotice('queued');
       if (budgetMode==='early-peer') lateNotice('queued','independent');
       const probe=budgetMode.match(/^window-(early|acknowledged)-(room|equal)-([a-z]+)$/);
-      const change=probe?.[3], threadId='source-1';
+      const plain=mode.match(/^(?:after-|after-budget-text-room-)?plain-(.+)$/)?.[1];
+      const change=probe?.[3] ?? plain, threadId='source-1';
       const user=completedInputs.get(threadId).at(-1).items[0];
       const message={type:'userMessage',id:'original',content:frame.params.input};
       const stop={...message,id:'changed',content:[{type:'text',text:'Wait.'}]};
@@ -425,6 +445,15 @@ function handle(frame) {
         if (change==='notice') turn.items=[message,stop];
         if (change==='echo') turn.items=[message];
         emit({method:'turn/started', params:{threadId,turn}});
+        if (plain) {
+          if (change==='started') emit({method:'item/started',params:{threadId,turnId:id,item:{...stop,id:message.id}}});
+          emit({method:'item/completed',params:{threadId,turnId:id,item:message}});
+          if (change==='raw') emit({method:'rawResponseItem/completed',params:{threadId,turnId:id,
+            item:{type:'message',role:'user',content:[{type:'input_text',text:'Wait.'}]}}});
+          emit({method:'thread/tokenUsage/updated',params:{threadId,turnId:id,
+            tokenUsage:{modelContextWindow:1000,last:{totalTokens:100}}}});
+          return emit({method:'turn/completed',params:{threadId,turn:{id,status:'completed',items:[message]}}});
+        }
         if (change==='changed' || change==='echo') {
           Object.assign(user,change==='changed'?{...stop,id:message.id}:message);
           emit({method:'item/completed',params:{threadId,turnId:id,item:user}});
@@ -445,7 +474,11 @@ function handle(frame) {
         if (mode.startsWith('after-')) {
           if (mode==='after-budget-reroute') lateNotice('route');
           if (mode==='after-budget-compaction') lateNotice('compact');
-          if (mode==='after-budget-steer') lateNotice('correction');
+          if (mode==='after-budget-steer') {
+            // A real correction can predate approval while invalidating prior usage.
+            for (const item of [message,stop]) emit({method:'item/completed',params:{threadId,turnId:id,item}});
+          }
+          if (mode==='after-budget-steer-incomplete') lateNotice('correction');
           if (budgetMode.startsWith('before-')) lateNotice(budgetMode.slice('before-'.length));
           if (budgetMode==='changed-next') {
             lateNotice('route');
@@ -808,7 +841,7 @@ const afterOptions = mode.startsWith('after-') ? {async afterSourceTurn(context)
   const sourceRef = 'owner:observed-result';
   if (context.terminal.params.turn.id !== context.turnId || !context.signal || !context.scope.token)
     throw new Error('owner decision is missing its exact native context');
-  if (context.sourceThreadId === 'target-1' || mode === 'after-continue') {
+  if (context.sourceThreadId === 'target-1' || mode === 'after-continue' || mode.startsWith('after-plain-')) {
     return {decision:'continue-source', reason:'scope can continue in place', sourceRef};
   }
   if (mode === 'after-hold') return {decision:'hold-source', reason:'actual pause', sourceRef};
@@ -1023,6 +1056,11 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
       },{once:true});
       queueMicrotask(()=>{
         if (ordinary==='peer') lateNotice('queued','unrelated');
+        if (ordinary==='reviewed-late'||ordinary==='reviewed-repeat') {
+          const item=pendingOrdinary.correction;
+          emit({method:'item/completed',params:{threadId,turnId,item:ordinary==='reviewed-repeat'?item:
+            {...item,id:'c',content:[{type:'text',text:'Stop now.'}]}}});
+        }
         if (['queued','settings'].includes(ordinary)) lateNotice(ordinary,threadId);
         if (['edit','echo','repeat','new-id','partial'].includes(ordinary)) emit({method:'item/completed',params:{threadId,
           turnId,item:{type:'userMessage',id:'input',content:ordinary==='partial'?input.slice(0,1):
@@ -1207,6 +1245,15 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         state:error.state, rpcRequest:error.rpcRequest, nativeRequest:error.nativeRequest}; }
       if (mode==='source-ack-late') emit({method:'turn/completed',params:{threadId:'source-1',
         turn:{id:'source-turn-1',status:'failed',items:[],error:{message:'late failure'}}}});
+      if (mode.includes('plain-late-')) {
+        const edge=mode.split('-').at(-1);
+        const threadId=edge==='peer'?'other':'source-1', turnId=edge==='next'?'new-turn':'source-turn-1';
+        const text=edge==='echo'?'one source turn':'Stop. Do not write.';
+        if (edge==='native') emit({method:'item/completed',params:{threadId,turnId,
+          item:{type:'userMessage',id:'late',content:[{type:'text',text}]}}});
+        else emit({method:'rawResponseItem/completed',params:{threadId,turnId,
+          item:{type:'message',role:'user',content:[{type:'input_text',text}]}}});
+      }
       try { await session.run({input:'must not replay', deadlineMs:Date.now()+1000}); }
       catch (error) { result.second = error.code; }
     }
@@ -1559,6 +1606,47 @@ class CodexSourceSessionTests(unittest.TestCase):
                         self.assertEqual(result[key]['status'], 'completed')
                     if prefix == 'adopt-ordinary-':
                         self.assertEqual(result['finalScope']['writerThreadId'], 'target-1')
+
+    def test_ordinary_approval_distinguishes_existing_corrections_from_new_input(self):
+        for prefix in ('ordinary-', 'adopt-ordinary-'):
+            for edge in ('reviewed', 'reviewed-buffered', 'reviewed-incomplete', 'reviewed-late', 'reviewed-repeat'):
+                with self.subTest(prefix=prefix, edge=edge):
+                    r = self.run_case(prefix + edge)
+                    self.assertEqual((r['ordinaryCalled'], r['ordinaryAborted'],
+                                      sum(f['id'] == 401 for f in r['serverResponses'])),
+                                     (int(edge not in ('reviewed-buffered', 'reviewed-incomplete')),
+                                      edge in ('reviewed-late', 'reviewed-repeat'),
+                                      int(edge == 'reviewed')))
+                    if edge == 'reviewed':
+                        self.assertEqual(r['snapshot']['status'], 'ready')
+                    else:
+                        assert_fields(self, r, {'snapshot.status': 'failed', 'snapshot.pendingRequest.id': 401})
+
+    def test_plain_source_stay_checks_native_inputs_before_owner_or_next_turn(self):
+        for prefix in ('after-', '', 'after-budget-text-room-'):
+            for change in ('echo', 'ack', 'ackfinal', 'notice', 'started', 'raw'):
+                with self.subTest(prefix=prefix, change=change):
+                    r = self.run_case(f'{prefix}plain-{change}')
+                    self.assertEqual((r['ownerCalls'], r['serverResponses']), (0, []))
+                    if change == 'echo':
+                        self.assertTrue(r['first']['sourceWritable'])
+                        continue
+                    self.assertEqual((r['afterCalls'], sum(f.get('method') == 'turn/start' for f in r['sent']),
+                                      r.get('first', {}).get('sourceWritable', False)), ([], 1, False))
+                    if prefix == 'after-budget-text-room-':
+                        self.assertEqual((r['forecasts'], r['first']['status']), ([], 'held'))
+                    else:
+                        self.assertEqual((r['snapshot']['status'], r['second']), ('failed', 'SESSION_FAILED'))
+
+    def test_retained_source_rechecks_late_input_on_the_completed_turn(self):
+        for edge in ('raw', 'native', 'echo', 'peer', 'next'):
+            with self.subTest(edge=edge):
+                r = self.run_case('after-plain-late-' + edge)
+                self.assertTrue(r['first']['sourceWritable'])
+                changed = edge in ('raw', 'native')
+                self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 1 if changed else 2)
+                if changed:
+                    self.assertEqual(r['second'], 'SOURCE_RECEIPT_UNAVAILABLE')
 
     def test_receiver_change_during_approval_blocks_only_the_affected_turn(self):
         for path in ('after', 'resolver'):
@@ -2595,6 +2683,18 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         self.assertNotIn("thread/unsubscribe", methods)
         self.assertEqual(result["settleCalls"], 0)
 
+    def test_proposal_retention_uses_the_input_prefix_at_the_request(self):
+        for edge in ('reviewed', 'conflict'):
+            with self.subTest(edge=edge):
+                r = self.run_case('decline-input-' + edge)
+                reviewed = edge == 'reviewed'
+                self.assertEqual((r['planCalls'], sum(f['id'] == 102 for f in r['serverResponses'])),
+                                 (int(reviewed), int(reviewed)))
+                if reviewed:
+                    self.assertTrue(r['first']['sourceWritable'])
+                else:
+                    assert_fields(self, r, {'snapshot.pendingRequest.id': 102, 'second': 'SESSION_FAILED'})
+
     def test_decline_does_not_consume_a_later_valid_handoff(self):
         result = self.run_case("decline-then-transfer")
         self.assertNotIn("error", result)
@@ -2640,6 +2740,11 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 assert_fields(self, result, {'planCalls': 0, 'second': 'SESSION_FAILED'})
                 self.assertFalse(any(frame["id"] == 102 for frame in result["serverResponses"]))
                 self.assertEqual(len(result["starts"]), 1)
+
+    def test_incomplete_preapproval_input_does_not_reach_the_owner(self):
+        r = self.run_case('after-budget-steer-incomplete')
+        assert_fields(self, r, {'error.code': 'SERVER_REQUEST_FAILED', 'snapshot.pendingRequest.id': 101,
+                               'ownerCalls': 0, 'afterCalls': [], 'forecasts': [], 'serverResponses': []})
 
     def test_decline_rechecks_ownership_before_processing_following_work(self):
         result = self.run_case("decline-scope-after-send")

@@ -2169,6 +2169,15 @@ async function test(mode) {
         def advice(**changes):
             return run({**event, **changes})["injectSteps"][0]["systemMessage"]["systemMessage"]
 
+        # Invisible padding is blank. A real identifier with mixed padding
+        # remains ambiguous and still gets the limited reminder below.
+        for n in (0, 8):
+            blank = " \u200b\u034f\u2800"
+            with self.subTest(invocation=n):
+                self.assertEqual(run({**event, "conversationId": blank, "invocationNum": n}), {})
+                self.assertIn("No workspace", advice(invocationNum=n, cwd=blank, workspacePaths=[blank]))
+                self.assertNotIn("No workspace", advice(invocationNum=n, cwd="West Hall", workspacePaths=[]))
+
         renewed = advice(initialNumSteps=4)
         self.assertIn("roles", renewed)
         self.assertIn("original", renewed)

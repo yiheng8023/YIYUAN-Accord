@@ -919,6 +919,23 @@ class ContemporaryContributionTests(unittest.TestCase):
         # be absent. A different transfer cannot supply this correction.
         self.assert_ag_transfer(first, edit, check, after)
         self.assert_ag_transfer(first, saved, check, after)
+        # A correction may replace the prompt, never the route's grant.
+        refreshed = dict(first, phase='checking-update', revision=6, request=digest('updated'))
+        working = dict(first, phase='working', revision=7, owner='two', request=digest('work'))
+        continuing = dict(working, phase='continuing', revision=9, request=digest('continue'))
+        self.assert_ag_transfer(first, edit, {'receiverGuard': refreshed}, check, working, continuing, after)
+        for guard in (refreshed, working, continuing):
+            with self.subTest(phase=guard['phase']):
+                wrong = dict(guard, authorityRef='another')
+                self.assert_ag_transfer(first, edit, {'receiverGuard': wrong}, check, after, conflict=True)
+                self.assert_ag_transfer(first, saved, wrong, check, after, conflict=True)
+        partial = dict(transferId='T', phase='checking-update', authorityRef='another')
+        self.assert_ag_transfer(first, saved, partial, conflict=True)
+        self.assert_ag_transfer(edit, check, partial, conflict=True)
+        self.assert_ag_transfer(first, saved, dict(partial, transferId='U'))
+        self.assert_ag_transfer(first, dict(saved, route={'authorityRef': 'grant'}), check)
+        self.assert_ag_transfer(first, dict(saved, route={'authorityRef': 'other'}), check, conflict=True)
+        self.assert_ag_transfer(first, dict(edit, evidence=None, authorityRef='other'), check, conflict=True)
         self.assert_ag_transfer(first, dict(edit, transferId='V'), check, after, conflict=True)
         for change in (dict(paused=True), dict(decision='source-only'), dict(revision=4),
                        dict(inputEstimate=dict(edit['inputEstimate'], unit='bytes'))):
@@ -1305,6 +1322,15 @@ class ContemporaryContributionTests(unittest.TestCase):
             running = dict(state, phase=purpose + '-running', pendingEffect=pending, lastNativeReceipt=start)
             self.check_codex_start(done, peer=running)
             self.check_codex_start(done, peer=dict(running, lastNativeReceipt={}))
+            owner, other = ('source', 'one'), ('target', 'two')
+            if purpose in ('first-continuation', 'post-release'):
+                owner, other = other, owner
+            for phase in (running['phase'], 'held', 'cancelled-held'):
+                view = dict(running, phase=phase)
+                with self.subTest(phase=phase, purpose=purpose):
+                    self.check_codex_start(done, peer=dict(view, writer=owner[0], writerThreadId=owner[1]))
+                    self.check_codex_start(done, peer=dict(view, writer=other[0], writerThreadId=other[1]), conflict=True)
+                    self.check_codex_start(done, peer=dict(view, writerThreadId=other[1]), conflict=True)
             old = dict(start, response={'turn': {'id': 'earlier', 'status': 'failed'}})
             self.check_codex_start(done, peer=dict(running, lastNativeReceipt=old, pendingEffect=dict(
                 pending, turnId='earlier')))
@@ -1340,6 +1366,13 @@ class ContemporaryContributionTests(unittest.TestCase):
             stopped['observation']['terminal']['params']['turn']['status'] = 'interrupted'
             with self.subTest(stopped=purpose, failure='terminal'):
                 self.check_codex_start(done, peer=held, conflict=True)
+        for phase in ('intake-complete', 'write-policy-transition'):
+            with self.subTest(phase=phase):
+                self.check_codex_start(done, peer=dict(state, phase=phase, writerThreadId='one'))
+                self.check_codex_start(done, peer=dict(state, phase=phase, writerThreadId='two'), conflict=True)
+                held = dict(state, phase='held', failure={'priorPhase': phase})
+                self.check_codex_start(done, peer=dict(held, writer='source'))
+                self.check_codex_start(done, peer=dict(held, writer='target'), conflict=True)
 
     def test_codex_stopped_turn_cannot_hide_unverified_native_input(self):
         state = dict(kind='external-source-handoff/v1', transferId='T', target={'threadId': 'two'})
@@ -1367,6 +1400,23 @@ class ContemporaryContributionTests(unittest.TestCase):
             stopped = dict(turn, purpose='post-release', terminal='completed',
                            observation={'terminal': terminal, 'events': events})
             self.check_codex_start(done, peer=dict(held, stoppedTurn=stopped), conflict=conflict)
+        observation = dict(terminal=terminal, events=[message], output='Paused')
+        received = dict(held, stoppedTurn=dict(stopped, observation=observation))
+        self.check_codex_start(done, peer=received)
+        for output in ('Paused', 'Sent', ''):
+            with self.subTest(output=output):
+                reported = dict(done, postReleaseTurn=dict(done['postReleaseTurn'], output=output))
+                self.check_codex_start(reported, peer=received, conflict=output != 'Paused')
+                self.check_codex_start(reported, peer=dict(received, transferId='U'))
+                same = dict(stopped, observation=dict(observation, output=output))
+                self.check_codex_start(reported, peer=dict(held, stoppedTurn=same))
+        user = dict(type='userMessage', id='item', content=parts)
+        for items, conflict in (([], False), ([user], False), ([dict(user, id='other')], True),
+                                ([user, user], True)):
+            with self.subTest(terminal_items=items):
+                raw = dict(terminal, params=dict(threadId='two', turn=dict(terminal['params']['turn'], items=items)))
+                snapshot = dict(stopped, observation=dict(observation, terminal=raw))
+                self.check_codex_start(done, peer=dict(held, stoppedTurn=snapshot), conflict=conflict)
         rejected = dict(held, failure={'code': 'TARGET_INPUT_UNVERIFIED'})
         running = dict(state, phase='post-release-running', pendingEffect={
             'kind': 'native-turn', 'threadId': 'two', 'turnId': 'later', 'purpose': 'post-release'})
@@ -1455,6 +1505,7 @@ class ContemporaryContributionTests(unittest.TestCase):
 
         read, supplement = request('extra', 'Recheck')
         work, first = request('first', 'Change "A"')
+        first['itemId'] = 'original'
         post, after = request('post', 'Confirm\nreceipt')
         review = {'supplementSha256': supplement['inputSha256'], 'continuationSha256': digest('Change "A"'),
                   'postReleaseSha256': digest('Confirm\nreceipt')}
@@ -1468,6 +1519,29 @@ class ContemporaryContributionTests(unittest.TestCase):
             'kind': 'native-turn', 'turnId': 'first', 'threadId': 'two', 'purpose': 'first-continuation'})
         self.check_codex_start(done, peer=peer)
         self.check_codex_start(done, peer=dict(state, workReview=review))
+        # Input can be visible on the RPC response before item/completed.
+        # An empty summary and an omitted item ID make no competing claim.
+        parts = copy.deepcopy(work['request']['params']['input'])
+        parts[-1] = dict(type='text', text='Change "A"', text_elements=[])
+        user = dict(type='userMessage', id='original', content=parts)
+        pause = dict(type='userMessage', id='stop', content=[dict(type='text', text='Pause')])
+        for items, conflict in (([], False), ([user], False), ([dict(type='userMessage', content=parts)], False),
+                                ([user, pause], True), ([pause], True), ([dict(user, id='other')], True),
+                                ([dict(user, content=parts[1:])], True), (None, True)):
+            with self.subTest(opening=items):
+                start = dict(work, response={'turn': dict(work['response']['turn'], items=items)})
+                self.check_codex_start(done, peer=dict(peer, lastNativeReceipt=start), conflict=conflict)
+        # Losing the turn ID prevents a cross-turn join, but the response
+        # must still agree with its own request.
+        for items, conflict in (([user], False), ([user, pause], True), ([pause], True)):
+            with self.subTest(anonymous=items):
+                partial = dict(work, response={'turn': {'items': items}})
+                self.check_codex_start(done, peer=dict(state, phase='held', lastNativeReceipt=partial),
+                                       conflict=conflict)
+        for receipt, key in ((read, 'priorNative'), (post, 'lastNativeReceipt')):
+            start = dict(receipt, response={'turn': dict(receipt['response']['turn'], items=[pause])})
+            changed = dict(done, **{key: {'intakeReceipt': start} if key == 'priorNative' else start})
+            self.check_codex_start(changed, conflict=True)
         with self.subTest(partial='review before completion'):
             self.check_codex_start(dict(state, workReview={'continuationSha256': digest('other')}),
                                    peer=peer, conflict=True)

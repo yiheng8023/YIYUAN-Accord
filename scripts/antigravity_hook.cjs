@@ -2,7 +2,8 @@
 // Do not copy input, open a transcript, change tool policy, or resume a turn.
 'use strict';
 
-const nonblank = value => typeof value === 'string' && value.trim().length > 0;
+const nonblank = value => typeof value === 'string' &&
+  /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(value);
 const exactId = value => nonblank(value) && !/[\s\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(value);
 
 // Space the checks out because injected steps can stay in the conversation.
