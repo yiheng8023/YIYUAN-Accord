@@ -285,6 +285,12 @@ _RECEIVER_PHASES = (
 
 def _codex_handoff_records(node):
     """Carry the wrapper's claim into its own snapshot, never previous leases or history."""
+    # verifyStage keeps the receiver's native summaries next to the
+    # recorder snapshot. The latter can be the only transfer binding.
+    if isinstance(ledger := node.get("ledger"), dict) and any(field in node for field in (
+            "intakeTurns", "intakeTurn", "intakeTerminal", "continuationTurn", "continuationTerminal",
+            "continuationInput")):
+        yield ledger, None
     status = node.get("status")
     adopted = status in ("adopted", "restored") and node.get("transferId")
     if status not in _RECEIVER_STATUSES and not adopted:
@@ -319,8 +325,12 @@ def _external_intake(result):
     return {}
 
 
-def _codex_last_read_matches(turns, *, joined):
+def _codex_last_read_matches(turns, inputs, *, joined):
     """The reader closes after the last supplement, or the initial intake alone."""
+    if "lastRead" in inputs and "supplement" in inputs:
+        # Both identify the final read, even if they share only hashes.
+        if not _merge_executor_fields(dict(inputs["lastRead"]), inputs["supplement"]):
+            return False
     if "lastRead" not in turns:
         return True
     retained = turns["lastRead"]
@@ -331,7 +341,7 @@ def _codex_last_read_matches(turns, *, joined):
     # An earlier prefix can disprove a superseded turn without naming
     # the final supplement. Its successor may arrive in another receipt.
     prefix = sorted(k for k in turns if isinstance(k, tuple) and k[0] == "supplement")
-    if prefix:
+    if prefix or inputs.get("supplement"):
         return retained != turns.get("intake") and all(retained != turns[k] for k in prefix[:-1])
     return not joined or retained == turns.get("intake", retained)
 
@@ -351,6 +361,8 @@ def _bind_turn_evidence(turn, events, bound, after):
     # Earlier observations can lack text, item digests, or the view kind.
     # Compare only disclosed evidence. Do not copy the reply into the index.
     fields = {}
+    if turn.get("terminal") == "completed" and "turnId" in turn:
+        fields["completedTurn"] = True
     if "output" in turn:
         output = turn["output"]
         if not isinstance(output, str) or not after and not re.search(r"[^\s\ufeff]", output):
@@ -381,6 +393,66 @@ def _bind_turn_evidence(turn, events, bound, after):
     return _merge_executor_fields(bound, fields) and _turn_items_agree(bound)
 
 
+def _codex_dispatched_input(parts):
+    """Match external-handoff's inputDigest, including its JS property order."""
+    if not isinstance(parts, list) or not parts:
+        return None
+    normalized = []
+    for item in parts:
+        if not isinstance(item, dict):
+            return None
+        if (item.get("type") == "text" and isinstance(item.get("text"), str)
+                and not item.keys() - {"type", "text", "textElements", "text_elements"}
+                and item.get("textElements", []) == item.get("text_elements", []) == []):
+            normalized.append({"type": "text", "text": item["text"]})
+        elif (item.get("type") == "skill" and set(item) == {"type", "name", "path"}
+              and all(isinstance(item[k], str) and item[k].strip() for k in ("name", "path"))):
+            normalized.append({"type": "skill", "name": item["name"], "path": item["path"]})
+        else:
+            return None
+    wire = json.dumps(normalized, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    fields = {"inputSha256": sha256(wire).hexdigest()}
+    # The last text is the reviewed instruction. Binding, skill and scope
+    # inputs contribute only to the hash of the complete dispatch.
+    if normalized[-1]["type"] == "text":
+        fields["proseSha256"] = _hash(normalized[-1]["text"])
+    return fields
+
+
+def _valid_codex_input(fields):
+    return all(_execution_id(v) if k == "itemId" else isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+               for k, v in fields.items())
+
+
+def _codex_stopped_input(pending, observation, dispatched):
+    """A completed terminal can still contain an unverified user message."""
+    fields = dict(dispatched)
+    if "expectedInputSha256" in pending:
+        fields["inputSha256"] = pending["expectedInputSha256"]
+    events = observation.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(event, dict) for event in events):
+        return False
+    messages = [event for event in events if event.get("itemType") == "userMessage"]
+    if len(messages) > 1:
+        return False
+    # observedInputs is the recorder's complete filter. Legacy event
+    # summaries alone may be partial or omit the input altogether.
+    if "observedInputs" in pending:
+        seen = pending["observedInputs"]
+        if (not isinstance(seen, list) or len(seen) != 1 or not isinstance(seen[0], dict)
+                or not {"itemId", "inputSha256"} <= seen[0].keys()):
+            return False
+        messages.extend(seen)
+    for message in messages:
+        supplied = {k: message[k] for k in ("itemId", "inputSha256") if k in message}
+        if (message.get("method", "item/completed") != "item/completed"
+                or message.get("itemType", "userMessage") != "userMessage"
+                or any(message[k] != pending[k] for k in ("threadId", "turnId") if k in message and k in pending)
+                or not _merge_executor_fields(fields, supplied)):
+            return False
+    return _valid_codex_input(fields) and _merge_executor_fields(dispatched, fields)
+
+
 def _codex_handoff_roles(result, handoff, nested):
     """Bind explicit ownership on native receipts, leaving earlier leases alone."""
     def identify(obj, key, role, field="threadId"):
@@ -400,65 +472,112 @@ def _codex_handoff_roles(result, handoff, nested):
     def can_complete(start):
         # A start can precede its terminal. A different final result or an
         # explicit error on that start cannot be superseded by later success.
-        return start.get("status", "inProgress") in ("inProgress", "completed") and start.get("error") is None
+        return start.get("status", "inProgress") in ("inProgress", "completed") and completed(start, "terminal")
 
-    def turn_matches(receipt, purpose, *, start=False):
-        if not (identify(receipt, "threadId", "executor") and identify(receipt, "turnId", "turns", purpose)):
+    def bind_inputs(purpose, fields):
+        return _valid_codex_input(fields) and _merge_executor_fields(
+            handoff.setdefault("inputs", {}).setdefault(purpose, {}), fields)
+
+    def start_views(purpose, *views, pending=False, fields=None, managed=False, rejected=None):
+        # Bind the aliases within this dispatch before looking at another
+        # snapshot. A failed attempt can only contradict the *same* turn.
+        turn_id = None
+        failed = finished = False
+        for view in views:
+            if not identify(view, "threadId", "executor"):
+                return False
+            for key in ("turnId", "id"):
+                if key in view:
+                    if not _execution_id(view[key]) or turn_id is not None and view[key] != turn_id:
+                        return False
+                    turn_id = view[key]
+            failed |= not can_complete(view)
+            finished |= view.get("status") == "completed" or view.get("terminal") == "completed"
+        if failed and (not pending or finished):
             return False
-        if start:
-            # Managed verifier summaries use id, while the ledger uses turnId.
-            return identify(receipt, "id", "turns", purpose) and can_complete(receipt)
-        return receipt.get("method") == "item/completed" or receipt.get("status") != "completed" or completed(receipt)
+        if pending and (failed or purpose is None or rejected):
+            if turn_id is None:
+                return not rejected
+            purpose = ("native", turn_id)
+            if rejected:
+                handoff.setdefault("inputs", {}).setdefault(purpose, {})["rejectedInput"] = rejected
+            if failed or finished:
+                handoff.setdefault("inputs", {}).setdefault(purpose, {})["failed" if failed else "finished"] = True
+        elif turn_id is not None and not identify({"turnId": turn_id}, "turnId", "turns", purpose):
+            return False
+        if managed:
+            for view in views:
+                if "input" in view and (not isinstance(view["input"], str) or not bind_inputs(
+                        purpose, {"proseSha256": _hash(view["input"])})):
+                    return False
+                if "inputDigest" in view and not bind_inputs(purpose, {"proseSha256": view["inputDigest"]}):
+                    return False
+        return not fields or bind_inputs(purpose, fields)
 
-    def input_matches(receipt, purpose):
+    def input_matches(receipt, purpose, *, item=False):
         # A supplement's original prose and its dispatched native input have
         # different digests. Only compare receipts for the latter.
-        if not turn_matches(receipt, purpose):
+        if item:
+            # An item's own ID and status do not describe its parent turn.
+            if not (identify(receipt, "threadId", "executor") and identify(receipt, "turnId", "turns", purpose)
+                    and receipt.get("method", "item/completed") == "item/completed"):
+                return False
+            if receipt.get("itemType") != "userMessage":
+                return True
+        elif not start_views(purpose, receipt):
             return False
         fields = {k: receipt[k] for k in ("itemId", "inputSha256") if k in receipt}
-        if not fields:
-            return True
-        return (("itemId" not in fields or _execution_id(fields["itemId"]))
-                and ("inputSha256" not in fields or isinstance(fields["inputSha256"], str)
-                     and re.fullmatch(r"[0-9a-f]{64}", fields["inputSha256"]))
-                and _merge_executor_fields(handoff.setdefault("inputs", {}).setdefault(purpose, {}), fields))
+        return not fields or bind_inputs(purpose, fields)
 
     def request_matches(request, method, role):
         return (isinstance(request, dict) and request.get("method", method) == method
                 and identify(request.get("params", {}), "threadId", role))
 
-    def native_start(receipt, purpose):
-        return (isinstance(receipt, dict) and receipt.get("method", "turn/start") == "turn/start"
-                and request_matches(receipt.get("request", {}), "turn/start", "executor")
-                and identify(reply := receipt.get("response", {}), "threadId", "executor")
-                and identify(turn := reply.get("turn", {}), "threadId", "executor")
-                and identify(turn, "id", "turns", purpose) and can_complete(turn))
+    def native_start(receipt, purpose, *views, stopped=None):
+        if (not isinstance(receipt, dict) or receipt.get("method", "turn/start") != "turn/start"
+                or not request_matches(request := receipt.get("request", {}), "turn/start", "executor")
+                or not identify(reply := receipt.get("response", {}), "threadId", "executor")):
+            return False
+        params = request.get("params", {})
+        fields = _codex_dispatched_input(params["input"]) if "input" in params else {}
+        if fields is None:
+            return False
+        rejected = None
+        if stopped:
+            pending, observation, stage = stopped
+            failure = result.get("failure")
+            if (isinstance(failure, dict) and failure.get("code") == "TARGET_INPUT_UNVERIFIED"
+                    or not _codex_stopped_input(pending, observation, fields)):
+                rejected = purpose or stage or "unknown"
+        return start_views(purpose, reply.get("turn", {}), *views, pending=purpose is None or bool(views),
+                           fields=fields, rejected=rejected)
 
     def terminal_matches(event, purpose):
         if not isinstance(event, dict) or event.get("method", "turn/completed") != "turn/completed":
             return False
         params = event.get("params", {})
         return (identify(params, "threadId", "executor")
-                and identify(turn := params.get("turn", {}), "id", "turns", purpose)
-                and identify(turn, "threadId", "executor") and completed(turn))
+                and start_views(purpose, turn := params.get("turn", {}), pending=purpose is None) and completed(turn))
 
     def observed_turn(turn, purpose):
         after = purpose == "after"
         return (input_matches(turn, purpose)
-                and completed(turn, "terminal")
                 and turn.get("observedAfterRelease", after) is after
                 and isinstance(events := turn.get("events", []), list)
-                and all(turn_matches(event, purpose) and event.get("method", "item/completed") == "item/completed"
-                        and (event.get("itemType") != "userMessage" or input_matches(event, purpose))
-                        for event in events)
+                and all(input_matches(event, purpose, item=True) for event in events)
                 and _bind_turn_evidence(turn, events, handoff.setdefault("inputs", {}).setdefault(purpose, {}), after))
 
-    def intake_series(rows, *, ids=False, terminal=False, final=True):
+    def intake_series(rows, *, ids=False, terminal=False, final=True, current=None):
         if not isinstance(rows, list):
             return False
+        if not rows and current is not None and not start_views(None, current, pending=True, managed=True):
+            return False
         for i, row in enumerate(rows, 1):
-            if (not turn_matches({"turnId": row} if ids else row, ("intake", i),
-                                 start=final and not ids and not terminal)
+            views = [{"turnId": row} if ids else row]
+            if current is not None and i == len(rows):
+                views.append(current)
+            if (not start_views(("intake", i), *views, pending=not final and not terminal,
+                                managed=not ids and not terminal)
                     or terminal and not completed(row)):
                 return False
         # The managed handoff's singular ID names the last intake. Earlier
@@ -539,40 +658,57 @@ def _codex_handoff_roles(result, handoff, nested):
         if (not identify(terminal, "threadId", "source")
                 or not identify(terminal, "turnId", "source", "turnId") or not completed(terminal)):
             return False
+    if isinstance(ledger := result.get("ledger"), dict):
+        # The verifier sees the most recent intake, which may still be
+        # followed by a request for more context on the same receiver.
+        rows = result.get("intakeTurns", ledger.get("intakeTurns", []))
+        if (not intake_series(rows, current=result.get("intakeTurn"), final=False)
+                or not intake_series(result.get("intakeTerminals", []), terminal=True, final=False)
+                or "intakeTerminal" in result and not terminal_matches(
+                    result["intakeTerminal"], ("intake", len(rows)) if rows else None)
+                or "continuationTurn" in result and not start_views("first", result["continuationTurn"])
+                or "continuationTerminal" in result and not terminal_matches(result["continuationTerminal"], "first")
+                or "continuationInput" in result and not start_views(
+                    "first", {"input": result["continuationInput"]}, managed=True)):
+            return False
     reading = phase in ("starting-intake", "intake-started", "checking-acceptance", "context-requested")
     if reading or phase == "target-accepted" or phase in _RECEIVER_PHASES:
         rows = result.get("intakeTurns", [])
         if (not identify(result.get("sourceRead", {}), "id", "source")
                 or not identify(result.get("targetRead", {}), "id", "executor")
-                or not intake_series(rows, final=not reading)
+                or not intake_series(rows, final=not reading, current=result.get("intakeTurn") if reading else None)
                 or not intake_series(result.get("intakeTerminals", []), terminal=True, final=not reading)):
             return False
-        current = result.get("intakeTurn")
-        if reading:
-            if current is not None and (not identify(current, "threadId", "executor")
-                                        or rows and not turn_matches(current, ("intake", len(rows)))):
+        if not reading:
+            revision = result.get("continuationRevision", {})
+            if (not start_views("intake", result.get("intakeTurn", {}), managed=True)
+                    or not identify(revision, "intakeTurnId", "turns", "intake")
+                    or "intakeDigest" in revision and not bind_inputs("intake", {"proseSha256": revision["intakeDigest"]})
+                    or "inputDigest" in revision and not bind_inputs("first", {"proseSha256": revision["inputDigest"]})):
                 return False
-        elif (not turn_matches(result.get("intakeTurn", {}), "intake", start=True)
-              or not identify(result.get("continuationRevision", {}), "intakeTurnId", "turns", "intake")):
-            return False
         if phase == "source-subscription-released" or result.get("continuationTurn") is not None:
-            if not turn_matches(result.get("continuationTurn", {}), "first", start=True):
+            if not start_views("first", result.get("continuationTurn", {})):
                 return False
         # A recovered continuation and a normal release retain different
         # proofs of the same successful turn. Ignore failed earlier attempts.
         if "reconciliation" in result:
             recovery = result["reconciliation"]
             if (not isinstance(recovery, dict) or recovery.get("kind", "first-continuation") != "first-continuation"
-                    or not turn_matches(turn := recovery.get("turn", {}), "first")
-                    or not request_matches(recovery.get("originalPendingEffect", {}), "turn/start", "executor")
+                    or not start_views("first", turn := recovery.get("turn", {}))
+                    or not request_matches(request := recovery.get("originalPendingEffect", {}), "turn/start", "executor")
                     or not completed(turn)):
                 return False
+            if "input" in (params := request.get("params", {})):
+                parts = params["input"]
+                if (not (fields := _codex_dispatched_input(parts)) or len(parts) != 1
+                        or "proseSha256" not in fields or not bind_inputs("first", fields)):
+                    return False
         if "normalReleaseAttempt" in result:
             attempt = result["normalReleaseAttempt"]
             if (not identify(attempt, "transferId", None, "transferId")
                     or not identify(attempt, "sourceThreadId", "source")
                     or not identify(attempt, "targetThreadId", "executor")
-                    or not turn_matches(attempt.get("continuationTurn", {}), "first", start=True)
+                    or not start_views("first", attempt.get("continuationTurn", {}))
                     or not terminal_matches(attempt.get("continuationTerminal", {}), "first")
                     or not request_matches(attempt.get("request", {}), "thread/unsubscribe", "source")):
                 return False
@@ -615,6 +751,7 @@ def _codex_handoff_roles(result, handoff, nested):
             binding = extra.get("supplementBinding", {})
             if (not isinstance(binding, dict) or type(binding.get("sequence", sequence)) is not int
                     or binding.get("sequence", sequence) != sequence
+                    or "inputSha256" in binding and not bind_inputs(purpose, {"proseSha256": binding["inputSha256"]})
                     or not input_matches(binding.get("previousReceipt", {}), previous)
                     or not input_matches(binding.get("receipt", {}), purpose)):
                 return False
@@ -631,15 +768,20 @@ def _codex_handoff_roles(result, handoff, nested):
         if not isinstance(review, dict) or "supplementSha256" in review and not input_matches(
                 {"inputSha256": review["supplementSha256"]}, "supplement"):
             return False
+        for field, purpose in (("continuationSha256", "first"), ("postReleaseSha256", "after")):
+            if field in review and not bind_inputs(purpose, {"proseSha256": review[field]}):
+                return False
         if supplements and (retained or "supplementSha256" in review
                             or result.get("firstContinuation") or result.get("postReleaseTurn")):
             if (not identify(handoff.get("turns", {}), previous, "turns", "supplement")
                     or not input_matches(supplements[-1].get("supplementBinding", {}).get("receipt", {}), "supplement")):
                 return False
-        if "lastNativeReceipt" in result:
+        pending = result.get("pendingEffect")
+        active = isinstance(pending, dict) and pending.get("kind") == "native-turn"
+        if "lastNativeReceipt" in result or active or "stoppedTurn" in result:
             # This receipt changes on each dispatch. A request in flight
             # can already have replaced the start of the last reviewed turn.
-            last = result["lastNativeReceipt"]
+            last = result.get("lastNativeReceipt", {})
             purpose = None
             if phase in ("completed", "external-completed", "closing-native", "post-release-complete"):
                 purpose = "after"
@@ -648,13 +790,43 @@ def _codex_handoff_roles(result, handoff, nested):
                     purpose = "first"
                 elif phase in ("intake-complete", "awaiting-intake-review"):
                     purpose = previous
-            if purpose is not None:
-                if not native_start(last, purpose):
+            # A request in flight may still show the preceding receipt.
+            # A native-turn already names the returned start, even if a
+            # concurrent stop moved the record from running to held.
+            views = []
+            observation = {}
+            if active:
+                views.append(pending)
+            if "stoppedTurn" in result:
+                stopped = result["stoppedTurn"]
+                if not isinstance(stopped, dict) or not isinstance(observation := stopped.get("observation", {}), dict):
                     return False
-            elif (isinstance(last, dict) and last.get("method", "turn/start") == "turn/start"
-                  and isinstance(reply := last.get("response"), dict)
-                  and isinstance(turn := reply.get("turn"), dict) and turn.get("status") == "completed"
-                  and not completed(turn)):
+                terminal = observation.get("terminal", {})
+                if (not isinstance(terminal, dict) or terminal.get("method", "turn/completed") != "turn/completed"
+                        or not identify(params := terminal.get("params", {}), "threadId", "executor")):
+                    return False
+                views.extend((stopped, params.get("turn", {})))
+            running = ("intake-running", "supplement-running", "first-continuation-running", "post-release-running")
+            stage = phase.removesuffix("-running") if phase in running else None
+            for view in views:
+                if isinstance(view, dict) and "purpose" in view:
+                    if stage is not None and stage != view["purpose"]:
+                        return False
+                    stage = view["purpose"]
+            if views and purpose is None:
+                # A partial supplement need not reveal its ordinal.
+                if stage == "intake":
+                    purpose = "intake"
+                elif stage == "first-continuation":
+                    purpose = "first"
+                elif stage == "post-release":
+                    purpose = "after"
+            is_start = isinstance(last, dict) and last.get("method", "turn/start") == "turn/start"
+            if stage == "supplement" and "intakeSupplements" in result:
+                stage = ("supplement", len(supplements) + 1)
+            stopped_input = (pending if active else {}, observation, stage) if views else None
+            if (purpose is not None or views or is_start) and not native_start(
+                    last, purpose, *views, stopped=stopped_input):
                 return False
         for key, purpose in (("firstContinuation", "first"), ("postReleaseTurn", "after")):
             turn = result.get(key)
@@ -754,29 +926,77 @@ def _ag_request_matches(node, record, participants):
     # The persisted transfer accumulates the three reviewed results. Its
     # current revision belongs to the snapshot, not to all three prompts.
     stages = participants.setdefault("agStages", {})
-    for stage, key in _AG_RESULTS.items():
-        if key in record:
-            saved = record[key]
-            if not isinstance(saved, dict) or not bind_message(stages.setdefault(stage, {}), saved, stage):
-                return False
-    if "correctedAt" in record:
-        if (not revision_valid(record["correctedAt"])
-                or stages.setdefault("correctedAt", record["correctedAt"]) != record["correctedAt"]):
-            return False
+    revision = node.get("revision")
     stage, phase = node.get("stage"), node.get("phase")
     review = isinstance(stage, str) and stage in _AG_RESULTS
-    guard = isinstance(phase, str) and phase in _AG_GUARDS and "request" in node
-    if review or guard:
-        revision = node.get("revision")
-        if ("revision" in node and not revision_valid(revision)
-                or review and "decision" in node and node["decision"] != "allow"
-                or guard and review and _AG_GUARDS[phase] != stage):
+    guard = isinstance(phase, str) and phase in _AG_GUARDS and ("request" in node or "revision" in node)
+    # A review before opening has null endpoints. Only the correction
+    # reviewed during intake can replace the first read on this transfer.
+    correction_fields = ("previousRevision", "revision", "evidence", "inputEstimate")
+    if ("previousRevision" in node and ("paused" in node or "inputEstimate" in node)
+            and all(_execution_id(node.get(k)) for k in ("taskId", "sourceId", "turnId", "transferId", "receiverId"))):
+        previous = node["previousRevision"]
+        if not revision_valid(previous) or not revision_valid(revision):
             return False
-        if guard and _AG_GUARDS[phase] == "check" and not review:
-            # A correction can supersede a read-only prompt before review.
-            item = stages.setdefault(phase, {}).setdefault(revision, {})
-        else:
-            item = stages.setdefault(stage if review else _AG_GUARDS[phase], {})
+        estimate = node.get("inputEstimate")
+        priced = (isinstance(estimate, dict) and set(estimate) == {"tokens", "remainingTokens", "sourceRef"}
+                  and _text(estimate["sourceRef"]) and revision_valid(estimate["tokens"]) and estimate["tokens"] > 0
+                  and revision_valid(estimate["remainingTokens"])
+                  and revision_valid(estimate["tokens"] + estimate["remainingTokens"]))
+        if (previous >= revision or node.get("decision", "allow") != "allow"
+                or node.get("paused", False) is not False or "inputEstimate" in node and not priced):
+            stages.setdefault("deniedAt", {})[revision] = True
+        elif (priced and "decision" in node and "paused" in node and _text(node.get("evidence"))
+              and _text(node.get("authorityRef"))):
+            proof = {key: node[key] for key in (*correction_fields, "authorityRef")}
+            if not _merge_executor_fields(stages.setdefault("correction", {}), proof):
+                return False
+    if record.get("phase") == "checking-update" or "correctedAt" in record:
+        stages["updated"] = True
+        retained = record.get("correctionReview", {})
+        if (not isinstance(retained, dict) or any(not revision_valid(retained[k])
+                for k in ("revision", "previousRevision") if k in retained)
+                or not _merge_executor_fields(stages.setdefault("correction", {}), {
+                    k: retained[k] for k in correction_fields if k in retained})):
+            return False
+    snapshot = "correctedAt" in record or any(k in record for k in _AG_RESULTS.values())
+    if ("revision" in node and (snapshot or "stopped" in node or review or guard)
+            and not revision_valid(revision)):
+        return False
+    if "stopped" in node:
+        release = stages.setdefault("release", {})
+        if (node["stopped"] is not True
+                or revision is not None and release.setdefault("revision", revision) != revision):
+            return False
+    for name, key in _AG_RESULTS.items():
+        if key in record:
+            saved = record[key]
+            item = stages.setdefault(name, {})
+            if not isinstance(saved, dict) or not bind_message(item, saved, name):
+                return False
+            if revision is not None:
+                item.setdefault("savedAt", {})[revision] = True
+    if "correctedAt" in record:
+        if (not revision_valid(record["correctedAt"])
+                or not revision_valid(record["correctedAt"] + 1)
+                or revision is not None and revision <= record["correctedAt"]
+                or stages.setdefault("correctedAt", record["correctedAt"]) != record["correctedAt"]):
+            return False
+    if review and (node.get("decision", "allow") != "allow" or guard and _AG_GUARDS[phase] != stage):
+        return False
+    if guard and phase == "checking":
+        # Only this first read-only prompt can be superseded before review.
+        item = stages.setdefault("checking", {}).setdefault(revision, {})
+        if revision is not None:
+            item["revision"] = revision
+        if "authorityRef" in node and not _merge_executor_fields(item, {"authorityRef": node["authorityRef"]}):
+            return False
+        if not bind_message(item, node):
+            return False
+    if review or guard and phase != "checking":
+        if guard and phase == "checking-update":
+            stages["updated"] = True
+        item = stages.setdefault(stage if review else _AG_GUARDS[phase], {})
         if (revision is not None and item.setdefault("revision", revision) != revision
                 or not bind_message(item, node, stage if review else None)):
             return False
@@ -794,20 +1014,47 @@ def _ag_reviews_match(roles):
         if not item.get("saved") or any(r <= item.get("revision", -1) for r in item.get("reviewed", {})):
             return False
     stages = roles.get("agStages", {})
-    corrected = stages.get("correctedAt")
-    updates = stages.get("checking-update", {})
-    if corrected is not None:
-        # Moving to checking-update increments the corrected record once.
-        # The original prompt was superseded before it reached review.
-        revisions = (*updates, stages.get("check", {}).get("revision"))
-        if any(r is not None and r != corrected + 1 for r in revisions):
+    correction = stages.get("correction", {})
+    corrected = stages.get("correctedAt", correction.get("revision"))
+    check = dict(stages.get("check", {}))
+    guards = stages.get("checking", {})
+    if corrected is None and stages.get("updated") and "revision" in check:
+        corrected = check["revision"] - 1
+    # A prior refusal cannot disqualify a later, separately reviewed edit.
+    if any(corrected is None or r >= corrected for r in stages.get("deniedAt", {})):
+        return False
+    previous = correction.get("previousRevision")
+    if (correction.get("revision", corrected) != corrected
+            or previous is not None and (corrected is not None and previous >= corrected
+                or any(r is not None for r in guards) and previous not in guards)
+            or "authorityRef" in correction and any(
+                item.get("authorityRef", correction["authorityRef"]) != correction["authorityRef"]
+                for item in guards.values())):
+        return False
+    if corrected is not None and (not 0 <= corrected < 2**53 - 1
+                                  or check.setdefault("revision", corrected + 1) != corrected + 1):
+        return False
+    if corrected is not None or stages.get("updated"):
+        # The original prompt preceded the correction. Moving to
+        # checking-update then incremented that corrected record once.
+        if "revision" in check and any(r is not None and r >= check["revision"] - 1 for r in guards):
             return False
-    guards = updates or stages.get("checking", {})
-    if guards:
+    elif guards:
         latest = max((r for r in guards if r is not None), default=None)
-        if corrected is not None and not updates and (latest is None or latest <= corrected):
-            return True
-        return _merge_executor_fields(dict(stages.get("check", {})), guards[latest])
+        if not _merge_executor_fields(check, guards[latest]):
+            return False
+    # Each move advances the revision, including the separate release.
+    # An answer first persists on the next move and may remain much later.
+    earliest = None
+    for item in (check, stages.get("next", {}), stages.get("release", {}), stages.get("after", {})):
+        if "revision" in item:
+            if earliest is not None and item["revision"] < earliest:
+                return False
+            earliest = item["revision"]
+        if earliest is not None:
+            if any(r <= earliest for r in item.get("savedAt", {})):
+                return False
+            earliest += 1
     return True
 
 
@@ -832,20 +1079,18 @@ def _transfer_bindings(participants, host):
             valid = False
         # The queued receiver guard flattens the persisted transfer ID and
         # phase. Intake on either surface deliberately has no writer.
-        if host == "antigravity":
-            if ((token or node.get("transferId") or node.get("dispatchId"))
-                    and ("sourceId" in node or "sourceId" in record or "sourceRequest" in node
-                         or "receiverId" in node and "taskId" in node
-                         or node.get("stage") in (*_AG_RESULTS, "revised")
-                         or node.get("phase") in (*_AG_GUARDS, "revised")
-                         or "correctedAt" in record
-                         or "followup" in node or any(key in record for key in _AG_RESULTS.values()))
+        if host == "antigravity" and (token or node.get("transferId") or node.get("dispatchId")
+                                     or record.get("transferId") or record.get("dispatchId")):
+            if (("sourceId" in node or "sourceId" in record or "sourceRequest" in node or "stopped" in node
+                 or "receiverId" in node and "taskId" in node
+                 or node.get("stage") in (*_AG_RESULTS, "revised")
+                 or node.get("phase") in (*_AG_GUARDS, "revised")
+                 or "correctedAt" in record or record.get("phase") == "checking-update"
+                 or "followup" in node or any(key in record for key in _AG_RESULTS.values()))
                     and not _ag_request_matches(node, record, participants)):
                 valid = False
-            if node.get("transferId") and node.get("receiverId") and node.get("stopped", True) is not True:
-                valid = False
-            for identifier, view in ((token, record), (node.get("transferId"), node)):
-                if not identifier or "owner" not in node:
+            for view in (record, node):
+                if "owner" not in node:
                     continue
                 phase = view.get("phase")
                 if phase == "recheck":
@@ -927,6 +1172,7 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
         roles["origin"] = participants["origin"]
     # Reusing one receiver turn cannot show fresh work after release.
     turns = roles["turns"] = participants.get("turns", {})
+    inputs = participants.get("inputs", {})
     # The final managed intake and latest external supplement each have a
     # singular reference. Only that reference may repeat the last numbered ID.
     distinct = dict(turns)
@@ -936,7 +1182,7 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
             del distinct[name]
     distinct.pop("lastRead", None)
     valid = (not participants.get("conflict")
-             and _codex_last_read_matches(turns, joined=receipts is None)
+             and _codex_last_read_matches(turns, inputs, joined=receipts is None)
              and all(_execution_id(value) for role in roles.values() for value in role.values())
              and len(set(distinct.values())) == len(distinct)
              and (not independent or all(roles["executor"].get(k) != v for k, v in roles["source"].items())))
@@ -949,11 +1195,23 @@ def _transfer_roles_match(participants, receipts=None, *, independent=True):
         valid = False
     # Join partial input receipts by purpose across observations, then
     # compare a numbered supplement with its singular continuation alias.
-    inputs = roles["inputs"] = participants.get("inputs", {})
+    roles["inputs"] = inputs
     by_turn = {}
     for purpose, fields in inputs.items():
         if not _turn_items_agree(fields):
             valid = False
+        if isinstance(purpose, tuple) and purpose[0] == "native":
+            if fields.get("failed") and (fields.get("finished") or purpose[1] in turns.values()):
+                valid = False
+            # A different verified turn can displace a rejected attempt.
+            # An unbound success claim cannot erase a known input failure.
+            if rejected := fields.get("rejectedInput"):
+                if purpose[1] in turns.values() or receipts is None and not any(
+                        inputs.get(name, {}).get("completedTurn") and (
+                            name == rejected or isinstance(name, tuple) and name[0] == rejected) for name in turns):
+                    valid = False
+            if not _merge_executor_fields(by_turn.setdefault(purpose[1], {}), fields):
+                valid = False
         if purpose in turns:
             combined = by_turn.setdefault(turns[purpose], {})
             if not _merge_executor_fields(combined, fields) or not _turn_items_agree(combined):

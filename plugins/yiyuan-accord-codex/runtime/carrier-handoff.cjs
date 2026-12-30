@@ -967,6 +967,9 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       if (ownerGuard) assertOwnerCurrent(ownerGuard);
       if (receiptGuard) assertOwnerCurrent(receiptGuard);
     } catch (cause) {
+      // Preserve a more specific veto already recorded by the proposal
+      // channel, including a correction during the final unsubscribe.
+      if (proposalChannelCheck) proposalChannelCheck();
       ownerFault = new CarrierHandoffError('OWNER_BASIS_CHANGED', 'completed source basis is unavailable', {
         stage, transferId, reconciliationRequired: nativeMutation, details: {cause: errorData(cause)},
       });
@@ -1500,7 +1503,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         for (let i = full.turns.length - 1; i >= 0; --i) visit(full.turns[i]);
       }
       if (tip?.id !== expectedTurn || tip.status !== (sourceTerminal?.params?.turn?.status ?? 'completed')) changed();
-      const decision = observedSourceTerminal ?? ownerTerminal;
+      const decision = sourceTerminal ?? ownerTerminal;
       if (!sourceTip && decision) {
         const summary = decision.params.turn;
         const shown = summary.items ?? [];
@@ -1508,7 +1511,11 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
           shown.map(receiverItemDigest), summary.itemsView === 'full')) changed();
         if (callbackBinding.sourceGuard) {
           try {
-            receiptGuard = callbackBinding.sourceGuard(decision);
+            // A prepared proposal can be dispatched without the live channel.
+            // Check from the original request, not just its eventual terminal.
+            receiptGuard = proposalRequest
+              ? callbackBinding.sourceGuard(decision, true, proposalRequest)
+              : callbackBinding.sourceGuard(decision, true);
             assertOwnerCurrent(receiptGuard, tip);
           } catch { changed(); }
         }

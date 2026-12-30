@@ -57,6 +57,34 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
   r.same=[check(()=>early),check(observe)];
   await bind(threadId,'thread/resume','m2');
   r.changed=[check(()=>early),check(observe)];
+  } else if(process.argv[3].startsWith('terminal-')){
+    const threadId='t',turnId='d', mode=process.argv[3].slice(9);
+    async function call(method,params,result){
+      const pending=c.transport.request(method,params,until());
+      emit({id:JSON.parse(writes.at(-1)).id,result});
+      await pending;
+    }
+    const input=[{type:'text',text:'Draft.'}], a={type:'userMessage',id:'a',content:input};
+    const b={...a,id:'b',content:[{type:'text',text:'Pause.'}]};
+    await call('thread/start',{},{thread:{id:threadId},model:'m'});
+    await call('turn/start',{threadId,input},{turn:{id:turnId,status:'inProgress',items:mode==='tail'?[a]:[]}});
+    emit({method:'turn/started',params:{threadId,turn:{id:turnId}}});
+    const seen=['tail','ordered','reversed','changed'].includes(mode);
+    for (const item of seen?[a,b]:[]) emit({method:'item/completed',params:{threadId,turnId,item}});
+    emit({method:'thread/tokenUsage/updated',params:{threadId,turnId,
+      tokenUsage:{modelContextWindow:1000,last:{totalTokens:100}}}});
+    const users=mode==='one'?[a]:[a,b];
+    const summary=mode==='tail'||mode==='only'?[b]:mode==='reversed'?[b,a]:
+      mode==='changed'?[a,{...b,content:input}]:users;
+    const turn={id:turnId,status:'completed',items:summary,
+      itemsView:mode==='tail'?'summary':'full'};
+    const terminal={method:'turn/completed',params:{threadId,turn}};
+    emit(terminal);
+    r.state=c.completedTurnContext(terminal,1000).state;
+    try {
+      c.transport.ownedSourceGuard(terminal,true)({...turn,items:users,itemsView:'full'});
+      r.history=true;
+    } catch { r.history=false; }
   } else if(process.argv[3]==='late-usage'){
     const threadId='t';
     async function run(name,tail) {
@@ -305,8 +333,14 @@ async function replay(change, order='scr') {
         content:[{type:'input_text',text:change==='pause'?'Stop.':'draft'}]})
     };
     event[order[0]]();
-    emit({id,result:{turn:{id:turnId,status:'inProgress'}}});
+    const view = change.endsWith('stop') ? [user,{...user,id:'pause',content:[{type:'text',text:'Wait.'}]}] :
+      change.endsWith('id') ? [{...user,id:'former'}] : [user];
+    const sent = {id:turnId,status:'inProgress',items:change.startsWith('ack') ? view : []};
+    if (change==='ack-final-stop') sent.status='completed';
+    emit({id,result:{turn:sent}});
     await p;
+    emit({method:'turn/started',params:{threadId,turn:{id:turnId,
+      ...(change==='notice-failed'?{status:'failed'}:{}),items:change.startsWith('notice')?view:[]}}});
     for (const view of order.slice(1)) event[view]();
     if (change!=='different') user.completedAtMs=1234;
     const terminal={method:'turn/completed',params:{threadId,turn}};
@@ -314,8 +348,10 @@ async function replay(change, order='scr') {
     const check=()=>c.receiverGuard(threadId,terminal)(turn);
     const recover=()=>c.receiverGuard(threadId,null,'recovery',
       {reader:c.transport.request,original:true,turnId})();
-    if (change==='stable') { check(); recover(); }
+    const watch=()=>c.receiverGuard(threadId,null,'turn/start',turnId)();
+    if (['stable','ack','notice'].includes(change)) { check(); recover(); watch(); }
     else {
+      if (change.startsWith('ack') || change.startsWith('notice')) assert.throws(watch,/receiver/);
       assert.throws(check,/receiver/);
       assert.throws(recover,/receiver/);
     }
@@ -326,6 +362,13 @@ async function replay(change, order='scr') {
   await replay('pause');
   await replay('different','sr');
   for (const view of 'scr') await replay('duplicate','scr'+view);
+  for (const view of ['ack','notice']) {
+    await replay(view);
+    await replay(view+'-stop');
+    await replay(view+'-id');
+  }
+  await replay('ack-final-stop');
+  await replay('notice-failed');
 })()
   .catch(e=>{console.error(e);process.exitCode=1});
 """
@@ -517,6 +560,14 @@ async function observe(which) {
                 reply = self.run_case(name)
                 self.assertEqual(reply['same'], [True, True])
                 self.assertEqual(reply['changed'], [False, False])
+
+    def test_terminal_input_must_belong_to_the_dispatch_or_to_an_observed_correction(self):
+        for mode in ('one', 'ordered', 'tail', 'extra', 'only', 'reversed', 'changed'):
+            with self.subTest(mode=mode):
+                reply = self.run_case('terminal-' + mode)
+                valid = mode in ('one', 'ordered', 'tail')
+                self.assertEqual(reply['state'], 'window-observed' if valid else 'unknown')
+                self.assertEqual(reply['history'], valid)
 
     def test_late_pre_correction_usage_does_not_refresh_live_or_terminal_capacity(self):
         result = self.run_case('late-usage')

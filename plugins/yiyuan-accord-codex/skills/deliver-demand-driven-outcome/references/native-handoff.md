@@ -643,7 +643,12 @@ independent stage-by-stage contract. The session supplies no semantic verdict.
 Bind the writer, scope, input and authority to the same current revision.
 A paused record, an outstanding effect or a changed writer token blocks
 new work. Keep the checks active while the owner decides, the receiver
-answers and the controller records the release. A source queue change can
+answers and the controller records the release. Check the dispatch,
+start reply and turn-start notification against each other. A pause,
+goal change or incomplete input can precede either reply. Resolve these
+before relying on the budget, even if the source could stay. After an
+interruption, match the actual terminal to the first complete history
+and watch for corrections through release. A source queue change can
 invalidate the old decision without telling us what the user now wants.
 Read the new input before interpreting it. Keep acknowledgements for any
 work or unsubscribe request that already reached the server.

@@ -101,7 +101,8 @@ function validate(s, source) {
     s.turnId === source.turnId && count(s.revision), 'source-changed');
   check(unpaused(s), 'source-paused');
   const {originals, route, budget} = s;
-  check(distinctOriginals(originals) && [s.progress, s.next, s.after].every(text), 'missing-originals-or-work');
+  check(distinctOriginals(originals) && text(s.progress) && text(s.next) &&
+    (!Object.hasOwn(s, 'after') || text(s.after)), 'missing-originals-or-work');
   const request = source.sourceRequest;
   check(request?.turnId === source.turnId && request.previous?.turnId !== source.turnId &&
     same(s.sourceRequest, request) &&
@@ -152,10 +153,10 @@ function requestText(record, stage) {
 // A correction can revise the work, but it cannot silently replace the
 // permission, earlier instructions, forecast or any other record field.
 function correction(before, latest) {
+  const fixed = ({revision, originals, next, after, ...other}) => other;
   return latest.revision > before.revision && latest.originals.length > before.originals.length &&
     same(latest.originals.slice(0, before.originals.length), before.originals) &&
-    same(latest, {...before, revision: latest.revision, originals: latest.originals,
-      next: latest.next, after: latest.after});
+    same(fixed(before), fixed(latest));
 }
 
 // The owner can confirm the first delivery after a correction was priced.
@@ -190,6 +191,9 @@ function prepareMove(record, window, review) {
   const exhausted = limit && limit.used === limit.allowed;
   if (!exhausted && span < window.size - window.used) return null;
   check(!(review ? review.sourceOnly : record.sourceRequest.inputReview?.sourceOnly), 'transfer-not-authorized');
+  // A source with one remaining assignment can finish it locally.
+  // Never manufacture follow-up work to demonstrate independence.
+  check(text(record.after), 'missing-follow-up-work');
   // A local turn needs no receiver. Verify the route before any disclosure
   // preview, reservation or attempt to open an independent connection.
   check(route.textOnly === true && text(route.cwd) && path.isAbsolute(route.cwd) &&
@@ -1023,7 +1027,7 @@ function watchToolFailures({sessionId, requestId, signal}) {
   // the target. Speech or a client notification can end silence without
   // resolving a failed edit. A withdrawn request is not a user rejection.
   function finishReport(result, handled = () => false) {
-    if (finished) return {failed: [], silent: [], uncertain: [], reasons: ['already-finished']};
+    if (finished) return {failed: [], completed: [], silent: [], uncertain: [], reasons: ['already-finished']};
     finished = true;
     const report = active && !signal?.aborted && result?.stopReason === 'end_turn';
     active = false;
@@ -1031,9 +1035,10 @@ function watchToolFailures({sessionId, requestId, signal}) {
     else if (result?.stopReason === 'cancelled') reasons.add('cancelled');
     else if (result?.stopReason !== 'end_turn') reasons.add('turn-unconfirmed');
     const ref = toolCallId => ({sessionId, requestId, toolCallId});
-    const failed = [], uncertain = [];
+    const failed = [], completed = [], uncertain = [];
     for (const [id, status] of calls) {
       if (status === 'failed') failed.push(ref(id));
+      if (status === 'completed') completed.push(ref(id));
       if (status === 'unknown' || status === 'open') {
         uncertain.push(ref(id));
         reasons.add(status + '-call');
@@ -1042,7 +1047,18 @@ function watchToolFailures({sessionId, requestId, signal}) {
     const pending = report ? [...silent] : [];
     silent.clear();
     calls.clear();
-    return {failed, silent: pending.map(ref).filter(call => !handled(call)),
+    // Only explicit, synchronous confirmation can suppress a notice.
+    // Keep the actual call separate from any mutable callback argument.
+    const needsNotice = call => {
+      try {
+        const shown = handled({...call});
+        if (typeof shown === 'boolean') return !shown;
+        if (typeof shown?.then === 'function') Promise.resolve(shown).catch(() => {});
+      } catch { /* the UI did not confirm its notification */ }
+      reasons.add('notification-unconfirmed');
+      return true;
+    };
+    return {failed, completed, silent: pending.map(ref).filter(needsNotice),
       uncertain, reasons: [...reasons]};
   }
   function finish(result, handled) {

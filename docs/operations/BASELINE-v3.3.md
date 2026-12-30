@@ -6,7 +6,7 @@
 
 分别核对 ChatGPT/Codex 和 Google Antigravity 的实际入口。Claude Code、Pi 仍是预览，DeepSeek Harness 保持观察。按[本期验收](ACCEPTANCE-v3.3.md#checks-3325)记录宿主、版本、实际来源、权限与效果。相同文件只能支持与这些文件相关的判断。
 
-**对照时把决定、动作和现状分开。** 同一条报错可能出自不同决定，同一个现值也可能有不同来历。查清哪一份宿主记录支持哪一个判断。保留之前的暂停、失败和仍有效的决定。只在实际需要知道过程时追查执行记录，先办不受影响的事。参见[宿主与 Accord 各核哪一部分](../architecture.md#shared-decisions-and-host-evidence)。
+**对照时把决定、动作和现状分开。** 同一条报错可能出自不同决定，同一个现值也可能有不同来历。查清哪一份宿主记录支持哪一个判断。例如[取消编辑](../../research/evaluations/continuity-3325.md#cancel-effects-3325)后，先查已发生的改动，不能凭报错重试。保留之前的暂停、失败和仍有效的决定。只在实际需要知道过程时追查执行记录，先办不受影响的事。参见[宿主与 Accord 各核哪一部分](../architecture.md#shared-decisions-and-host-evidence)。
 
 **纠偏要对准原来的决定。** 换连接读到不同答复时，保留当时看到的记录。接班后用户又改了一个数字，沿同一次交接核实新请求与新答复。只重查确实依赖旧数字的结果。另核原来的暂停和分工是否仍然有效。见[同一次交接的两种变化](../../research/evaluations/continuity-3325.md#same-request-3325)。
 

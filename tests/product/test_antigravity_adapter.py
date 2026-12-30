@@ -174,7 +174,7 @@ async function exercise(scenario, firstGrant=false, probe) {
   const addedBefore=[...consecutive,'entry-append','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
     'entry-room-append','entry-reforecast','entry-more-input','entry-large-append','entry-no-estimate',
     'entry-bad-estimate','entry-no-remaining','entry-zero-cost'];
- const addedDuring=['late','new-pause','local-with-peer','correction-replaced','older-review','absent-review','effort-checking-update',
+ const addedDuring=['late','removed-after','new-pause','local-with-peer','correction-replaced','older-review','absent-review','effort-checking-update',
     'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit','late-more-input'];
   const invalidReview=['foreign-task','foreign-source','foreign-turn','missing-turn'];
   const invalidExit=['other-task-exit','other-turn-exit','missing-task-exit'];
@@ -356,6 +356,7 @@ async function exercise(scenario, firstGrant=false, probe) {
         if (['late-private','overflow','overbudget','twice',...addedDuring,...changed].includes(scenario)&&state.originals.length===2) {
           state.revision++;state.originals.push({id:'three',text:scenario==='new-pause'?'Pause now.':correctionText});
           state.next='Present updated schedule.';state.after='Check revised notice.';
+          if (scenario==='removed-after') delete state.after;
           if (scenario==='late-private') state.after+=' retained-secret';
           if (scenario==='overflow') state.next='y'.repeat(131072);
           if (scenario==='overbudget') state.budget.next=95;
@@ -746,6 +747,7 @@ async function exercise(scenario, firstGrant=false, probe) {
       }
     } else {
       assert.equal(prompts,addedBefore.includes(scenario)?0:1);
+      if (scenario==='removed-after') assert.equal(result.reason,'missing-follow-up-work');
       assert.equal(state.owner,addedBefore.includes(scenario)?'current':null);
       assert.equal(connects,addedBefore.includes(scenario)?0:1);
       assert.equal(closed,0);
@@ -907,7 +909,7 @@ async function exercise(scenario, firstGrant=false, probe) {
   'entry-stop-working','entry-stop-late','entry-stop-lost','entry-stop-newer','entry-stop-dispute','entry-stop-ack',
   'entry-held','entry-pause','entry-unknown','entry-drift','entry-stale-correction',
   'manual-private-progress','manual-progress-drift',
- 'new-pause','local-with-peer','correction-replaced','older-review','absent-review',
+ 'removed-after','new-pause','local-with-peer','correction-replaced','older-review','absent-review',
   'foreign-task','foreign-source','foreign-turn','missing-turn','other-task-exit','other-turn-exit','missing-task-exit',
   'entry-room-append','entry-reforecast','entry-large-append','entry-no-estimate','entry-bad-estimate',
   'large-append','late-tight','late-next-tight','late-no-estimate','late-wrong-unit',
@@ -937,13 +939,14 @@ const sessionId='writer',taskId='notice',timeoutMs=5000;
 const texts=['Draft a notice.','Use the east gate.','Include the new date.'];
 const estimates=[null,{tokens:5,remainingTokens:30,sourceRef:'date and audience'},
   {tokens:8,remainingTokens:0,sourceRef:'all details received'}];
-async function run(manual,room,change,{third=false,noReceiver=false}={}) {
+async function run(manual,room,change,{third=false,noReceiver=false,one=false,revised=false}={}) {
   let record={taskId,sourceId:sessionId,owner:sessionId,turnId:'t0',revision:1,transfer:null,
     originals:[{id:'i0',text:texts[0]}],progress:'Draft pending.',next:'Draft.',after:'Verify.',
     budget:{next:20,anticipated:5,reserve:10,sourceRef:'initial plan'},
     route:{authorityRef:'internal work',cwd:process.cwd(),version:'1.6.4',mode:'default',
       model:'fixed',excluded:[],textOnly:true}};
   if (noReceiver) record.route={authorityRef:record.route.authorityRef};
+  if(one) delete record.after;
   const sent=[],reviews=[],stages=[];
   let endpoint;
   function answer(onUpdate) {
@@ -984,6 +987,7 @@ async function run(manual,room,change,{third=false,noReceiver=false}={}) {
       assert.equal(result.state,'stay');
       record.revision++;
       record.originals.push({id:originalId,text:texts[i]});
+      if(revised) record.after='Review the corrected delivery.';
       if(i===2) {
         const before=structuredClone(record);
         for(const old of ['t1','t0']) {
@@ -1044,6 +1048,14 @@ async function run(manual,room,change,{third=false,noReceiver=false}={}) {
     }
     for(const noReceiver of [false,true])
       assert.deepEqual(await run(manual,61,null,{third:true,noReceiver}),{result:{state:'stay'},stages:[]});
+    for (const noReceiver of [false,true]) {
+      assert.deepEqual(await run(manual,61,null,{one:true,noReceiver}),
+        {result:{state:'stay'},stages:[]});
+      assert.deepEqual(await run(manual,60,null,{one:true,noReceiver}),
+        {result:{state:'hold',reason:'missing-follow-up-work'},stages:[]});
+    }
+    assert.deepEqual(await run(manual,60,null,{one:true,revised:true}),
+      {result:{state:'hold',reason:'ownership-unresolved'},stages:[['opening','forecast']]});
     assert.deepEqual(await run(manual,60,null,{noReceiver:true}),
       {result:{state:'hold',reason:'independent-route-unavailable'},stages:[]});
   }
@@ -1119,15 +1131,22 @@ function check(events, mode='normal') {
   if (mode==='mixed') w.update({sessionId:'another',update:failed});
   if (mode==='abort') controller.abort();
   const result = mode==='lost'?undefined:{stopReason:mode==='cancel'?'cancelled':'end_turn'};
-  const view = w.finishReport(result, item=>mode==='handled');
+  const view = w.finishReport(result, typeof mode==='function'?mode:item=>mode==='handled');
   assert.deepEqual(w.finishReport(result).reasons,['already-finished']);
   assert.deepEqual(w.finish(result),[]);
   assert(!JSON.stringify(view).includes('private'));
   return view;
 }
-const empty = {failed:[],silent:[],uncertain:[],reasons:[]};
-assert.deepEqual(check([opened,done]),empty);
+const empty = {failed:[],completed:[],silent:[],uncertain:[],reasons:[]};
+assert.deepEqual(check([opened,done]),{...empty,completed:[call]});
+for (const callback of [async()=>false, async()=>{throw Error('delayed')}, ()=>undefined,
+                        ()=>'unknown',()=>{throw Error('offline')}]) {
+  assert.deepEqual(check([opened,failed],callback),
+    {...empty,failed:[call],silent:[call],reasons:['notification-unconfirmed']});
+}
 assert.deepEqual(check([opened,failed,failed]),{...empty,failed:[call],silent:[call]});
+assert.deepEqual(check([opened,failed], item=>{item.toolCallId='another';return false}),
+  {...empty,failed:[call],silent:[call]});
 assert.deepEqual(check([opened,failed],'handled'),{...empty,failed:[call]});
 const reply = msg({type:'text',text:'private: the other card is ready.'});
 assert.deepEqual(check([opened,failed,reply]),{...empty,failed:[call]});
@@ -1142,6 +1161,10 @@ assert.deepEqual(check([{...failed,toolCallId:''}]),{...empty,reasons:['missing-
 for (const [mode,reason] of [['lost','turn-unconfirmed'],['cancel','cancelled'],
                             ['abort','aborted'],['mixed','unbound-update']]) {
   assert.deepEqual(check([opened,failed],mode),{...empty,failed:[call],reasons:[reason]});
+  assert.deepEqual(check([opened,done],mode), {...empty,completed:[call],reasons:[reason]});
+  const second = {...opened,toolCallId:'other',status:'completed'};
+  assert.deepEqual(check([opened,second,failed],mode),{...empty,
+    failed:[call],completed:[{...call,toolCallId:'other'}],reasons:[reason]});
 }
 """
         module = self.package / 'scripts/accord-handoff.cjs'

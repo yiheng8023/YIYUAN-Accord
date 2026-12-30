@@ -195,6 +195,12 @@ function ownedConnection(options, liveGuard) {
             threadId, sortDirection: 'asc', itemsView: 'full', limit: 1})) {
         Object.assign(entry, {id, freshId: threadId, opened});
       }
+      if (method === 'turn/interrupt') {
+        // Remember the send boundary, including notifications that arrive
+        // before the interrupt acknowledgement.
+        for (const row of dispatchRecords(threadId, params.turnId))
+          startedTurns.get(row).interruptedAt ??= sequence;
+      }
       if (method === 'turn/start') {
         if (opened) opened.userTurnRequested = true;
         const content = params?.input;
@@ -291,6 +297,21 @@ function ownedConnection(options, liveGuard) {
     return message.method && Object.hasOwn(message, 'id') &&
       (message.params?.threadId == null || message.params.threadId === threadId);
   }
+  // The RPC reply and turn/started can each carry their own input view.
+  // An empty one says nothing. Bind every visible user to the dispatch,
+  // ignoring completion times but keeping the native item identity.
+  function openingInput(turn, start, known) {
+    if (turn.items === undefined) return known;
+    if (!Array.isArray(turn.items)) throw new Error('receiver opening items unavailable');
+    const users = turn.items.filter(i => i?.type === 'userMessage');
+    if (!users.length) return known;
+    const user = users[0];
+    if (users.length !== 1 || (user.id !== undefined && !text(user.id)) ||
+        (known !== undefined && user.id !== undefined && user.id !== known) ||
+        receiverItemDigest({type: 'userMessage', content: user.content}) !== start.sent)
+      throw new Error('receiver opening input changed');
+    return user.id ?? known;
+  }
   function dispatchRecords(threadId, turnId) {
     return journal.filter(row => startedTurns.get(row)?.threadId === threadId &&
       row.message.result?.turn?.id === turnId);
@@ -305,6 +326,7 @@ function ownedConnection(options, liveGuard) {
         (result.threadId != null && result.threadId !== threadId) ||
         (result.turn.threadId != null && result.turn.threadId !== threadId)) return null;
     let terminal = null;
+    const openings = [result];
     for (const record of journal) {
       if (record.sequence <= start.since) continue;
       const {message} = record;
@@ -313,8 +335,9 @@ function ownedConnection(options, liveGuard) {
       if (receiptOnly && ownerCallInScope(record, threadId)) return null;
       if (record !== starts[0] && startedTurns.get(record)?.threadId === threadId) return null;
       if (message.params?.threadId !== threadId) continue;
+      if (message.method === 'turn/started') openings.push(message.params);
       if (terminalMatches(message, threadId, turnId)) {
-        if (!matchesTurnStart(result, threadId, turnId, message.params.turn.status) ||
+        if (openings.some(view => !matchesTurnStart(view, threadId, turnId, message.params.turn.status)) ||
             terminal && canonical(terminal) !== canonical(message)) return null;
         terminal = message;
       } else if (message.method === 'turn/started' && (terminal || message.params.turn?.id !== turnId) ||
@@ -323,7 +346,8 @@ function ownedConnection(options, liveGuard) {
       }
     }
     if (terminal) return frozen({terminal: copy(terminal)});
-    return result.turn.status === 'inProgress' ? frozen({active: true}) : null;
+    return result.turn.status === 'inProgress' &&
+      openings.every(view => matchesTurnStart(view, threadId, turnId, 'inProgress')) ? frozen({active: true}) : null;
   }
   // Bind an interrupted external dispatch before the request leaves this
   // connection. A lost reply leaves the effect unresolved, but does not
@@ -356,7 +380,7 @@ function ownedConnection(options, liveGuard) {
       r.message.result?.turn?.id === turnId);
     const start = startedTurns.get(reply);
     if (!start || (!pending && !start.plain) || !targetTurnState(threadId, turnId))
-      throw new Error('active turn unavailable');
+      throw new Error('active receiver turn unavailable');
     return followTurn(threadId, turnId, reply, start, pending);
   }
   function followTurn(threadId, turnId, reply, start, pending, interrupted = false) {
@@ -367,7 +391,8 @@ function ownedConnection(options, liveGuard) {
         (pending.params?.threadId != null && pending.params.threadId !== threadId) ||
         (pending.params?.turnId != null && pending.params.turnId !== turnId)))
       throw new Error('server request is not bound to the active turn');
-    let cursor = anchor?.sequence ?? start.since, terminal = null, inputId;
+    let cursor = anchor?.sequence ?? start.since, terminal = null;
+    let inputId = openingInput(reply.message.result.turn, start);
     const echoes = new Set();
     if (anchor) {
       // A representation already seen before the request cannot be used
@@ -375,10 +400,15 @@ function ownedConnection(options, liveGuard) {
       for (const row of journal) {
         if (row.sequence <= start.since || row.sequence >= anchor.sequence) continue;
         const {method, params: p} = row.message;
+        if (p?.threadId === threadId && method === 'turn/started' && p.turn?.id === turnId)
+          inputId = openingInput(p.turn, start, inputId);
         if (p?.threadId === threadId && p.turnId === turnId && sourceBasisChanged(row.message) &&
             (p.item?.type === 'userMessage' || method === 'rawResponseItem/completed')) {
           echoes.add(method);
-          if (p.item.type === 'userMessage') inputId = p.item.id;
+          if (p.item.type === 'userMessage') {
+            if (inputId !== undefined && p.item.id !== inputId) throw new Error('receiver input changed');
+            inputId = p.item.id;
+          }
         }
       }
     }
@@ -406,10 +436,13 @@ function ownedConnection(options, liveGuard) {
         }
         if (p?.threadId === threadId) {
           if (method === 'thread/closed') throw new Error('active turn closed');
-          if (method === 'turn/started' && (terminal || p.turn?.id !== turnId))
-            throw new Error('receiver has another active turn');
+          if (method === 'turn/started') {
+            if (terminal || p.turn?.id !== turnId || !consistentTurn(p.turn, threadId))
+              throw new Error('receiver has another active turn');
+            inputId = openingInput(p.turn, start, inputId);
+          }
           if (method === 'turn/completed') {
-            if (p.turn?.id !== turnId || !matchesTurnStart(reply.message.result, threadId, turnId, p.turn.status) ||
+            if (p.turn?.id !== turnId || !targetTurnState(threadId, turnId)?.terminal ||
                 (terminal && canonical(terminal) !== canonical(p)))
               throw new Error('receiver completed another turn');
             if (!pending && Array.isArray(p.turn.items)) {
@@ -549,13 +582,14 @@ function ownedConnection(options, liveGuard) {
       if (!coherent || (turn !== undefined && !matchesHistory(turn))) throw new Error('receiver items changed');
     };
   }
-  // A direct owner decision starts at a real completed turn. The source must
-  // remain unchanged while the owner decides and until transfer finishes.
-  function completedAnchor(terminal) {
+  // A completed owner decision needs a successful turn. A directly
+  // interrupted source can also have stopped with an explicit failure.
+  function completedAnchor(terminal, stopping = false) {
     assertLive();
     const {threadId, turn} = terminal?.params || {};
-    if (!text(threadId) || !consistentTurn(turn, threadId) || !text(turn.id) || turn.status !== 'completed' ||
-        terminal.method !== 'turn/completed') throw new Error('completed source turn required');
+    const final = turn?.status === 'completed' || stopping && ['interrupted', 'failed'].includes(turn?.status);
+    if (!text(threadId) || !consistentTurn(turn, threadId) || !text(turn.id) || !final ||
+        terminal.method !== 'turn/completed') throw new Error('source turn terminal required');
     const anchor = journal.find(r => terminalMatches(r.message, threadId, turn.id));
     if (!anchor || canonical(anchor.message.params) !== canonical(terminal.params)) {
       throw new Error('completed source receipt is missing or differs');
@@ -564,9 +598,29 @@ function ownedConnection(options, liveGuard) {
   }
   // The ordinary caller may accept new settings or another task between
   // turns. A second outcome for the very same turn is a different matter.
-  function sourceReceiptGuard(terminal) {
-    const anchor = completedAnchor(terminal);
+  function sourceReceiptGuard(terminal, transferring = false, proposal) {
+    const anchor = completedAnchor(terminal, transferring);
     const {threadId, turn} = terminal.params;
+    if (transferring) {
+      const starts = dispatchRecords(threadId, turn.id);
+      if (starts.length !== 1) throw new Error('source dispatch unavailable');
+      const start = startedTurns.get(starts[0]);
+      let since = start.interruptedAt;
+      if (proposal) {
+        const request = requestAnchor(proposal);
+        if (!request || request.message.params?.threadId !== threadId ||
+            request.message.params.turnId !== turn.id || request.sequence <= start.since ||
+            request.sequence >= anchor.sequence) throw new Error('source proposal unavailable');
+        since = request.sequence;
+      }
+      if (since != null && since < anchor.sequence)
+        sourceGuardSince({sequence: since}, threadId, {activeTurn: turn.id, terminal})();
+      const check = sourceGuardSince(anchor, threadId, {terminal});
+      return tip => {
+        check();
+        if (tip !== undefined) checkSourceDispatch(threadId, tip, anchor);
+      };
+    }
     let cursor = anchor.sequence;
     return tip => {
       assertLive();
@@ -583,14 +637,80 @@ function ownedConnection(options, liveGuard) {
     };
   }
 
+  // Check the interval the turn observer cannot see, from dispatch up
+  // to turn/started. Thread-wide changes matter through completion.
+  // A real steer after start can be covered by a later usage report.
+  function sourceInterval(reply, through, end, tip) {
+    const start = startedTurns.get(reply);
+    const {threadId, since} = start, {turn} = reply.message.result;
+    if (!journal.length || journal[0].sequence > since + 1 ||
+        end && !matchesTurnStart(reply.message.result, threadId, turn.id, end.status))
+      throw new Error('source dispatch interval unavailable');
+    let id = openingInput(turn, start), began = false, pending = false;
+    const early = new Set();
+    const inputs = [];
+    for (let i = since + 1 - journal[0].sequence; i < journal.length; ++i) {
+      const row = journal[i];
+      if (row.sequence >= through) break;
+      const {message} = row, {method, params: p} = message;
+      if (reboundThreads.get(row) === threadId || row !== reply && startedTurns.get(row)?.threadId === threadId)
+        throw new Error('source binding changed');
+      if (p?.threadId !== threadId) continue;
+      if (method === 'turn/started') {
+        if (!matchesTurnStart(p, threadId, turn.id, end?.status ?? 'inProgress'))
+          throw new Error('source turn changed');
+        id = openingInput(p.turn, start, id);
+        began = true;
+        continue;
+      }
+      if (method === 'thread/closed' || method === 'turn/completed')
+        throw new Error('source ended before decision');
+      if (!sourceBasisChanged(message)) continue;
+      const native = method === 'item/started' || method === 'item/completed';
+      const raw = method === 'rawResponseItem/completed';
+      if (p.turnId !== turn.id || !(native || raw || method === 'model/rerouted' || method === 'thread/compacted'))
+        throw new Error('source changed during dispatch');
+      if (method === 'item/completed' && p.item?.type === 'userMessage') inputs.push(p.item);
+      if (began && !(pending && method === 'item/completed' && p.item?.type === 'userMessage')) continue;
+      const item = p.item;
+      if (early.has(method) || !(raw || native && item?.type === 'userMessage'))
+        throw new Error('unexpected source event before turn start');
+      early.add(method);
+      if (raw) {
+        if (receiverItemDigest({type: 'message', content: item.content}) !== start.raw)
+          throw new Error('early raw input changed');
+      } else {
+        if (!text(item.id)) throw new Error('early input identity unavailable');
+        id = openingInput({items: [item]}, start, id);
+        pending = !early.has('item/completed');
+      }
+    }
+    // Only a live input can put a correction before a capacity sample.
+    // A terminal summary may list the correction and omit the original.
+    if (inputs.length) id = openingInput({items: [inputs[0]]}, start, id);
+    for (const view of [end, tip]) {
+      if (!view || view.items === undefined) continue;
+      const users = view.items.filter(i => i?.type === 'userMessage');
+      const full = view === tip || view.itemsView === 'full';
+      if (inputs.length) {
+        if (!matchesReceiverItems(inputs.map(inputIdentity), users.map(inputIdentity), full))
+          throw new Error('source inputs changed at completion');
+      } else if (users.length) {
+        if (id !== undefined && users[0].id !== id) throw new Error('source opening identity changed');
+        id = openingInput(view, start, id);
+      }
+      if (full && users.length) pending = false;
+    }
+    if (pending) throw new Error('source input still pending');
+  }
+
   // Only a handoff reads full history. Match it against the actual dispatch
   // and live items before letting this first read become the baseline.
   function checkSourceDispatch(threadId, tip, anchor) {
     const starts = dispatchRecords(threadId, tip.id);
     const start = startedTurns.get(starts[0]);
-    if (starts.length !== 1 || journal[0].sequence > start.since + 1 ||
-        !matchesTurnStart(starts[0].message.result, threadId, tip.id, tip.status))
-      throw new Error('source dispatch unavailable');
+    if (starts.length !== 1) throw new Error('source dispatch unavailable');
+    sourceInterval(starts[0], anchor.sequence, anchor.message.params.turn, tip);
     const users = tip.items.filter(item => item?.type === 'userMessage');
     if (!users.length || receiverItemDigest({type: 'userMessage', content: users[0].content}) !== start.sent)
       throw new Error('source input differs from dispatch');
@@ -602,9 +722,7 @@ function ownedConnection(options, liveGuard) {
     for (const {message, sequence} of journal) {
       if (sequence <= start.since || sequence > anchor.sequence) continue;
       const {method, params: p} = message;
-      if (p?.threadId !== threadId) continue;
-      if (method === 'thread/queue/changed') throw new Error('source queue changed');
-      if (p.turnId !== tip.id) continue;
+      if (p?.threadId !== threadId || p.turnId !== tip.id) continue;
       const {item} = p;
       if (method === 'item/completed') {
         items.push(receiverItemDigest(item));
@@ -616,9 +734,7 @@ function ownedConnection(options, liveGuard) {
         raw.push(receiverItemDigest({type: 'message', content: item.content}));
       }
     }
-    const summary = anchor.message.params.turn;
     if (!matchesReceiverItems(tip.items.map(receiverItemDigest), items, sawUser) ||
-        !sawUser && users.length > 1 && summary.itemsView !== 'full' ||
         started.length && !matchesReceiverItems(users.map(inputIdentity), started) ||
         raw.length && !matchesReceiverItems(users.map(user => rawInputDigest(user.content)), raw))
       throw new Error('source history differs from input or completed items');
@@ -765,15 +881,16 @@ function ownedConnection(options, liveGuard) {
       .map(r => frozen({receivedAtMs: r.receivedAtMs, event: r.message}));
     const sample = observeContext({binding: {connectionId, threadId, hostVersion, model: binding.model},
       turnId, connected: true, maxAgeMs, events});
-    if (terminalSequence != null && sample.state === 'window-observed') {
-      // Queue changes can precede both the reply and turn/started. A
-      // token report for this turn does not cover an unsent next input.
+    if (sample.state === 'window-observed') {
       const starts = dispatchRecords(threadId, turnId);
-      const dispatch = startedTurns.get(starts[0]);
-      if (starts.length > 1 || dispatch && journal.some(({sequence, message}) =>
-        sequence > dispatch.since && sequence < terminalSequence &&
-        message.method === 'thread/queue/changed' && message.params?.threadId === threadId))
-        return unknown('source-changed-before-terminal');
+      const terminal = terminalSequence == null ? null : journal[terminalSequence - journal[0].sequence];
+      try {
+        if (starts.length > 1) return unknown('ambiguous-source-dispatch');
+        if (starts.length) sourceInterval(starts[0], terminalSequence ?? sequence + 1,
+          terminal?.message.params.turn);
+      } catch { return unknown('source-changed-before-terminal'); }
+    }
+    if (terminalSequence != null && sample.state === 'window-observed') {
       // The live turn can still have an accurate usage report when a queued
       // correction, new goal or next-turn setting makes it unsafe to act on.
       let started = false, nextModel = binding.model;

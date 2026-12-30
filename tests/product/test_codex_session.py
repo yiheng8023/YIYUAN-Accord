@@ -213,6 +213,9 @@ function lateNotice(which,threadId='source-1'){
     settings:['thread/settings/updated',{threadSettings:{model:'other'}}],
     queued:['thread/queue/changed',{}],reverted:['thread/reverted',{}],
     cleared:['thread/goal/cleared',{}],disconnected:['thread/environment/disconnected',{environmentId:'old'}],
+    updated:['thread/goal/updated',{}],connected:['thread/environment/connected',{}],
+    archived:['thread/archived',{}],deleted:['thread/deleted',{}],
+    attachment:['thread/attachment/updated',{}],project:['thread/project/updated',{}],
   }[which];
   const scoped=change[0].startsWith('thread/') && change[0]!=='thread/compacted';
   emit({method:change[0],params:{threadId,...(scoped?{}:{turnId:'source-turn-1'}),...change[1]}});
@@ -397,9 +400,35 @@ function handle(frame) {
       sourceEcho('prior');
       if (budgetMode==='early-queue' || budgetMode==='early-room') lateNotice('queued');
       if (budgetMode==='early-peer') lateNotice('queued','independent');
-      response(frame, {turn:{id, status:'inProgress'}});
+      const probe=budgetMode.match(/^window-(early|acknowledged)-(room|equal)-([a-z]+)$/);
+      const change=probe?.[3], threadId='source-1';
+      const user=completedInputs.get(threadId).at(-1).items[0];
+      const message={type:'userMessage',id:'original',content:frame.params.input};
+      const stop={...message,id:'changed',content:[{type:'text',text:'Wait.'}]};
+      const prior=()=>{
+        if (!probe) return;
+        if (change==='peer') return lateNotice('cleared','independent');
+        if (['open','changed','echo'].includes(change)) {
+          emit({method:'item/started',params:{threadId,turnId:id,item:{...message,completedAtMs:null}}});
+          return;
+        }
+        if (!['ack','ackfinal','notice'].includes(change)) lateNotice(change);
+      };
+      if (probe?.[1]==='early') prior();
+      const start={id,status:change==='ackfinal'?'completed':'inProgress'};
+      if (change==='ack' || change==='ackfinal') start.items=[message,stop];
+      if (change==='echo') start.items=[message];
+      response(frame, {turn:start});
       queueMicrotask(() => {
-        emit({method:'turn/started', params:{threadId:'source-1', turn:{id}}});
+        if (probe?.[1]==='acknowledged') prior();
+        const turn={id};
+        if (change==='notice') turn.items=[message,stop];
+        if (change==='echo') turn.items=[message];
+        emit({method:'turn/started', params:{threadId,turn}});
+        if (change==='changed' || change==='echo') {
+          Object.assign(user,change==='changed'?{...stop,id:message.id}:message);
+          emit({method:'item/completed',params:{threadId,turnId:id,item:user}});
+        }
         if (originalView && originalView[2]!=='sent') {
           const item=completedInputs.get('source-1').at(-1).items[0];
           item.id='source-original';
@@ -831,7 +860,7 @@ const ownerOptions=budgetMode || mode.startsWith('mixed-') ? {sourceForecast:{
     forecasts.push({sample:observation,pending:pending?.sha256});
     const estimates={sourceRef:'remaining work and reserved recovery',
       contextTailUpperBoundTokens:40,nextWorkTokens:600,handoffTokens:80,recoveryTokens:60,
-      safetyMarginTokens:20,anticipatedInputTokens:['room','early-room'].includes(budgetMode)?99:budgetMode==='over'?101:100};
+      safetyMarginTokens:20,anticipatedInputTokens:(['room','early-room'].includes(budgetMode) || budgetMode.includes('-room-'))?99:budgetMode==='over'?101:100};
     if (['before-settings','expire-current'].includes(budgetMode)) estimates.anticipatedInputTokens=99;
     if (budgetMode.startsWith('next-')) estimates.anticipatedInputTokens=0;
     if (pending) {
@@ -2155,6 +2184,28 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                         self.assertEqual(state['phase'], 'reconciliation-required')
                         self.assertEqual(state['writer'], 'source' if stage == 'accepted' else 'target')
                         self.assertFalse(any(x.get('method') == 'thread/unsubscribe' for x in r['sent']))
+
+    def test_source_reconciles_the_interval_before_turn_started(self):
+        # Replay one change on either side of the RPC acknowledgement.
+        # Keep both choices under test, staying here and making a handoff.
+        changes = ('cleared', 'updated', 'disconnected', 'connected', 'archived',
+                   'deleted', 'reverted', 'attachment', 'project', 'settings', 'queued',
+                   'compact', 'legacy', 'route', 'starting', 'raw', 'correction',
+                   'open', 'ack', 'ackfinal', 'notice', 'changed', 'echo', 'peer')
+        for when, room in (('early', 'room'), ('acknowledged', 'equal')):
+            for change in changes:
+                with self.subTest(when=when, change=change):
+                    r = self.run_case(f'after-budget-window-{when}-{room}-{change}')
+                    if change in ('echo', 'peer'):
+                        self.assertNotIn('error', r)
+                        self.assertEqual(r['first']['status'], 'completed' if room == 'room' else 'transferred')
+                        continue
+                    self.assertIn(r['snapshot']['status'], ('held', 'failed'))
+                    self.assertFalse(r['afterCalls'])
+                    self.assertEqual(r['planCalls'], 0)
+                    self.assertEqual(r['finalScope']['writerThreadId'], 'source-1')
+                    self.assertEqual(sum(row.get('method') == 'turn/start' for row in r['sent']), 1)
+                    self.assertFalse(r['settleCalls'])
 
     def test_dispatch_covers_early_queue_and_input_views_before_the_first_source_page(self):
         for view in ('full', 'events'):

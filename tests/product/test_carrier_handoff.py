@@ -1226,6 +1226,147 @@ async function observe(requestId, corruption) {
                 self.assertTrue(r['error']['reconciliationRequired'])
                 self.assertEqual(r['calls'],[])
 
+    def _owned_dispatch_cases(self, path):
+        script = r"""
+const {PassThrough,Writable}=require('node:stream');
+const {createOwnedAppServerConnection}=require('./runtime/codex-connection.cjs');
+const {handoff,prepareHandoff}=require('./runtime/carrier-handoff.cjs');
+const proposal=process.argv[1]==='proposal';
+async function simulate(change, status) {
+  const threadId='s', turnId='u', input=[{type:'text',text:'Draft'}], calls=[];
+  const original={type:'userMessage',id:'one',content:input};
+  const stop={type:'userMessage',id:'two',content:[{type:'text',text:'Stop.'}]};
+  const history={id:turnId,status,itemsView:'full',items:[]};
+  const stdout=new PassThrough();
+  const emit=v=>stdout.write(JSON.stringify(v)+'\n');
+  const event=(method,params)=>emit({method,params:{threadId,...params}});
+  const late=()=>event('item/started',{turnId,item:stop});
+  const complete=item=>{
+    history.items.push(item);
+    const receipt={method:'item/completed',params:{threadId,turnId,item}};
+    emit(receipt);
+    return receipt;
+  };
+  let idle=false;
+  const stdin=new Writable({write(data,_,done){
+    const {id,method,params}=JSON.parse(data);
+    calls.push(method ?? 'reply');
+    if (!method) return done();
+    const result=(value)=>emit({id,result:value});
+    queueMicrotask(()=>{
+      if (method==='turn/start') {
+        if(change==='early') event('thread/goal/cleared',{});
+        result({turn:{id:turnId,status:'inProgress',items:change==='ack'?[original,stop]:[]}});
+        event('turn/started',{turn:{id:turnId}});
+      } else if (method==='turn/interrupt') {
+        idle=true;
+        if (change==='queue'||change==='peer')
+          event('thread/queue/changed',{threadId:change==='queue'?threadId:'other'});
+        if (change==='pending') late();
+        if (change==='goal') event('thread/goal/cleared',{});
+        if (change==='steer' || change==='summary') complete(stop);
+        const turn=change==='lost'?{...history,items:[original,stop]}:
+          change==='summary'?{id:turnId,status,items:[]}:history;
+        result({});
+        event('turn/completed',{turn});
+        if (change==='late') late();
+        if (change==='conflict') event('turn/completed',{turn:{...turn,status:'failed'}});
+      } else if (method==='thread/read') {
+        const turns=params.includeTurns?[history]:[];
+        result({thread:{id:threadId,ephemeral:false,status:{type:idle?'idle':'active'},turns}});
+      } else if (method==='thread/start') {
+        emit({id,error:{code:-32603,message:'End the fixture before target work'}});
+      } else throw Error(method);
+    });
+    done();
+  }});
+  const c=createOwnedAppServerConnection({stdin,stdout,connectionId:'owned',hostVersion:'test'});
+  const recorder={
+    async begin(transferId,hash,initial) {
+      return {created:true,revision:0,lease:{scopeRef:initial.scopeRef,transferId,token:'lease',writerThreadId:threadId}};
+    },
+    async compareAndSet(id,current,next,lease) {
+      return {revision:current+1,lease:{...lease,writerThreadId:next.writerThreadId}};
+    },
+  };
+  const refs={scopeRef:'scope',authorityRef:'authority',stateRef:'state'};
+  const plan={transferId:'direct',...refs,source:{threadId,turnId},target:{cwd:'/case',model:'fixture'},
+    handoffText:'Only read.',continuation:{input:'Next.',sandboxPolicy:{type:'readOnly'}},
+    deadlineMs:Date.now()+3000,recoveryDeadlineMs:Date.now()+4000};
+  async function verify(stage) {
+    if (stage==='quiesced' && change==='review') late();
+    return {...refs,decision:'allow',sourceRef:'fixture:'+stage,sourceRecoveryReady:true,quiesced:true,
+      sourceIdle:true,noOtherWriters:true,targetInitializationSafe:true};
+  }
+  try {
+    await c.transport.request('turn/start',{threadId,input},performance.now()+1000);
+    const deps={transport:c.transport,recorder,verify};
+    if (proposal || change==='steer' || change==='summary') complete(original);
+    else history.items.push(original);
+    if (!proposal) return await handoff(plan,deps);
+    // These two cases have identical terminal and history items. Only
+    // the native request separates reviewed input from a later change.
+    const edit={...stop,content:[{type:'text',text:'Also check formatting.'}]};
+    if (change==='prior') complete(edit);
+    const tool='accord_request_handoff', callId='handoff';
+    emit({id:101,method:'item/tool/call',params:{threadId,turnId,callId,tool,arguments:{reason:'Capacity'}}});
+    const request=await c.receiveRequest(q=>q.id===101,performance.now()+1000);
+    const prepared=await prepareHandoff(plan,deps,request);
+    if (change==='before-reply') complete(edit);
+    await c.respondRequest(request,{result:prepared.response.result},performance.now()+1000);
+    const toolCompleted=complete({type:'dynamicToolCall',id:callId,tool,status:'completed',
+      success:true,contentItems:prepared.response.result.contentItems});
+    if (change==='steer') complete(stop);
+    if (change==='compact') event('thread/compacted',{turnId});
+    if (change==='peer') event('thread/queue/changed',{threadId:'other'});
+    idle=true;
+    const sourceTerminal={method:'turn/completed',params:{threadId,turn:history}};
+    emit(sourceTerminal);
+    return await prepared.dispatch({toolCompleted,sourceTerminal,current:{...refs,writerThreadId:threadId}});
+  } catch(e) {
+    return {change,status,calls,code:e.code,error:e.message};
+  } finally {c.close();}
+}
+(async()=>{
+  const rows=[];
+  for (const status of ['failed','interrupted','completed']) rows.push(await simulate('stable',status));
+  const changes=proposal?['peer','prior','before-reply','steer','compact']:
+    ['peer','early','ack','queue','goal','lost','pending','late','conflict','review','steer','summary'];
+  for (const change of changes) rows.push(await simulate(change,proposal?'completed':'interrupted'));
+  console.log(JSON.stringify(rows));
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        result = subprocess.run([shutil.which('node'), '-e', script, path], cwd=ROOT, capture_output=True,
+                                text=True, encoding='utf-8', timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_owned_prepared_proposal_rechecks_changes_since_the_request(self):
+        for row in self._owned_dispatch_cases('proposal'):
+            with self.subTest(case=row['change'], status=row['status']):
+                self.assertEqual(row['calls'].count('reply'), 1, row)
+                self.assertNotIn('turn/interrupt', row['calls'])
+                self.assertNotIn('thread/unsubscribe', row['calls'])
+                if row['status'] != 'completed':
+                    self.assertNotIn('thread/start', row['calls'], row)
+                    self.assertEqual(row['code'], 'TARGET_TURN_UNSUCCESSFUL', row)
+                elif row['change'] in ('stable', 'prior', 'peer'):
+                    self.assertEqual(row['calls'].count('thread/start'), 1, row)
+                else:
+                    self.assertNotIn('thread/start', row['calls'], row)
+                    self.assertEqual(row['code'], 'OWNER_BASIS_CHANGED', row)
+
+    def test_owned_interruption_reconciles_live_input_and_history_before_dispatch(self):
+        for row in self._owned_dispatch_cases('direct'):
+            with self.subTest(case=row['change'], status=row['status']):
+                self.assertEqual(row['calls'].count('turn/interrupt'), 1, row)
+                self.assertNotIn('thread/unsubscribe', row['calls'])
+                if row['change'] in ('stable', 'peer'):
+                    self.assertIn('thread/start', row['calls'], row)
+                else:
+                    self.assertNotIn('thread/start', row['calls'], row)
+                    self.assertEqual(row['code'], 'OWNER_BASIS_CHANGED', row)
+
     def test_failed_terminal_is_not_interrupted_again_and_unknown_is_not_success(self):
         r=self.run_case('continuation-failed')
         self.assertIsNotNone(r['error'])

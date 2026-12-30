@@ -417,10 +417,19 @@ the execution record for prior actions. Never add model text or retry.
 A later reply about tool B can end silence while A remains unresolved.
 Check effects for each tool even when the list is empty.
 For diagnostics call `finishReport(result, handled)` instead of `finish`.
-Its `silent` list is the same set of local prompts. `failed` includes
-observed failures even after a reply. `uncertain` identifies open or
-conflicting calls. Check `reasons` for gaps, cancellation or uncertain
-visibility. Keep this detail local. It proves neither cause nor effect.
+Its `silent` list is the same set of local prompts. Only a synchronous
+`true` confirms an earlier notification. A callback error, a promise or
+another non-boolean leaves the prompt pending with `notification-unconfirmed`.
+`failed` and `completed` group calls by reported status. `uncertain` lists
+open or conflicting calls. Check `reasons` for gaps and cancellation.
+Cancellation can leave an edit in place even when the tool reports failure.
+Show unresolved writes in the existing client status. Verify permitted
+records and the target before relying on them. Do not start another turn
+or roll back a change because a request was cancelled.
+
+One real assignment in `next` can stay on a healthy source. Omit `after`
+when there is no second assignment. A transfer requires actual work after
+release. If that work is missing, hold before reserving a receiver.
 
 Keep the function returned by `sourceTurn` as `prompt`. Send the first
 request with `prompt(params, options)`. After `stay`, append one original

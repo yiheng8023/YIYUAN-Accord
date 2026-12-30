@@ -808,6 +808,28 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertEqual(len(linked), len(rows))
                 self.assertEqual(admission._conflicting_transfers(linked), {'take', 'use'} if conflict else set())
 
+    def test_antigravity_dispatch_binds_the_writer_and_release_like_the_transfer(self):
+        state = {'taskId': 'task', 'dispatchId': 'D', 'owner': 'two', 'transfer': {
+            'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'}}
+        for link in ({'dispatchId': 'D'}, {'transferId': 'T'}):
+            guard = dict(link, phase='continuing', receiverId='two', owner='two')
+            release = dict(link, receiverId='two', stopped=True)
+            self.assert_ag_transfer(state, {'receiverGuard': guard}, release)
+            self.assert_ag_transfer(state, dict(link, phase='checking', owner=None), dict(link, stopped=True))
+            self.assert_ag_transfer(state, dict(link, phase='working'), dict(link, receiverId='two'))
+            for event in ({'receiverGuard': dict(guard, owner='one')}, dict(guard, owner=None),
+                          dict(link, owner='one', phase='recheck', observedPhase='continued'),
+                          dict(link, owner='two', phase='checking-update'),
+                          dict(link, owner='one', transfer={'phase': 'working'}),
+                          dict(release, stopped=False), dict(release, stopped=1), dict(link, stopped=False)):
+                with self.subTest(event=event):
+                    self.assert_ag_transfer(state, event, conflict=True)
+        # The same task can have a separate dispatch. A task alone is no link.
+        self.assert_ag_transfer(state, {'dispatchId': 'E', 'taskId': 'task', 'receiverId': 'one',
+                                        'phase': 'working', 'owner': 'one'})
+        self.assert_ag_transfer(state, {'transferId': 'T', 'receiverGuard': {
+            'taskId': 'task', 'phase': 'working', 'receiverId': 'one', 'owner': 'one'}})
+
     def test_antigravity_amendment_binds_partial_receipts_and_review_order(self):
         state = {'taskId': 'task', 'sourceId': 'one', 'owner': 'two', 'turnId': 'original',
                  'transfer': {'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'}}
@@ -883,6 +905,75 @@ class ContemporaryContributionTests(unittest.TestCase):
         self.assert_ag_transfer(saved, {'transferId': 'T', 'dispatchId': 'D'},
                                 {'receiverGuard': {'dispatchId': 'D', 'phase': 'continuing', 'request': 'f' * 64}},
                                 conflict=True)
+
+    def test_antigravity_correction_proof_binds_the_revised_check(self):
+        ids = dict(taskId='task', sourceId='one', receiverId='two', turnId='original', transferId='T')
+        first = dict(ids, phase='checking', owner=None, revision=4, authorityRef='grant', request=digest('old'))
+        edit = dict(ids, previousRevision=4, revision=5, authorityRef='grant', decision='allow', paused=False,
+                    evidence='checked', inputEstimate=dict(tokens=4, remainingTokens=0, sourceRef='basis'))
+        check = dict(ids, stage='check', decision='allow', revision=6, answer=digest('new'))
+        after = dict(ids, stage='after', decision='allow', revision=9, answer=digest('after'))
+        retained = {k: edit[k] for k in ('previousRevision', 'revision', 'evidence', 'inputEstimate')}
+        saved = {'revision': 6, 'transfer': {'id': 'T', 'phase': 'checking-update', 'correctionReview': retained}}
+        # The corrected guard and the separate correctedAt field can both
+        # be absent. A different transfer cannot supply this correction.
+        self.assert_ag_transfer(first, edit, check, after)
+        self.assert_ag_transfer(first, saved, check, after)
+        self.assert_ag_transfer(first, dict(edit, transferId='V'), check, after, conflict=True)
+        for change in (dict(paused=True), dict(decision='source-only'), dict(revision=4),
+                       dict(inputEstimate=dict(edit['inputEstimate'], unit='bytes'))):
+            with self.subTest(change=change):
+                denied = dict(edit, **change)
+                self.assert_ag_transfer(first, denied, conflict=True)
+        self.assert_ag_transfer(first, dict(edit, revision=4), edit, check, after)
+        for change in (dict(previousRevision=3), dict(authorityRef='another'), dict(receiverId='other')):
+            with self.subTest(change=change):
+                self.assert_ag_transfer(first, dict(edit, **change), check, after, conflict=True)
+
+    def test_antigravity_retained_answers_follow_their_own_reviews(self):
+        link = {'transferId': 'T'}
+        snapshot = {'id': 'T', 'phase': 'continued'}
+        for stage, key, revision in (('check', 'checked', 6), ('next', 'first', 7), ('after', 'after', 10)):
+            proof = dict(link, stage=stage, revision=revision, answer=digest(stage))
+            saved = {'transfer': dict(snapshot, **{key: {'answer': digest(stage)}})}
+            self.assert_ag_transfer(saved, proof)
+            self.assert_ag_transfer(dict(saved, revision=revision + 1), proof, dict(saved, revision=20))
+            for wrong in (revision - 1, revision, False, None, 2**53):
+                with self.subTest(stage=stage, revision=wrong):
+                    self.assert_ag_transfer(dict(saved, revision=wrong), proof, dict(saved, revision=20), conflict=True)
+        refreshed = dict(link, phase='checking-update', revision=6, request=digest('latest'))
+        review = dict(link, stage='check', revision=6, answer=digest('check'))
+        early = dict(link, phase='checking', revision=3, request=digest('earlier'))
+        updated = {'transfer': {'id': 'T', 'phase': 'checking-update', 'correctedAt': 5}}
+        saved = {'transfer': dict(snapshot, correctedAt=5, checked={'request': refreshed['request']},
+                                  first={}, after={})}
+        self.assert_ag_transfer(dict(updated, revision=6), early, refreshed, review, dict(saved, revision=11))
+        self.assert_ag_transfer(saved, early, {'revision': 4, 'transfer': {'id': 'T', 'phase': 'checking'}})
+        self.assert_ag_transfer(saved, {k: v for k, v in early.items() if k != 'revision'}, refreshed)
+        self.assert_ag_transfer(saved, early, {k: v for k, v in refreshed.items() if k != 'revision'})
+        for wrong in (4, 5, 6, False):
+            with self.subTest(snapshot=wrong):
+                self.assert_ag_transfer(dict(saved, revision=wrong), refreshed, review, conflict=True)
+        self.assert_ag_transfer(dict(updated, revision=5), refreshed, conflict=True)
+        self.assert_ag_transfer(dict(saved, revision=6), early, conflict=True)
+        for revision in (5, 6, 7):
+            with self.subTest(original=revision):
+                self.assert_ag_transfer(saved, dict(early, revision=revision), refreshed, review, conflict=True)
+        partial = {'receiverGuard': dict(link, phase='checking', revision=3)}
+        self.assert_ag_transfer(saved, refreshed, partial)
+        self.assert_ag_transfer(saved, refreshed, {'receiverGuard': dict(partial['receiverGuard'], revision=6)},
+                                conflict=True)
+        self.assert_ag_transfer(saved, refreshed, dict(link, phase='checking-update', request=digest('other')),
+                                conflict=True)
+        first = dict(link, stage='next', revision=7)
+        release = dict(link, stopped=True, revision=8)
+        after = dict(link, stage='after', revision=9)
+        self.assert_ag_transfer(dict(saved, revision=10), review, first, release, after)
+        self.assert_ag_transfer(dict(saved, revision=19), review, first, release, after)
+        for earlier, later in ((review, first), (first, release), (release, after)):
+            with self.subTest(earlier=earlier, later=later):
+                self.assert_ag_transfer(earlier, dict(later, revision=earlier['revision']), conflict=True)
+        self.assert_ag_transfer(dict(saved, revision=9), review, conflict=True)
 
     def test_native_intake_and_guards_reconcile_only_their_own_transfer(self):
         original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
@@ -1198,6 +1289,222 @@ class ContemporaryContributionTests(unittest.TestCase):
         for order in (linked, linked[::-1]):
             self.assertEqual(admission._conflicting_transfers(order), {'take', 'use'} if conflict else set())
 
+    def test_codex_running_receipts_reconcile_by_native_turn(self):
+        state = {'kind': 'external-source-handoff/v1', 'transferId': 'T', 'target': {'threadId': 'two'}}
+
+        def turn(name):
+            return {'threadId': 'two', 'turnId': name, 'terminal': 'completed'}
+
+        done = dict(state, phase='completed', intake=turn('read'), intakeSupplements=[turn('update')],
+                    firstContinuation=turn('first'), postReleaseTurn=turn('post'))
+        for purpose, name in (('intake', 'read'), ('supplement', 'update'),
+                              ('first-continuation', 'first'), ('post-release', 'post')):
+            start = {'method': 'turn/start', 'request': {'kind': 'native-request', 'method': 'turn/start',
+                     'params': {'threadId': 'two'}}, 'response': {'turn': {'id': name, 'status': 'inProgress'}}}
+            pending = {'kind': 'native-turn', 'threadId': 'two', 'turnId': name, 'purpose': purpose}
+            running = dict(state, phase=purpose + '-running', pendingEffect=pending, lastNativeReceipt=start)
+            self.check_codex_start(done, peer=running)
+            self.check_codex_start(done, peer=dict(running, lastNativeReceipt={}))
+            old = dict(start, response={'turn': {'id': 'earlier', 'status': 'failed'}})
+            self.check_codex_start(done, peer=dict(running, lastNativeReceipt=old, pendingEffect=dict(
+                pending, turnId='earlier')))
+            if purpose != 'supplement':
+                with self.subTest(shifted=purpose):
+                    other = 'first' if name != 'first' else 'post'
+                    shifted = dict(start, response={'turn': {'id': other, 'status': 'inProgress'}})
+                    self.check_codex_start(done, peer=dict(running, pendingEffect=dict(pending, turnId=other),
+                                                          lastNativeReceipt=shifted), conflict=True)
+            for fields in ({'status': 'failed'}, {'status': 'interrupted'}, {'error': False},
+                           {'id': 'different'}, {'turnId': 'different'}, {'threadId': 'one'}):
+                with self.subTest(purpose=purpose, fields=fields):
+                    changed = dict(start, response={'turn': {'id': name, **fields}})
+                    self.check_codex_start(done, peer=dict(running, lastNativeReceipt=changed), conflict=True)
+            for change in ({'terminal': 'failed'}, {'threadId': 'one'}, {'turnId': 'different'},
+                           {'purpose': 'post-release' if name != 'post' else 'first-continuation'}):
+                with self.subTest(purpose=purpose, change=change):
+                    self.check_codex_start(done, peer=dict(running, pendingEffect=dict(pending, **change)), conflict=True)
+            failed = dict(start, response={'turn': {'id': name, 'status': 'failed'}})
+            # During dispatch the previous receipt can still be in the slot.
+            for attempt in ('earlier', name):
+                receipt = dict(start, response={'turn': {'id': attempt, 'status': 'failed'}})
+                for effect in (start['request'], dict(pending, turnId=attempt)):
+                    with self.subTest(purpose=purpose, attempt=attempt, effect=effect):
+                        earlier = dict(running, phase='held', pendingEffect=effect, lastNativeReceipt=receipt)
+                        self.check_codex_start(done, peer=earlier, conflict=attempt == name)
+            stopped = {**pending, 'terminal': 'completed', 'observation': {'terminal': {
+                'method': 'turn/completed', 'params': {'threadId': 'two', 'turn': {'id': name, 'status': 'completed'}}}}}
+            held = dict(running, phase='held', stoppedTurn=stopped, pendingEffect=dict(pending, terminal='completed'))
+            self.check_codex_start(done, peer=held)
+            with self.subTest(stopped=purpose, failure='start'):
+                self.check_codex_start(done, peer=dict(held, lastNativeReceipt=failed), conflict=True)
+            stopped['observation']['terminal']['params']['turn']['status'] = 'interrupted'
+            with self.subTest(stopped=purpose, failure='terminal'):
+                self.check_codex_start(done, peer=held, conflict=True)
+
+    def test_codex_stopped_turn_cannot_hide_unverified_native_input(self):
+        state = dict(kind='external-source-handoff/v1', transferId='T', target={'threadId': 'two'})
+        parts = [{'type': 'text', 'text': 'confirm'}]
+        expected = hashlib.sha256(json.dumps(parts, separators=(',', ':')).encode()).hexdigest()
+        turn = dict(threadId='two', turnId='post')
+        message = dict(turn, method='item/completed', itemType='userMessage', itemId='item', inputSha256=expected)
+        done = dict(state, phase='completed', postReleaseTurn=dict(turn, terminal='completed',
+                    observedAfterRelease=True, receipt=dict(turn, itemId='item', inputSha256=expected)))
+        start = {'method': 'turn/start', 'request': {'method': 'turn/start', 'params': {'threadId': 'two',
+                 'input': parts}}, 'response': {'turn': {'id': 'post', 'status': 'inProgress'}}}
+        pending = dict(turn, kind='native-turn', purpose='post-release', terminal='completed', effectsUnreviewed=True)
+        terminal = {'method': 'turn/completed', 'params': {'threadId': 'two',
+                    'turn': {'id': 'post', 'status': 'completed'}}}
+        held = dict(state, phase='held', lastNativeReceipt=start, pendingEffect=pending)
+        changed = dict(message, inputSha256=digest('altered'))
+        for observed in ([], [changed], [message, message], [dict(message, itemId=None)]):
+            with self.subTest(observed=observed):
+                failed = dict(held, pendingEffect=dict(pending, expectedInputSha256=expected, observedInputs=observed))
+                self.check_codex_start(done, peer=failed, conflict=True)
+                self.check_codex_start(failed, conflict=True)
+                other = dict(done, postReleaseTurn=dict(turn, turnId='later', terminal='completed'))
+                self.check_codex_start(other, peer=failed)
+        for events, conflict in (([], False), ([message], False), ([changed], True)):
+            stopped = dict(turn, purpose='post-release', terminal='completed',
+                           observation={'terminal': terminal, 'events': events})
+            self.check_codex_start(done, peer=dict(held, stoppedTurn=stopped), conflict=conflict)
+        rejected = dict(held, failure={'code': 'TARGET_INPUT_UNVERIFIED'})
+        running = dict(state, phase='post-release-running', pendingEffect={
+            'kind': 'native-turn', 'threadId': 'two', 'turnId': 'later', 'purpose': 'post-release'})
+        self.check_codex_start(done, peer=rejected, conflict=True)
+        self.check_codex_start(running, peer=rejected, conflict=True)
+
+    def test_codex_reading_intakes_keep_their_local_ordinal(self):
+        def read(name):
+            return {'threadId': 'two', 'turnId': name, 'input': name, 'inputDigest': digest(name)}
+
+        first, latest = read('read'), read('latest')
+        done = {'status': 'handed-off', 'transferId': 'T', 'target': {
+            'threadId': 'two', 'intakeTurnId': 'latest', 'intakeTurnIds': ['read', 'latest']}}
+        for phase in ('starting-intake', 'intake-started', 'checking-acceptance', 'context-requested'):
+            prefix = {'transferId': 'T', 'phase': phase, 'intakeTurns': [first],
+                      'intakeTurn': {'threadId': 'two', 'id': 'read', 'status': 'inProgress'}}
+            self.check_codex_start(done, peer=prefix)
+            self.check_codex_start(done, peer=dict(prefix, intakeTurn=None))
+            for change in ({'intakeTurn': {'id': 'latest'}}, {'intakeTurn': dict(first, id='latest')},
+                           {'intakeTurns': [dict(first, id='latest')]}, {'intakeTurn': dict(first, status='failed')},
+                           {'intakeTurns': [dict(first, status='interrupted')]}, {'intakeTurns': [dict(first, error={})]},
+                           {'intakeTurns': [dict(first, input='changed')]},
+                           {'intakeTerminals': [dict(first, id='latest', status='completed')]},
+                           {'intakeTurns': [], 'intakeTurn': {'id': 'read', 'status': 'failed'}}):
+                with self.subTest(phase=phase, change=change):
+                    self.check_codex_start(done, peer={**prefix, **change}, conflict=True)
+        running = dict(prefix, phase='intake-started', intakeTurns=[first, latest], intakeTurn=latest,
+                       intakeTerminals=[{'threadId': 'two', 'turnId': 'read', 'status': 'completed'}])
+        self.check_codex_start(done, peer=running)
+        self.check_codex_start(done, peer=dict(running, intakeTurn={'id': 'latest', 'error': {}}), conflict=True)
+        self.check_codex_start(done, peer=dict(prefix, intakeTurns=[], intakeTurn={'id': 'old', 'status': 'failed'}))
+        old = dict(read('old'), status='failed')
+        self.check_codex_start(dict(done, releasedRecord={'state': {
+            'phase': 'source-subscription-released', 'intakeTurns': [first, latest]}}),
+            peer=dict(prefix, intakeTurns=[old], intakeTurn=old))
+
+    def test_codex_managed_verifier_and_recovery_retain_the_reviewed_turn(self):
+        def turn(name):
+            return {'threadId': 'two', 'turnId': name}
+
+        def terminal(name):
+            return {'method': 'turn/completed', 'params': {'threadId': 'two',
+                    'turn': {'id': name, 'status': 'completed'}}}
+
+        reads = [dict(turn(name), input=name, inputDigest=digest(name)) for name in ('one', 'two')]
+        ledger = {'phase': 'checking-acceptance', 'transferId': 'T', 'intakeTurns': reads[:1],
+                  'intakeTurn': turn('one'), 'intakeTerminals': [dict(turn('one'), status='completed')]}
+        accepted = {'ledger': ledger, 'intakeTurns': reads[:1], 'intakeTerminals': ledger['intakeTerminals'],
+                    'intakeTurn': {'threadId': 'two', 'id': 'one'}, 'intakeTerminal': terminal('one')}
+        revision = {'intakeTurnId': 'two', 'intakeDigest': digest('two'), 'inputDigest': digest('revised')}
+        pending = {'method': 'turn/start', 'params': {'threadId': 'two', 'input': [{'type': 'text', 'text': 'revised'}]}}
+        recovery = {'kind': 'first-continuation', 'originalPendingEffect': pending,
+                    'turn': dict(turn('work'), status='completed')}
+        done = {'transferId': 'T', 'phase': 'continuation-reconciled', 'intakeTurns': reads,
+                'intakeTurn': turn('two'), 'continuationRevision': revision, 'reconciliation': recovery}
+        continued = {'ledger': dict(ledger, phase='continuation-started', intakeTurns=reads,
+                                    intakeTerminals=[dict(turn(name), status='completed') for name in ('one', 'two')],
+                                    intakeTurn=turn('two'), continuationTurn=turn('work')),
+                     'continuationTurn': {'threadId': 'two', 'id': 'work'}, 'continuationTerminal': terminal('work')}
+        self.check_codex_start(done, peer=accepted)
+        self.check_codex_start(done, peer=continued)
+        for changed in (dict(accepted, intakeTurn={'id': 'two'}), dict(accepted, intakeTerminal=terminal('two')),
+                        dict(accepted, ledger=dict(ledger, intakeTurn=dict(turn('one'), status='failed'))),
+                        dict(continued, continuationTerminal=terminal('other')),
+                        dict(continued, continuationTurn={'id': 'work', 'turnId': 'other'}),
+                        dict(done, continuationRevision=dict(revision, intakeDigest=digest('one'))),
+                        dict(done, continuationRevision=dict(revision, inputDigest=digest('old'))),
+                        dict(done, reconciliation=dict(recovery, turn=dict(turn('work'), id='other')))):
+            with self.subTest(change=changed):
+                self.check_codex_start(changed, conflict=True)
+
+    def test_codex_dispatched_inputs_match_receipts_and_reviewed_text(self):
+        state = {'kind': 'external-source-handoff/v1', 'transferId': 'T'}
+
+        def request(name, prose):
+            parts = [{'type': 'text', 'text': 'Scope'}, {'type': 'text', 'text': prose}]
+            if name == 'first':
+                parts.insert(0, {'type': 'skill', 'name': 'review', 'path': 'skills/review/SKILL.md'})
+            # The native sender hashes a normalized input in wire order.
+            wire = json.dumps(parts, ensure_ascii=False, separators=(',', ':')).encode()
+            receipt = {'threadId': 'two', 'turnId': name, 'inputSha256': hashlib.sha256(wire).hexdigest()}
+            parts[-1] = {'text': prose, 'textElements': [], 'type': 'text'}
+            start = {'method': 'turn/start', 'request': {'method': 'turn/start', 'params': {
+                'threadId': 'two', 'input': parts}}, 'response': {'turn': {'id': name, 'status': 'inProgress'}}}
+            return start, receipt
+
+        read, supplement = request('extra', 'Recheck')
+        work, first = request('first', 'Change "A"')
+        post, after = request('post', 'Confirm\nreceipt')
+        review = {'supplementSha256': supplement['inputSha256'], 'continuationSha256': digest('Change "A"'),
+                  'postReleaseSha256': digest('Confirm\nreceipt')}
+        done = dict(state, phase='completed', priorNative={'intakeReceipt': read}, lastNativeReceipt=post,
+                    workReview=review, intakeSupplements=[{'turnId': 'extra', 'supplementBinding': {
+                        'inputSha256': digest('Recheck'), 'receipt': supplement}}],
+                    firstContinuation={'turnId': 'first', 'intakeContinuation': {
+                        'receipt': first, 'latestSupplementReceipt': supplement}},
+                    postReleaseTurn={'turnId': 'post', 'receipt': after})
+        peer = dict(state, phase='first-continuation-running', lastNativeReceipt=work, pendingEffect={
+            'kind': 'native-turn', 'turnId': 'first', 'threadId': 'two', 'purpose': 'first-continuation'})
+        self.check_codex_start(done, peer=peer)
+        self.check_codex_start(done, peer=dict(state, workReview=review))
+        with self.subTest(partial='review before completion'):
+            self.check_codex_start(dict(state, workReview={'continuationSha256': digest('other')}),
+                                   peer=peer, conflict=True)
+        # A partial start and a partial review can identify only the
+        # final supplement, even when neither retained the native turn ID.
+        no_id = dict(read, response={})
+        self.check_codex_start(dict(state, priorNative={'intakeReceipt': no_id}), peer=dict(state, workReview=review))
+        with self.subTest(partial='final supplement'):
+            self.check_codex_start(dict(state, priorNative={'intakeReceipt': no_id}),
+                                   peer=dict(state, workReview={'supplementSha256': digest('other')}), conflict=True)
+        # An input hash alone can establish that a supplement followed
+        # intake without identifying the supplement's native turn.
+        for evidence in ({'workReview': review}, {'firstContinuation': {'intakeContinuation': {
+                'latestSupplementReceipt': {'inputSha256': supplement['inputSha256']}}}}):
+            truncated = dict(state, intake={'turnId': 'initial'}, **evidence)
+            for name in ('initial', 'extra'):
+                with self.subTest(partial=evidence, name=name):
+                    last = dict(read, response={'turn': {'id': name}})
+                    self.check_codex_start(truncated, peer=dict(state, priorNative={'intakeReceipt': last}),
+                                           conflict=name == 'initial')
+        for field in ('continuationSha256', 'postReleaseSha256'):
+            changed = dict(state, workReview={field: digest('changed')})
+            with self.subTest(field=field):
+                self.check_codex_start(done, peer=changed, conflict=True)
+                self.check_codex_start(dict(done, workReview=changed['workReview']), peer=peer, conflict=True)
+                self.check_codex_start(done, peer=dict(changed, transferId='U'))
+        for source, start in (('prior', read), ('work', work), ('post', post)):
+            for index in (0, -1):
+                changed = copy.deepcopy(start)
+                part = changed['request']['params']['input'][index]
+                part['path' if part['type'] == 'skill' else 'text'] = 'changed'
+                with self.subTest(source=source, index=index):
+                    retained = dict(state, priorNative={'intakeReceipt': changed}) if source == 'prior' else (
+                        dict(peer, lastNativeReceipt=changed) if source == 'work' else
+                        dict(state, phase='post-release-complete', lastNativeReceipt=changed))
+                    self.check_codex_start(done, peer=retained, conflict=True)
+
     def test_codex_external_start_belongs_to_the_last_read_only_turn(self):
         def turn(name):
             return {'threadId': 'two', 'turnId': name}
@@ -1468,6 +1775,20 @@ class ContemporaryContributionTests(unittest.TestCase):
                 self.assertEqual(set(result['derivedOutcomes']), expected)
         bad = {**valid, take: [{**conflict, 'facts': session}]}
         self.assertEqual(self.handoff_review(current, case, observe, bad)[0], {need})
+        # A running snapshot can arrive after the completed observation.
+        # Recheck both the original chain and a stale graph claiming success.
+        running = dict(external, phase='first-continuation-running', pendingEffect={
+            'kind': 'native-turn', 'threadId': 'two', 'turnId': 'work', 'purpose': 'first-continuation'},
+            lastNativeReceipt={'method': 'turn/start', 'response': {'turn': {'id': 'work', 'status': 'failed'}}})
+        invalid = {**valid, take: [running], use: [dict(first, phase='completed')]}
+        self.assertEqual(self.handoff_review(current, case, observe, invalid)[0], {need})
+        item = report['currentApplicability'][case['id']]
+        for row in item['contemporary']['derivedOutcomes']:
+            event = row['chain'][0]
+            facet = criteria[row['obligation']]['pointer'].split('/')[1]
+            event['facts'] = {**invalid[row['obligation']][0], facet: event['facts'][facet]}
+            item['derivedSourcePins'][event['source']]['sha256'] = digest(event['facts'])
+        self.assertFalse(self.pinned_graph(current, report, 'A05')['valid'])
 
     @fixtures.with_fixture_history
     def test_managed_receipts_bind_all_terminals_and_the_release_attempt(self):
