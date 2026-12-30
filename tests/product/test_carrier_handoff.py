@@ -1232,9 +1232,10 @@ const {PassThrough,Writable}=require('node:stream');
 const {createOwnedAppServerConnection}=require('./runtime/codex-connection.cjs');
 const {handoff,prepareHandoff}=require('./runtime/carrier-handoff.cjs');
 const proposal=process.argv[1]==='proposal';
+const failedStop=process.argv[1]==='failed-stop';
 async function simulate(change, status) {
   const threadId='s', turnId='u', input=[{type:'text',text:'Draft'}], calls=[];
-  let snapshot, observed;
+  let snapshot, observed, interruptId;
   const original={type:'userMessage',id:'one',content:input};
   const stop={type:'userMessage',id:'two',content:[{type:'text',text:'Stop.'}]};
   const history={id:turnId,status,itemsView:'full',items:[]};
@@ -1261,6 +1262,21 @@ async function simulate(change, status) {
         event('turn/started',{turn:{id:turnId}});
       } else if (method==='turn/interrupt') {
         idle=true;
+        if (failedStop) {
+          interruptId=id;
+          observed={method:'turn/completed',params:{threadId,turn:history}};
+          if (change==='other-thread') observed.params.threadId='peer';
+          if (change==='other-turn') observed.params.turn={...history,id:'other'};
+          if (change==='nested-thread') observed.params.turn={...history,threadId:'peer'};
+          if (change==='mismatched-id') observed.params.turnId='other';
+          if (change==='request') observed.id=123;
+          if (change!=='missing') emit(observed);
+          if (change==='conflict') event('turn/completed',{turn:{...history,status:'failed'}});
+          if (change==='eof') return stdout.emit('end');
+          if (change==='disconnect') return stdout.emit('error',Error('input failed'));
+          if (change==='wait-error') return result({});
+          return emit({id,error:{code:-32603,message:'Interrupt acknowledgement lost'}});
+        }
         if (change==='queue'||change==='peer')
           event('thread/queue/changed',{threadId:change==='queue'?threadId:'other'});
         if (change==='pending') late();
@@ -1304,6 +1320,21 @@ async function simulate(change, status) {
   try {
     await c.transport.request('turn/start',{threadId,input},performance.now()+1000);
     const deps={transport:c.transport,recorder,verify};
+    if (failedStop && change!=='observed') {
+      deps.transport={...c.transport,waitTerminal(){calls.push('wait');throw Error('terminal wait failed')}};
+      if (change==='no-reader'||change.startsWith('adapter'))
+        deps.transport.request=(...args)=>c.transport.request(...args);
+      if (change.startsWith('adapter')||change==='conflict'||change==='disconnect') Object.assign(deps.transport,{
+        waitStopped:c.transport.waitTerminal,
+        targetTurnState(thread,turn) {
+          if (change==='conflict') return {terminal:observed};
+          if (change==='adapter-error') throw Error('journal unavailable');
+          if (change==='adapter-active') return {active:true,terminal:observed};
+          if (change==='adapter-mismatch') return {terminal:{...observed,params:{...observed.params,threadId:'peer'}}};
+          return c.targetTurnState(thread,turn);
+        },
+      });
+    }
     if (proposal || change==='steer' || change==='summary') complete(original);
     else history.items.push(original);
     if (!proposal) return await handoff(plan,deps);
@@ -1327,11 +1358,19 @@ async function simulate(change, status) {
     emit(sourceTerminal);
     return await prepared.dispatch({toolCompleted,sourceTerminal,current:{...refs,writerThreadId:threadId}});
   } catch(e) {
-    return {change,status,calls,code:e.code,error:e.message, observed, failure:snapshot?.failure, state:e.state};
+    return {change,status,calls,code:e.code,error:e.message, observed, failure:snapshot?.failure, state:e.state,
+      interruptId,pending:snapshot?.pendingEffect,original:e.details?.original,required:e.reconciliationRequired};
   } finally {c.close();}
 }
 (async()=>{
   const rows=[];
+  if (failedStop) {
+    for (const status of ['interrupted','completed','failed']) rows.push(await simulate('observed',status));
+    for (const change of ['eof','disconnect','missing','other-thread','other-turn','nested-thread','mismatched-id','request',
+                          'conflict','no-reader','adapter','adapter-error','adapter-active','adapter-mismatch','wait-error'])
+      rows.push(await simulate(change,'interrupted'));
+    return console.log(JSON.stringify(rows));
+  }
   for (const status of ['failed','interrupted','completed']) rows.push(await simulate('stable',status));
   const changes=proposal?['peer','prior','before-reply','steer','compact']:
     ['peer','early','ack','queue','goal','lost','pending','late','conflict','review','steer','summary'];
@@ -1358,6 +1397,42 @@ async function simulate(change, status) {
                 else:
                     self.assertNotIn('thread/start', row['calls'], row)
                     self.assertEqual(row['code'], 'OWNER_BASIS_CHANGED', row)
+
+    def test_source_stop_and_interrupt_acknowledgement_are_independent(self):
+        for row in self._owned_dispatch_cases('failed-stop'):
+            with self.subTest(change=row['change'], status=row['status']):
+                wait_failed = row['change'] == 'wait-error'
+                expected = 'TERMINAL_OUTCOME_UNKNOWN' if wait_failed else 'NATIVE_EFFECT_UNKNOWN'
+                self.assertEqual(row['code'], expected)
+                self.assertEqual(row['failure']['code'], expected)
+                self.assertTrue(row['required'])
+                self.assertFalse(row['failure']['writerTransferred'])
+                self.assertEqual(row['calls'], ['turn/start', 'thread/read', 'turn/interrupt'] +
+                                 (['wait'] if wait_failed else []))
+                self.assertEqual(row['state']['nativeRequestUnresolved'], not wait_failed)
+                self.assertEqual(row['state']['pendingEffect'], row['pending'])
+                if wait_failed:
+                    self.assertIsNone(row['pending'])
+                    self.assertEqual(row['original']['cause']['message'], 'terminal wait failed')
+                else:
+                    ref = dict(connectionId='owned', hostVersion='test', method='turn/interrupt',
+                               requestId=row['interruptId'])
+                    self.assertEqual(row['pending'], dict(method='turn/interrupt', requestRef=ref,
+                                                          params=dict(threadId='s', turnId='u')))
+                    self.assertEqual(row['original']['requestRef'], ref)
+                    messages = {'eof': 'native JSONL EOF', 'disconnect': 'input failed'}
+                    self.assertEqual(row['original']['cause']['message'],
+                                     messages.get(row['change'], 'native RPC returned an error'))
+                for details in (row['failure'], row['state']):
+                    self.assertNotIn('Draft', json.dumps(details))
+                    if row['change'] in ('observed', 'adapter', 'wait-error', 'eof', 'disconnect'):
+                        raw = json.dumps(row['observed'], sort_keys=True, separators=(',', ':')).encode()
+                        self.assertEqual(details.get('sourceTerminal'), {
+                            'threadId': 's', 'turnId': 'u', 'status': row['status']})
+                        self.assertEqual(details.get('sourceTerminalDigest'), hashlib.sha256(raw).hexdigest())
+                    else:
+                        self.assertNotIn('sourceTerminal', details)
+                        self.assertNotIn('sourceTerminalDigest', details)
 
     def test_known_source_stop_survives_a_later_veto(self):
         for row in self._owned_dispatch_cases('direct'):

@@ -924,6 +924,15 @@ class ContemporaryContributionTests(unittest.TestCase):
         working = dict(first, phase='working', revision=7, owner='two', request=digest('work'))
         continuing = dict(working, phase='continuing', revision=9, request=digest('continue'))
         self.assert_ag_transfer(first, edit, {'receiverGuard': refreshed}, check, working, continuing, after)
+        # A later grant may supersede a restriction on the first request.
+        # It cannot turn a local-only correction into a receiver dispatch.
+        local = dict(saved, sourceRequest={'inputReview': {'sourceOnly': True}})
+        self.assert_ag_transfer(local, working)
+        for change in ({'sourceOnly': True}, {'paused': True}, {'decision': 'deny'},
+                       {'authorityRef': 'another'}):
+            limited = dict(saved['transfer'], correctionReview=dict(retained, **change))
+            with self.subTest(restriction=change):
+                self.assert_ag_transfer(first, dict(saved, transfer=limited), working, conflict=True)
         for guard in (refreshed, working, continuing):
             with self.subTest(phase=guard['phase']):
                 wrong = dict(guard, authorityRef='another')
@@ -1331,6 +1340,13 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.check_codex_start(done, peer=dict(view, writer=owner[0], writerThreadId=owner[1]))
                     self.check_codex_start(done, peer=dict(view, writer=other[0], writerThreadId=other[1]), conflict=True)
                     self.check_codex_start(done, peer=dict(view, writerThreadId=other[1]), conflict=True)
+            held = dict(running, phase='held', writer=owner[0], writerThreadId=owner[1])
+            self.check_codex_start(done, peer=dict(held, failure=dict(priorPhase=running['phase'])))
+            earlier = 'intake-complete' if owner[0] == 'target' else 'first-continuation-complete'
+            for assumed in (owner, other):
+                with self.subTest(purpose=purpose, priorPhase=earlier, assumed=assumed):
+                    self.check_codex_start(done, peer=dict(held, failure=dict(priorPhase=earlier),
+                                           writer=assumed[0], writerThreadId=assumed[1]), conflict=True)
             old = dict(start, response={'turn': {'id': 'earlier', 'status': 'failed'}})
             self.check_codex_start(done, peer=dict(running, lastNativeReceipt=old, pendingEffect=dict(
                 pending, turnId='earlier')))
@@ -1422,6 +1438,65 @@ class ContemporaryContributionTests(unittest.TestCase):
             'kind': 'native-turn', 'threadId': 'two', 'turnId': 'later', 'purpose': 'post-release'})
         self.check_codex_start(done, peer=rejected, conflict=True)
         self.check_codex_start(running, peer=rejected, conflict=True)
+
+        # A raw terminal can survive a stop even when only digests
+        # are retained on the successful path.
+        job = dict(type='commandExecution', id='job', status='completed', exitCode=0)
+        answer = dict(type='agentMessage', id='reply', text='Paused')
+        items = [user, job, answer]
+        events = [dict(message, itemSha256=digest(user)), *(
+            dict(turn, method='item/completed', itemType=i['type'], itemId=i['id'], itemSha256=digest(i))
+            for i in items[1:])]
+        current = dict(done, postReleaseTurn=dict(done['postReleaseTurn'], events=events, output='Paused'))
+
+        def check_raw(raw, *, conflict=False, kind='full', stream=events, result=current):
+            view = dict(terminal['params']['turn'], itemsView=kind, items=raw)
+            final = dict(terminal, params=dict(terminal['params'], turn=view))
+            obs = dict(observation, terminal=final, events=stream)
+            self.check_codex_start(result, peer=dict(held, stoppedTurn=dict(stopped, observation=obs)), conflict=conflict)
+
+        check_raw(items)
+        check_raw([dict(user, content=[dict(parts[0], text_elements=[], textElements=[])]), job, answer])
+        check_raw([answer], kind='summary')
+        with self.subTest(view='summary'):
+            check_raw([answer, job], kind='summary', conflict=True)
+        failed = dict(job, status='failed', exitCode=2)
+        for raw in (items[:-1], items[::-1], [user, job, dict(answer, text='Sent')], [user, failed, answer]):
+            with self.subTest(raw=raw):
+                check_raw(raw, conflict=True)
+                check_raw(raw, stream=[], conflict=True)
+        check_raw([user, failed, answer], stream=[], result=dict(done, postReleaseTurn=dict(
+            done['postReleaseTurn'], itemsView='full', terminalItems=list(map(digest, items)))), conflict=True)
+        for change in (dict(threadId='elsewhere'), dict(turnId='another'), dict(method='item/started'),
+                       dict(itemId='elsewhere'), dict(itemType='agentMessage')):
+            with self.subTest(displaced=change):
+                check_raw(items, stream=[events[0], dict(events[1], **change), events[2]], conflict=True)
+        check_raw([user, job, dict(answer, text='Sent')], stream=[], result=done, conflict=True)
+        # A partial stream does not establish order for the whole turn.
+        # An identified item in it is still bound to its own result.
+        check_raw(items, stream=events[1:], result=done)
+        check_raw([user, failed, answer], stream=events[1:], result=done, conflict=True)
+
+    def test_codex_writer_must_agree_with_each_retained_stage(self):
+        completed = dict(transferId='T', status='handed-off', target={'threadId': 'two'})
+        for phase in ('proposal-preparing', 'proposal-response-pending', 'proposal-response-observed',
+                      'failed-source-reconciled'):
+            with self.subTest(phase=phase):
+                state = dict(transferId='T', phase=phase, source={'threadId': 'one'})
+                self.check_codex_start(completed, peer=dict(state, writer='source', writerThreadId='one'))
+                self.check_codex_start(completed, peer=dict(state, writer='target', writerThreadId='two'), conflict=True)
+        observed = dict(transferId='T', phase='proposal-response-observed', writer='source', writerThreadId='one')
+        terminal = dict(threadId='one', turnId='original', status='completed')
+        for who in ('one', 'two'):
+            proposal = dict(current=dict(writerThreadId=who), sourceTerminal=terminal)
+            self.check_codex_start(completed, peer=dict(observed, proposal=proposal), conflict=who != 'one')
+        for transferred in (True, False):
+            right, wrong = ('target', 'source') if transferred else ('source', 'target')
+            for phase in ('held', 'reconciliation-required'):
+                state = dict(transferId='T', phase=phase, failure=dict(writerTransferred=transferred))
+                with self.subTest(transferred=transferred, phase=phase):
+                    self.check_codex_start(completed, peer=dict(state, writer=right))
+                    self.check_codex_start(completed, peer=dict(state, writer=wrong), conflict=True)
 
     def test_codex_reading_intakes_keep_their_local_ordinal(self):
         def read(name):

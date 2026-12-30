@@ -327,6 +327,16 @@ function ownedConnection(options, liveGuard) {
   }
   function targetTurnState(threadId, turnId, receiptOnly = false) {
     assertLive();
+    return journalTurnState(threadId, turnId, receiptOnly);
+  }
+  // A failed stream may retain a terminal observed before the failure.
+  // This is evidence only. It cannot confirm the effect of an interrupt.
+  function ownedSourceTurnState(threadId, turnId) {
+    if (closed) return null;
+    const state = journalTurnState(threadId, turnId, false);
+    return state?.terminal ? state : null;
+  }
+  function journalTurnState(threadId, turnId, receiptOnly) {
     if (!text(threadId) || !text(turnId)) return null;
     const starts = dispatchRecords(threadId, turnId);
     if (starts.length !== 1) return null;
@@ -346,7 +356,8 @@ function ownedConnection(options, liveGuard) {
       if (message.params?.threadId !== threadId) continue;
       if (message.method === 'turn/started') openings.push(message.params);
       if (terminalMatches(message, threadId, turnId)) {
-        if (openings.some(view => !matchesTurnStart(view, threadId, turnId, message.params.turn.status)) ||
+        if (Object.hasOwn(message, 'id') ||
+            openings.some(view => !matchesTurnStart(view, threadId, turnId, message.params.turn.status)) ||
             terminal && canonical(terminal) !== canonical(message)) return null;
         terminal = message;
       } else if (message.method === 'turn/started' && (terminal || message.params.turn?.id !== turnId) ||
@@ -403,7 +414,7 @@ function ownedConnection(options, liveGuard) {
     let cursor = anchor?.sequence ?? start.since, terminal = null;
     // Only the ordinary owner can have reviewed earlier steers. Freeze that
     // prefix at the request, even if more input is buffered before delivery.
-    const prior = anchor && sourceInterval(reply, anchor.sequence, {inputsOnly: true});
+    const prior = anchor && sourceInterval(reply, anchor.sequence, {ordinary: true});
     let inputId = prior ? prior.id : openingInput(reply.message.result.turn, start);
     const echoes = new Set();
     // A terminal summary may omit the input. Reconcile any input it
@@ -590,8 +601,24 @@ function ownedConnection(options, liveGuard) {
     }
     return anchor;
   }
+  // Apply the shared source predicate first. Only a turn-local change can
+  // be reconciled by input echoes or a new usage report. A thread-wide
+  // change keeps its scope even if the notification also names a turn.
+  function sourceChange(message) {
+    if (!sourceBasisChanged(message)) return null;
+    switch (message.method) {
+      case 'item/started':
+      case 'item/completed': return message.params.item.type === 'userMessage' ? 'input' : 'turn';
+      case 'rawResponseItem/completed': return 'input';
+      case 'model/rerouted':
+      case 'thread/compacted': return 'turn';
+      case 'thread/settings/updated': return 'settings';
+      default: return 'thread';
+    }
+  }
+
   // The ordinary caller may accept new settings or another task between
-  // turns. A second outcome for the very same turn is a different matter.
+  // turns. Unresolved thread changes still invalidate the retained basis.
   function sourceReceiptGuard(terminal, transferring = false, proposal) {
     const anchor = completedAnchor(terminal, transferring);
     const {threadId, turn} = terminal.params;
@@ -617,7 +644,7 @@ function ownedConnection(options, liveGuard) {
     }
     // Ordinary completion has no full history page. Check the dispatch and
     // native inputs now, before the owner can retain a writable source.
-    const prior = sourceInterval(starts[0], anchor.sequence, {end: turn, inputsOnly: true});
+    const prior = sourceInterval(starts[0], anchor.sequence, {end: turn, ordinary: true});
     let cursor = anchor.sequence;
     return tip => {
       assertLive();
@@ -629,19 +656,21 @@ function ownedConnection(options, liveGuard) {
             canonical(message.params) !== canonical(terminal.params))
           throw Object.assign(new Error('source completion changed'), {conflictingTerminal: message});
         const {method, params: p} = message;
-        if (p?.threadId === threadId && p.turnId === turn.id && sourceBasisChanged(message) &&
-            (p.item?.type === 'userMessage' || method === 'rawResponseItem/completed') &&
-            !prior.echo(method, p.item))
-          throw new Error('source input changed after completion');
+        if (p?.threadId === threadId) {
+          const change = sourceChange(message);
+          if (change === 'thread' || method === 'thread/closed' ||
+              change === 'input' && p.turnId === turn.id && !prior.echo(method, p.item))
+            throw new Error('source changed after completion');
+        }
         cursor = sequence;
       }
       if (tip !== undefined) checkSourceDispatch(threadId, tip, anchor);
     };
   }
 
-  // All source decisions reconcile the same user views. Only capacity
-  // and handoff also need a quiet thread from dispatch to turn/started.
-  function sourceInterval(reply, through, {end, tip, inputsOnly = false}) {
+  // Check from the send, including notices preceding the RPC response.
+  // The end of the interval is the request or terminal being relied on.
+  function sourceInterval(reply, through, {end, tip, ordinary = false}) {
     const start = startedTurns.get(reply);
     const {threadId, since} = start, {turn} = reply.message.result;
     if (!journal.length || journal[0].sequence > since + 1 ||
@@ -666,15 +695,21 @@ function ownedConnection(options, liveGuard) {
       }
       if (method === 'thread/closed' || method === 'turn/completed')
         throw new Error('source ended before decision');
-      if (!sourceBasisChanged(message)) continue;
-      const native = method === 'item/started' || method === 'item/completed';
-      const raw = method === 'rawResponseItem/completed';
-      const item = p.item, user = native && item?.type === 'userMessage';
-      if (inputsOnly && !user && !raw) continue;
-      if (p.turnId !== turn.id || !(native || raw || method === 'model/rerouted' || method === 'thread/compacted'))
+      const change = sourceChange(message);
+      if (!change) continue;
+      // An ordinary owner can review earlier next-turn settings. They do
+      // not refresh a forecast or a handoff, or a pending approval.
+      const active = began || ordinary && row.sequence > reply.sequence;
+      if (change === 'settings' && ordinary && active) continue;
+      if (change === 'thread' || change === 'settings' || p.turnId !== turn.id)
         throw new Error('source changed during dispatch');
+      if (change === 'turn') {
+        if (!active) throw new Error('unexpected source event before turn start');
+        continue;
+      }
+      const item = p.item, raw = method === 'rawResponseItem/completed';
       if (raw) rawInputs.push(receiverItemDigest({type: 'message', content: item.content}));
-      if (user) {
+      else {
         if (!text(item.id) || !Array.isArray(item.content) || !item.content.length)
           throw new Error('source input identity or content unavailable');
         if (method === 'item/started') started.push(item);
@@ -684,9 +719,8 @@ function ownedConnection(options, liveGuard) {
           inputs.push(item);
         }
       }
-      if (inputsOnly || began && !(pending && method === 'item/completed' && user)) continue;
-      if (early.has(method) || !(raw || user))
-        throw new Error('unexpected source event before turn start');
+      if (active && !(pending && method === 'item/completed')) continue;
+      if (early.has(method)) throw new Error('unexpected source event before turn start');
       early.add(method);
       if (raw) {
         if (rawInputs.at(-1) !== start.raw)
@@ -720,7 +754,9 @@ function ownedConnection(options, liveGuard) {
       }
       if (full && users.length) pending = false;
     }
-    if (pending) throw new Error('source input still pending');
+    // A matching opening echo can still complete while the ordinary
+    // request is active. Completion and usage checks need its outcome.
+    if (pending && (!ordinary || end)) throw new Error('source input still pending');
     // Freeze the decision's prefix. No new completion can extend it.
     // If only the dispatch was visible, its own echoes can still arrive.
     let sawStart = started.length > 0, sawEnd = inputs.length > 0;
@@ -775,7 +811,7 @@ function ownedConnection(options, liveGuard) {
     if (!anchor || !text(threadId) || !text(turnId)) throw new Error('proposal anchor unavailable');
     const starts = dispatchRecords(threadId, turnId);
     if (starts.length > 1) throw new Error('ambiguous proposal dispatch');
-    if (starts.length) sourceInterval(starts[0], anchor.sequence, {inputsOnly: true});
+    if (starts.length) sourceInterval(starts[0], anchor.sequence, {ordinary: true});
     return sourceGuardSince(anchor, threadId, {activeTurn: turnId});
   }
   function invalidatesSourceRpc(record, threadId, activeTurn) {
@@ -927,12 +963,12 @@ function ownedConnection(options, liveGuard) {
         if (params?.threadId !== threadId) continue;
         if (method === 'turn/started' && params.turn?.id === turnId) started = true;
         if (method === 'thread/settings/updated') nextModel = params.threadSettings?.model;
-        if (!started || !sourceBasisChanged(event)) continue;
+        const change = started && sourceChange(event);
+        if (!change) continue;
         // observeContext already requires fresh usage after a steer, rebuild
         // or reroute belonging to this turn. A thread-wide change has no such
         // matching response boundary and needs separate reconciliation.
-        if (params.turnId === turnId && ['item/started', 'item/completed', 'rawResponseItem/completed',
-          'model/rerouted', 'thread/compacted'].includes(method)) continue;
+        if (params.turnId === turnId && (change === 'input' || change === 'turn')) continue;
         return unknown('source-changed-before-terminal');
       }
       if (!started || nextModel !== sample.conditions.model) return unknown('next-model-differs-from-sample');
@@ -1024,6 +1060,7 @@ function ownedConnection(options, liveGuard) {
   // Keep the native reader's identity when the transport is shallow-copied.
   Object.defineProperty(request, 'ownedReceiverGuard', {value: ownedReceiverGuard});
   Object.defineProperty(request, 'ownedSourceGuard', {value: ownedSourceGuard});
+  Object.defineProperty(request, 'ownedSourceTurnState', {value: ownedSourceTurnState});
   return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal,
       ownedReceiverGuard, ownedSourceGuard}),
     receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, ownerRequestGuard: activeTurnGuard,

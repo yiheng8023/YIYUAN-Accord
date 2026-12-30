@@ -904,6 +904,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     request: transport.request,
     waitTerminal: transport.waitTerminal,
     targetTurnState: transport.targetTurnState,
+    sourceTurnState: transport.request.ownedSourceTurnState ?? transport.targetTurnState,
     ...receiverBinding(transport),
     waitStopped: transport.waitStopped,
     begin: recorder.begin,
@@ -1293,6 +1294,25 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
     return result;
   }
 
+  // A terminal notification can precede a lost interrupt reply or a failed
+  // wait. Read only the bound journal. Never wait again or settle the RPC.
+  function observedSourceStop(threadId, turnId) {
+    if (!nativeMutation || !bindingCertain || !callbackBinding.sourceTurnState) return null;
+    try {
+      ensureBinding('quiesce-source:observation', true);
+      const observed = Reflect.apply(callbackBinding.sourceTurnState, undefined, [threadId, turnId]);
+      if (!observed?.terminal || observed.active) return null;
+      const terminal = immutable(observed.terminal);
+      if (Object.hasOwn(terminal, 'id') ||
+          (terminal.params?.turnId != null && terminal.params.turnId !== turnId)) return null;
+      exactTerminal(terminal, threadId, turnId, 'quiesce-source:observation', transferId);
+      return sourceStopReceipt(terminal);
+    } catch {
+      // Missing or contradictory evidence must not replace the first failure.
+      return null;
+    }
+  }
+
   function activeTarget() {
     const observed = Reflect.apply(callbackBinding.targetTurnState, undefined,
       [targetThreadId, targetTurnId]);
@@ -1550,13 +1570,16 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
 
     if (plan.source.turnId && !sourceTerminal) {
       stage = 'quiesce-source';
+      const {threadId, turnId} = plan.source;
       await record({...recordState, phase: 'quiescing-source',
-        pendingEffect: {method: 'turn/interrupt', threadId: plan.source.threadId,
-          turnId: plan.source.turnId}});
-      await request('turn/interrupt',
-        {threadId: plan.source.threadId, turnId: plan.source.turnId}, stage, true);
-      sourceTerminal = await waitTerminal(plan.source.threadId, plan.source.turnId,
-        'quiesce-source:terminal');
+        pendingEffect: {method: 'turn/interrupt', threadId, turnId}});
+      try {
+        await request('turn/interrupt', {threadId, turnId}, stage, true);
+        sourceTerminal = await waitTerminal(threadId, turnId, 'quiesce-source:terminal');
+      } catch (cause) {
+        directStop = observedSourceStop(threadId, turnId);
+        throw cause;
+      }
       directStop = sourceStopReceipt(sourceTerminal);
     }
 

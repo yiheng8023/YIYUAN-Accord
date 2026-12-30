@@ -359,6 +359,53 @@ def _turn_items_agree(fields):
     return all(item in remaining for item in shown)
 
 
+def _codex_item_digest(item):
+    """Use the same empty text annotation equivalence as receiverItemDigest."""
+    if item.get("type") == "userMessage" and isinstance(item.get("content"), list):
+        content = []
+        for part in item["content"]:
+            if isinstance(part, dict) and part.get("type") == "text":
+                part = {key: value for key, value in part.items()
+                        if key not in ("textElements", "text_elements") or value != []}
+            content.append(part)
+        item = dict(item, content=content)
+    return _hash(item)
+
+
+def _bind_item_identity(fields, digest, identity):
+    # Even a partial item stream binds both directions of a disclosed ID.
+    # Scope the index to this one receiver turn.
+    identifier = identity.get("id")
+    if identifier is not None:
+        if not _execution_id(identifier) or fields.setdefault("itemDigests", {}).setdefault(identifier, digest) != digest:
+            return False
+    return _merge_executor_fields(fields.setdefault("identities", {}).setdefault(digest, {}), identity)
+
+
+def _bind_raw_terminal(view, fields):
+    # The stop recorder retains the native payload. Use the same comparison
+    # as the compact success receipt, without treating a stop as certified work.
+    if "items" not in view:
+        return True
+    items = view["items"]
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        return False
+    found = {"terminalItems": [_codex_item_digest(item) for item in items]}
+    if "itemsView" in view:
+        if not isinstance(view["itemsView"], str):
+            return False
+        found["itemsView"] = view["itemsView"]
+    if view.get("itemsView") == "full":
+        text = "\n".join(item["text"] for item in items
+                         if item.get("type") == "agentMessage" and isinstance(item.get("text"), str))
+        found["replySha256"] = sha256(text.encode("utf-8")).hexdigest()
+    for item, digest in zip(items, found["terminalItems"]):
+        identity = {key: item[key] for key in ("id", "type") if key in item}
+        if not _bind_item_identity(fields, digest, identity):
+            return False
+    return _merge_executor_fields(fields, found)
+
+
 def _bind_turn_evidence(turn, events, bound, after):
     # Earlier observations can lack text, item digests, or the view kind.
     # Compare only disclosed evidence. Do not copy the reply into the index.
@@ -392,6 +439,14 @@ def _bind_turn_evidence(turn, events, bound, after):
         return False
     if users == 1 and len(digests) == len(events):
         fields["completedItems"] = digests
+    for event in events:
+        if "itemSha256" in event:
+            identity = {key: event[name] for key, name in (("id", "itemId"), ("type", "itemType")) if name in event}
+            if not _bind_item_identity(fields, event["itemSha256"], identity):
+                return False
+    terminal = turn.get("terminal")
+    if isinstance(terminal, dict) and not _bind_raw_terminal(terminal.get("params", {}).get("turn", {}), fields):
+        return False
     return _merge_executor_fields(bound, fields) and _turn_items_agree(bound)
 
 
@@ -535,10 +590,12 @@ def _codex_handoff_roles(result, handoff, nested):
             return False
         # A stop can retain a completed reply before its effects are
         # reviewed. Compare that same turn without certifying its work.
-        if observation and not failed and not rejected and not _bind_turn_evidence(
-                observation, observation.get("events", []),
-                handoff.setdefault("inputs", {}).setdefault(purpose, {}), purpose == "after"):
-            return False
+        if observation and not failed and not rejected:
+            events = observation.get("events", [])
+            if not (all(input_matches(event, purpose, item=True) for event in events)
+                    and _bind_turn_evidence(observation, events, handoff.setdefault(
+                        "inputs", {}).setdefault(purpose, {}), purpose == "after")):
+                return False
         if managed:
             for view in views:
                 if "input" in view and (not isinstance(view["input"], str) or not bind_inputs(
@@ -687,6 +744,8 @@ def _codex_handoff_roles(result, handoff, nested):
                     or unsubscribe.get("status", "unsubscribed") != "unsubscribed"):
                 return False
     proposal = result.get("proposal")
+    if isinstance(proposal, dict) and not identify(proposal.get("current", {}), "writerThreadId", "source"):
+        return False
     if isinstance(proposal, dict) and "sourceTerminal" in proposal:
         terminal = proposal["sourceTerminal"]
         if (not identify(terminal, "threadId", "source")
@@ -769,12 +828,11 @@ def _codex_handoff_roles(result, handoff, nested):
             or not input_matches(cold.get("receipt", {}), "intake")):
         return False
     external = result.get("kind") == "external-source-handoff/v1"
-    writer_phase = phase
+    failure = result.get("failure")
+    writer_phases = [phase]
     if external:
-        # A hold changes the reported phase, not the assignment. A retained
-        # native turn also identifies its stage if priorPhase was omitted.
-        if phase in ("held", "cancelled-held") and isinstance(failure := result.get("failure"), dict):
-            writer_phase = failure.get("priorPhase", phase)
+        if phase in ("held", "cancelled-held") and isinstance(failure, dict):
+            writer_phases.append(failure.get("priorPhase"))
         release = result.get("release")
         if release is not None and not identify(release, "sourceThreadId", "source"):
             return False
@@ -847,15 +905,14 @@ def _codex_handoff_roles(result, handoff, nested):
                     return False
                 views.extend((stopped, params.get("turn", {})))
             running = _EXTERNAL_READS + _EXTERNAL_WORK
-            stage = writer_phase.removesuffix("-running") if writer_phase in running else None
+            stage = next((p.removesuffix("-running") for p in writer_phases if p in running), None)
             for view in views:
                 if isinstance(view, dict) and "purpose" in view:
                     if stage is not None and stage != view["purpose"]:
                         return False
                     stage = view["purpose"]
-            if (writer_phase in (None, "held", "cancelled-held") and isinstance(stage, str)
-                    and stage + "-running" in running):
-                writer_phase = stage + "-running"
+            if isinstance(stage, str) and stage + "-running" in running:
+                writer_phases.append(stage + "-running")
             if views and purpose is None:
                 # A partial supplement need not reveal its ordinal.
                 if stage == "intake":
@@ -892,25 +949,37 @@ def _codex_handoff_roles(result, handoff, nested):
             if (not identify(assignment, "threadId", "executor")
                     or not identify(assignment, "operationId", None, "transferId")):
                 return False
-    # Intake is read-only on both routes. Opening a target, reading a
-    # supplement or preparing its write policy does not transfer the lease.
-    prepared = (writer_phase in (
-        "prepared", "quiescing-source", "source-quiesced", "starting-target", "target-started",
-        "target-created", "starting-intake", "intake-started", "checking-acceptance",
-        "context-requested", "awaiting-intake-review", "target-accepted")
-        or external and writer_phase in _EXTERNAL_READS + (
-            "new", "preparing", "intake-complete", "write-policy-transition", "external-source-retained"))
-    released = (nested is not None or status in _RECEIVER_STATUSES
-                or result.get("transferId") and status in ("adopted", "restored")
-                or writer_phase in _RECEIVER_PHASES + (
-                    "awaiting-release-review", "external-source-duty-released", "external-completed")
-                or external and writer_phase in _EXTERNAL_WORK + (
-                    "completed", "closing-native", "first-continuation-complete", "post-release-complete"))
-    writer = result.get("writer", "target" if released else "source" if prepared else None)
-    if released and writer != "target" or prepared and writer != "source":
+    # The phase, retained turn and failure describe one assignment at this
+    # instant. A prior phase cannot erase a contrary retained turn, or vice versa.
+    prepared = ("proposal-preparing", "proposal-response-pending", "proposal-response-observed",
+                "prepared", "quiescing-source", "source-quiesced", "starting-target", "target-started",
+                "target-created", "starting-intake", "intake-started", "checking-acceptance",
+                "context-requested", "awaiting-intake-review", "target-accepted", "failed-source-reconciled")
+    released = _RECEIVER_PHASES + ("awaiting-release-review", "external-source-duty-released", "external-completed")
+    if external:
+        prepared += _EXTERNAL_READS + ("new", "preparing", "intake-complete", "write-policy-transition",
+                                       "external-source-retained")
+        released += _EXTERNAL_WORK + ("completed", "closing-native", "first-continuation-complete",
+                                      "post-release-complete")
+    owners = set()
+    if any(stage in prepared for stage in writer_phases):
+        owners.add("source")
+    if (nested is not None or status in _RECEIVER_STATUSES
+            or result.get("transferId") and status in ("adopted", "restored")
+            or any(stage in released for stage in writer_phases)):
+        owners.add("target")
+    if isinstance(failure, dict) and "writerTransferred" in failure:
+        if not isinstance(failure["writerTransferred"], bool):
+            return False
+        owners.add("target" if failure["writerTransferred"] else "source")
+    if "writer" in result and (owners or result["writer"] in ("source", "target")):
+        if result["writer"] not in ("source", "target"):
+            return False
+        owners.add(result["writer"])
+    if len(owners) > 1:
         return False
-    if writer in ("source", "target") and (released or prepared or result.get("writerThreadId") is not None):
-        return identify(result, "writerThreadId", "source" if writer == "source" else "executor")
+    if owners:
+        return identify(result, "writerThreadId", "source" if "source" in owners else "executor")
     return True
 
 
@@ -1018,6 +1087,7 @@ def _ag_request_matches(node, record, participants):
                   and revision_valid(estimate["remainingTokens"])
                   and revision_valid(estimate["tokens"] + estimate["remainingTokens"]))
         if (previous >= revision or node.get("decision", "allow") != "allow"
+                or node.get("sourceOnly", False) is not False
                 or node.get("paused", False) is not False or "inputEstimate" in node and not priced):
             stages.setdefault("deniedAt", {})[revision] = True
         elif not same_grant(node):
@@ -1030,7 +1100,9 @@ def _ag_request_matches(node, record, participants):
     if record.get("phase") == "checking-update" or "correctedAt" in record:
         stages["updated"] = True
         retained = record.get("correctionReview", {})
-        if (not isinstance(retained, dict) or any(not revision_valid(retained[k])
+        if (not isinstance(retained, dict) or retained.get("sourceOnly", False) is not False
+                or retained.get("decision", "allow") != "allow" or retained.get("paused", False) is not False
+                or not same_grant(retained) or any(not revision_valid(retained[k])
                 for k in ("revision", "previousRevision") if k in retained)
                 or not _merge_executor_fields(stages.setdefault("correction", {}), {
                     k: retained[k] for k in correction_fields if k in retained})):

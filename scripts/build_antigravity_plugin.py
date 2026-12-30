@@ -468,6 +468,18 @@ can occur between answer fragments. Verify the exact visible answer
 across all fragments and keep both listeners bound for
 late events. Never replay the prompt.
 
+For source recovery, compare the `session/load` reply with `origin.session`
+at `onLoaded` and again when the request returns. Match `sessionId`,
+`models.currentModelId` and `modes.currentModeId` separately. Both
+`configOptions` arrays must include `model`, `mode` and `thought_level`
+exactly once. Match each `category` and its `currentValue`, including
+extra options, regardless of order. A model option can name a family
+while the effective ID names a variant. Categories must be unique and
+cannot be `__proto__`. Each ID, category and selected value must be a
+string of 1–256 UTF-16 code units. Exclude whitespace, Unicode categories
+C and Z, default-ignorable characters and U+2800. If you cannot verify
+these settings, keep recovery on `hold`.
+
 In `io.reviewReconnect({stage, binding, record, signal})`, check the
 outbound history and writer before load and again after it. Return the
 exact `stage` (`before-load` or `after-load`) and `binding`, confirmed
@@ -483,29 +495,39 @@ Client implementers should keep one durable revision for every change. Use
 the same atomic comparison for all writers. Charge each enforced source turn
 once. Preserve the forecast and its evidence when appending corrections.
 If the user specifies the receiver's reasoning level, bind that exact
-value in `route.thoughtLevel`. Check the receiver's selected `thought_level`
-in `session/new` before sending originals. Forward configuration changes
-and late notifications. The receiver may have a different approved
-setting from the original session. Under the same lock, check the live
-session, model, mode and any pinned effort before dispatch, committing
-ownership changes and stopping the source. A decoded snapshot cannot
-show later changes. A client returned by `io.connect` can expose
+value in `route.thoughtLevel`. Before sending originals, verify a single
+`thought_level` with that value in `session/new.configOptions`. Without
+this pin the receiver can omit `thought_level`. Its approved level can
+differ from the source's. Forward configuration changes and late notifications.
+
+Under the writer lock, check the live receiver session, model, mode and
+any pinned effort at dequeue, before committing ownership changes and
+before stopping the source. A decoded snapshot cannot show later changes.
+A client returned by `io.connect` can expose
 `readReceiverSession(receiverId)` to return the current session in the
 shape of `session/new` synchronously from its live view. Keep the same
 function on this connection. A failed or asynchronous lookup stops
-the transfer. Without it the client must enforce these checks itself.
+the transfer. If the client omits this lookup, it must verify the live
+receiver and settings itself under the same lock, even when
+`sourceCurrent()` returns true.
 Without a live check, keep the affected action on hold. Silence on the
 notification channel cannot confirm a model setting.
 Even after the last answer, a lost binding at the final check means
 `hold`. Reconcile the result and writer whether or not the adapter
 could mark the same revision for `recheck`. Do not repeat the work.
+
+In `io.compareAndSet` and `io.release`, read `sourceCurrent` directly from
+the original options object. Once the receiver is bound, the callback
+can be non-enumerable without `origin`. Spreading or copying options can
+drop it. Hold the writer lock for both checks. In `io.compareAndSet`, call
+`options.sourceCurrent()` if present just before committing. In `io.release`,
+always call it just before stopping the source. Refuse the action if it
+returns false. The callback expires when the client method returns.
 When using `origin`, bind the client's `connectionId`, absolute `cwd` and
 `version` from the first registration through exit, including any reload.
-Call `options.sourceCurrent()` when supplied under that lock just before
-committing or stopping the source. It expires when that call returns.
-Refuse a stale connection.
 In `io.release`, verify the live `connectionId` before stopping that client
 and return the verified ID with the exit receipt. Never target a replacement.
+
 At `opening`, read `options.receiverMessages` directly in `io.compareAndSet`
 for the exact `check`, `next` and `after` texts. Spreading options omits the
 preview. Cancellation, expiry or return ends access. Check disclosure of IDs,

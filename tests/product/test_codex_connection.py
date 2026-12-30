@@ -57,6 +57,33 @@ const emit=(v, split=false)=>{const b=Buffer.from(JSON.stringify(v)+'\n'); if(sp
   r.same=[check(()=>early),check(observe)];
   await bind(threadId,'thread/resume','m2');
   r.changed=[check(()=>early),check(observe)];
+  } else if(process.argv[3].startsWith('receipt-')){
+    const edge=process.argv[3].slice(8), threadId='source', turnId='turn';
+    const descriptor=Object.getOwnPropertyDescriptor(c.transport.request,'ownedSourceTurnState');
+    const read=()=>{try{return descriptor.value(threadId,turnId)}catch{return 'threw'}};
+    r.readOnly=!descriptor.writable&&!descriptor.configurable&&!descriptor.enumerable;
+    const started=c.transport.request('turn/start',{threadId,input:[{type:'text',text:'draft'}]},until());
+    emit({id:JSON.parse(writes[0]).id,result:{turn:{id:turnId,status:'inProgress'}}});
+    await started;
+    r.active=read();
+    if (edge==='prior') {
+      emit({id:3,method:'approval/request',params:{threadId,turnId}});
+      const request=await c.receiveRequest(x=>x.id===3,until());
+      await c.respondRequest(request,{result:{decision:'decline'}},until());
+    }
+    const end=status=>emit({method:'turn/completed',...(edge==='request'?{id:12}:{}),
+      params:{threadId,turn:{id:turnId,status}}});
+    if (edge!=='missing') end('interrupted');
+    if (edge==='conflict') end('completed');
+    if (edge==='evicted') emit({method:'other',params:{data:'x'.repeat(400)}});
+    if (edge==='error') out.emit('error',new Error('failed stream'));
+    else out.emit('end');
+    const before=writes.length;
+    try { c.targetTurnState(threadId,turnId); r.live=true; } catch { r.live=false; }
+    r.after=read();
+    c.close();
+    r.closed=read();
+    r.writes=writes.length-before;
   } else if(process.argv[3].startsWith('terminal-')){
     const threadId='t',turnId='d', mode=process.argv[3].slice(9);
     async function call(method,params,result){
@@ -575,6 +602,14 @@ async function observe(which) {
                 reply = self.run_case(name)
                 self.assertEqual(reply['same'], [True, True])
                 self.assertEqual(reply['changed'], [False, False])
+
+    def test_source_terminal_evidence_survives_stream_failure_without_granting_live_access(self):
+        event = dict(method='turn/completed', params=dict(threadId='source', turn=dict(id='turn', status='interrupted')))
+        for edge in ('eof', 'error', 'prior', 'request', 'missing', 'conflict', 'evicted'):
+            with self.subTest(edge=edge):
+                r = self.run_case('receipt-' + edge, 480 if edge == 'evicted' else None)
+                observed = dict(terminal=event) if edge in ('eof', 'error', 'prior') else None
+                self.assertEqual(r, dict(readOnly=True, active=None, live=False, after=observed, closed=None, writes=0))
 
     def test_terminal_input_must_belong_to_the_dispatch_or_to_an_observed_correction(self):
         for mode in ('one', 'ordered', 'tail', 'extra', 'only', 'reversed', 'changed'):

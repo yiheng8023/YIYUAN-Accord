@@ -229,6 +229,15 @@ function lateNotice(which,threadId='source-1'){
   const scoped=change[0].startsWith('thread/') && change[0]!=='thread/compacted';
   emit({method:change[0],params:{threadId,...(scoped?{}:{turnId:'source-turn-1'}),...change[1]}});
 }
+const basis = mode.match(/-basis-(early|acknowledged|active|proposal|terminal|next)-([a-z]+)$/);
+function basisNotice(at) {
+  if (basis?.[1] !== at || sourceTurn !== 1) return;
+  const change = basis[2];
+  if (change === 'peer') return lateNotice('cleared', 'other');
+  if (change === 'status') return emit({method:'thread/status/changed',
+    params:{threadId:'source-1',status:{type:at==='early'?'active':'idle'}}});
+  lateNotice(change);
+}
 function handle(frame) {
   sent.push(frame);
   if (!frame.method) {
@@ -257,6 +266,7 @@ function handle(frame) {
     if (frame.id === 100) queueMicrotask(() => serverRequest(101, 'approval/request', {
       threadId:'source-1', turnId:'source-turn-1', reason:'fixture-owner-decision'}));
     if (frame.id === 101) queueMicrotask(() => {
+      basisNotice('proposal');
       if (mode.startsWith('decline-input-')) {
         const threadId='source-1', {id:turnId,items}=completedInputs.get(threadId).at(-1);
         const original={...items[0],id:'a'};
@@ -435,16 +445,19 @@ function handle(frame) {
         if (!['ack','ackfinal','notice'].includes(change)) lateNotice(change);
       };
       if (probe?.[1]==='early') prior();
+      basisNotice('early');
       const start={id,status:change==='ackfinal'?'completed':'inProgress'};
       if (change==='ack' || change==='ackfinal') start.items=[message,stop];
       if (change==='echo') start.items=[message];
       response(frame, {turn:start});
       queueMicrotask(() => {
         if (probe?.[1]==='acknowledged') prior();
+        basisNotice('acknowledged');
         const turn={id};
         if (change==='notice') turn.items=[message,stop];
         if (change==='echo') turn.items=[message];
         emit({method:'turn/started', params:{threadId,turn}});
+        basisNotice('active');
         if (plain) {
           if (change==='started') emit({method:'item/started',params:{threadId,turnId:id,item:{...stop,id:message.id}}});
           emit({method:'item/completed',params:{threadId,turnId:id,item:message}});
@@ -452,7 +465,8 @@ function handle(frame) {
             item:{type:'message',role:'user',content:[{type:'input_text',text:'Wait.'}]}}});
           emit({method:'thread/tokenUsage/updated',params:{threadId,turnId:id,
             tokenUsage:{modelContextWindow:1000,last:{totalTokens:100}}}});
-          return emit({method:'turn/completed',params:{threadId,turn:{id,status:'completed',items:[message]}}});
+          emit({method:'turn/completed',params:{threadId,turn:{id,status:'completed',items:[message]}}});
+          return basisNotice('terminal');
         }
         if (change==='changed' || change==='echo') {
           Object.assign(user,change==='changed'?{...stop,id:message.id}:message);
@@ -1245,6 +1259,7 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         state:error.state, rpcRequest:error.rpcRequest, nativeRequest:error.nativeRequest}; }
       if (mode==='source-ack-late') emit({method:'turn/completed',params:{threadId:'source-1',
         turn:{id:'source-turn-1',status:'failed',items:[],error:{message:'late failure'}}}});
+      basisNotice('next');
       if (mode.includes('plain-late-')) {
         const edge=mode.split('-').at(-1);
         const threadId=edge==='peer'?'other':'source-1', turnId=edge==='next'?'new-turn':'source-turn-1';
@@ -1637,6 +1652,48 @@ class CodexSourceSessionTests(unittest.TestCase):
                         self.assertEqual((r['forecasts'], r['first']['status']), ([], 'held'))
                     else:
                         self.assertEqual((r['snapshot']['status'], r['second']), ('failed', 'SESSION_FAILED'))
+
+    def test_source_retention_tracks_thread_changes_from_dispatch_to_next_send(self):
+        for prefix in ('plain-', 'after-plain-'):
+            for edge in ('early-cleared', 'early-disconnected', 'early-queued', 'acknowledged-updated',
+                         'active-cleared', 'active-disconnected', 'active-queued', 'terminal-queued',
+                         'next-cleared', 'next-disconnected', 'next-queued',
+                         'early-status', 'active-peer', 'terminal-status', 'next-settings'):
+                with self.subTest(prefix=prefix, edge=edge):
+                    r = self.run_case(prefix + 'basis-' + edge)
+                    allowed = edge in ('early-status', 'active-peer', 'terminal-status', 'next-settings')
+                    self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 2 if allowed else 1)
+                    self.assertEqual((r['ownerCalls'], r['serverResponses']), (0, []))
+                    if allowed:
+                        self.assertTrue(r['first']['sourceWritable'])
+                        self.assertEqual(r['snapshot']['status'], 'ready')
+                    elif edge.startswith('next-'):
+                        self.assertTrue(r['first']['sourceWritable'])
+                        self.assertEqual(r['second'], 'SOURCE_RECEIPT_UNAVAILABLE')
+                    else:
+                        assert_fields(self, r, {'afterCalls': [], 'error.code': 'SOURCE_RECEIPT_UNAVAILABLE',
+                                                'second': 'SESSION_FAILED'})
+
+    def test_thread_change_precedes_ordinary_approval_or_handoff_proposal(self):
+        for edge in ('early-cleared', 'acknowledged-disconnected', 'active-queued'):
+            with self.subTest(edge=edge):
+                r = self.run_case('ordinary-basis-' + edge)
+                assert_fields(self, r, {'ordinaryCalled': 0, 'serverResponses': [],
+                                        'snapshot.pendingRequest.id': 401, 'error': 'SERVER_REQUEST_FAILED'})
+        for edge in ('cleared', 'disconnected', 'queued'):
+            with self.subTest(edge=edge):
+                r = self.run_case('decline-basis-proposal-' + edge)
+                assert_fields(self, r, {'planCalls': 0, 'snapshot.pendingRequest.id': 102,
+                                        'second': 'SESSION_FAILED'})
+                self.assertNotIn(102, [f['id'] for f in r['serverResponses']])
+
+    def test_forecast_without_owner_request_holds_an_unsettled_thread(self):
+        for edge in ('early-queued', 'active-cleared', 'active-disconnected', 'active-queued'):
+            with self.subTest(edge=edge):
+                r = self.run_case('after-budget-text-room-plain-basis-' + edge)
+                assert_fields(self, r, {'first.status': 'held', 'first.sourceWritable': False,
+                                        'forecasts': [], 'ownerCalls': 0, 'afterCalls': [], 'serverResponses': []})
+                self.assertEqual(sum(f.get('method') == 'turn/start' for f in r['sent']), 1)
 
     def test_retained_source_rechecks_late_input_on_the_completed_turn(self):
         for edge in ('raw', 'native', 'echo', 'peer', 'next'):
@@ -2151,14 +2208,18 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                 self.assertEqual(len(result['starts']), 1)
                 self.assertEqual(result['finalScope']['writerThreadId'], 'source-1')
                 self.assertIsNone(result['finalScope']['activeTransferId'])
-                if case == 'before-reverted':
+                if case in ('before-reverted', 'before-cleared', 'before-queued', 'before-disconnected',
+                            'early-queue', 'early-room'):
+                    # The invalidation predates the owner request, so the
+                    # session must preserve the request before forecasting.
                     self.assertEqual(result['error']['code'], 'SERVER_REQUEST_FAILED')
                     self.assertEqual(result['snapshot']['pendingRequest']['id'], 101)
                     self.assertNotIn(101, [r['id'] for r in result['serverResponses']])
                     self.assertFalse(result['ownerCalls'])
+                    self.assertEqual((result['afterCalls'], result['forecasts']), ([], []))
                     continue
                 if case.startswith('before-') or case in ('pause', 'unknown', 'at-risk', 'missing-tail', 'missing-input',
-                            'early-queue', 'early-room', 'reroute', 'compaction', 'steer'):
+                            'reroute', 'compaction', 'steer'):
                     self.assertEqual(result['first']['status'], 'held')
                     self.assertFalse(result['first']['sourceWritable'])
                     self.assertFalse(result['afterCalls'])

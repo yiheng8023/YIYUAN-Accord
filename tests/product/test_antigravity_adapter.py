@@ -2361,7 +2361,14 @@ async function test(mode) {
                      "Leave the files unchanged", "original files")
         self.assertLess(guide.index("skip the exercise"), guide.index("non-sensitive practice draft"))
         for package in (preview, files):
-            self.require(package["README.md"].decode(), "prompt.next(", "pendingRequest",
+            readme = package["README.md"].decode()
+            self.require(" ".join(readme.split()), "`origin.session`", "`models.currentModelId`", "`modes.currentModeId`",
+                         "`model`, `mode` and `thought_level`", "including extra options", "`currentValue`",
+                         "the receiver can omit `thought_level`", "`readReceiverSession(receiverId)`",
+                         "under the same lock, even when `sourceCurrent()` returns true",
+                         "original options object", "non-enumerable without `origin`",
+                         "In `io.release`, always call it just before stopping the source")
+            self.require(readme, "prompt.next(", "pendingRequest",
                          "For `prompt.next` and `observer.next`", "observer.next({turnId, originalId}",
                          "does not register or send", "sourceRequest.inputReview", "new observer",
                          "continuity.nextBudget", "budget.anticipated", "budget.sourceRef",

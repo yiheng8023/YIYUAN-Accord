@@ -1268,6 +1268,9 @@ function createSession(options, restoreMode = false) {
       adoptedGuard = {read: readReceiver, check: checkReceiver};
       receiverTerminal = null;
       adoptionSourceGuard = null;
+      // The verified receiver now owns the scope. Its guard covers
+      // the next send. The retired source may close on unsubscribe.
+      receiptGuard = null;
       return immutable({status: 'adopted', scopeRef, sourceThreadId: targetThreadId,
         transferId, settle: settled, scope: currentScope,
         claimLimit: 'Same-controller hot adoption after durable settle only; no cold recovery, archive, deletion or cross-controller takeover is implied.'});
