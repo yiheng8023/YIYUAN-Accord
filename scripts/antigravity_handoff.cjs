@@ -103,14 +103,10 @@ function validate(s, source) {
   const {originals, route, budget} = s;
   check(distinctOriginals(originals) && [s.progress, s.next, s.after].every(text), 'missing-originals-or-work');
   const request = source.sourceRequest;
-  check(request?.turnId === source.turnId && same(s.sourceRequest, request) &&
+  check(request?.turnId === source.turnId && request.previous?.turnId !== source.turnId &&
+    same(s.sourceRequest, request) &&
     originals.some(v => v.id === request.originalId && digest(v.text) === request.request), 'source-changed');
-  check(route?.textOnly === true && text(route.authorityRef) && text(route.cwd) && path.isAbsolute(route.cwd) &&
-    [route.version, route.model, route.mode].every(id) &&
-    (!Object.hasOwn(route, 'thoughtLevel') || id(route.thoughtLevel)) && Array.isArray(route.excluded) &&
-    route.excluded.every(id), 'independent-route-unavailable');
-  check(text(budget?.sourceRef) && [budget.next, budget.anticipated, budget.reserve].every(count) &&
-    budget.next && budget.reserve && count(budget.next + budget.anticipated + budget.reserve), 'forecast-unknown');
+  check(text(route?.authorityRef), 'source-changed');
   // A local-only restriction alone does not imply an earlier turn. Check
   // the registered estimate even when the client omitted the previous ID.
   // A later correction gets a separate review against this baseline.
@@ -187,13 +183,19 @@ function followsRequest(claimed, latest) {
 }
 
 function prepareMove(record, window, review) {
-  const {budget, limit} = record;
+  const {budget, limit, route} = record;
   const span = forecast(budget, review);
   check(span < window.size, 'shorter-work-span-needed');
   checkLimit(record);
   const exhausted = limit && limit.used === limit.allowed;
   if (!exhausted && span < window.size - window.used) return null;
   check(!(review ? review.sourceOnly : record.sourceRequest.inputReview?.sourceOnly), 'transfer-not-authorized');
+  // A local turn needs no receiver. Verify the route before any disclosure
+  // preview, reservation or attempt to open an independent connection.
+  check(route.textOnly === true && text(route.cwd) && path.isAbsolute(route.cwd) &&
+    [route.version, route.model, route.mode].every(id) &&
+    (!Object.hasOwn(route, 'thoughtLevel') || id(route.thoughtLevel)) && Array.isArray(route.excluded) &&
+    route.excluded.every(id), 'independent-route-unavailable');
   // Reuse the size check's exact texts. The existing client can check the
   // whole disclosure before it parks the writer, including the work that
   // would first appear after release. Never persist this local preview.
@@ -399,6 +401,11 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
   check(followsRequest(source.claimed, record), 'source-changed');
   check(record.owner === sourceId && record.transfer === null, 'ownership-unresolved');
   observation.verify?.(record);
+  // The answer can stand on its own. Reusing its window, even locally,
+  // requires a forecast from the same registered request.
+  const {budget, route} = record;
+  check(text(budget?.sourceRef) && [budget.next, budget.anticipated, budget.reserve].every(count) &&
+    budget.next && budget.reserve && count(budget.next + budget.anticipated + budget.reserve), 'forecast-unknown');
   // Structural append-only checks cannot tell whether new words stop the
   // task or narrow what may be shared. Consult the current owner locally
   // before opening a receiver or sending it the new material.
@@ -457,7 +464,6 @@ async function transfer(source, io, window, {signal, current, invalidate, rememb
     const before = ended && ended.revision !== record.revision ? ended : source.claimed;
     correctionReview = await reviewCorrection(before, record, repeated);
   }
-  const {route} = record;
   // An authorization that arrived during the answer is provisional.
   // Keep the source parked until next binds and checks the actual request,
   // even if the source cannot afford another answer. No extra model turn.
@@ -831,16 +837,15 @@ function sourceFlow(source, client, io, watching) {
     check(live() && count(before.revision) && count(before.revision + 1), 'unconfirmed-source');
     checkLimit(before, true);
     const sourceRequest = {...request};
-    let budget = before.budget;
+    const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest};
     if (prior) {
       const old = before.sourceRequest;
       sourceRequest.previous = {turnId: old.turnId, originalId: old.originalId, request: old.request};
       sourceRequest.inputReview = inputReview;
       sourceRequest.window = prior.window;
       if (prior.reconnect) sourceRequest.reconnect = structuredClone(prior.reconnect);
-      budget = followUpBudget(budget, inputReview);
+      claimed.budget = followUpBudget(before.budget, inputReview);
     }
-    const claimed = {...before, revision: before.revision + 1, turnId, sourceRequest, budget};
     turns.add(turnId);
     check(await withSourceCheck({connection}, live, {signal}, controls =>
       io.compareAndSet(structuredClone(before), structuredClone(claimed), controls)) === true &&
@@ -924,7 +929,9 @@ function sourceFlow(source, client, io, watching) {
       const confirmed = prior.confirmed ?? ended;
       // An old delivery can arrive after a later stay. It has no claim
       // on the window that belongs to the next distinct original.
-      check(!key.claimed.originals.some(item => item.id === data.request.originalId) &&
+      // A newly attached watcher also knows the previous registered turn.
+      check(data.request.turnId !== key.sourceRequest.previous?.turnId &&
+        !key.claimed.originals.some(item => item.id === data.request.originalId) &&
         previous === prior, 'unconfirmed-source');
       previous = undefined;
       active = AbortSignal.any([cancelled, signal].filter(Boolean));
@@ -973,23 +980,28 @@ function watchToolFailures({sessionId, requestId, signal}) {
   let active = text(sessionId) && (text(requestId) || Number.isSafeInteger(requestId));
   const calls = new Map();
   const silent = new Set();
+  const reasons = new Set(active ? [] : ['unbound-request']);
+  let finished = false;
 
   function update(params) {
     if (!active) return;
     const u = params?.update;
     if (!u || params.sessionId !== sessionId) {
+      reasons.add('unbound-update');
       active = false;
       return;
     }
     if (u.sessionUpdate === 'agent_message_chunk') {
-      // A preliminary message cannot explain a later failure.
-      if (u.content?.type !== 'text' || typeof u.content.text !== 'string' ||
-          visible(u.content.text)) silent.clear();
+      // Non-text output may be visible. Do not guess its meaning.
+      if (u.content?.type !== 'text' || typeof u.content.text !== 'string') {
+        if (silent.size) reasons.add('visibility-unknown');
+        silent.clear();
+      } else if (visible(u.content.text)) silent.clear();
       return;
     }
     if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
     const call = u.toolCallId;
-    if (!text(call)) return;
+    if (!text(call)) { reasons.add('missing-call-id'); return; }
     const start = u.sessionUpdate === 'tool_call';
     const previous = calls.get(call);
     // Sparse updates can add metadata after a terminal status.
@@ -1007,16 +1019,36 @@ function watchToolFailures({sessionId, requestId, signal}) {
     }
   }
 
-  function finish(result, handled = () => false) {
+  // This is an account of the observed stream, never a statement about
+  // the target. Speech or a client notification can end silence without
+  // resolving a failed edit. A withdrawn request is not a user rejection.
+  function finishReport(result, handled = () => false) {
+    if (finished) return {failed: [], silent: [], uncertain: [], reasons: ['already-finished']};
+    finished = true;
     const report = active && !signal?.aborted && result?.stopReason === 'end_turn';
     active = false;
+    if (signal?.aborted) reasons.add('aborted');
+    else if (result?.stopReason === 'cancelled') reasons.add('cancelled');
+    else if (result?.stopReason !== 'end_turn') reasons.add('turn-unconfirmed');
+    const ref = toolCallId => ({sessionId, requestId, toolCallId});
+    const failed = [], uncertain = [];
+    for (const [id, status] of calls) {
+      if (status === 'failed') failed.push(ref(id));
+      if (status === 'unknown' || status === 'open') {
+        uncertain.push(ref(id));
+        reasons.add(status + '-call');
+      }
+    }
     const pending = report ? [...silent] : [];
     silent.clear();
     calls.clear();
-    return pending.map(toolCallId => ({sessionId, requestId, toolCallId}))
-      .filter(call => !handled(call));
+    return {failed, silent: pending.map(ref).filter(call => !handled(call)),
+      uncertain, reasons: [...reasons]};
   }
-  return {update, finish};
+  function finish(result, handled) {
+    return finishReport(result, handled).silent;
+  }
+  return {update, finish, finishReport};
 }
 
 module.exports = {watchTurn, sourceTurn, watchToolFailures};

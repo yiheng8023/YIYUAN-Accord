@@ -1,14 +1,14 @@
 # 3.3 共识节点与当前计划
 
-节点：N33-20260909 · 修订：r440 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
+节点：N33-20260909 · 修订：r441 · 2026-12-30。从[当前工作](#current-work)接续。沿[计划如何更新](#plan-timeline)查原判断、适用条件与下一次复查。
 
 <a id="current-work"></a>
 
 ## 3.3.25 怎样确认两个正式宿主都能把事情办完？
 
-**换了读取程序，读到的还是原来的答复吗？** `47fe0129` 的[托管测试](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52743013869)暴露了一个混合样本。按[两组对照](../../research/evaluations/continuity-3325.md#same-request-3325)分开验证换连接、换内容和接班后的新要求。同步核对独审发现的写权、终态与更正，收齐各平台记录。macOS 3.13 未获运行器。对下一候选重核两端正式入口、独审、共审和托管结果，按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判断是否达标。
+**第一次回读时，决定已经变了吗？** `0865dba5` 的独审与 Antigravity 预审发现，原端收到的更正和接班人实际复核的内容可能不同。补查[启动回执之前的通知](../../research/evaluations/continuity-3325.md#in-flight-3325)、最后一份补交和各次写权，核对缺少接班条件时原端能做的事。[四组改稿对照](../../research/evaluations/continuity-3325.md#previous-editor-3325)中，两侧都能发现前任的修改。按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)继续核对。保存[托管矩阵](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52757079339)中两项 macOS 作业未分到运行器的记录。在同一修正候选上复核两端正式功能、独审、共审和托管结果。
 
-**从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
+**从当前任务向外交。** 先看当前入口能否自主发现接续时机、保住最后一条输入、找到合适的接班人。让原端和接收端交叉核实更正、分工、暂停、在途效果和唯一写者。检查[两次断线](ACCEPTANCE-v3.3.md#twice-disconnected-3325)和[接续后的第一条输入](../../research/evaluations/continuity-3325.md#resumed-input-3325)。分开核实[同伴直接收到更正、原端收到回传和用户在旧窗口叫停](../../research/evaluations/continuity-3325.md#late-stop-3325)。有事先指令的换班单列。真实入口能留在原端办完的事继续办完。
 
 **让记忆帮忙，也能及时改主意。** 按[经验复用和纠偏](ACCEPTANCE-v3.3.md#recall-3325)在两端核用户当下的目标。原生记忆和第三方记录都可提供有用线索，同源转述只算一次。新事实与旧经验冲突时只重查受影响的部分。保留仍有效的偏好，能换方法就验证替代办法，再核下游成果。把题面、恢复的历史、原生记忆和第三方回传分开记录。两端都要核原决定、实际更正和成稿。缺少服务时继续可做的工作，保留未知来源。
 
@@ -18,6 +18,8 @@
 
 <details>
 <summary>本阶段较早的检查与当时的下一步</summary>
+
+**换了读取程序，读到的还是原来的答复吗？** `47fe0129` 的[托管测试](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52743013869)暴露了一个混合样本。按[两组对照](../../research/evaluations/continuity-3325.md#same-request-3325)分开验证换连接、换内容和接班后的新要求。同步核对独审发现的写权、终态与更正，收齐各平台记录。macOS 3.13 未获运行器。对下一候选重核两端正式入口、独审、共审和托管结果，按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判断是否达标。
 
 **接班人已经收到了，何时还能继续？** `5e433ee3` 的[托管矩阵](https://github.com/yiheng8023/YIYUAN-Accord/actions/runs/52728910664)缺 macOS 3.13，独审发现[原端叫停时丢收件，以及回执冲突后继续派发](../../research/evaluations/continuity-3325.md#first-failure-3325)。保留已到的答复，核实首次错误、谁仍可写以及更正影响哪些结果。按[取消与拒绝的对照](../../research/evaluations/continuity-3325.md#decision-3325)检查宿主的实际决定。用同一修正候选重核两端功能、独审、共审和托管结果，按[实际收益和代价](ACCEPTANCE-v3.3.md#tradeoffs-3325)判定。
 

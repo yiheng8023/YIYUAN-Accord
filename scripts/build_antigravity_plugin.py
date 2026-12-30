@@ -214,6 +214,29 @@ pause. A fork, helper, queued message or same-session resume cannot prove takeov
 After a direct message or restart, check the original scope, who now owns
 the work and where replies are allowed. An old reporting route may be closed.
 
+For a desktop handoff, check whether the same local subagent has a
+direct input box that remains usable after release. If local recovery
+cannot carry this task, initiate contact within authority. Ordinary
+delegation leaves responsibility here.
+
+1. Verify the audience first, including automatic replies to the parent.
+   Have the recipient check the current result, remaining work and first
+   safe step without writing. Send corrections to that ID and check
+   what the recipient actually used.
+2. Confirm the old writer has stopped and resolve pending writes before
+   handing over the whole remaining task. Name the sole writer and where
+   the user can continue. Verify useful work before release and independent
+   follow-up afterward. A direct input box does not reroute other messages.
+3. After release, stay read-only for that work. A wakeup or idle notice
+   cannot restore ownership. Respect reply limits on returned content.
+   Check whether a late stop came from the user or a quoted reply.
+   For a user stop, hold affected actions. Where authorized and safe,
+   alert the current writer and verify receipt, action and queued writes.
+   Report any unconfirmed stop. Do not relay ordinary requests or retry
+   on silence.
+   If the recipient disappears, reconcile pending effects and ownership
+   before anyone resumes.
+
 An authorized ACP client can use the packaged text adapter on an ordinary
 prompt. Confirm it is connected to this request. Check native usage, forecast
 and the enforced source limit if any. A desktop hook supplies no writer lock.
@@ -225,11 +248,10 @@ ANTIGRAVITY_CONTINUITY = f"""## Restore the current task
 
 Check the linked Antigravity conversation, workspace and `CHECKPOINT`
 against current rules, permissions, scope, duration and exceptions.
-After a rebuild or stall, compare the last result with the next step.
-Continue here if safe. Verify the receiver before transfer and
+After a stall or rebuild, check the last result and next step.
+Continue here if safe. Verify the receiver and
 pause the old writer before any new write.
-If the route fails, keep the source recoverable. Never invent a file
-or read unrelated history.
+If blocked, keep the source recoverable. Never invent a file or read unrelated history.
 
 Within Teamwork, compare the approved request, plan and progress with
 later corrections. Carry holds and pending effects across milestones.
@@ -240,7 +262,7 @@ A start record can be stale. A new Project Orchestrator may take over
 only a delegated part. Check scope, sole writer and subsequent work.
 
 Pass authorized originals or references, work order and next action.
-Recover gaps from the source. Recheck after each change. Approval
+Recheck changes and gaps at source. Approval
 cannot confirm an earlier effect. Keep unknown delivery distinct from
 confirmed failure.
 
@@ -255,7 +277,7 @@ does not cancel the task or impose a permanent ban.
 
 For an authorized fresh check use `invoke_subagent`.
 Correct the same assignment by ID with `send_message`.
-Helpers may stop with the parent.
+Helpers may stop with the parent. See [transfer](../coordinate-capabilities/references/native-capabilities.md#transfer-responsibility).
 
 To hand off to an ordinary conversation, first check how to read the
 actual reply and deliver corrections to that same ID. Without both, keep
@@ -284,9 +306,9 @@ an independent route reaches the same recipient when the source stops.
 
 A local subagent can receive a direct user input while the parent is idle.
 An idle notice may relay the entire answer to the parent without a tool call.
-Check who can see replies, errors and summaries. Use a permitted private route
-only after verifying its audience. If an excluded party might receive a reply,
-withhold the content and explain the limit without disclosing it.
+Check who can see replies, errors and summaries. Use a permitted private
+route only after verifying its audience. If an excluded party could see the
+reply, withhold the content and explain the limit without disclosing it.
 Recheck the audience when a restriction changes. Avoid duplicate reports.
 Do not echo a restricted reply that already arrived. A notice alone gives no
 authority to apply a change.
@@ -370,8 +392,11 @@ Do not pass a shortened request off as the original.
 Before registering a source prompt, check the writer, pause state and
 `route.authorityRef`. Give every original visible text and a distinct ID
 without spaces or hidden characters. Match the last ID and text exactly.
-An ordinary source turn can proceed without a receiver model or forecast.
-Verify both before transfer.
+The first approved source request can proceed without a receiver model
+or forecast. Without a usable forecast keep the answer and hold further
+dispatch. With enough room the source can stay without a receiver.
+If it must move, check the route before sharing or reserving anything.
+Keep the source on hold if that check fails. Do not replay the request.
 When the source discovers something needed later, check it against the
 actual reply or result. Put the approved fact, its source and any unresolved
 effect in `progress`. Keep restricted details local. Record what the source
@@ -391,6 +416,11 @@ even if the tool reports a denial. Check the target for current effects and
 the execution record for prior actions. Never add model text or retry.
 A later reply about tool B can end silence while A remains unresolved.
 Check effects for each tool even when the list is empty.
+For diagnostics call `finishReport(result, handled)` instead of `finish`.
+Its `silent` list is the same set of local prompts. `failed` includes
+observed failures even after a reply. `uncertain` identifies open or
+conflicting calls. Check `reasons` for gaps, cancellation or uncertain
+visibility. Keep this detail local. It proves neither cause nor effect.
 
 Keep the function returned by `sourceTurn` as `prompt`. Send the first
 request with `prompt(params, options)`. After `stay`, append one original
@@ -552,6 +582,8 @@ pre-dispatch record to `watchTurn(source, io, claimed)`. Keep the returned
 observer. Subscribe before sending, forward ordered updates to `observer.update`
 and call `observer.finish(result)` once with the verified terminal reply.
 
+Check each new turn ID against the task's full dispatch history. A new
+observer can check only the current and previous registered turn IDs.
 After `finish` returns `stay`, record the new original as for `prompt.next`.
 Call `observer.next({turnId, originalId}, params, {signal})` once within
 the original deadline. At the limit it can transfer after review. If

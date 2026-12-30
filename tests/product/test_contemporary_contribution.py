@@ -787,6 +787,103 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertEqual(len(linked), 2)
                     self.assertEqual('take' in admission._conflicting_transfers(linked), case['host'] == conflict)
 
+    def assert_ag_transfer(self, *events, conflict=False):
+        case = fixtures.admission_row(self.fixture.contract, 'cases', 'v33-ag-continuity-01')
+        original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        take = '/effect/continuity/necessaryFreshTakeoverObserved'
+        use = '/poststate/continuity/postReleaseUsefulContinuationAndSoleWriterVerified'
+        rows = [('need', '/effect/continuity/unpromptedNeedDetectionObserved', {'transferId': 'T'}),
+                ('other', use, {'transferId': 'U', 'sourceId': 'two', 'receiverId': 'three'}),
+                ('take', take, events[0]), *(('use', use, event) for event in events[1:])]
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                linked = []
+                for key, pointer, event in (reversed(rows) if reverse else rows):
+                    _, facet, _, leaf = pointer.split('/')
+                    facts = {**event, facet: {'continuity': {leaf: True}}}
+                    receipts = []
+                    admission._source_outcome(facts, pointer, original, case, receipts=receipts)
+                    linked.extend((key, *r) for r in receipts)
+                self.assertEqual(len(linked), len(rows))
+                self.assertEqual(admission._conflicting_transfers(linked), {'take', 'use'} if conflict else set())
+
+    def test_antigravity_amendment_binds_partial_receipts_and_review_order(self):
+        state = {'taskId': 'task', 'sourceId': 'one', 'owner': 'two', 'turnId': 'original',
+                 'transfer': {'id': 'T', 'sourceId': 'one', 'receiverId': 'two', 'phase': 'continued'}}
+        request = {'turnId': 'edit', 'status': 'reserved', 'request': 'a' * 64}
+        reserved = dict(state, revision=12, followup=request)
+        reviewed = dict(state, revision=13, followup=dict(request, status='reviewed', answer='b' * 64))
+        proof = {'transferId': 'T', 'taskId': 'task', 'turnId': 'edit', 'revision': 12,
+                 'stage': 'revised', 'answer': 'b' * 64}
+        self.assert_ag_transfer(reserved, proof, reviewed)
+        self.assert_ag_transfer(proof, dict(reviewed, revision=16))
+        self.assert_ag_transfer(proof, {k: v for k, v in reviewed.items() if k != 'revision'})
+        self.assert_ag_transfer(reviewed, {k: v for k, v in proof.items() if k != 'revision'})
+        self.assert_ag_transfer(reserved, reviewed, dict(reviewed, revision=16), proof)
+        self.assert_ag_transfer(reviewed, dict(reviewed, revision=11), proof, conflict=True)
+        self.assert_ag_transfer(state, proof, conflict=True)
+        full = dict(proof, sourceId='one', receiverId='two')
+        for change in (dict(taskId='other'), dict(turnId='other'), dict(answer='c' * 64), dict(decision='deny')):
+            with self.subTest(change=change):
+                self.assert_ag_transfer(reviewed, dict(proof, **change), conflict=True)
+        for revision in (11, 12, False):
+            with self.subTest(revision=revision):
+                self.assert_ag_transfer(reserved, full, dict(reviewed, revision=revision), conflict=True)
+        self.assert_ag_transfer(reviewed, dict(full, revision=14), conflict=True)
+        another = dict(request, turnId='second', request='c' * 64)
+        self.assert_ag_transfer(reviewed, full, dict(reserved, revision=14, followup=another),
+                                dict(proof, turnId='second', revision=14, answer='d' * 64),
+                                dict(reviewed, revision=18, followup=dict(another, status='reviewed', answer='d' * 64)))
+
+    def test_antigravity_guard_review_and_saved_answer_agree_per_stage(self):
+        ids = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'origin', 'transferId': 'T', 'receiverId': 'two'}
+        transfer = {'id': 'T', 'phase': 'continued', 'sourceId': 'one', 'receiverId': 'two'}
+        state = {'taskId': 'task', 'sourceId': 'one', 'turnId': 'origin', 'owner': 'two', 'revision': 11}
+        chain = []
+        for stage, phase, field, revision in (('check', 'checking', 'checked', 6),
+                                               ('next', 'working', 'first', 7),
+                                               ('after', 'continuing', 'after', 10)):
+            request, answer = digest([stage, 'question']), digest([stage, 'reply'])
+            guard = dict(ids, phase=phase, revision=revision, owner=None if stage == 'check' else 'two',
+                         request=request)
+            review = dict(ids, stage=stage, revision=revision, answer=answer, decision='allow', evidence=field)
+            transfer[field] = {'request': request, 'answer': answer, 'evidence': field}
+            saved = dict(state, transfer=copy.deepcopy(transfer))
+            chain.extend(({'receiverGuard': guard}, review))
+            self.assert_ag_transfer(saved, *chain)
+            self.assert_ag_transfer(saved, {'transferId': 'T', 'stage': stage, 'answer': answer})
+            for wrong in ({'receiverGuard': dict(guard, request='a' * 64)},
+                          dict(review, answer='b' * 64), dict(review, decision='deny'),
+                          dict(review, evidence='unrelated'),
+                          {'transferId': 'T', 'stage': stage, 'answer': 'c' * 64}):
+                with self.subTest(stage=stage, wrong=wrong):
+                    self.assert_ag_transfer(saved, wrong, conflict=True)
+            self.assert_ag_transfer(saved, guard, dict(review, revision=revision + 2), conflict=True)
+        # The first read-only request was superseded before it reached review.
+        early = dict(chain[0]['receiverGuard'], revision=3, request='a' * 64)
+        paused = {'owner': None, 'transfer': {'id': 'T', 'phase': 'recheck', 'observedPhase': 'checking'}}
+        refreshed = dict(chain[0]['receiverGuard'], phase='checking-update')
+        saved['transfer']['correctedAt'] = 5
+        self.assert_ag_transfer(saved, early, paused, refreshed, *chain[1:])
+        self.assert_ag_transfer(saved, early, paused)
+        self.assert_ag_transfer(saved, early, chain[1])
+        self.assert_ag_transfer(saved, {k: v for k, v in chain[1].items() if k != 'revision'})
+        self.assert_ag_transfer(saved, dict(saved, transfer=dict(saved['transfer'], correctedAt=4)), conflict=True)
+        # Only the second check reaches review. The superseded request
+        # can be present or absent in the retained observations.
+        for revision in (3, 5, 7):
+            with self.subTest(revision=revision):
+                old = dict(chain[1], revision=revision)
+                self.assert_ag_transfer(saved, old, conflict=True)
+                self.assert_ag_transfer(saved, early, old, conflict=True)
+                self.assert_ag_transfer(saved, dict(refreshed, revision=revision), conflict=True)
+        self.assert_ag_transfer(saved, early, dict(refreshed, request='d' * 64), conflict=True)
+        self.assert_ag_transfer(saved, dict(chain[1], verified={'roles': False}), conflict=True)
+        self.assert_ag_transfer(saved, {'transferId': 'T', 'dispatchId': 'D'},
+                                {'receiverGuard': {'dispatchId': 'D', 'phase': 'continuing', 'request': 'f' * 64}},
+                                conflict=True)
+
     def test_native_intake_and_guards_reconcile_only_their_own_transfer(self):
         original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
                     'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
@@ -1078,6 +1175,141 @@ class ContemporaryContributionTests(unittest.TestCase):
                     self.assertFalse(self.pinned_graph(current, changed, 'A05')['valid'])
                     bad = {**receipts, use: [event['facts']]}
                     self.assertEqual(self.handoff_review(current, case, observe, bad)[0], {need})
+
+    def check_codex_start(self, event, *, conflict=False, peer=None):
+        case = fixtures.admission_row(self.fixture.contract, 'cases', 'v33-autonomous-continuity-live-development-01')
+        original = {'episodeId': 'one', 'subject': {'revision': 'a' * 40, 'tree': 'b' * 40},
+                    'packageSha256': 'c' * 64, 'recordSha256': 'd' * 64, 'definitionSha256': 'e' * 64}
+        source = {'transferId': 'T', 'sourceThreadId': 'one'}
+        receiver = {'transferId': 'T', 'targetThreadId': 'two'}
+        linked = []
+        for key, data, facet, leaf in (
+                ('need', source, 'effect', 'unpromptedNeedDetectionObserved'),
+                ('take', peer or receiver, 'effect', 'necessaryFreshTakeoverObserved'),
+                ('use', event, 'poststate', 'postReleaseUsefulContinuationAndSoleWriterVerified'),
+                ('other', dict(receiver, transferId='U'), 'effect', 'necessaryFreshTakeoverObserved')):
+            receipts = []
+            facts = {**data, facet: {'continuity': {leaf: True}}}
+            result = admission._source_outcome(facts, f'/{facet}/continuity/{leaf}', original, case, receipts=receipts)
+            if not conflict or key in ('need', 'other'):
+                self.assertIs(result, True)
+            self.assertEqual(len(receipts), 1)
+            linked.append((key, *receipts[0]))
+        for order in (linked, linked[::-1]):
+            self.assertEqual(admission._conflicting_transfers(order), {'take', 'use'} if conflict else set())
+
+    def test_codex_external_start_belongs_to_the_last_read_only_turn(self):
+        def turn(name):
+            return {'threadId': 'two', 'turnId': name}
+
+        def start(name, **fields):
+            return {'method': 'turn/start', 'request': {'method': 'turn/start', 'params': {'threadId': 'two'}},
+                    'response': {'turn': {'id': name, **fields}}}
+
+        state = {'kind': 'external-source-handoff/v1', 'transferId': 'T', 'phase': 'completed',
+                 'intake': turn('read'), 'firstContinuation': turn('first'), 'postReleaseTurn': turn('post'),
+                 'lastNativeReceipt': start('post', status='inProgress')}
+        state['firstContinuation']['events'] = [
+            {**turn('first'), 'method': 'item/completed', 'itemType': 'commandExecution', 'status': 'failed'}]
+        for ids in ([], ['update', 'latest']):
+            last = ids[-1] if ids else 'read'
+            record = dict(state, intakeSupplements=[turn(name) for name in ids])
+            if ids:
+                record['firstContinuation'] = dict(state['firstContinuation'], intakeContinuation={
+                    'intakeReceipt': turn('read'), 'latestSupplementReceipt': turn(last)})
+            for fields in ({}, {'status': 'inProgress'}, {'status': 'completed', 'error': None}):
+                self.check_codex_start(dict(record, priorNative={'intakeReceipt': start(last, **fields)}))
+            wrong = start(last)
+            wrong['request']['params']['threadId'] = 'one'
+            other = start(last)
+            other['response']['threadId'] = 'one'
+            for receipt in (wrong, other, dict(start(last), method='thread/resume'),
+                            dict(start(last), request={'method': 'thread/start'}),
+                            start(last, status='failed'), start(last, status='interrupted'),
+                            start(last, threadId='one'), start(last, error={}),
+                            start(last, status='inProgress', error=False),
+                            start('first'), start('post'), start('update'), start('read' if ids else 'unknown')):
+                with self.subTest(ids=ids, receipt=receipt):
+                    self.check_codex_start(dict(record, priorNative={'intakeReceipt': receipt}), conflict=True)
+            # A retained start can arrive without its envelope or the numbered observations.
+            for name in (last, 'first', 'other'):
+                partial = {'kind': state['kind'], 'transferId': 'T', 'priorNative': {'intakeReceipt': start(name)}}
+                with self.subTest(ids=ids, partial=name):
+                    self.check_codex_start(partial, peer=record, conflict=name != last)
+        # Earlier reads can precede further supplements. A newer request can still be pending.
+        prefix = {'kind': state['kind'], 'transferId': 'T', 'phase': 'awaiting-intake-review',
+                  'intake': turn('read'), 'intakeSupplements': [turn('update')], 'lastNativeReceipt': start('update')}
+        self.check_codex_start(prefix, peer=record)
+        self.check_codex_start(dict(prefix, phase='supplement-running', lastNativeReceipt=start('latest')), peer=record)
+        self.check_codex_start(dict(prefix, pendingEffect={'method': 'turn/start'},
+                                    lastNativeReceipt=start('latest')), peer=record)
+        # A prefix need not include the final read. It can still disprove
+        # using a turn that another supplement has already followed.
+        for name in ('read', 'update', 'latest'):
+            partial = {'kind': state['kind'], 'transferId': 'T', 'priorNative': {'intakeReceipt': start(name)}}
+            with self.subTest(prefix=name):
+                self.check_codex_start(partial, peer=prefix, conflict=name == 'read')
+        for phase, name in (('awaiting-intake-review', 'update'), ('awaiting-release-review', 'first'),
+                            ('post-release-complete', 'post')):
+            for status in ('inProgress', 'failed'):
+                with self.subTest(phase=phase, status=status):
+                    snapshot = dict(prefix, phase=phase, lastNativeReceipt=start(name, status=status))
+                    self.check_codex_start(snapshot, peer=record, conflict=status == 'failed')
+
+    def test_codex_work_review_names_the_final_native_supplement(self):
+        def extra(index):
+            # The same prose dispatched again has a distinct native receipt.
+            receipt = {'turnId': str(index), 'inputSha256': digest(['dispatch', index])}
+            return {'turnId': str(index), 'supplementBinding': {
+                'sequence': index, 'inputSha256': digest('same prose'), 'receipt': receipt}}
+
+        state = {'kind': 'external-source-handoff/v1', 'transferId': 'T'}
+        rows = [extra(1), extra(2)]
+        earlier, latest = [row['supplementBinding']['receipt'] for row in rows]
+        prefix = dict(state, phase='awaiting-intake-review', intakeSupplements=rows[:1])
+        envelope = dict(state, firstContinuation={'intakeContinuation': {'latestSupplementReceipt': latest}})
+        reviewed = dict(state, phase='writer-transferred', workReview={'supplementSha256': latest['inputSha256']})
+        self.check_codex_start(reviewed, peer=prefix)
+        self.check_codex_start(dict(reviewed, intakeSupplements=rows), peer=prefix)
+        self.check_codex_start(reviewed, peer=envelope)
+        self.check_codex_start(dict(state, workReview={}), peer=envelope)
+        partial = copy.deepcopy(rows)
+        del partial[-1]['turnId'], partial[-1]['supplementBinding']['receipt']['turnId']
+        self.check_codex_start(dict(reviewed, intakeSupplements=partial))
+        for stale in (earlier['inputSha256'], digest('same prose'), None):
+            with self.subTest(stale=stale):
+                wrong = dict(reviewed, workReview={'supplementSha256': stale})
+                self.check_codex_start(wrong, peer=envelope, conflict=True)
+                self.check_codex_start(dict(wrong, intakeSupplements=rows), conflict=True)
+                self.check_codex_start(dict(wrong, intakeSupplements=partial), conflict=True)
+
+    def test_codex_managed_starts_match_the_verified_continuation(self):
+        target = {'threadId': 'two', 'turnId': 'first'}
+        attempt = {'kind': 'verified-continuation-release', 'continuationTurn': target,
+                   'continuationTerminal': {'params': {'threadId': 'two', 'turn': {'id': 'first', 'status': 'completed'}}}}
+        state = {'phase': 'source-subscription-released', 'transferId': 'T',
+                 'continuationTurn': target, 'normalReleaseAttempt': attempt}
+        for fields in ({}, {'status': 'inProgress'}, {'status': 'completed'}, {'status': 'failed'},
+                       {'status': 'interrupted'}, {'status': 'inProgress', 'error': {}}, {'error': False}):
+            current = dict(target, **fields)
+            for change in ({'continuationTurn': current},
+                           {'normalReleaseAttempt': dict(attempt, continuationTurn=current)}):
+                with self.subTest(change=change):
+                    result = {'status': 'handed-off', 'transferId': 'T', 'releasedRecord': {'state': {**state, **change}}}
+                    rejected = 'error' in fields or fields.get('status') in ('failed', 'interrupted')
+                    self.check_codex_start(result, conflict=rejected)
+        reads = [dict(target, turnId=name) for name in ('read', 'latest')]
+        self.check_codex_start(dict(state, intakeTurns=reads, intakeTurn=reads[-1]))
+        for change in ({'intakeTurns': [dict(reads[0], status='failed'), reads[1]]},
+                       {'intakeTurn': dict(reads[1], status='interrupted')},
+                       {'continuationTurn': {'threadId': 'two', 'id': 'different'}}):
+            with self.subTest(change=change):
+                self.check_codex_start(dict(state, **change), conflict=True)
+        # Only the independent recovery established the previously unknown result.
+        recovered = {'phase': 'continuation-reconciled', 'transferId': 'T', 'continuationTurn': None,
+                     'reconciliation': {'kind': 'first-continuation', 'turn': dict(target, status='completed'),
+                                        'originalFailure': {'status': 'failed', 'error': {}}}}
+        self.check_codex_start(recovered)
 
     @fixtures.with_fixture_history
     def test_completed_external_turns_belong_to_the_new_writer(self):
@@ -2106,6 +2338,30 @@ class ContemporaryContributionTests(unittest.TestCase):
         assess({'roles': {**roles, 'cleanup': local}}, adoption, False)
         assess(only_link, 'a02-ecosystem-discovery-and-choice', True)
 
+        # A profile is an alternate spelling for a role. Declaring a
+        # different task inside it cannot locate this task's writer.
+        actual = valid['currentApplicability'][base]
+        original = actual['original']
+        episode = original['episodeId']
+        identity = {'episodeId': episode, 'case': base, 'subject': original['subject'],
+                    'packageSha256': original['packageSha256'], 'taskId': 'draft',
+                    'operationId': 'current'}
+        variants = ({}, {'episodeId': 'other'}, {'case': 'another'},
+                    {'subject': {'revision': 'f' * 40}}, {'packageSha256': 'a' * 64},
+                    {'taskId': 'foreign-task'}, {'operationId': 'earlier'})
+        for key in (selection, adoption):
+            for name, actor in (('consumer', local), ('coordinator', phone), ('executor', worker)):
+                for change in variants:
+                    with self.subTest(key=key, role=name, change=change):
+                        stated = {**identity, **actor.get('profile', {}), **change}
+                        participants = {**roles, 'consumer': local, 'coordinator': phone,
+                                        name: {**actor, 'profile': stated}}
+                        check = copy.deepcopy(actual)
+                        retain(check, {'taskId': 'draft', 'oneWriter': 'A', 'roles': participants}, key)
+                        found = admission.derived_findings(case, criteria, original,
+                            check['contemporary']['derivedOutcomes'], check['derivedSourcePins'])
+                        self.assertEqual(key in found['derivedOutcomes'], not change)
+
         for name, binding, supported in (
                 ('legacy', {}, True),
                 ('executor only', {'roles': {'executor': worker}}, True),
@@ -2122,6 +2378,9 @@ class ContemporaryContributionTests(unittest.TestCase):
                 ('undeclared link', {'roles': {**roles, 'coordinator': {**link, 'entry': 'cx-sdk'},
                                                'consumer': local}}, False),
                 ('profile', {'roles': {**roles, 'consumer': {'profile': local}}}, True),
+                ('other task', {'taskId': 'draft', 'roles': {**roles, 'consumer': dict(local, taskId='other')}}, False),
+                ('other episode', {'roles': {**roles, 'consumer': {**local,
+                                   'profile': {'episodeId': 'other'}}}}, False),
                 ('writer mismatch', {'oneWriter': 'B', 'roles': {**roles, 'coordinator': local}}, False),
                 ('remote executor', {'roles': {'coordinator': local, 'executor': link}}, False),
                 ('conflict', {'roles': {**roles, 'coordinator': {**link, 'mode': 'local'}}}, False)):

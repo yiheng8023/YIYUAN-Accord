@@ -174,6 +174,15 @@ function ownedConnection(options, liveGuard) {
   function onInputError(error) { fail(error instanceof Error ? error : 'native stdin failed'); input = Buffer.alloc(0); listeners.clear(); detach(); }
   stdout.on('data', onData); stdout.once('end', onEnd); stdout.once('error', onEnd); stdin.on?.('error', onInputError);
   function write(value, deadline, label) { assertLive(); const body = Buffer.from(JSON.stringify(value) + '\n', 'utf8'); if (body.length > maxMessageBytes) return Promise.reject(new Error('outbound JSONL frame exceeds the message limit')); return bounded(deadline, label, (finish) => { try { stdin.write(body, (error) => finish(error || null)); } catch (error) { finish(error); } }); }
+  function inputIdentity({id, content}) {
+    return receiverItemDigest({type: 'userMessage', id, content});
+  }
+  function rawInputDigest(content) {
+    const raw = Array.isArray(content) && content.every(p => p?.type === 'skill' ||
+      p?.type === 'text' && typeof p.text === 'string')
+      ? content.filter(p => p.type === 'text').map(p => ({type: 'input_text', text: p.text})) : [];
+    return raw.length ? receiverItemDigest({type: 'message', content: raw}) : null;
+  }
   async function request(method, params, deadline) {
     assertLive(); if (!text(method) || pending.size >= MAX_PENDING) throw new Error('native request is unavailable');
     const id = `accord-owned:${++nextId}`; let entry;
@@ -192,13 +201,11 @@ function ownedConnection(options, liveGuard) {
         const item = {type: 'userMessage', content};
         // Bind complete item content and the ordered text view separately.
         // A raw message has its own ID, not the userMessage item's ID.
-        const raw = Array.isArray(content) && content.every(p => p?.type === 'skill' ||
-          p?.type === 'text' && typeof p.text === 'string')
-          ? content.filter(p => p.type === 'text').map(p => ({type: 'input_text', text: p.text})) : [];
+
         entry.start = {threadId: params?.threadId, since: sequence,
           plain: Boolean(nativeInput({items: [item]})),
           sent: Array.isArray(content) && content.length ? receiverItemDigest(item) : null,
-          raw: raw.length ? receiverItemDigest({type: 'message', content: raw}) : null};
+          raw: rawInputDigest(content)};
       }
       pending.set(id, entry);
       return () => pending.delete(id);
@@ -284,11 +291,14 @@ function ownedConnection(options, liveGuard) {
     return message.method && Object.hasOwn(message, 'id') &&
       (message.params?.threadId == null || message.params.threadId === threadId);
   }
+  function dispatchRecords(threadId, turnId) {
+    return journal.filter(row => startedTurns.get(row)?.threadId === threadId &&
+      row.message.result?.turn?.id === turnId);
+  }
   function targetTurnState(threadId, turnId, receiptOnly = false) {
     assertLive();
     if (!text(threadId) || !text(turnId)) return null;
-    const starts = journal.filter(r => startedTurns.get(r)?.threadId === threadId &&
-      r.message.result?.turn?.id === turnId);
+    const starts = dispatchRecords(threadId, turnId);
     if (starts.length !== 1) return null;
     const start = startedTurns.get(starts[0]), result = starts[0].message.result;
     if (journal[0].sequence > start.since + 1 ||
@@ -552,6 +562,68 @@ function ownedConnection(options, liveGuard) {
     }
     return anchor;
   }
+  // The ordinary caller may accept new settings or another task between
+  // turns. A second outcome for the very same turn is a different matter.
+  function sourceReceiptGuard(terminal) {
+    const anchor = completedAnchor(terminal);
+    const {threadId, turn} = terminal.params;
+    let cursor = anchor.sequence;
+    return tip => {
+      assertLive();
+      if (!journal.length || journal[0].sequence > cursor + 1)
+        throw new Error('source completion interval unavailable');
+      for (let i = cursor + 1 - journal[0].sequence; i < journal.length; ++i) {
+        const {message, sequence} = journal[i];
+        if (terminalMatches(message, threadId, turn.id) &&
+            canonical(message.params) !== canonical(terminal.params))
+          throw Object.assign(new Error('source completion changed'), {conflictingTerminal: message});
+        cursor = sequence;
+      }
+      if (tip !== undefined) checkSourceDispatch(threadId, tip, anchor);
+    };
+  }
+
+  // Only a handoff reads full history. Match it against the actual dispatch
+  // and live items before letting this first read become the baseline.
+  function checkSourceDispatch(threadId, tip, anchor) {
+    const starts = dispatchRecords(threadId, tip.id);
+    const start = startedTurns.get(starts[0]);
+    if (starts.length !== 1 || journal[0].sequence > start.since + 1 ||
+        !matchesTurnStart(starts[0].message.result, threadId, tip.id, tip.status))
+      throw new Error('source dispatch unavailable');
+    const users = tip.items.filter(item => item?.type === 'userMessage');
+    if (!users.length || receiverItemDigest({type: 'userMessage', content: users[0].content}) !== start.sent)
+      throw new Error('source input differs from dispatch');
+    // A started or raw input can arrive before the start RPC returns.
+    // Each view must be an ordered subset of the inputs the owner saw.
+    // Raw text lacks native item IDs, so compare its ordered text parts.
+    const items = [], started = [], raw = [];
+    let sawUser = false;
+    for (const {message, sequence} of journal) {
+      if (sequence <= start.since || sequence > anchor.sequence) continue;
+      const {method, params: p} = message;
+      if (p?.threadId !== threadId) continue;
+      if (method === 'thread/queue/changed') throw new Error('source queue changed');
+      if (p.turnId !== tip.id) continue;
+      const {item} = p;
+      if (method === 'item/completed') {
+        items.push(receiverItemDigest(item));
+        if (item?.type === 'userMessage') sawUser = true;
+      } else if (method === 'item/started' && item?.type === 'userMessage') {
+        if (!text(item.id)) throw new Error('source input identity unavailable');
+        started.push(inputIdentity(item));
+      } else if (method === 'rawResponseItem/completed' && sourceBasisChanged(message)) {
+        raw.push(receiverItemDigest({type: 'message', content: item.content}));
+      }
+    }
+    const summary = anchor.message.params.turn;
+    if (!matchesReceiverItems(tip.items.map(receiverItemDigest), items, sawUser) ||
+        !sawUser && users.length > 1 && summary.itemsView !== 'full' ||
+        started.length && !matchesReceiverItems(users.map(inputIdentity), started) ||
+        raw.length && !matchesReceiverItems(users.map(user => rawInputDigest(user.content)), raw))
+      throw new Error('source history differs from input or completed items');
+  }
+
   function completedTurnGuard(terminal, watchBudget = false) {
     const anchor = completedAnchor(terminal);
     return sourceGuardSince(anchor, terminal.params.threadId, {watchBudget, terminal});
@@ -694,6 +766,14 @@ function ownedConnection(options, liveGuard) {
     const sample = observeContext({binding: {connectionId, threadId, hostVersion, model: binding.model},
       turnId, connected: true, maxAgeMs, events});
     if (terminalSequence != null && sample.state === 'window-observed') {
+      // Queue changes can precede both the reply and turn/started. A
+      // token report for this turn does not cover an unsent next input.
+      const starts = dispatchRecords(threadId, turnId);
+      const dispatch = startedTurns.get(starts[0]);
+      if (starts.length > 1 || dispatch && journal.some(({sequence, message}) =>
+        sequence > dispatch.since && sequence < terminalSequence &&
+        message.method === 'thread/queue/changed' && message.params?.threadId === threadId))
+        return unknown('source-changed-before-terminal');
       // The live turn can still have an accurate usage report when a queued
       // correction, new goal or next-turn setting makes it unsafe to act on.
       let started = false, nextModel = binding.model;
@@ -795,10 +875,12 @@ function ownedConnection(options, liveGuard) {
   }
   function close() { if (closed) return; closed = true; input = Buffer.alloc(0); detach(); fail('owned connection is closed'); listeners.clear(); inbound.length = 0; journal.length = 0; journalBytes = 0; threadModels.clear(); for (const timer of [...timers]) stopTimer(timer); }
   const ownedReceiverGuard = liveGuard ? (...args) => liveGuard(receiverGuard(...args)) : receiverGuard;
+  const ownedSourceGuard = liveGuard ? (...args) => liveGuard(sourceReceiptGuard(...args)) : sourceReceiptGuard;
   // Keep the native reader's identity when the transport is shallow-copied.
   Object.defineProperty(request, 'ownedReceiverGuard', {value: ownedReceiverGuard});
+  Object.defineProperty(request, 'ownedSourceGuard', {value: ownedSourceGuard});
   return frozen({transport: frozen({connectionId, hostVersion, paginatedHistory: true, request, notify, waitTerminal,
-      ownedReceiverGuard}),
+      ownedReceiverGuard, ownedSourceGuard}),
     receiveRequest, receiveTurnActivity, watchActivity, targetTurnState, ownerRequestGuard: activeTurnGuard,
     receiverGuard: ownedReceiverGuard, proposalGuard,
     completedTurnGuard, completedTurnContext, restoredTurnBoundary, respondRequest,

@@ -34,19 +34,19 @@ function guidance(event) {
   const lines = ['Accord. Be concise.'];
   if (opening) {
     if (priorSteps || delegated) {
-      lines.push('Check roles, order, corrections, exceptions in allowed originals.');
+      lines.push('Check originals for roles, order, corrections, exceptions.');
     }
     if (nonblank(event.lastUserInput)) {
       lines.push('Compare the latest input and hold stale drafts.');
     }
-    lines.push('Check pending writes at target before retry despite approval. Honor refusals.');
+    lines.push('Recheck pending writes at target despite approval. Honor refusals.');
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
-    lines.push('Recheck progress, latest input and pauses. A repeated prompt grants no new authority. Hold stale drafts. Resolve unknown effects before retry.');
+    lines.push('Recheck progress, latest input and pauses. A repeated prompt grants no authority. Hold stale drafts. Check effects before retry. Do independent work.');
   }
   if (large) lines.push('Large input. Check gaps.');
-  lines.push('Continue independent work. Keep unknowns open. Honor reply permissions.');
+  lines.push('Keep unknowns open. Honor reply permissions.');
   if (noWorkspace) lines.push('No workspace. Only explicitly authorized history.');
   else lines.push('A default folder grants no authority.');
 
@@ -62,8 +62,10 @@ function guidance(event) {
       ' Keep roles, holds and prior outcomes distinct across turns.' +
       ' If cut short, hold affected work. Seek only the missing part from the sender if allowed.' +
       ' Report only through an authorized channel. Your parent may receive replies without tools.' +
-      ' Delegation grants no takeover.');
+      ' Delegation grants no takeover. Verify any change of owner.');
   } else {
+    // The host can wake the old parent with a reply after it released the work.
+    lines.push('A wakeup grants no write access.');
     if (large || priorSteps || !opening) {
       lines.push('Check native window, next input, reserve.');
     }
@@ -77,9 +79,9 @@ function guidance(event) {
         ' Pass role limits, holds, each prior outcome and allowed reply tools.' +
         ' Distinguish failures from unknowns. Verify the actual brief.');
     } else {
-      lines.push('Limit delegation prompts to needed, permitted roles, holds, outcomes, reply tools. Name who decides.');
+      lines.push('Name who decides. Limit delegation prompts to permitted roles, holds, outcomes, reply tools.');
     }
-    lines.push('If recovery here fails, start handoff to an authorized receiver. Check readback, sole writer and work before and after release.');
+    lines.push('Current owner only. If recovery here fails, start handoff to an authorized receiver. Check readback, sole writer and work before and after release.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

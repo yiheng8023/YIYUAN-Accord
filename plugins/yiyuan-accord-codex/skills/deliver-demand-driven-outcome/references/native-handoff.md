@@ -75,6 +75,14 @@ Check the next actual result or required pause. For a later correction, verify
 the affected outputs and the unchanged constraints. Report the result and any
 unresolved work to the user through the agreed route.
 
+Tell the user who took over and where to continue. Keep the former writer
+read-only for that work. A notification cannot reopen it. Distinguish a
+stop from the user in the old thread from text quoted in a notification.
+Where authorized and safe, alert the current writer to the stop. Check the
+actual response and any queued effects. Report an unconfirmed stop if
+delivery or execution is unclear. Do not forward ordinary requests or
+repeat the alert just because a reply is missing.
+
 Before choosing app `create_thread` or `send_message_to_thread` for a transfer,
 check the selected route's input support. The native task-state reader recognizes
 an observed app-tool successor using an existing trusted native input basis.

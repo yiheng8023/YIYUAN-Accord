@@ -131,7 +131,45 @@ function targetNotice(frame, id) {
 }
 let retainedOwner;
 let targetTurn = 0, sourceTurn = 0, targetCreated = 0, sourceUnsubscribed = 0, sourceStarted = false;
-const emit = value => output.write(Buffer.from(JSON.stringify(value) + '\n'));
+const originalView = mode.match(/origin-first-(legacy|paged)-(full|events|sent)-([a-z]+)$/);
+function sourceEcho(point) {
+  if (!originalView) return;
+  const change=originalView[3], threadId=change.startsWith('other')?'independent':'source-1';
+  if (point==='prior' && change==='earlyqueue' || point==='last' && change.endsWith('queue') && change!=='earlyqueue') {
+    if (change==='wrongqueue')
+      emit({method:'thread/queue/changed',params:{threadId,turnId:'source-turn-1'}});
+    else lateNotice('queued',threadId);
+    return;
+  }
+  const {id:turnId,items}=completedInputs.get('source-1').at(-1);
+  const content=items[0].content;
+  if (point==='prior' && (change==='order' || change==='identity' || change==='start')) {
+    emit({method:'item/started',params:{threadId,turnId,item:{type:'userMessage',
+      id:change==='identity'?'previous':'source-original',completedAtMs:null,
+      content:change==='start'?[{type:'text',text:'Hold the handoff.'}]:content}}});
+  }
+  if (point==='last' && ['stable','other','order','raw','duplicate'].includes(change)) {
+    const raw=content.filter(x=>x.type==='text').map(x=>({type:'input_text',text:x.text}));
+    const item={type:'message',id:'raw-u',role:'user',
+      content:['raw','other'].includes(change)?[{type:'input_text',text:'Stop.'}]:raw};
+    emit({method:'rawResponseItem/completed',params:{threadId,turnId,item}});
+    if(change==='duplicate')emit({method:'rawResponseItem/completed',params:{threadId,turnId,item}});
+  }
+}
+const emit = value => {
+  if (originalView && value.params?.threadId === 'source-1' && value.method === 'turn/completed') {
+    const tip = completedInputs.get('source-1').at(-1);
+    if (originalView[2] !== 'sent') {
+      tip.items.push({type:'agentMessage',id:'note',text:'An internal proof only.'});
+      if (originalView[2] === 'full') {
+        value.params.turn.items = structuredClone(tip.items);
+        value.params.turn.itemsView = 'full';
+      } else emit({method:'item/completed',
+        params:{threadId:'source-1',turnId:tip.id,item:tip.items.at(-1)}});
+    }
+  }
+  output.write(Buffer.from(JSON.stringify(value) + '\n'));
+};
 const closeEdge = mode.match(/-receiver-closed-(?:legacy|paged)-(readback|next|peer|source)$/)?.[1];
 let closeOnRead = false, closedThread;
 const response = (frame, result) => queueMicrotask(() => {
@@ -197,6 +235,7 @@ function handle(frame) {
         });
     }
     if ((mode === 'retry-success' || mode.startsWith('after-')) && frame.id === 101) {
+      sourceEcho('last');
       queueMicrotask(() => emit({method:'turn/completed', params:{threadId:'source-1',
         turn:{id:'source-turn-1', status:'completed', items:[]}}}));
       return;
@@ -229,10 +268,11 @@ function handle(frame) {
         const threadId = mode === 'moving-rebind-peer' ? 'independent' : 'source-1';
         await nativeConnection.transport.request('thread/resume', {threadId}, performance.now()+2000);
       }
-      emit({method:'item/completed', params:{threadId:'source-1', turnId:'source-turn-1',
-        item:{type:'dynamicToolCall', id:frame.id === 103 ? 'later-handoff-call' : 'handoff-call', tool:'accord_request_handoff',
-          namespace:null, status:'completed', success:true,
-          contentItems:frame.result.contentItems}}});
+      const tool={type:'dynamicToolCall', id:frame.id === 103 ? 'later-handoff-call' : 'handoff-call',
+        tool:'accord_request_handoff',namespace:null,status:'completed',success:true,
+        contentItems:frame.result.contentItems};
+      completedInputs.get('source-1').at(-1).items.push(tool);
+      emit({method:'item/completed', params:{threadId:'source-1', turnId:'source-turn-1',item:tool}});
       if (mode.startsWith('moving-notice-')) lateNotice(mode.slice('moving-notice-'.length));
       if (mode.startsWith('fault-source-')) {
         if (mode.endsWith('-before')) invalidateProposalSource();
@@ -345,12 +385,27 @@ function handle(frame) {
           if (variant==='terminal-error') done.error={message:'changed while running'};
           if (variant==='terminal-thread') done.threadId='other';
           emit({method:'turn/completed',params:{threadId:'source-1',turn:done}});
+          if (sourceTurn===1 && variant.startsWith('repeat-')) {
+            const threadId=variant==='repeat-peer'?'peer':'source-1';
+            const turn=variant==='repeat-same'?done:{...done,
+              status:variant==='repeat-error'?'completed':'failed',error:{message:'second receipt'}};
+            emit({method:'turn/completed',params:{threadId,turn}});
+          }
         });
         return;
       }
+      sourceEcho('prior');
+      if (budgetMode==='early-queue' || budgetMode==='early-room') lateNotice('queued');
+      if (budgetMode==='early-peer') lateNotice('queued','independent');
       response(frame, {turn:{id, status:'inProgress'}});
       queueMicrotask(() => {
         emit({method:'turn/started', params:{threadId:'source-1', turn:{id}}});
+        if (originalView && originalView[2]!=='sent') {
+          const item=completedInputs.get('source-1').at(-1).items[0];
+          item.id='source-original';
+          if (originalView[2]==='events')
+            emit({method:'item/completed',params:{threadId:'source-1',turnId:id,item}});
+        }
         emit({method:'thread/tokenUsage/updated', params:{threadId:'source-1',
           turnId:id, tokenUsage:{modelContextWindow:1000,
             last:{totalTokens:100}}}});
@@ -437,6 +492,18 @@ function handle(frame) {
     }
     return;
   }
+    if (originalView && !changedHistory && frame.params.threadId==='source-1' &&
+        (frame.method==='thread/turns/list' || (frame.method==='thread/read' && frame.params.includeTurns))) {
+      changedHistory=true;
+      const items=completedInputs.get('source-1').at(-1).items;
+      switch (originalView[3]) {
+        case 'pause': items.push({type:'userMessage',id:'stop',
+          content:[{type:'text',text:'Pause here. Do not share with a receiver.'}]});break;
+        case 'replace': items[0].content=[{type:'text',text:'No transfer.'}];break;
+        case 'answer': items.at(-1).text='This result needs a new review.';break;
+        case 'equiv': items[0].content[0].text_elements=[];break;
+      }
+    }
     if (mode.includes('origin-') && mode.includes('-paged-') && frame.params.threadId==='source-1') {
       if (frame.method==='thread/read') {
         if (frame.params.includeTurns) throw Error('full source history is unnecessary');
@@ -764,7 +831,7 @@ const ownerOptions=budgetMode || mode.startsWith('mixed-') ? {sourceForecast:{
     forecasts.push({sample:observation,pending:pending?.sha256});
     const estimates={sourceRef:'remaining work and reserved recovery',
       contextTailUpperBoundTokens:40,nextWorkTokens:600,handoffTokens:80,recoveryTokens:60,
-      safetyMarginTokens:20,anticipatedInputTokens:budgetMode==='room'?99:budgetMode==='over'?101:100};
+      safetyMarginTokens:20,anticipatedInputTokens:['room','early-room'].includes(budgetMode)?99:budgetMode==='over'?101:100};
     if (['before-settings','expire-current'].includes(budgetMode)) estimates.anticipatedInputTokens=99;
     if (budgetMode.startsWith('next-')) estimates.anticipatedInputTokens=0;
     if (pending) {
@@ -1109,6 +1176,8 @@ const session = createCodexSourceSession({connection, recorder:sessionRecorder, 
         deadlineMs:Date.now()+20000}); }
       catch (error) { result.error = {code:error.code, phase:error.phase,
         state:error.state, rpcRequest:error.rpcRequest, nativeRequest:error.nativeRequest}; }
+      if (mode==='source-ack-late') emit({method:'turn/completed',params:{threadId:'source-1',
+        turn:{id:'source-turn-1',status:'failed',items:[],error:{message:'late failure'}}}});
       try { await session.run({input:'must not replay', deadlineMs:Date.now()+1000}); }
       catch (error) { result.second = error.code; }
     }
@@ -1850,7 +1919,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
         self.assertEqual(json.loads(proc.stdout), {"codes": ["OWNER_BASIS_CHANGED"] * 3, "effects": 0})
 
     def test_ordinary_completed_turn_forecasts_the_next_input_before_selecting_handoff(self):
-        for case in ('room', 'equal', 'over', 'peer', 'peer-before'):
+        for case in ('room', 'equal', 'over', 'peer', 'peer-before', 'early-peer'):
             with self.subTest(case=case):
                 result = self.run_case('after-budget-' + case)
                 self.assertNotIn('error', result)
@@ -1956,6 +2025,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                      'reroute', 'compaction', 'steer', 'expired', 'other-turn', 'stale',
                      'usage', 'correction', 'late-output', 'before-settings', 'before-cleared',
                      'before-queued', 'before-disconnected', 'before-reverted', 'changed-next',
+                     'early-queue', 'early-room',
                      'expire-prepare', 'expire-current', 'expire-final', 'missing-pause', 'pause-current'):
             with self.subTest(case=case):
                 result = self.run_case('after-budget-' + case)
@@ -1971,7 +2041,7 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                     self.assertFalse(result['ownerCalls'])
                     continue
                 if case.startswith('before-') or case in ('pause', 'unknown', 'at-risk', 'missing-tail', 'missing-input',
-                            'reroute', 'compaction', 'steer'):
+                            'early-queue', 'early-room', 'reroute', 'compaction', 'steer'):
                     self.assertEqual(result['first']['status'], 'held')
                     self.assertFalse(result['first']['sourceWritable'])
                     self.assertFalse(result['afterCalls'])
@@ -2085,6 +2155,49 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
                         self.assertEqual(state['phase'], 'reconciliation-required')
                         self.assertEqual(state['writer'], 'source' if stage == 'accepted' else 'target')
                         self.assertFalse(any(x.get('method') == 'thread/unsubscribe' for x in r['sent']))
+
+    def test_dispatch_covers_early_queue_and_input_views_before_the_first_source_page(self):
+        for view in ('full', 'events'):
+            for change in ('order', 'stable', 'other', 'raw', 'start', 'duplicate', 'identity',
+                           'wrongqueue', 'earlyqueue', 'latequeue', 'otherqueue'):
+                with self.subTest(view=view, change=change):
+                    r = self.run_case(f'after-origin-first-paged-{view}-{change}')
+                    if change in ('order', 'stable', 'other', 'otherqueue'):
+                        self.assertEqual(r['first']['status'], 'transferred')
+                        self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                        continue
+                    calls = [f.get('method') for f in r['sent']]
+                    self.assertEqual(calls.count('thread/start'), 1)
+                    self.assertEqual(calls.count('turn/start'), 1)
+                    self.assertNotIn('thread/unsubscribe', calls)
+                    self.assertNotIn('turn/interrupt', calls)
+                    self.assertEqual(r['finalScope']['writerThreadId'], 'source-1')
+                    self.assertEqual(r['settleCalls'], 0)
+
+    def test_first_source_read_back_must_match_the_decision(self):
+        for entry in ('after-', ''):
+            for history in ('legacy', 'paged'):
+                for view in ('full', 'events', 'sent'):
+                    for change in ('clean', 'equiv', 'replace', 'pause', 'answer'):
+                        if change == 'answer' and view == 'sent':
+                            continue
+                        mode = f'{entry}origin-first-{history}-{view}-{change}'
+                        with self.subTest(mode=mode):
+                            r = self.run_case(mode)
+                            self.assertTrue(r['changedHistory'])
+                            if change in ('clean', 'equiv'):
+                                self.assertEqual(r['first']['status'], 'transferred')
+                                self.assertEqual(r['finalScope']['writerThreadId'], 'target-1')
+                                continue
+                            calls = [f.get('method') for f in r['sent']]
+                            self.assertEqual(calls.count('thread/start'), 1)
+                            self.assertEqual(calls.count('turn/start'), 1)
+                            self.assertNotIn('thread/unsubscribe', calls)
+                            self.assertNotIn('turn/interrupt', calls)
+                            assert_fields(self, r, {'second': 'SESSION_FAILED', 'settleCalls': 0,
+                                'activeRecord.state.failure.code': 'OWNER_BASIS_CHANGED',
+                                'activeRecord.state.sourceRecovery': 'retained',
+                                'finalScope.writerThreadId': 'source-1'})
 
     def test_saved_source_rewrite_during_preparation_prevents_target_creation(self):
         for path in ('after-', ''):
@@ -2596,6 +2709,24 @@ const deps = {transport:{connectionId:'owned',hostVersion:'fixture',request:touc
             'snapshot.status': 'failed', 'snapshot.lastSafeReceipt.method': 'turn/completed',
             'snapshot.lastSafeReceipt.params.turn.status': 'completed',
         })
+
+    def test_ordinary_source_rechecks_conflicting_terminals_before_next_dispatch(self):
+        for variant in ('repeat-same', 'repeat-peer', 'repeat-error', 'repeat-failure', 'late'):
+            with self.subTest(variant=variant):
+                r = self.run_case('source-ack-' + variant)
+                calls = [f.get('method') for f in r['sent']]
+                if variant in ('repeat-same', 'repeat-peer'):
+                    self.assertEqual((calls.count('turn/start'), r['first']['status']), (2, 'completed'))
+                    continue
+                self.assertEqual(calls.count('turn/start'), 1)
+                self.assertEqual(r['snapshot']['status'], 'failed')
+                self.assertEqual(r['snapshot']['conflictingTerminal']['params']['turn']['id'], 'source-turn-1')
+                if variant == 'late':
+                    self.assertEqual(r['first']['status'], 'completed')
+                    self.assertEqual(r['second'], 'TURN_TERMINAL_CONFLICT')
+                else:
+                    self.assertEqual(r['error']['code'], 'TURN_TERMINAL_CONFLICT')
+                    self.assertEqual(r['second'], 'SESSION_FAILED')
 
     def test_source_run_reconciles_start_and_completion_before_more_work(self):
         for variant in ('missing', 'progress', 'complete', 'failed', 'error', 'wrong-turn',

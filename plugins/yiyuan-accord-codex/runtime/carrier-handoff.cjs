@@ -473,6 +473,10 @@ function validatePlan(raw, wallNowMs, historical = false) {
 // A custom adapter's internal routing remains the caller's responsibility.
 function validateReceiverBinding(transport) {
   const {ownedReceiverGuard, receiverGuard, request} = transport;
+  if ((request.ownedSourceGuard !== undefined && typeof request.ownedSourceGuard !== 'function') ||
+      (transport.ownedSourceGuard !== undefined && (typeof transport.ownedSourceGuard !== 'function' ||
+        request.ownedSourceGuard && transport.ownedSourceGuard !== request.ownedSourceGuard)))
+    throw new TypeError('source guard differs from the owned connection');
   if ((receiverGuard !== undefined && typeof receiverGuard !== 'function') ||
       (request.ownedReceiverGuard !== undefined && typeof request.ownedReceiverGuard !== 'function') ||
       (request.ownedReceiverGuard && 'ownedReceiverGuard' in transport &&
@@ -491,11 +495,17 @@ function receiverBinding(transport) {
   const requestReceiverGuard = transport.request.ownedReceiverGuard;
   const explicitReceiverGuard = transport.receiverGuard;
   return {ownedReceiverGuard, requestReceiverGuard, explicitReceiverGuard,
+    sourceGuard: requestSourceGuard(transport),
     receiverGuard: ownedReceiverGuard ?? requestReceiverGuard ?? explicitReceiverGuard};
+}
+
+function requestSourceGuard(transport) {
+  return transport.request.ownedSourceGuard ?? transport.ownedSourceGuard;
 }
 
 function receiverBindingChanged(transport, bound) {
   return transport.ownedReceiverGuard !== bound.ownedReceiverGuard ||
+    requestSourceGuard(transport) !== bound.sourceGuard ||
     transport.receiverGuard !== bound.explicitReceiverGuard ||
     bound.request.ownedReceiverGuard !== bound.requestReceiverGuard;
 }
@@ -771,7 +781,7 @@ function verificationRequirements(stage) {
 
 function retainCompletedSource(source) {
   if (source === undefined) return null;
-  exactKeys(source, ['ownerDecision', 'assertCurrent'], [], 'completedSource');
+  exactKeys(source, ['ownerDecision', 'assertCurrent'], ['terminal'], 'completedSource');
   const decision = immutable(source.ownerDecision), guard = source.assertCurrent;
   exactKeys(decision, ['origin', 'decision', 'sourceThreadId', 'turnId', 'sourceRef'],
     ['pendingInputSha256'], 'ownerDecision');
@@ -783,7 +793,9 @@ function retainCompletedSource(source) {
   text(decision.sourceThreadId, 'ownerDecision.sourceThreadId');
   text(decision.turnId, 'ownerDecision.turnId');
   text(decision.sourceRef, 'ownerDecision.sourceRef');
-  return {decision, guard};
+  const terminal = source.terminal === undefined ? null : immutable(source.terminal);
+  if (terminal) requireCompleted(terminal, decision.sourceThreadId, decision.turnId, 'completed-source');
+  return {decision, guard, terminal};
 }
 
 function assertOwnerCurrent(guard, ...args) {
@@ -858,7 +870,7 @@ function verifyRecoveryInput(basis, verdict, reject) {
 function createExecution(rawPlan, rawDependencies, completedSource) {
   const entryClock = {wallMs: Date.now(), monotonicMs: performance.now()};
   let plan;
-  let dependencies, ownerDecision = null, ownerGuard = null;
+  let dependencies, ownerDecision = null, ownerGuard = null, ownerTerminal = null;
   try {
     plan = validatePlan(rawPlan, entryClock.wallMs);
     dependencies = validateInterfaces(rawDependencies);
@@ -868,6 +880,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
       if (ownerDecision.sourceThreadId !== plan.source.threadId || Object.hasOwn(plan.source, 'turnId'))
         throw new TypeError('invalid completed source');
       ownerGuard = owner.guard;
+      ownerTerminal = owner.terminal;
     }
   } catch (error) {
     if (error instanceof CarrierHandoffError) throw error;
@@ -927,7 +940,7 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
   let proposalResponse = null;
   let dispatchStarted = false;
   let proposalChannelCheck = null;
-  let ownerFault = null;
+  let ownerFault = null, receiptGuard = null;
   let receiverGuard = null, receiverHistory;
   function guardReceiver(terminal) {
     if (!callbackBinding.receiverGuard) return;
@@ -949,9 +962,10 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         throw ownerFault;
       }
     }
-    if (!ownerGuard) return;
+    if (!ownerGuard && !receiptGuard) return;
     try {
-      assertOwnerCurrent(ownerGuard);
+      if (ownerGuard) assertOwnerCurrent(ownerGuard);
+      if (receiptGuard) assertOwnerCurrent(receiptGuard);
     } catch (cause) {
       ownerFault = new CarrierHandoffError('OWNER_BASIS_CHANGED', 'completed source basis is unavailable', {
         stage, transferId, reconciliationRequired: nativeMutation, details: {cause: errorData(cause)},
@@ -1486,6 +1500,19 @@ function createExecution(rawPlan, rawDependencies, completedSource) {
         for (let i = full.turns.length - 1; i >= 0; --i) visit(full.turns[i]);
       }
       if (tip?.id !== expectedTurn || tip.status !== (sourceTerminal?.params?.turn?.status ?? 'completed')) changed();
+      const decision = observedSourceTerminal ?? ownerTerminal;
+      if (!sourceTip && decision) {
+        const summary = decision.params.turn;
+        const shown = summary.items ?? [];
+        if (!Array.isArray(shown) || !matchesReceiverItems(tip.items.map(receiverItemDigest),
+          shown.map(receiverItemDigest), summary.itemsView === 'full')) changed();
+        if (callbackBinding.sourceGuard) {
+          try {
+            receiptGuard = callbackBinding.sourceGuard(decision);
+            assertOwnerCurrent(receiptGuard, tip);
+          } catch { changed(); }
+        }
+      }
       if (sourceTip && (sourceTip !== turns[0] || sourceRevision !== version)) changed();
       if (complete || header.historyMode !== 'paginated') {
         const observed = digest(turns);

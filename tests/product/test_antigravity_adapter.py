@@ -128,6 +128,8 @@ async function exercise(scenario, firstGrant=false, probe) {
   if (scenario==='entry-unknown-id') state.originals[0].id=' ';
   if (scenario==='entry-empty-text') state.originals[0].text='';
   if (scenario==='entry-no-grant') state.route.authorityRef='';
+  if (scenario.endsWith('-no-forecast')) delete state.budget;
+  if (scenario.endsWith('-no-model')) delete state.route.model;
   const level=scenario.match(/^(?:entry-)?effort-(.+)$/)?.[1];
   if (level && level!=='free') state.route.thoughtLevel=level==='invalid'?null:'high';
   const thought={category:'thought_level',currentValue:['low','free'].includes(level)?'low':'high'};
@@ -263,7 +265,8 @@ async function exercise(scenario, firstGrant=false, probe) {
       assert.equal(after.revision,before.revision+1);
       if (after.owner==='successor') assert.ok(reviews.includes('check'));
       owners.push(after.owner);
-      state=copy(after);
+      // A durable JSON store omits undefined fields on read-back.
+      state=scenario==='entry-no-forecast'?JSON.parse(JSON.stringify(after)):copy(after);
       if (lateAt[scenario] && after.transfer?.phase===lateAt[scenario]) {
         if (scenario==='cancel-first') external.abort();
         if (scenario==='abort-only') external.abort();
@@ -585,6 +588,10 @@ async function exercise(scenario, firstGrant=false, probe) {
       }
       assert.equal(sent,1);assert.equal(seen,2);
       if (scenario!=='entry-lost') assert.deepEqual(reply.result,terminal);
+      if (scenario==='entry-no-forecast'||scenario==='entry-no-model') {
+        const next=await ordinary.next({turnId:'next',originalId:'three'},params);
+        assert.equal(next.continuity.reason,'no-live-source-window');
+      }
       assert.equal((await ordinary(params)).continuity.state,'hold');assert.equal(sent,1);
       const restored=sourceTurn({sessionId,taskId:'duty',turnId:'ordinary',timeoutMs:5000,originalId:'two'},client,io);
       assert.equal((await restored(params)).continuity.state,'hold');assert.equal(sent,1);
@@ -617,6 +624,11 @@ async function exercise(scenario, firstGrant=false, probe) {
     if (scenario==='other') t.update({...update,sessionId:'foreign'});
     if (scenario==='pending-tool') t.update({...update,update:{sessionUpdate:'tool_call',toolCallId:'t'}});
     const done=await t.finish({stopReason:scenario==='abort'?'cancelled':'end_turn'});
+    if (scenario==='manual-no-forecast'||scenario==='manual-no-model') {
+      const next=await t.next({turnId:'next',originalId:'three'},{sessionId:'current',
+        prompt:[{type:'text',text:correctionText}]});
+      assert.equal(next.continuity.reason,'no-live-source-window');
+    }
     if (reviewPending) {
       assert.equal(done.state,'stay');
       assert.equal(done.correctionReview.sourceOnly,true);
@@ -649,6 +661,12 @@ async function exercise(scenario, firstGrant=false, probe) {
   };
   const result=await run();
   const prompts=calls.filter(m=>m==='session/prompt').length;
+  if (scenario.endsWith('-no-forecast')||scenario.endsWith('-no-model')) {
+    const reason=scenario.endsWith('-no-forecast')?'forecast-unknown':'independent-route-unavailable';
+    assert.deepEqual(result,{state:'hold',reason});
+    assert.deepEqual([state.owner,state.transfer,connects,prompts,inspected],['current',null,0,0,[]]);
+    return;
+  }
   if (scenario==='twice') {
     assert.equal(result.reason,'recheck-latest-input');
     assert.deepEqual([result.state,prompts,state.owner,closed,inspected],
@@ -819,7 +837,8 @@ async function exercise(scenario, firstGrant=false, probe) {
 (async()=>{
   if (['first','last','twice'].includes(process.argv[3])) {
     const trials=process.argv[3]==='first'?
-        ['entry-duplicate-id','entry-unknown-id','entry-empty-text','entry-no-grant','entry-effort-invalid','entry-normal'].map(s=>[s]):
+        ['entry-duplicate-id','entry-unknown-id','entry-empty-text','entry-no-grant','entry-effort-invalid',
+         'entry-no-forecast','manual-no-forecast','entry-no-model','manual-no-model','entry-normal'].map(s=>[s]):
       process.argv[3]==='twice'?[['late'],['twice']]:
         ['ordinary','entry-normal'].flatMap(task=>[[false,false],[true,false],[true,true]].map(
           ([changed,newer])=>[task,false,{snapshot:true,final:4,changed,newer}]));
@@ -918,12 +937,13 @@ const sessionId='writer',taskId='notice',timeoutMs=5000;
 const texts=['Draft a notice.','Use the east gate.','Include the new date.'];
 const estimates=[null,{tokens:5,remainingTokens:30,sourceRef:'date and audience'},
   {tokens:8,remainingTokens:0,sourceRef:'all details received'}];
-async function run(manual,room,change,third=false) {
+async function run(manual,room,change,{third=false,noReceiver=false}={}) {
   let record={taskId,sourceId:sessionId,owner:sessionId,turnId:'t0',revision:1,transfer:null,
     originals:[{id:'i0',text:texts[0]}],progress:'Draft pending.',next:'Draft.',after:'Verify.',
     budget:{next:20,anticipated:5,reserve:10,sourceRef:'initial plan'},
     route:{authorityRef:'internal work',cwd:process.cwd(),version:'1.6.4',mode:'default',
       model:'fixed',excluded:[],textOnly:true}};
+  if (noReceiver) record.route={authorityRef:record.route.authorityRef};
   const sent=[],reviews=[],stages=[];
   let endpoint;
   function answer(onUpdate) {
@@ -964,6 +984,15 @@ async function run(manual,room,change,third=false) {
       assert.equal(result.state,'stay');
       record.revision++;
       record.originals.push({id:originalId,text:texts[i]});
+      if(i===2) {
+        const before=structuredClone(record);
+        for(const old of ['t1','t0']) {
+          const stale=await endpoint.next({turnId:old,originalId},params);
+          assert.deepEqual(stale.continuity,{state:'hold',reason:'unconfirmed-source'},old);
+          assert.deepEqual(record,before);
+          assert.deepEqual([sent,reviews,stages],[['t0','t1'],['i1'],[]]);
+        }
+      }
       result=(await endpoint.next(identity,params)).continuity;
     }
     if(manual) {
@@ -1001,6 +1030,7 @@ async function run(manual,room,change,third=false) {
     excessive(b){b.anticipated=40;b.sourceRef=estimates[1].sourceRef},
     absent(b,r){delete r.inputReview},incomplete(b,r){delete r.inputReview.inputEstimate},
     invalid(b,r){b.anticipated=30;b.sourceRef=estimates[1].sourceRef;r.inputReview.inputEstimate.tokens=0},
+    reused(b,r){b.anticipated=30;b.sourceRef=estimates[1].sourceRef;r.previous.turnId=r.turnId},
   };
   for(const [name,change] of Object.entries(mismatches)) {
     const actual=await run(true,60,change);
@@ -1012,7 +1042,10 @@ async function run(manual,room,change,third=false) {
       assert.deepEqual(actual,room>60?{result:{state:'stay'},stages:[]}:
         {result:{state:'hold',reason:'ownership-unresolved'},stages:[['opening','forecast']]});
     }
-    assert.deepEqual(await run(manual,61,null,true),{result:{state:'stay'},stages:[]});
+    for(const noReceiver of [false,true])
+      assert.deepEqual(await run(manual,61,null,{third:true,noReceiver}),{result:{state:'stay'},stages:[]});
+    assert.deepEqual(await run(manual,60,null,{noReceiver:true}),
+      {result:{state:'hold',reason:'independent-route-unavailable'},stages:[]});
   }
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
@@ -1068,6 +1101,53 @@ console.log('verified');
         result = subprocess.run(['node', '-', str(module)], input=script, capture_output=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'verified')
+
+    def test_acp_status_distinguishes_silence_from_missing_or_conflicting_receipts(self):
+        script = r"""
+const assert = require('node:assert/strict');
+const {watchToolFailures} = require(process.argv[2]);
+const key = {sessionId:'proof',requestId:4};
+const call = {...key,toolCallId:'edit'};
+const opened = {sessionUpdate:'tool_call',toolCallId:'edit',status:'in_progress'};
+const failed = {sessionUpdate:'tool_call_update',toolCallId:'edit',status:'failed'};
+const done = {...failed,status:'completed'};
+const msg = content => ({sessionUpdate:'agent_message_chunk',content});
+function check(events, mode='normal') {
+  const controller = new AbortController();
+  const w = watchToolFailures({...key,signal:controller.signal});
+  for (const update of events) w.update({sessionId:key.sessionId,update});
+  if (mode==='mixed') w.update({sessionId:'another',update:failed});
+  if (mode==='abort') controller.abort();
+  const result = mode==='lost'?undefined:{stopReason:mode==='cancel'?'cancelled':'end_turn'};
+  const view = w.finishReport(result, item=>mode==='handled');
+  assert.deepEqual(w.finishReport(result).reasons,['already-finished']);
+  assert.deepEqual(w.finish(result),[]);
+  assert(!JSON.stringify(view).includes('private'));
+  return view;
+}
+const empty = {failed:[],silent:[],uncertain:[],reasons:[]};
+assert.deepEqual(check([opened,done]),empty);
+assert.deepEqual(check([opened,failed,failed]),{...empty,failed:[call],silent:[call]});
+assert.deepEqual(check([opened,failed],'handled'),{...empty,failed:[call]});
+const reply = msg({type:'text',text:'private: the other card is ready.'});
+assert.deepEqual(check([opened,failed,reply]),{...empty,failed:[call]});
+for (const content of [{type:'image',data:'private'}, {type:'text',text:null}]) {
+  assert.deepEqual(check([opened,failed,msg(content)]),
+    {...empty,failed:[call],reasons:['visibility-unknown']});
+}
+assert.deepEqual(check([opened,failed,done]),{...empty,uncertain:[call],reasons:['unknown-call']});
+assert.deepEqual(check([opened]),{...empty,uncertain:[call],reasons:['open-call']});
+assert.deepEqual(check([failed]),{...empty,uncertain:[call],reasons:['unknown-call']});
+assert.deepEqual(check([{...failed,toolCallId:''}]),{...empty,reasons:['missing-call-id']});
+for (const [mode,reason] of [['lost','turn-unconfirmed'],['cancel','cancelled'],
+                            ['abort','aborted'],['mixed','unbound-update']]) {
+  assert.deepEqual(check([opened,failed],mode),{...empty,failed:[call],reasons:[reason]});
+}
+"""
+        module = self.package / 'scripts/accord-handoff.cjs'
+        result = subprocess.run(['node', '-', str(module)], input=script,
+                                capture_output=True, encoding='utf-8', timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_next_acp_input_is_checked_before_the_ordinary_source_receives_it(self):
         script = r"""
@@ -2087,7 +2167,10 @@ async function test(mode) {
                     self.assertIn("Name who decides", note)
                     self.assertIn("Keep unknowns open", note)
                     self.assertIn("Honor reply permissions", note)
+                    if root == "PRIVATE-c":
+                        self.assertIn("A wakeup grants no write access.", note)
                     if root == "PRIVATE-parent":
+                        self.assertIn("Verify any change of owner.", note)
                         self.assertIn("without tools", note)
                         self.assertIn("prior outcomes distinct across turns", note)
                         self.assertIn("If cut short, hold affected work", note)
@@ -2102,7 +2185,8 @@ async function test(mode) {
         first = advice()
         for stage in ({}, {"initialNumSteps": 5}, {"invocationNum": 8}, {"lastUserInput": "a" * 65536}):
             primary = advice(**stage)
-            self.assertIn("If recovery here fails, start handoff to an authorized receiver", primary)
+            self.assertIn("A wakeup grants no write access.", primary)
+            self.assertIn("Current owner only. If recovery here fails, start handoff to an authorized receiver", primary)
             self.assertIn("readback, sole writer and work before and after release", primary)
             for parent in (None, "PRIVATE-parent"):
                 self.assertNotIn("start handoff", advice(rootConversationId=parent, **stage))
@@ -2259,6 +2343,27 @@ async function test(mode) {
                          "decision: 'allow'", "evidence", "`check`, `next`, `after`",
                          "verified", "goal", "roles", "order", "changes", "pauses", "unresolved", "next")
         self.assertEqual({k for k in preview if files[k] != preview[k]}, {"plugin.json", "README.md"})
+
+    def test_peer_intake_is_read_only_and_an_idle_notice_does_not_reassign_work(self):
+        ref = 'skills/coordinate-capabilities/references/native-capabilities.md'
+        for delivery in (False, True):
+            with self.subTest(delivery=delivery):
+                *_, files = builder.build_package_files(delivery=delivery)
+                skill = files[builder.CONTINUITY_SKILL].decode()
+                route = " ".join(files[ref].decode().split())
+                self.assertIn('../coordinate-capabilities/references/native-capabilities.md#transfer-responsibility', skill)
+                self.assertIn('## Transfer responsibility', route)
+                check = route.index('Verify the audience first')
+                grant = route.index('handing over the whole remaining task')
+                release = route.index('After release, stay read-only for that work')
+                self.assertLess(check, grant)
+                self.assertLess(grant, release)
+                self.require(route[check:grant], "without writing", "corrections to that ID",
+                             "old writer has stopped", "resolve pending writes")
+                self.require(route[grant:release], "sole writer", "independent follow-up",
+                             "A direct input box does not reroute other messages.")
+                self.require(route[release:], "cannot restore ownership", "late stop",
+                             "verify receipt", "unconfirmed stop", "pending effects and ownership")
 
     def test_two_cli_invocations_need_the_original_session_and_a_reachable_owner(self):
         for mode in (False, True):

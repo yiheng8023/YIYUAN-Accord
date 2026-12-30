@@ -56,10 +56,18 @@ flowchart TD
     Check -->|Delivered| Done["Report the verified<br/>result once"]
     Check -->|Effect unclear| Inspect["Check the executor<br/>and the target"]
     Check -->|Conflicting evidence| Review["Trace the source and<br/>affected decisions"]
+    Review -->|First history read| Match["Match dispatch, events<br/>and saved turn"]
+    Match -->|Conflict or pending input| Hold
+    Match -->|Confirmed| Shared
     Review -->|Same request, new reader| Compare["Compare original and<br/>recovered replies"]
     Compare -->|Conflict| Hold
     Compare -->|Consistent| Shared
     Review -->|New request after handoff| Amend["Match successor, request<br/>and remaining holds"]
+    Review -->|Message to former writer| Origin["Identify the sender<br/>and current writer"]
+    Origin -->|Automatic reply| ReadOnly["Keep the old writer<br/>read-only"]
+    Origin -->|User asks to stop| Stop["Check permission to alert<br/>the current writer"]
+    Stop -->|Stop verified| ReadOnly
+    Stop -->|Unconfirmed| Hold
     Amend -->|Verified| Shared
     Amend -->|Missing link| Hold
     Check -->|Changed result| Shared["Recheck conditions<br/>before acting"]
@@ -79,7 +87,9 @@ requirement. Preserve both conditions if the controlling instruction requires
 both. Check who relied on a report separately from what was actually changed.
 After a rebuild, use the last verified outcome, current evidence and the next
 step to decide whether to continue, preserve progress or prepare an authorized
-transfer. A notification alone cannot change the writer.
+transfer. A notification alone cannot change the writer. A stop sent to the old
+window needs separate handling. Check permission to relay the stop and confirm
+what the current writer actually paused. Report any pending effect separately.
 
 A handover note may arrive alongside a corrected headcount. The count can
 be right even when a claim about its source is wrong. Trace each claim to
@@ -109,8 +119,9 @@ and shorten the work span when evidence is incomplete.
 
 Automatic handoff starts with the active conversation or task. Match its
 unprompted request to the actual dispatch, then check the same receiver's
-first safe action and continued exclusive ownership after the source steps back. Match the original request and later corrections to
-the receiver's evidence. Check the work against the latest decision, including
+first safe action and continued exclusive ownership after the source steps back.
+Match the original request and later corrections to the receiver's evidence.
+Check the work against the latest decision, including
 any change that arrived during the transfer. If an entry lacks a required
 operation, keep the original recoverable and leave the unsupported part
 open. Record user-directed transfers separately. A host can deliver a message
@@ -122,6 +133,14 @@ A successful completion can conflict with the original start receipt.
 Compare both with the same turn and its observed items before adopting
 the answer. Two new reads can agree with each other after the reply
 has changed. Keep the earlier observation available.
+
+On the first read, compare what went out with the host's input events
+and what came back. A queue can change before the start reply arrives.
+Check it before relying on an estimate or preparing a handoff. A short
+completion notice may omit earlier items. Preserve their order and
+identity in the full record. For raw input, compare the ordered text.
+See [changes before delivery](../research/evaluations/continuity-3325.md#in-flight-3325).
+
 [Receiver checks](../research/evaluations/continuity-3325.md#first-failure-3325)
 cover both an interrupted writer and a reader whose source paused.
 
@@ -509,6 +528,10 @@ when needed. Include the goal, authority, roles, pauses, outstanding effects
 and next step. Check actual adoption and continued work separately.
 Record host failure or fallback separately if the command is unavailable.
 The 3.3.24 distribution has no such callback.
+Check what changed with the hook enabled, including extra reads,
+unnecessary status reports and missed corrections. In a
+[paired editing trial](../research/evaluations/continuity-3325.md#previous-editor-3325)
+both configurations found a revised limit before writing.
 
 ### Local Antigravity preview
 

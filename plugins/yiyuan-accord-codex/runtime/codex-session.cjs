@@ -321,6 +321,7 @@ function createSession(options, restoreMode = false) {
   const bound = Object.freeze({
     request: connection.transport.request,
     waitTerminal: connection.transport.waitTerminal,
+    sourceGuard: connection.transport.request.ownedSourceGuard ?? connection.transport.ownedSourceGuard,
     connectionId: connection.transport.connectionId,
     hostVersion: connection.transport.hostVersion,
     receive: connection.receiveTurnActivity,
@@ -353,6 +354,7 @@ function createSession(options, restoreMode = false) {
     ownerRequest: options.ownerRequest,
   });
   const handoffTransport = Object.freeze({connectionId: bound.connectionId,
+    ownedSourceGuard: bound.sourceGuard,
     hostVersion: bound.hostVersion, request: bound.request, waitTerminal: pumpHandoffTerminal,
     receiverGuard(thread, terminal) {
       ensureBindings();
@@ -382,6 +384,7 @@ function createSession(options, restoreMode = false) {
   let proposalGuard = null;
   let adoptionSourceGuard = null;
   let nextForecast = null;
+  let receiptGuard = null;
   let receiverTerminal = null, adoptedGuard = null;
   let state = {
     status: restoreMode ? 'restore-required' : 'new',
@@ -393,6 +396,7 @@ function createSession(options, restoreMode = false) {
   const snapshot = () => immutable(state);
   function ensureBindings() {
     if (connection.transport.request !== bound.request ||
+        (bound.request.ownedSourceGuard ?? connection.transport.ownedSourceGuard) !== bound.sourceGuard ||
         connection.transport.waitTerminal !== bound.waitTerminal ||
         connection.transport.connectionId !== bound.connectionId ||
         connection.transport.hostVersion !== bound.hostVersion ||
@@ -809,7 +813,7 @@ function createSession(options, restoreMode = false) {
         recorder: scopedRecorder(scope),
         verify: (stage, facts, until) =>
           Reflect.apply(bound.verify, undefined, [stage, immutable({...facts, ownerDecision: observation}), until]),
-      }, {ownerDecision: observation, assertCurrent: checkCurrent});
+      }, {ownerDecision: observation, assertCurrent: checkCurrent, ...(terminal ? {terminal} : {})});
       const outcome = await finishTransfer(transfer, sourceThreadId, turnId, budget, observation, releasedRecord);
       adoptionSourceGuard = nativeGuard;
       return outcome;
@@ -831,6 +835,21 @@ function createSession(options, restoreMode = false) {
         busy = false;
       }
     };
+  }
+
+  // Check already-arrived failures before reporting success, and late
+  // ones just before the next dispatch. Never wait for a duplicate.
+  function checkReceipt(terminal) {
+    try {
+      if (terminal && bound.sourceGuard) receiptGuard = checkedGuard(bound.sourceGuard(terminal));
+      receiptGuard?.();
+    } catch (error) {
+      if (error.conflictingTerminal) return lockFailure('TURN_TERMINAL_CONFLICT',
+        'the same source turn has different outcomes', error,
+        {phase: 'turn-terminal-conflict', state: {conflictingTerminal: immutable(error.conflictingTerminal)}});
+      return lockFailure('SOURCE_RECEIPT_UNAVAILABLE', 'source completion cannot be checked', error,
+        {phase: 'turn-receipt-unavailable'});
+    }
   }
 
   async function run(raw) {
@@ -896,6 +915,8 @@ function createSession(options, restoreMode = false) {
         const {pendingInputSha256, ...settled} = state;
         state = settled;
       }
+      checkReceipt();
+      receiptGuard = null;
       state = {...state, status: 'running', phase: 'turn-start-pending', pendingRequest: null};
       let start;
       try {
@@ -950,6 +971,7 @@ function createSession(options, restoreMode = false) {
               turnOptions.collaborationMode?.settings?.model ?? turnOptions.model);
             if (outcome) return outcome;
           }
+          checkReceipt(terminal);
           state = {...state, status: 'ready', phase: 'ready', lastSafeReceipt: terminal, pendingRequest: null};
           return immutable({status: 'completed', scopeRef, sourceThreadId, turnId, terminal,
             sourceWritable: true, claimLimit: 'This ordinary source turn completed under the borrowed owner connection and cooperative recorder scope. The owner must keep source writes serialized; no OS lock, handoff or broader acceptance is implied.'});
