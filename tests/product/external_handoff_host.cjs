@@ -112,7 +112,12 @@ rl.on('line', async line => {
     if (change === 'ackactive') ack.result.turn.status = 'inProgress';
     if (change === 'ackcomplete') ack.result.turn.status = 'completed';
     const ownerStop = mode === 'receipt-owner' && turn === 1;
-    const buffered = ownerStop || mode === 'receipt-intake' && turn === 1 || mode === 'receipt-supplement' && turn === 2;
+    // These conflicts test a verified terminal with stale history. Deliver it
+    // before the ACK so a slow history write cannot turn this into the
+    // separate 'unfinished' case, where the monitor must retain the turn.
+    const completedConflict = ['steer', 'newid', 'raw', 'repeat', 'partial', 'revised'].includes(change);
+    const buffered = completedConflict || ownerStop || mode === 'receipt-intake' && turn === 1 ||
+      mode === 'receipt-supplement' && turn === 2;
     if (!buffered) send(ack);
     if (mode === 'receipt-unfinished') return;
     if (mode === 'late-write-on-close' && request.params.sandboxPolicy?.type === 'workspaceWrite') {
