@@ -3398,6 +3398,29 @@ class AntigravityPrintReviewTests(unittest.TestCase):
             "conversation_id": "c", "step_index": index, "state": state,
             "step_type": "tool", "tool_name": "read_file", "tool_info": info}}
 
+    def test_completed_system_notice_is_neither_a_tool_nor_a_file_read(self):
+        (self.folder / "first.txt").write_bytes(b"abc")
+        start, end = self.init(self.root), self.done("26 张")
+        notice = dict(conversation_id="c", step_index=1, state="DONE",
+                      step_type="system_message", duration_seconds=0)
+        event = {"event": "step_update", "step_update": notice}
+        read = self.read(3, "docs/receipts/first.txt")
+        self.assertEqual(self.run_print_cli([start, event, read, end]), (0, "26 张".encode()))
+        for changes in ({"conversation_id": "other"}, {"state": "ACTIVE"}, {"state": "ERROR"},
+                        {"error": "private event"}, {"tool_name": "read_file"},
+                        {"tool_info": read["step_update"]["tool_info"]}, {"step_index": True},
+                        {"step_index": -1}, {"step_index": 3}, {"step_type": "unrecognized"}):
+            with self.subTest(changes=changes):
+                bad = dict(event, step_update={**notice, **changes})
+                self.assertEqual(self.run_print_cli([start, bad, read, end]), (1, b""))
+        collision = dict(event, step_update=dict(notice, step_index=3))
+        started = self.read(1, "docs/receipts/first.txt", "ACTIVE")
+        for updates in ([event], [event, event, read], [read, collision], [started, event, read]):
+            with self.subTest(updates=updates):
+                self.assertEqual(self.run_print_cli([start, *updates, end]), (1, b""))
+        denied = self.done("26 张", denied_actions=["read_file"])
+        self.assertEqual(self.run_print_cli([start, event, read, denied], reason="denied"), (1, b""))
+
     def test_print_cli_identifies_host_failure_without_printing_events(self):
         (self.folder / "first.txt").touch()
         self.assertEqual(self.run_print_cli([{"error": "private event"}], code=17), (17, b""))

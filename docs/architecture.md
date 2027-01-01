@@ -591,7 +591,9 @@ links (including hard links) and subdirectories stay out. Ambiguous names, more 
 entries or a listing above 8 KiB stop the request. The CLI checks the original
 read receipts and the directory again before printing the reply. Each original
 needs its own matching path and byte count, including names that differ only
-in case. The project preview may also read its verification Skill when the
+in case. A completed `system_message` can appear before the first read when
+the host runs a Hook. The caller checks its session and step index and still
+requires the original read receipts. The project preview may also read its verification Skill when the
 manifest identifies this preview and the Skill matches the build source.
 That read counts toward no business file. The caller needs a stable workspace.
 The listing itself cannot restrict the host's access.

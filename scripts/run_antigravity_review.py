@@ -165,10 +165,20 @@ def _deliver(stream, root, files):
             raise ValueError("Unexpected host event")
         if step.get("step_type") in ("user_input", "agent_response") and not step.get("tool_name"):
             continue
-        info, index = step["tool_info"], step["step_index"]
+        index = step.get("step_index")
+        if type(index) is not int or index < 0 or index in done:
+            raise ValueError("Unexpected step index")
+        if step.get("step_type") == "system_message":
+            # agy can report a completed PreInvocation notice before the first read.
+            # Reserve its index without crediting it as an original or a tool result.
+            if (step.get("state") != "DONE" or index in active
+                    or "tool_name" in step or "tool_info" in step):
+                raise ValueError("Unexpected system message")
+            done.add(index)
+            continue
+        info = step.get("tool_info")
         if (not isinstance(info, dict) or info.get("error") or step["step_type"] != "tool" or step["tool_name"] != "read_file"
-                or info["name"] != "read_file" or set(info["parameters"]) != {"Path"}
-                or type(index) is not int or index < 0 or index in done):
+                or info["name"] != "read_file" or set(info["parameters"]) != {"Path"}):
             raise ValueError("Unexpected tool activity")
         path = str(root / info["parameters"]["Path"])
         if active.setdefault(index, path) != path:
