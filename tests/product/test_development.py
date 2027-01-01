@@ -1832,6 +1832,7 @@ class ReleaseGraphTests(unittest.TestCase):
             graph = self._view(revision=revision)
             self.assertEqual(graph['state'], 'declared')
             self.assertEqual(graph['subject']['revision'], revision)
+            self.assertFalse(any(e["type"] == "implementation-depends-on" for e in graph["edges"]))
             self.assertEqual(len([n for n in graph['nodes'] if n['kind'] == 'case']), 29)
             self.assertEqual(graph['subject']['packageSha256ByHost']['antigravity'],
                              'bc4345049a0b9333b4814b357c5f6314ba943cfdc48364f6a329f74c2f33d28e')
@@ -1950,6 +1951,42 @@ class ReleaseGraphTests(unittest.TestCase):
                         for r in policy[kind + "s"] if key in r["scenarios"]}
             self.assertEqual(set(nodes), expected | {focus} | {"duty:" + d for d in scenario["duties"]})
             self.assertEqual({e["from"] for e in view["edges"] if e["to"] == focus}, expected)
+
+    def test_duty_implementation_edges_match_each_declared_precondition(self):
+        view = self._view(labels=("kind=duty",))
+        contract = self._contract(view["subject"]["revision"])
+        expected = {
+            (f"duty:{duty['id']}", f"duty:{dependency}", f"/acceptance/duties/{i}/dependsOn/{j}")
+            for i, duty in enumerate(contract["acceptance"]["duties"])
+            for j, dependency in enumerate(duty["dependsOn"])
+        }
+        self.assertTrue(expected)
+        actual = []
+        for edge in view["edges"]:
+            if edge["type"] == "implementation-depends-on":
+                ref, = edge["sourceRefs"]
+                self.assertEqual(ref["source"], "development")
+                actual.append((edge["from"], edge["to"], ref["pointer"]))
+        self.assertCountEqual(actual, expected)
+        self.assertIsNone(view["acceptance"])
+
+        # A shared prerequisite does not imply that either dependent needs the other.
+        focus = "duty:resources-and-cleanup"
+        local = self._view(focus=focus, labels=("kind=duty",))
+        self.assertEqual({n["id"] for n in local["nodes"]},
+                         {k for a, b, _ in expected if focus in (a, b) for k in (a, b)})
+        self.assertNotIn("duty:recovery-and-rollback", {n["id"] for n in local["nodes"]})
+
+    def test_invalid_implementation_order_cannot_produce_a_partial_graph(self):
+        original = self._contract()
+        root = "goal-authority-correction"
+        for deps in (None, "missing", ["unknown"], [root], [root, root], ["context-and-task-continuity"]):
+            with self.subTest(deps=deps):
+                contract = deepcopy(original)
+                selected = next(d for d in contract["acceptance"]["duties"] if d["id"] == root)
+                selected["dependsOn"] = deps
+                with self.assertRaises(ValueError):
+                    development._release_relations(contract, None, None)
 
     def test_duty_focus_traces_design_host_interfaces_and_declared_cases(self):
         view = self._view(focus="duty:research-learning-and-reuse")

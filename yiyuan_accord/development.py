@@ -408,6 +408,24 @@ def _entry_surface_errors(entries, additional=()):
     return errors
 
 
+def _implementation_order_errors(dependencies):
+    """Check direct prerequisites for implementation, allowing runtime feedback loops."""
+    invalid = [f"{key} dependencies are invalid" for key, values in dependencies.items()
+               if not _strings(values, empty=True)]
+    if invalid:
+        return invalid
+    pending = {key: set(values) for key, values in dependencies.items()}
+    if any(not deps <= pending.keys() for deps in pending.values()):
+        return ["duty dependency is unresolved"]
+    while pending:
+        ready = {key for key, deps in pending.items() if not deps & pending.keys()}
+        if not ready:
+            return ["implementation-order dependency cycle"]
+        for key in ready:
+            del pending[key]
+    return []
+
+
 def development_contract_errors(contract, golden_task_ids):
     """Check structure/coverage; prose and real effects still require review."""
     errors = []
@@ -654,7 +672,7 @@ def development_contract_errors(contract, golden_task_ids):
     if not isinstance(duties, list) or not duties:
         errors.append("acceptance duties must be a nonempty list")
         duties = []
-    ids, covered, edges = set(), set(), {}
+    ids, covered, dependencies = set(), set(), {}
     for duty in duties:
         if not isinstance(duty, dict) or set(duty) != _DUTY_FIELDS:
             errors.append("duty shape is invalid")
@@ -671,11 +689,7 @@ def development_contract_errors(contract, golden_task_ids):
             errors.append(f"{duty_id} has invalid Golden Task mappings")
         else:
             covered.update(tasks)
-        dependencies = duty.get("dependsOn")
-        if not _strings(dependencies, empty=True):
-            errors.append(f"{duty_id} dependencies are invalid")
-        else:
-            edges[duty_id] = set(dependencies)
+        dependencies[duty_id] = duty.get("dependsOn")
         require(duty.get("assessment") == "unverified" and duty.get("evidence") == [],
                 f"{duty_id}: source mapping cannot promote historical evidence or functional success")
     retired_ids = set()
@@ -694,7 +708,7 @@ def development_contract_errors(contract, golden_task_ids):
         covered.update(item["goldenTasks"])
     require(covered == set(golden_task_ids), "historical Golden Task disposition is incomplete")
     require(_BASELINE_DUTIES <= ids | retired_ids, "functional responsibility coverage or disposition is incomplete")
-    require(all(deps <= ids for deps in edges.values()), "duty dependency is unresolved")
+    errors.extend(_implementation_order_errors(dependencies))
     capability_map = section("capabilityMap", (
         "representation", "refreshRule", "allocationRule", "runtimeGap",
     ))
@@ -794,14 +808,6 @@ def development_contract_errors(contract, golden_task_ids):
                 )) and _strings(scenario.get("duties"))
                 and set(scenario["duties"]) <= ids,
                 "adaptation scenario must bind trigger, effect, failure and responsibilities")
-    # This is an implementation-order view, not a ban on runtime feedback loops.
-    pending = dict(edges)
-    while pending:
-        ready = {key for key, deps in pending.items() if not deps & pending.keys()}
-        if not ready:
-            errors.append("implementation-order dependency cycle")
-            break
-        pending = {key: deps for key, deps in pending.items() if key not in ready}
 
     change = section("changePolicy", ("rule", "versionRule", "replacementRule", "sourceRevisionRule"))
     require(_strings(change.get("materialVariables")), "change-dependent revalidation is missing")
@@ -1464,10 +1470,19 @@ def _release_relations(contract, admission, readback, *, published_3324=False):
         raise ValueError("acceptance counts or identifiers disagree with the declaration")
 
     duties = contract["acceptance"].get("duties", [])
+    # Published graph readbacks retain their original relation vocabulary.
+    if current:
+        issues = _implementation_order_errors({d["id"]: d.get("dependsOn") for d in duties})
+        if issues:
+            raise ValueError(issues[0])
     for index, duty in enumerate(duties):
         fields = ("name", "activationWhen", "requiredOutcome", "normalEntry", "failureOracle")
         node("duty", duty["id"], {"duties": [duty["id"]]}, f"/acceptance/duties/{index}",
              {"state": "declared", **{field: duty[field] for field in fields}})
+        if current:
+            for offset, prerequisite in enumerate(duty["dependsOn"]):
+                edge(f"duty:{duty['id']}", "implementation-depends-on", f"duty:{prerequisite}",
+                     f"/acceptance/duties/{index}/dependsOn/{offset}")
 
     for index, scenario in enumerate(contract.get("environmentControl", {}).get("adaptationScenarios", [])):
         pointer = f"/environmentControl/adaptationScenarios/{index}"

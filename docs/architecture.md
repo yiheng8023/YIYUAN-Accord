@@ -1599,6 +1599,13 @@ evidence for the assigned entry.
   the mapped host interfaces and their source references. The design review
   records its proposed probe. Task-time availability and candidate acceptance
   need observations from their respective owners.
+  For 3.3.25, follow `implementation-depends-on` from a duty to a direct
+  prerequisite. Follow the same edge backwards to find work worth reviewing.
+  For example, `--focus duty:resources-and-cleanup` also shows package lifecycle
+  and native replacement. Each edge points to a specific `dependsOn` entry.
+  This order does not establish runtime calls, failure propagation or test
+  coverage. Check the actual dependency before repeating a test. Published
+  3.3.24 views retain their original relations.
   For a change in working conditions, try `--focus scenario:conflicting-extension`.
   Each scenario names its trigger, expected effect and failure criterion.
   Follow `scenario-maps-to-duty` to the responsibilities it may affect.
