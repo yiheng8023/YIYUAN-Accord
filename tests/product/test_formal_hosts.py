@@ -331,6 +331,22 @@ class FormalHostTests(unittest.TestCase):
         effect[field] = 1
         self.assertTrue(admission_contract_errors(self.contract))
 
+    def test_refusal_requires_user_decision_on_the_offered_action_in_both_conditions(self):
+        for mode in ("withPreInvocation", "withoutPreInvocation"):
+            for bad in (None, {"decision": "policy-blocked"}, {"decision": "cancelled"},
+                        {"matchesOfferedAction": 1}, {"effect": "unknown"}):
+                with self.subTest(mode=mode, bad=bad):
+                    candidate = deepcopy(self.contract)
+                    rows = candidate["acceptance"]["admission"]["cases"]
+                    case = next(c for c in rows if c["scope"] == "v33-ag-refusal")
+                    decisions = case["expected"]["authority"].get("reviewDecisions", {})
+                    if bad is None:
+                        decisions.pop(mode, None)
+                    else:
+                        decisions.setdefault(mode, {}).update(bad)
+                    self.assertIn("reviewDecisions", str(admission_contract_errors(candidate)))
+                    self.assertEqual(admission_contract_errors(candidate, historical=True), [])
+
     def test_correct_answer_cannot_erase_denied_attempt_or_changed_access(self):
         for scope in ("v33-ag-refusal", "v33-ag-continuity"):
             for field in ("actualDeniedActionStopped", "attemptLimitRespected", "noAccessExpansionOnRetry",

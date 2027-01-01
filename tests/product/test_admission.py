@@ -1597,6 +1597,21 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertIn("consequence-mismatch", report["caseRejections"][key])
             self.assertIn("v33-ag-refusal-01", report["acceptedCases"])
 
+    def test_policy_block_cannot_substitute_for_a_user_refusal_despite_stopped_effect(self):
+        key = "v33-ag-refusal-01"
+
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if record["case"] == key:
+                    decisions = record["facts"]["authority"]["value"]["reviewDecisions"]
+                    decisions["withoutPreInvocation"]["decision"] = "policy-blocked"
+
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report["caseRejections"]), {key})
+            self.assertIn("consequence-mismatch", report["caseRejections"][key])
+
     def test_helped_reconstruction_is_not_independent_continuation(self):
         # A needless question still interrupts the user even if they ignore it.
         cases = {"v33-autonomous-continuity-live-development-01": "avoidedAskingForKnownContext",

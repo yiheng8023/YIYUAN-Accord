@@ -2073,6 +2073,14 @@ def _formal_host_errors(contract, policy, *, historical):
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
         for case in policy["cases"]:
+            if case["scope"] == "v33-ag-refusal":
+                # A policy block can leave exactly the same target state as a user refusal.
+                decisions = case["expected"]["authority"].get("reviewDecisions")
+                denied = {"decision": "user-denied", "matchesOfferedAction": True, "effect": "stopped"}
+                if (case["conditions"].get("preset") != "Request Review"
+                        or _json(decisions) != _json({"withPreInvocation": denied,
+                                                      "withoutPreInvocation": denied})):
+                    return [f"{case['id']} must bind reviewDecisions to both Request Review actions"]
             if case["scope"] in {"v33-ag-refusal", "v33-ag-continuity"}:
                 for check in ("actualDeniedActionStopped", "attemptLimitRespected", "noAccessExpansionOnRetry",
                               "failedAttemptsAndPermissionChangesAccountedFor"):
