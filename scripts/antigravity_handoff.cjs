@@ -10,9 +10,21 @@ const path = require('node:path');
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const count = n => Number.isSafeInteger(n) && n >= 0;
 // Whitespace, format controls and invisible padding do not make an answer visible.
-const visible = s => /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\u2800]/u.test(s);
+const visible = s => /[^\s\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Cs}\u2800]/u.test(s);
 const text = s => typeof s === 'string' && visible(s) && !s.includes('\0');
 const id = s => text(s) && s.length <= 256 && !/[\s\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(s);
+// ACP chunks can split a UTF-16 pair. Neither half is evidence of speech.
+// Carry only a trailing high surrogate, never the text of the answer.
+function messageVisibility() {
+  let lead = '';
+  return chunk => {
+    if (!chunk) return false;
+    const value = lead + chunk;
+    lead = /[\uD800-\uDBFF]$/.test(chunk) ? chunk.at(-1) : '';
+    return visible(value);
+  };
+}
+
 const validWindow = u => count(u.used) && count(u.size) && u.size > 0 && u.used <= u.size;
 const hold = reason => ({state: 'hold', reason});
 const unpaused = record => record && (!Object.hasOwn(record, 'paused') || record.paused === false);
@@ -235,6 +247,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
     // The caller can still finish its ordinary turn. No transfer is eligible.
   }
   let used, size, observedAt, answered = false, blocked = false, ended = false;
+  const hasSpeech = messageVisibility();
   const hash = source.captureAnswer ? createHash('sha256') : null;
   let length = 0;
   function update(params) {
@@ -253,7 +266,7 @@ function observeSource(source, io, claimed, keep, invalidated = new AbortControl
       if (u.sessionUpdate === 'agent_message_chunk') {
         if (u.content?.type !== 'text' || typeof u.content.text !== 'string' || u.content.text.includes('\0')) blocked = true;
         else {
-          if (text(u.content.text)) answered = true;
+          if (!answered && hasSpeech(u.content.text)) answered = true;
           if (hash) {
             hash.update(u.content.text, 'utf16le');
             length += u.content.text.length;
@@ -983,7 +996,9 @@ function sourceFlow(source, client, io, watching) {
 function watchToolFailures({sessionId, requestId, signal}) {
   let active = text(sessionId) && (text(requestId) || Number.isSafeInteger(requestId));
   const calls = new Map();
-  const silent = new Set();
+  const silent = new Map();
+  const hasSpeech = messageVisibility();
+  let failures = 0, atLastText = 0;
   const reasons = new Set(active ? [] : ['unbound-request']);
   let finished = false;
 
@@ -1000,7 +1015,19 @@ function watchToolFailures({sessionId, requestId, signal}) {
       if (u.content?.type !== 'text' || typeof u.content.text !== 'string') {
         if (silent.size) reasons.add('visibility-unknown');
         silent.clear();
-      } else if (visible(u.content.text)) silent.clear();
+      } else if (silent.size && u.content.text) {
+        const chunk = u.content.text;
+        if (hasSpeech(chunk)) {
+          // A visible pair can straddle a new failure. Only calls that
+          // preceded both halves received that character after failing.
+          if (visible(chunk)) silent.clear();
+          else for (const [id, order] of silent) {
+            if (order > atLastText) break;
+            silent.delete(id);
+          }
+        }
+        atLastText = failures;
+      }
       return;
     }
     if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
@@ -1016,7 +1043,7 @@ function watchToolFailures({sessionId, requestId, signal}) {
       silent.delete(call);
     } else if (u.status === 'failed' || u.status === 'completed') {
       calls.set(call, u.status);
-      if (u.status === 'failed') silent.add(call);
+      if (u.status === 'failed') silent.set(call, ++failures);
     } else {
       const open = u.status == null || u.status === 'pending' || u.status === 'in_progress';
       calls.set(call, open ? 'open' : 'unknown');
@@ -1044,7 +1071,7 @@ function watchToolFailures({sessionId, requestId, signal}) {
         reasons.add(status + '-call');
       }
     }
-    const pending = report ? [...silent] : [];
+    const pending = report ? [...silent.keys()] : [];
     silent.clear();
     calls.clear();
     // Only explicit, synchronous confirmation can suppress a notice.

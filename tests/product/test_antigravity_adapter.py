@@ -618,7 +618,11 @@ async function exercise(scenario, firstGrant=false, probe) {
       if (scenario==='manual-progress-drift') {state.revision++;state.progress='Completed the draft.'}
     }
     if (scenario==='initial-usage') t.update(update);
-    if (scenario!=='empty-source') t.update(chunk);
+    if (['hidden-source','split-hidden','split-visible'].includes(scenario)) {
+      const answer = scenario==='split-visible' ? '🪶' : '\u{e0100}';
+      const parts = scenario==='hidden-source' ? [answer] : [answer[0],'',answer[1]];
+      for (const text of parts) t.update({...chunk,update:{...chunk.update,content:{type:'text',text}}});
+    } else if (scenario!=='empty-source') t.update(chunk);
     if (!['unknown','initial-usage'].includes(scenario)) t.update(update);
     if (scenario==='initial-only') t.update({...update,update:{sessionUpdate:'usage_update',size:100,used:0}});
     if (scenario==='bad-usage') t.update({...update,update:{sessionUpdate:'usage_update',size:100,used:101}});
@@ -753,7 +757,13 @@ async function exercise(scenario, firstGrant=false, probe) {
       assert.equal(closed,0);
     }
   }
-  if (['ordinary','late','limited','private','effort-free','entry-effort-match','entry-normal','entry-over','entry-quota','entry-second',
+  if (['hidden-source','split-hidden'].includes(scenario)) {
+    assert.equal(result.reason,'unconfirmed-source');
+    assert.equal(connects,0);
+    assert.equal(state.transfer,null);
+    assert.equal(state.owner,'current');
+  }
+  if (['ordinary','split-visible','late','limited','private','effort-free','entry-effort-match','entry-normal','entry-over','entry-quota','entry-second',
        'entry-append','entry-reforecast','entry-more-input','full-at-after','manual-progress','manual-next-grant'].includes(scenario)) {
     assert.equal(result.state,'continued');
     assert.deepEqual(inspected,['opening','checking',...(['late','entry-second'].includes(scenario)?['checking-update']:[])]);
@@ -886,7 +896,7 @@ async function exercise(scenario, firstGrant=false, probe) {
     if (!process.exitCode) console.log('verified');
     return;
   }
-  for(const s of ['ordinary','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
+  for(const s of ['ordinary','hidden-source','split-hidden','split-visible','late','unknown','missing','no-grant','other','room','pending-tool','bad-usage',
   'effort-low','entry-effort-low','effort-missing','effort-absent','effort-conflict','effort-invalid',
   'effort-free','entry-effort-match','effort-checking','effort-checking-update','effort-working','effort-continuing',
   'effort-update','effort-review-check','effort-review-next',
@@ -1093,10 +1103,26 @@ run([msg('Checking.'),start,fail,msg('  '),progress,metadata],[call]);
 for (const hidden of ['\u200b', ' \u2060\ufeff\u00ad', '\u200d\ufe0f\u200e', '\u2800']) {
   run([start,fail,msg(hidden),metadata],[call]);
 }
+// Only the message boundaries change. Empty and metadata chunks add no text.
+for (const [value, expected] of [['\u{e0100}',[call]], ['\u{e0020}',[call]], ['🪶',[]]]) {
+  run([start,fail,msg(value)],expected);
+  run([start,fail,msg(value[0]),metadata,msg(''),msg(value[1])],expected);
+}
+// An interrupted message cannot lend its leading half to the next failure.
+run([msg('\ud83e'),start,fail,msg('\udeb6')],[call]);
 for (const seen of ['失败', '🪶', 'خطأ', 'A\u200b']) run([start,fail,msg(seen)]);
 run([{...msg(''),content:{type:'image'}},start,fail,{sessionUpdate:'current_mode_update'}],[call]);
 run([start,{...fail,status:'pending'},fail,{sessionUpdate:'usage_update',size:100,used:99}],[call]);
 const other = {...start,toolCallId:'second',status:'completed'};
+const secondFailure={...other,status:'failed'};
+const secondCall={...call,toolCallId:'second'};
+for (const value of ['🪶','\u{e0100}']) {
+  const left=msg(value[0]), right=msg(value[1]);
+  const both=[call,secondCall];
+  run([start,fail,left,secondFailure,msg(''),right],value==='🪶'?[secondCall]:both);
+  run([start,fail,secondFailure,left,right],value==='🪶'?[]:both);
+  run([start,fail,left,secondFailure,msg(value[1]+'!')]);
+}
 run([start,fail,other],[call]);
 run([start,fail,{...other,status:'failed'}],[{...call,toolCallId:'second'}],'shown');
 for (const mode of ['shown','abort','cancel','foreign','lost']) run([start,fail],[],mode);
