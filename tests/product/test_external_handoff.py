@@ -814,15 +814,20 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
                     self.assertEqual(result["state"]["stoppedTurn"]["terminal"], "completed")
             if reopen:
                 self.assertEqual(result["rawClosed"]["receiverCheck"], "changed")
-                # Reopen the real recorder. A verified terminal permits
-                # review, without granting a replay or changing the writer.
-                self.assertEqual(result["stopped"], {
-                    "writer": "source" if n == 1 else "wire-target",
-                    "turns": n, "revision": result["state"]["revision"], "settled": False})
+                # A changed input holds every phase. Only a terminal clears
+                # the pending turn. Unfinished intake has no verified receiver.
                 if change == "unfinished":
-                    self.assertEqual(result["state"]["pendingEffect"]["turnId"], "wire-turn-2")
+                    self.assertEqual(result["state"]["pendingEffect"], {
+                        "kind": "native-turn", "threadId": "wire-target", "turnId": f"wire-turn-{n}",
+                        "purpose": ("intake", "first-continuation", "post-release")[n - 1]})
                 else:
                     self.assertIsNone(result["state"]["pendingEffect"])
+                if change == "unfinished" and n == 1:
+                    self.assertEqual(result["stopped"], {"failure": "EXTERNAL_TARGET_NOT_SETTLEABLE"})
+                else:
+                    self.assertEqual(result["stopped"], {
+                        "writer": "source" if n == 1 else "wire-target",
+                        "turns": n, "revision": result["state"]["revision"], "settled": False})
 
     def test_explicit_failure_on_start_cannot_be_replaced_by_later_success(self):
         for n in (1, 2):
@@ -840,7 +845,8 @@ const options={executable:process.execPath,cwd:process.cwd(),hostVersion:'fixtur
             self.check_receiver("summary", change, 2, replace=True, reopen=True)
 
     def test_steer_while_waiting_for_terminal_keeps_the_pending_turn(self):
-        self.check_receiver("full", "unfinished", 2, replace=True, reopen=True)
+        for n in (1, 2, 3):
+            self.check_receiver("full", "unfinished", n, replace=True, reopen=True)
 
     def test_created_target_is_recoverable_when_source_stops_before_review(self):
         for mode, code in (("changed-after-create", "SOURCE_BASIS_CHANGED"),

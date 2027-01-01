@@ -148,6 +148,16 @@ exact-process intervention into blanket termination of shared helpers. See the
 For material corrections or failures, return to the earliest affected dependency.
 Preserve unrelated verified work and superseded evidence; recheck affected claims.
 Repeated same-purpose repair calls for premise and replacement review.
+
+When a correction changes a decision that affects users, record who can
+decide, which alternative was set aside and what evidence would change the
+choice in the existing decision record. Link the earlier decision if superseded.
+For a repeatable failure, name the behavior that must hold, vary the conditions
+that should leave it intact and test a nearby case where the outcome must
+change. Check the effect at the receiving end. For example, a correction
+should stop further dispatch at any handoff stage. Whether the interrupted
+turn is still pending depends on evidence that it ended.
+
 Keep one writer per mutable target. Bind necessary user-authorized configuration
 changes to a specific scope, verified backup, affected sessions and recovery;
 do not change settings to manufacture a pass. Work on a new host adapter can
