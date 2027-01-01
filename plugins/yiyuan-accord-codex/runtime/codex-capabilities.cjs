@@ -581,6 +581,9 @@ function sourceInvocationRestriction(skill) {
   const lines = rows.slice(1, end).map(line => line.replace(/\r$/, '')).filter(line => !/^\s*(?:#.*)?$/.test(line));
   if (!lines.length) return 'unknown';
   const indent = /^ */.exec(lines[0])[0];
+  // A deeper line can still be scalar content in YAML. Codex ends the
+  // header here, so later author restrictions may fall into the body.
+  if (rows[end].startsWith(indent + ' ')) return 'unknown';
   let restriction = 'unspecified';
   let sequenceValue = false;
   for (const line of lines) {

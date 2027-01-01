@@ -570,6 +570,27 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                 self.skill.write_text('---\n' + frontmatter, encoding='utf-8')
                 self.check_invocation(failure)
 
+    def test_indented_content_cannot_end_source_review_early(self):
+        self.policy.unlink()
+        for description in ('|\n  Review changes.', '>-', 'Review changes.'):
+            with self.subTest(description=description):
+                self.skill.write_text(f'---\nname: sample\ndescription: {description}\n  ---\n'
+                                      'disable-model-invocation: true\n---\nReview current work.\n', encoding='utf-8')
+                self.check_invocation('SKILL_INVOCATION_RESTRICTED')
+                request = self.request()
+                request['useInCurrentTask'] = True
+                request['selection'].update(expectedSha256=hashlib.sha256(self.skill.read_bytes()).hexdigest(),
+                                            expectedPolicySha256=None)
+                result = self.prepare(request, error='SKILL_INVOCATION_RESTRICTED')
+                self.assertNotIn('reviewedSource', result)
+                self.assertNotIn('skillItem', result)
+
+        # An aligned native delimiter ends the mapping. Examples in the body
+        # cannot change a source policy.
+        self.skill.write_text('---\n  name: sample\n  description: |\n    Review changes.\n  ---\n'
+                              'disable-model-invocation: true\n---\n', encoding='utf-8')
+        self.check_invocation()
+
     def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
         for policy, allowed in (('disable-model-invocation: true', False),
                                 ('disable-model-invocation: false', True), ('', True)):
