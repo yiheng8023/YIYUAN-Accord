@@ -978,6 +978,17 @@ class NativeSkillCatalogTests(NativeStateMcpFixture, unittest.TestCase):
         self.assertEqual(value['reviewedSource'], {'path': path, 'text': Path(path).read_bytes().decode('utf-8')})
         self.assertEqual(value['skillItem'], {'type': 'skill', 'name': 'sample', 'path': path})
         self.assertFalse(value['originalMentionsSkill'])
+        # The same unnamed follow-up can come after a reminder or an
+        # independent choice. Loading identical instructions cannot decide who chose.
+        self.assertEqual(value['firstSelection'], {'origin': 'unknown', 'sourceRef': None})
+        for origin in ('user-named', 'user-reminder', 'coordinator', 'controller-preselected'):
+            with self.subTest(first_selection=origin):
+                first = {'origin': origin, 'sourceRef': f'fixture:{origin}'}
+                request['selection']['firstSelection'] = first
+                loaded = search(args)['structuredContent']
+                self.assertFalse(loaded['originalMentionsSkill'])
+                self.assertEqual(loaded['firstSelection'], first)
+                self.assertEqual(loaded['reviewedSource'], value['reviewedSource'])
         self.assertFalse(self.state.exists())
 
         request['selection']['invocationReview']['disposition'] = 'personal-action-required'
