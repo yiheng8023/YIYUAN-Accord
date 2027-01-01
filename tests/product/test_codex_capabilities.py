@@ -572,10 +572,15 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
 
     def test_indented_content_cannot_end_source_review_early(self):
         self.policy.unlink()
-        for description in ('|\n  Review changes.', '>-', 'Review changes.'):
-            with self.subTest(description=description):
-                self.skill.write_text(f'---\nname: sample\ndescription: {description}\n  ---\n'
-                                      'disable-model-invocation: true\n---\nReview current work.\n', encoding='utf-8')
+        for description, gap, key in (
+                ('|\n  Review changes.', '  ', 'disable-model-invocation'),
+                ('>-', '  ', 'disable-model-invocation'),
+                ('Review changes.', '  ', 'disable-model-invocation'),
+                ('Review changes.', '\t', '"disable-model-invocation"'),
+                ('Review changes.', '\u00a0', "'disable-model-invocation'")):
+            with self.subTest(description=description, gap=gap):
+                self.skill.write_text(f'---\nname: sample\ndescription: {description}\n{gap}---\n'
+                                      f'{key}: true\n---\nReview current work.\n', encoding='utf-8')
                 self.check_invocation('SKILL_INVOCATION_RESTRICTED')
                 request = self.request()
                 request['useInCurrentTask'] = True
@@ -590,6 +595,15 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
         self.skill.write_text('---\n  name: sample\n  description: |\n    Review changes.\n  ---\n'
                               'disable-model-invocation: true\n---\n', encoding='utf-8')
         self.check_invocation()
+
+    def test_native_indented_close_alone_does_not_block_selection(self):
+        for gap in ('  ', '\t', '\u00a0'):
+            with self.subTest(gap=gap):
+                header = f'---\nname: sample\ndescription: "Review"\n{gap}---\n'
+                self.skill.write_text(header + 'Do it.\n', encoding='utf-8')
+                self.check_invocation()
+                self.skill.write_text(header + 'Do it.\n---\ndisable-model-invocation: true\n---\n', encoding='utf-8')
+                self.check_invocation()
 
     def test_native_delimiters_and_unrelated_sequence_metadata_preserve_author_choice(self):
         for policy, allowed in (('disable-model-invocation: true', False),
