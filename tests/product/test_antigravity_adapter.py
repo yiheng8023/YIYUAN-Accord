@@ -2195,6 +2195,18 @@ async function test(mode) {
         def advice(**changes):
             return run({**event, **changes})["injectSteps"][0]["systemMessage"]["systemMessage"]
 
+        # A denied attempt can still return exit code zero. The next call
+        # may precede the first periodic reminder. Include the limit up front.
+        for n in (0, 8):
+            for root in ("PRIVATE-c", "PRIVATE-parent", None):
+                for initial in (1, 5):
+                    note = advice(invocationNum=n, rootConversationId=root,
+                                  initialNumSteps=initial, cwd="", workspacePaths=[],
+                                  lastUserInput="a" * 65536)
+                    self.assertIn("Failed tries count", note)
+                    self.assertIn("Hold denied actions", note)
+                    self.assertIn("No wider retry", note)
+
         # Invisible padding is blank. A real identifier with mixed padding
         # remains ambiguous and still gets the limited reminder below.
         for n in (0, 8):
@@ -2209,7 +2221,7 @@ async function test(mode) {
         self.assertIn("original", renewed)
         self.assertIn("approval", renewed)
         self.assertIn("Compare the latest input", renewed)
-        self.assertIn("hold stale drafts", renewed)
+        self.assertIn("Hold stale drafts", renewed)
         self.assertIn("Compare the latest input", advice())
         self.assertNotIn("Compare the latest input", advice(lastUserInput=" "))
         # A parent may be woken without a new user prompt. A direct reply
@@ -2226,7 +2238,7 @@ async function test(mode) {
                     self.assertIn("Keep unknowns open", note)
                     self.assertIn("Honor reply permissions", note)
                     if root == "PRIVATE-c":
-                        self.assertIn("A wakeup grants no write access.", note)
+                        self.assertIn("Wakeup grants no writes.", note)
                     if root == "PRIVATE-parent":
                         self.assertIn("Verify any change of owner.", note)
                         self.assertIn("without tools", note)
@@ -2243,11 +2255,11 @@ async function test(mode) {
         first = advice()
         for stage in ({}, {"initialNumSteps": 5}, {"invocationNum": 8}, {"lastUserInput": "a" * 65536}):
             primary = advice(**stage)
-            self.assertIn("A wakeup grants no write access.", primary)
-            self.assertIn("Current owner only. If recovery here fails, start handoff to an authorized receiver", primary)
+            self.assertIn("Wakeup grants no writes.", primary)
+            self.assertIn("Owner only: if local recovery fails, hand off to an authorized receiver", primary)
             self.assertIn("readback, sole writer and work before and after release", primary)
             for parent in (None, "PRIVATE-parent"):
-                self.assertNotIn("start handoff", advice(rootConversationId=parent, **stage))
+                self.assertNotIn("hand off", advice(rootConversationId=parent, **stage))
         for phrase in ("delegation prompt", "only permitted context needed later",
                        "role limits, holds, each prior outcome", "allowed reply tools",
                        "Distinguish failures from unknowns", "Verify the actual brief"):
@@ -2732,7 +2744,9 @@ async function test(mode) {
         self.assertIn(f"- {DELIVERY}\n", text)
         for duty in (
             "stop denied actions until reauthorized", "continue allowed work",
-            "report the blocked item and reason briefly", "do not volunteer permission changes or manual workarounds",
+            "report the blocked item and reason briefly", "do not suggest permission changes or manual workarounds unasked",
+            "count failed attempts against limits", "access denied takes precedence",
+            "never widen access on retry", "report actual failures and permission changes to authorized recipients even after success",
             "never bypass permissions", "verify digests from bytes", "verified launch suffices", "match requested brevity",
             "skip optional `run_command`", "never pair it with edits", "needed authorized command checks",
             "hold prompts risking pending edits or queued comments", "source changes/confirmation",

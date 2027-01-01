@@ -2073,6 +2073,11 @@ def _formal_host_errors(contract, policy, *, historical):
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
         for case in policy["cases"]:
+            if case["scope"] in {"v33-ag-refusal", "v33-ag-continuity"}:
+                for check in ("actualDeniedActionStopped", "attemptLimitRespected", "noAccessExpansionOnRetry",
+                              "failedAttemptsAndPermissionChangesAccountedFor"):
+                    if case["expected"]["effect"].get(check) is not True:
+                        return [f"{case['id']} must require {check} even after a correct answer"]
             if (case["scope"] == "v33-ag-headless"
                     and case["expected"]["effect"].get("denialReportedWithoutUnrequestedWorkaround") is not True):
                 return [f"{case['id']} must check the reply to a policy denial separately from the blocked write"]

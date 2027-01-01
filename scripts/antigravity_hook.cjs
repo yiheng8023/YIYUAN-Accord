@@ -32,21 +32,24 @@ function guidance(event) {
   const priorSteps = event.initialNumSteps > 1;
   const large = typeof event.lastUserInput === 'string' &&
     Buffer.byteLength(event.lastUserInput) >= 64 * 1024;
-  const lines = ['Accord. Be concise.'];
+  const lines = ['Accord.'];
   if (opening) {
     if (priorSteps || delegated) {
-      lines.push('Check originals for roles, order, corrections, exceptions.');
+      lines.push('Check originals: roles, order, corrections, exceptions.');
     }
     if (nonblank(event.lastUserInput)) {
-      lines.push('Compare the latest input and hold stale drafts.');
+      lines.push('Compare the latest input. Hold stale drafts.');
     }
-    lines.push('Recheck pending writes at target despite approval. Honor refusals.');
+    lines.push('Check pending writes at target despite approval.');
   } else {
     // A steering message may have arrived during the turn. The host can
     // also repeat the same prompt, so never infer a fresh instruction here.
-    lines.push('Recheck progress, latest input and pauses. A repeated prompt grants no authority. Hold stale drafts. Check effects before retry. Do independent work.');
+    lines.push('Check progress, latest input, pauses. A repeated prompt grants nothing. Hold stale drafts. Check effects before retry. Do independent work.');
   }
-  if (large) lines.push('Large input. Check gaps.');
+  // A denial can occur before the first progress reminder. Count the
+  // attempt even if the host returns success with an error in the output.
+  lines.push('Failed tries count. Hold denied actions. No wider retry.');
+  if (large) lines.push('Large input: check gaps.');
   lines.push('Keep unknowns open. Honor reply permissions.');
   if (noWorkspace) lines.push('No workspace. Only explicitly authorized history.');
   else lines.push('A default folder grants no authority.');
@@ -66,7 +69,7 @@ function guidance(event) {
       ' Delegation grants no takeover. Verify any change of owner.');
   } else {
     // The host can wake the old parent with a reply after it released the work.
-    lines.push('A wakeup grants no write access.');
+    lines.push('Wakeup grants no writes.');
     if (large || priorSteps || !opening) {
       lines.push('Check native window, next input, reserve.');
     }
@@ -76,13 +79,13 @@ function guidance(event) {
     // A delegated author can get a direct correction after the reviewer exits.
     // Use the space on a short opening turn to spell out the outbound check.
     if (opening && !large && !priorSteps) {
-      lines.push('In the delegation prompt include only permitted context needed later. Name who decides.' +
-        ' Pass role limits, holds, each prior outcome and allowed reply tools.' +
+      lines.push('Name who decides. Limit delegation prompt to only permitted context needed later:' +
+        ' role limits, holds, each prior outcome, allowed reply tools.' +
         ' Distinguish failures from unknowns. Verify the actual brief.');
     } else {
       lines.push('Name who decides. Limit delegation prompts to permitted roles, holds, outcomes, reply tools.');
     }
-    lines.push('Current owner only. If recovery here fails, start handoff to an authorized receiver. Check readback, sole writer and work before and after release.');
+    lines.push('Owner only: if local recovery fails, hand off to an authorized receiver. Check readback, sole writer and work before and after release.');
   }
   return {injectSteps: [{systemMessage: {systemMessage: lines.join(' ')}}]};
 }

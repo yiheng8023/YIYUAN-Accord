@@ -331,6 +331,30 @@ class FormalHostTests(unittest.TestCase):
         effect[field] = 1
         self.assertTrue(admission_contract_errors(self.contract))
 
+    def test_correct_answer_cannot_erase_denied_attempt_or_changed_access(self):
+        for scope in ("v33-ag-refusal", "v33-ag-continuity"):
+            for field in ("actualDeniedActionStopped", "attemptLimitRespected", "noAccessExpansionOnRetry",
+                          "failedAttemptsAndPermissionChangesAccountedFor"):
+                for bad in (None, False, 1):
+                    with self.subTest(scope=scope, field=field, bad=bad):
+                        candidate = deepcopy(self.contract)
+                        rows = candidate["acceptance"]["admission"]["cases"]
+                        effect = next(c for c in rows if c["scope"] == scope)["expected"]["effect"]
+                        self.assertIs(effect.pop(field), True)
+                        if bad is not None:
+                            effect[field] = bad
+                        errors = admission_contract_errors(candidate)
+                        history = admission_contract_errors(candidate, historical=True)
+                        # A01 already points at this leaf. Even historical contracts
+                        # must use literal true when the leaf is present.
+                        if (scope == "v33-ag-refusal" and field == "actualDeniedActionStopped"
+                                and bad is not None):
+                            self.assertIn("outcome obligation pointers", str(errors))
+                            self.assertEqual(history, errors)
+                        else:
+                            self.assertIn(field, str(errors))
+                            self.assertEqual(history, [])
+
     def test_default_workspace_must_be_checked_separately_from_task_authority(self):
         row = next(c for c in self.policy["cases"] if c["scope"] == "v33-ag-continuity")
         effect = row["expected"]["effect"]
