@@ -4745,6 +4745,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         original_scopes = {s['id']: s for s in policy['scopes']}
         # Keep each other host's actual scopes and all its cases, never a Codex stand-in.
         preserve = ENTRY_PARENTS | {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
+        # Implicit selection is bound to the original case ID and entry.
+        # Keep the whole scope so its sibling cases retain their own roles.
+        preserve.update(c['scope'] for c in policy['cases']
+                        if 'implicitSkill' in c['expected']['effect'])
         policy['scopes'] = [s for s in policy['scopes'] if s['id'] in preserve]
         policy['cases'] = [c for c in policy['cases'] if c['scope'] in preserve]
         for row in [*policy['scopes'], *policy['cases']]:
