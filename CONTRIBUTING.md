@@ -167,6 +167,27 @@ and the [README](README.md) for released support.
 
 ## Verification and publication
 
+### Choosing a maintenance Skill before upgrading
+
+When a review, diagnosis or recurring mistake could benefit from an installed
+method, start from the problem. Keep simple checks local. The maintainer can
+use the released plugin without installing the development copy.
+
+1. Search the active host's enabled catalog by task. Check the original and
+   policy, including companion Skills. Keep the user's words and identify who
+   selected each method. A default-explicit Skill can use an authorized explicit
+   route if the host and author allow delegation. Leave personal choices to
+   the user. Stop the affected route on refusal, exclusion or a source change.
+2. In Codex 3.3.24 use [the catalog and reviewed source](plugins/yiyuan-accord-codex/skills/coordinate-capabilities/references/native-capabilities.md)
+   in the current workspace. Pin both hashes, record the delegated choice and
+   request `useInCurrentTask`. Verify the returned original before applying it.
+   In Antigravity check that entry's own supported controls. If the method is
+   unavailable, continue permitted work with native tools and retain the gap.
+3. Verify what the method changed in the work. Record user reminders and
+   distinguish delegated explicit use from [autonomous selection](docs/operations/ACCEPTANCE-v3.3.md#implicit-skills-3325).
+   A prepared item alone establishes neither. Recheck this route when the
+   installed version or host changes.
+
 ### Shared Skill edits
 
 Start with the [portable source and host-specific build instructions](docs/architecture.md#local-claude-code-candidate).
@@ -307,6 +328,12 @@ check retains it for diagnosis; review ownership and retained evidence before
 cleanup. The command runs no test suite, model, CI, release or installation, and
 does not replace their necessary checks or authority. Review reports for private
 paths and context before sharing them.
+
+When a rule changes, check the working files with `verify-development` first.
+The release graph reads a Git commit. Before comparing it with a revised rule,
+verify that the selected commit contains both the rule and its declaration.
+Run `python -B -m yiyuan_accord release-graph --revision HEAD --json` there
+and verify the returned subject. Preserve the earlier graph with its own revision.
 
 Run individual static checks and the product suite from a clean standalone
 checkout when preparing exact local verification.
