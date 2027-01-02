@@ -1580,6 +1580,23 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
             self.assertEqual(report["caseRejections"].get(cli), ["execution-dependency-changed"])
             self.assertIn("v33-ag-first-use-01", report["acceptedCases"])
 
+    def test_implicit_skill_cannot_be_replaced_by_injection_or_a_named_call(self):
+        changes = {"v33-dynamic-routing-ordinary-ecosystem-03": {"source": "hook"},
+                   "v33-ag-terminal-01": {"requestNamesSkill": True}}
+
+        @revise_phase(self.observer, "observe")
+        def observer(result):
+            for record in result["records"]:
+                if change := changes.get(record["case"]):
+                    record["facts"]["effect"]["value"]["implicitSkill"].update(change)
+
+        with self.history():
+            report = self.assess(self.contract, observer)
+            self.assertEqual(set(report["caseRejections"]), set(changes))
+            for key in changes:
+                self.assertIn("consequence-mismatch", report["caseRejections"][key])
+            self.assertIn("v33-ag-refusal-01", report["acceptedCases"])
+
     def test_first_contact_rejects_prior_reading_and_other_entry_facts(self):
         changes = {"v33-cli-first-use-01": {"observedEntry": "cx-desktop"},
                    "v33-ag-first-use-01": {"previouslyReadGuide": True}}

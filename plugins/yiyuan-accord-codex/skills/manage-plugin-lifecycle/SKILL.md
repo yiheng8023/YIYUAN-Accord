@@ -1,6 +1,6 @@
 ---
 name: manage-plugin-lifecycle
-description: Manage plugin lifecycle within existing authority. Use for setup, installation, update, reload, rollback, removal or host upgrades; verify prerequisites, actual adoption and recovery while preserving unrelated settings and user components.
+description: Checks why a plugin is missing or still shows an old version. Handles authorized setup, update, reload, rollback, removal and host upgrades. Preserve other settings and components.
 ---
 
 # Manage plugin lifecycle

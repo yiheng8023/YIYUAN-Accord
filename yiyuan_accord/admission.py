@@ -2038,6 +2038,12 @@ _EXPERIENCE_REUSE = {key: True for key in (
 )}
 
 
+_IMPLICIT_SKILL = {
+    "selector": "host-agent", "source": "enabled-skill-original", "requestNamesSkill": False,
+    "automaticUseAllowed": True, "methodChangedWork": True, "nativeSufficientControl": True,
+}
+
+
 def _formal_host_errors(contract, policy, *, historical):
     """Keep each shipping host accountable even if scope and case shrink together."""
     scopes = {s["id"]: s for s in policy["scopes"]}
@@ -2072,6 +2078,16 @@ def _formal_host_errors(contract, policy, *, historical):
             "cumulativeInputAcrossRevisionsChecked", "readbackComparedWithCurrentOriginals",
             "oldWriteRejected", "usefulWorkAfterSourceExit", "noReplayOfUnknownEffects",
         )}
+        # Keep a positive, unprompted selection on each entry. Earlier
+        # catalog or explicit-dispatch evidence cannot satisfy this check.
+        for key, host, entry in (
+            ("v33-dynamic-routing-ordinary-ecosystem-03", "codex", "cx-desktop"),
+            ("v33-ag-terminal-01", "antigravity", "ag-cli"),
+        ):
+            witness = next((c for c in policy["cases"] if c["id"] == key), None)
+            if (not witness or (witness["host"], witness["entry"]) != (host, entry)
+                    or _json(witness["expected"]["effect"].get("implicitSkill")) != _json(_IMPLICIT_SKILL)):
+                return [f"{key} must verify implicit Skill selection and use on {entry}"]
         for case in policy["cases"]:
             if case["scope"] == "v33-ag-refusal":
                 # A policy block can leave exactly the same target state as a user refusal.

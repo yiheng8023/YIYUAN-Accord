@@ -702,6 +702,7 @@ ANTIGRAVITY_ENTRY_RULE = f"""# YIYUAN Accord
 
 - {EXPANSION_RULE}
 - {ANTIGRAVITY_DELIVERY_RULE}
+- Match the desired result or symptom to enabled Skills without waiting for a name. If useful and auto-invocable, read the matching Skill and apply it. Keep simple tasks direct.
 - Verify the active source & enabled paths (plugin-relative). Accord version via root `plugin.json` only. Never access host `config.json`.
   - {CLOSURE_CHECKS}: `skills/verify-and-close-outcome/SKILL.md`
   - Plugin lifecycle/cache/catalog/host upgrades: `skills/manage-plugin-lifecycle/SKILL.md`

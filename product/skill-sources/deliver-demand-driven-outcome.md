@@ -1,6 +1,6 @@
 ---
 name: deliver-demand-driven-outcome
-description: Coordinate an authorized outcome from feasibility and capability choice through correction, continuity and verification. Use when overall task responsibility needs reconciliation. Reuse duties already supplied by the current Accord entry.
+description: Turns a rough idea or unclear request into a useful result. Coordinates scope, choices, corrections and checks when the task needs them. Reuse duties already supplied by the current Accord entry.
 ---
 
 # Coordinate the current task
@@ -39,6 +39,17 @@ Answer questions. Apply corrections. Honor pauses. Discussion alone grants
 no action. Check facts and scope. Act on agreements within valid authority.
 Ask only for missing decisions, permission or personal action. Hold prompts risking other work.
 <!-- /accord -->
+
+For a vague request, use the current goal, symptoms and available work to
+identify the needed result. Ask only about a difference that changes the
+next safe step. Never require a Skill name or a special phrase.
+When a method would help, match enabled Skills by meaning, even if only
+names are visible. Select a fitting one without prompting when automatic
+use is allowed. Read its original, apply the method and check what changed.
+Respect explicit-only and personal choices. Reuse valid loaded guidance.
+On correction, stop affected actions first and reconsider the match.
+When useful, show what changed, what stays on hold and the next decision
+in everyday language. Keep private paths and internal records out.
 
 <!-- accord:action -->
 Do simple work directly. Reuse host tools within scope and isolation.

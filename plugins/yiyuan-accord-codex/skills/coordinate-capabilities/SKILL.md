@@ -1,6 +1,6 @@
 ---
 name: coordinate-capabilities
-description: Coordinate capabilities for native subagent delegation (model, effort and context), source or policy changes, confirmation risks, gaps, domain uncertainty or likely gains from host or external capabilities. Keep simple work local.
+description: Finds a workable method when a tool is missing, blocked or a poor fit. Coordinates delegation, model, effort, context, permissions and source changes. Keep simple work local.
 ---
 
 # Select and coordinate capabilities

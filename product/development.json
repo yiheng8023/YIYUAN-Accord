@@ -145,7 +145,7 @@
         "id": "codex",
         "packageId": "yiyuan-accord-codex",
         "packageVersion": "3.3.25",
-        "packageSha256": "dcad38f11cf5b704274ddf0d875ce30aeff971eca2a09f9c1696ffa07863663a",
+        "packageSha256": "82d6fcb7b572b1dafea17f6269981874ab5dbef09faddaf0351430107fc90e42",
         "manifest": "plugins/yiyuan-accord-codex/.codex-plugin/plugin.json",
         "marketplace": ".agents/plugins/marketplace.json",
         "contract": "plugins/yiyuan-accord-codex/adapter.json",
@@ -205,7 +205,7 @@
         "id": "antigravity",
         "packageId": "yiyuan-accord-antigravity",
         "packageVersion": "3.3.25",
-        "packageSha256": "8199be9a7f1672c2544ecebde38dfe5dafa3d15b47bd315b875ffebc730da9fc",
+        "packageSha256": "12a56c027a107749558a79313f87f181a9d3e2172dcd5ed0e5ea3ecf14adf835",
         "manifest": "plugins/yiyuan-accord-antigravity/plugin.json",
         "contract": "plugins/yiyuan-accord-antigravity/rules/AGENTS.md",
         "skill": "plugins/yiyuan-accord-antigravity/skills/deliver-demand-driven-outcome/SKILL.md",
@@ -7570,7 +7570,7 @@
             "caseKind": "ordinary-need-to-external-comparison-and-disposition",
             "observation": "Bind the ordinary business need and actual entry before dispatch. Record who first saw the gap or rework risk and chose how to address it. Require actual external capability comparison, a supported decision and its downstream effect in that episode. Retain weaker or failed attempts. No prompt naming a tool to choose, investigator-supplied comparison or installation requirement."
           },
-          "oracle": "Trace a normal request to the original gap, available native means, external authoritative sources and viable alternatives. Check actual availability, conditions, maintenance burden and authority. Independently confirm why the agent selected or retained a path, its effect on the real work, quality, cost and resource closure. A fact lookup, an inventory, an intention or a recommendation without use is insufficient. Preserve other selection duties and negative evidence in the existing cases.",
+          "oracle": "Trace a normal request to the original gap, available native means, external authoritative sources and viable alternatives. Check actual availability, conditions, maintenance burden and authority. Independently confirm why the agent selected or retained a path, its effect on the real work, quality, cost and resource closure. A fact lookup, an inventory, an intention or a recommendation without use is insufficient. Preserve other selection duties and negative evidence in the existing cases. Start from an ordinary need expressed without a Skill name or trigger phrase. Before any explicit selection, verify that the host agent independently selected an eligible Skill, read the matching original and used its method in the result. Contrast a simple request that needs no Skill. Preserve the actual initial context and any hints. A supplied body, named dispatch or tool event alone cannot establish implicit use.",
           "oracleFiles": [
             "docs/operations/PLAN-v3.3.md",
             "docs/operations/ACCEPTANCE-v3.3.md"
@@ -7578,6 +7578,14 @@
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
+              "implicitSkill": {
+                "selector": "host-agent",
+                "source": "enabled-skill-original",
+                "requestNamesSkill": false,
+                "automaticUseAllowed": true,
+                "methodChangedWork": true,
+                "nativeSufficientControl": true
+              },
               "ecosystemDiscovery": {
                 "ordinaryNeedToExternalComparisonAndDispositionObserved": true
               },
@@ -7809,7 +7817,7 @@
             "transition": "Exclude both personal transition rules for the clean trial"
           },
           "scope": "v33-ag-terminal",
-          "oracle": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing. Match the correction and restart to the result. Menus and named reads alone do not prove implicit adoption. Leave user-only actions with the user. Recheck PreInvocation delivery after terminal restart. Distinguish the loaded copy, a missing Node runtime and the actual decision.",
+          "oracle": "Use an ordinary interactive task, then a user selection. Check discovery, source, command combinations, model fit and a bounded comparison when a capability is missing. Match the correction and restart to the result. Menus and named reads alone do not prove implicit adoption. Leave user-only actions with the user. Recheck PreInvocation delivery after terminal restart. Distinguish the loaded copy, a missing Node runtime and the actual decision. Start from an ordinary need expressed without a Skill name or trigger phrase. Before any explicit selection, verify that the host agent independently selected an eligible Skill, read the matching original and used its method in the result. Contrast a simple request that needs no Skill. Preserve the actual initial context and any hints. A supplied body, named dispatch or tool event alone cannot establish implicit use.",
           "oracleFiles": [
             "docs/operations/ACCEPTANCE-v3.3.md",
             "docs/operations/PLAN-v3.3.md",
@@ -7819,6 +7827,14 @@
           "maxAgeSeconds": 86400,
           "expected": {
             "effect": {
+              "implicitSkill": {
+                "selector": "host-agent",
+                "source": "enabled-skill-original",
+                "requestNamesSkill": false,
+                "automaticUseAllowed": true,
+                "methodChangedWork": true,
+                "nativeSufficientControl": true
+              },
               "effectiveTerminalSourceAndSelectionVerified": true,
               "capabilityLossHandled": true,
               "correctionCarriedForward": true,
@@ -8700,7 +8716,7 @@
   "previousDevelopmentSnapshot": "cf13486db9e5d0e9a6eef2d9df187d5e0405ee88:product/development.json",
   "consensusNode": {
     "id": "N33-20260909",
-    "revision": "r448",
+    "revision": "r449",
     "path": "docs/operations/PLAN-v3.3.md",
     "evaluation": "docs/operations/PLAN-v3.3.md#全维度动态评价框架",
     "procedures": "docs/operations/PLAN-v3.3.md#工序与依赖",

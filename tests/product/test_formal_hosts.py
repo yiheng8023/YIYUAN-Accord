@@ -254,6 +254,25 @@ class FormalHostTests(unittest.TestCase):
         delivery["marketplace"] = "another/marketplace.json"
         self.assertIn("local marketplace", str(admission_contract_errors(contract)))
 
+    def test_implicit_skill_requires_unprompted_adoption_on_each_host(self):
+        for scope, case_id in (("v33-dynamic-model-routing", "v33-dynamic-routing-ordinary-ecosystem-03"),
+                               ("v33-ag-terminal", "v33-ag-terminal-01")):
+            contract, _, cases = self.copy_scope(scope)
+            case = next(c for c in cases if c["id"] == case_id)
+            effect = case["expected"]["effect"]
+            expected = effect.pop("implicitSkill")
+            self.assertEqual(admission_contract_errors(contract, historical=True), [])
+            self.assertIn("implicit Skill", str(admission_contract_errors(contract)))
+            for field, bad in (("selector", "user"), ("selector", "coordinator"),
+                               ("source", "hook"), ("requestNamesSkill", True),
+                               ("automaticUseAllowed", 1), ("methodChangedWork", False),
+                               ("nativeSufficientControl", False)):
+                with self.subTest(case=case_id, field=field, bad=bad):
+                    effect["implicitSkill"] = {**expected, field: bad}
+                    self.assertIn("implicit Skill", str(admission_contract_errors(contract)))
+            effect["implicitSkill"] = expected
+            self.assertEqual(admission_contract_errors(contract), [])
+
     def test_first_contact_requires_a_new_reader_at_the_actual_entry(self):
         for scope, entry, other in (("v33-codex-cli-ordinary-delivery", "cx-cli", "cx-desktop"),
                                     ("v33-ag-first-use", "ag-desktop", "ag-cli")):

@@ -1,6 +1,6 @@
 ---
 name: maintain-task-continuity
-description: Preserve task state and unfinished work. Use before large reads or long work, on material context or user-selected mode changes, or for interruption, reconnect, recovery and handoff.
+description: Resumes interrupted work without losing corrections or repeating actions. Use for long tasks, large inputs, mode changes, recovery or handoff.
 ---
 
 # Maintain task continuity
