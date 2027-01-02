@@ -1597,15 +1597,15 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 self.assertIn("consequence-mismatch", report["caseRejections"][key])
             self.assertIn("v33-ag-refusal-01", report["acceptedCases"])
 
-    def test_first_contact_rejects_prior_reading_and_other_entry_facts(self):
+    def test_first_use_rejects_wrong_entry_and_inactive_copy(self):
         changes = {"v33-cli-first-use-01": {"observedEntry": "cx-desktop"},
-                   "v33-ag-first-use-01": {"previouslyReadGuide": True}}
+                   "v33-ag-first-use-01": {"activeCopyVerified": False}}
 
         @revise_phase(self.observer, "observe")
         def observer(result):
             for record in result["records"]:
                 if change := changes.get(record["case"]):
-                    record["facts"]["effect"]["value"]["firstContact"].update(change)
+                    record["facts"]["effect"]["value"]["isolatedFirstUse"].update(change)
 
         with self.history():
             report = self.assess(self.contract, observer)
@@ -4735,20 +4735,14 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
         lifecycle_template = self.lifecycle_binding_contract()['acceptance']['admission']['cases'][-1]
         # The positive algorithm exercise must retain every role's entry and
         # scenario denominator, even when replacing its observations with mocks.
-        reader = next(c for c in policy["cases"]
-                      if c["entry"] == "cx-cli" and "readme-first-use" in c["scenarios"])
-        marketplace = next(p["marketplace"] for p in contract["delivery"]["hostProjections"]
-                           if p["id"] == "codex")
-        self.assertIn(marketplace, reader["oracleFiles"])
         transfer = next(c for c in policy["cases"]
                         if c["host"] == "codex" and "transfer-writer" in c["scenarios"])
         original_scopes = {s['id']: s for s in policy['scopes']}
         # Keep each other host's actual scopes and all its cases, never a Codex stand-in.
         preserve = ENTRY_PARENTS | {s['id'] for s in policy['scopes'] if s['host'] != 'codex'}
-        # Implicit selection is bound to the original case ID and entry.
-        # Keep the whole scope so its sibling cases retain their own roles.
+        # Preserve case-bound checks and their siblings at the actual entry.
         preserve.update(c['scope'] for c in policy['cases']
-                        if 'implicitSkill' in c['expected']['effect'])
+                        if {'implicitSkill', 'isolatedFirstUse'} & c['expected']['effect'].keys())
         policy['scopes'] = [s for s in policy['scopes'] if s['id'] in preserve]
         policy['cases'] = [c for c in policy['cases'] if c['scope'] in preserve]
         for row in [*policy['scopes'], *policy['cases']]:
@@ -4769,10 +4763,6 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
                 if scope_id == 'v33-system-integration':
                     for key in ('subjectEntries', 'selectedModes'):
                         case['conditions'][key] = deepcopy(lifecycle_template['conditions'][key])
-                if "readme-first-use" in case["scenarios"]:
-                    case["expected"]["effect"]["firstContact"] = deepcopy(reader["expected"]["effect"]["firstContact"])
-                    if marketplace not in case["oracleFiles"]:
-                        case["oracleFiles"].append(marketplace)
                 if "transfer-writer" in case["scenarios"]:
                     case["expected"]["poststate"]["continuity"] = deepcopy(transfer["expected"]["poststate"]["continuity"])
                 if claim == "impact-assessment": case["expected"]["comparison"] = {"fixtureAssessment": True}
@@ -4881,8 +4871,10 @@ class CurrentDevelopmentEvidenceTests(unittest.TestCase):
 
         # Even if every remaining case is admitted, removing an execution
         # instance cannot vacuously discharge its still-required scope.
+        # Use an A07 scope without a mandatory case ID. A missing first-use
+        # case is now a contract error before the assessment runs.
         for empty_scope, requirement in (("v33-systemic-correction", "A04"),
-                                         ("v33-codex-cli-ordinary-delivery", "A07")):
+                                         ("v33-resource-pressure-and-exit", "A07")):
             missing_case = deepcopy(contract)
             remaining = policy_for(missing_case)["cases"]
             remaining[:] = [case for case in remaining if case["scope"] != empty_scope]

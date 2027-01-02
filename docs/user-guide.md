@@ -45,6 +45,8 @@ ChatGPT/Codex 从指定标签安装，Antigravity 使用发行页的 ZIP。若�
 
 你可以直接说自己想做的事，由协助者处理下面的文件和命令。只用你同意的独立测试环境。安装、启用和信任由你决定，可以拒绝或随时退出。如果材料不全、已有同名来源或插件，或可能影响日常设置，先停下，保留原状。
 
+**在哪里继续？** 如果试用的是单独打开的 Codex 命令行窗口，在浏览器登录后请回到刚才的试用窗口。查看插件和做任务都在这里。日常 ChatGPT 的插件列表不会显示这份临时安装。找不到原窗口时先停下，不必重新安装。
+
 **给协助者。** 先用单独确认的提交号和校验值核对说明及随附文件。解释要登记的来源、会保存的输入、运行的程序与还原办法，获准后只走约定的入口。
 
 - **Google Antigravity 桌面端。** 保留原 ZIP。[核对整包与 ZIP 注释中的 `build.json`](architecture.md#build-the-antigravity-delivery-package)，在空目录解压。只把唯一的 `yiyuan-accord-antigravity` 文件夹放到新项目的 [`.agents/plugins/yiyuan-accord-antigravity`](https://antigravity.google/docs/plugins/)，打开就应能看到 `plugin.json`。模型调用前会用 Node.js 运行 [`PreInvocation`](https://antigravity.google/docs/hooks/)。核对实际来源、文件和首轮提醒是否到达。
@@ -282,6 +284,8 @@ The current Hooks and state MCP launch a separate `node` executable. The executo
 ### How do I check a build I was invited to try before release?
 
 Start with something you want to do. A facilitator can handle the files and commands below. Use only an isolated test environment you agree to. You decide what to install, enable and trust. You can decline or stop at any time. Leave the setup unchanged if files are missing, a source or plugin has the same name, or the trial could affect your everyday settings.
+
+**Where do I continue?** If the trial opened a separate Codex terminal, return to that window after signing in through your browser. Check the plugin and do your task there. This temporary installation won’t appear in your everyday ChatGPT plugin list. If you lose the window, stop here. No need to reinstall.
 
 **For the facilitator.** Check the guide and files against the commit and checksums confirmed separately. Explain what will be registered, which inputs will be saved, what will run and how to restore the setup. Proceed only with consent for the chosen entry.
 

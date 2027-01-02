@@ -273,24 +273,34 @@ class FormalHostTests(unittest.TestCase):
             effect["implicitSkill"] = expected
             self.assertEqual(admission_contract_errors(contract), [])
 
-    def test_first_contact_requires_a_new_reader_at_the_actual_entry(self):
+    def test_first_use_requires_isolated_delivery_at_the_actual_entry(self):
         for scope, entry, other in (("v33-codex-cli-ordinary-delivery", "cx-cli", "cx-desktop"),
                                     ("v33-ag-first-use", "ag-desktop", "ag-cli")):
             contract, _, cases = self.copy_scope(scope)
             case, = (c for c in cases if "readme-first-use" in c["scenarios"])
             effect = case["expected"]["effect"]
-            reader = effect.pop("firstContact")
-            with self.subTest(entry=entry, missing=True):
+            trial = effect.pop("isolatedFirstUse")
+            with self.subTest(entry=entry, historical=True):
+                effect["firstContact"] = {"observedEntry": entry, "humanReader": True,
+                                          "previouslyReadGuide": False, "previouslyUsedAccord": False}
                 self.assertEqual(admission_contract_errors(contract, historical=True), [])
-                self.assertIn("first contact", str(admission_contract_errors(contract)))
-            for key, value in (("observedEntry", other), ("humanReader", False),
-                               ("previouslyReadGuide", True), ("previouslyUsedAccord", True),
-                               ("previouslyReadGuide", None), ("previouslyUsedAccord", 0)):
+                self.assertIn("isolated first use", str(admission_contract_errors(contract)))
+                del effect["firstContact"]
+            for key, value in (("observedEntry", other), ("realHost", False), ("isolated", False),
+                               ("frozenSourceMatched", False), ("activeCopyVerified", 1),
+                               ("correctedResultVerified", False), ("humanFirstContact", "passed")):
                 with self.subTest(entry=entry, key=key, value=value):
-                    effect["firstContact"] = {**reader, key: value}
-                    self.assertIn("first contact", str(admission_contract_errors(contract)))
-            effect["firstContact"] = reader
+                    effect["isolatedFirstUse"] = {**trial, key: value}
+                    self.assertIn("isolated first use", str(admission_contract_errors(contract)))
+            effect["isolatedFirstUse"] = trial
             self.assertEqual(admission_contract_errors(contract), [])
+            if entry == "ag-desktop":
+                trial["preInvocationReachedFirstDecision"] = False
+                self.assertIn("isolated first use", str(admission_contract_errors(contract)))
+                trial["preInvocationReachedFirstDecision"] = True
+            contract["acceptance"]["admission"]["cases"].remove(case)
+            reason = "first-use requires its own desktop evidence" if entry == "ag-desktop" else "isolated first use"
+            self.assertIn(reason, str(admission_contract_errors(contract)))
 
     def test_antigravity_corrections_reach_the_observed_result_on_each_entry(self):
         for req, role, entry, scenario, duty, field in (

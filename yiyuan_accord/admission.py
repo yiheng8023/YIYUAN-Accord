@@ -2064,8 +2064,7 @@ def _formal_host_errors(contract, policy, *, historical):
         return [f"{host} has uncovered scenario duties for {key}: {', '.join(duties)}"
                 for host, scenarios in gaps.items() for key, duties in scenarios.items()]
 
-    # Earlier declarations stay readable. New cases must report the reader's
-    # actual experience and distinguish independent continuation from rescue.
+    # Earlier declarations stay readable under their original criteria.
     if not historical:
         ag = next((row for row in contract["delivery"]["hostProjections"]
                    if row["id"] == "antigravity"), {})
@@ -2130,20 +2129,29 @@ def _formal_host_errors(contract, policy, *, historical):
                     return [f"{case['id']} must verify outbound transfer of the same user task to an independent successor"]
                 if _json(state.get("experienceReuse")) != _json(_EXPERIENCE_REUSE):
                     return [f"{case['id']} must verify experience reuse, correction and authorized adaptation"]
-            if "readme-first-use" not in case["scenarios"]:
-                continue
-            if case["host"] == "codex":
-                # The local marketplace is outside the installed package tree.
-                # A byte-identical package can still have a different entry.
+        # A real isolated run establishes delivery. Human first impressions
+        # belong to post-release feedback and cannot be inferred from the run.
+        for key, host, entry in (
+            ("v33-cli-first-use-01", "codex", "cx-cli"),
+            ("v33-ag-first-use-01", "antigravity", "ag-desktop"),
+        ):
+            trial = next((c for c in policy["cases"] if c["id"] == key), None)
+            required = {"observedEntry": entry, "realHost": True, "isolated": True,
+                        "frozenSourceMatched": True, "activeCopyVerified": True,
+                        "correctedResultVerified": True, "humanFirstContact": "separate-post-release-feedback"}
+            if host == "antigravity":
+                required["preInvocationReachedFirstDecision"] = True
+            if (not trial or (trial["host"], trial["entry"]) != (host, entry)
+                    or "readme-first-use" not in trial["scenarios"]
+                    or "firstContact" in trial["expected"]["effect"]
+                    or _json(trial["expected"]["effect"].get("isolatedFirstUse")) != _json(required)):
+                return [f"{key} must verify isolated first use on {entry}"]
+            if host == "codex":
+                # A byte-identical plugin can come from a different marketplace.
                 marketplace = next((p.get("marketplace") for p in contract["delivery"]["hostProjections"]
                                     if p["id"] == "codex"), None)
-                if not _locator(marketplace) or marketplace not in case["oracleFiles"]:
-                    return [f"{case['id']} must bind the local marketplace used for first contact"]
-            effect = case["expected"]["effect"]
-            reader = {"observedEntry": case["entry"], "humanReader": True,
-                      "previouslyReadGuide": False, "previouslyUsedAccord": False}
-            if _json(effect.get("firstContact")) != _json(reader):
-                return [f"{case['id']} must establish human first contact on {case['entry']}"]
+                if not _locator(marketplace) or marketplace not in trial["oracleFiles"]:
+                    return [f"{key} must bind the local marketplace used for first contact"]
 
     by_requirement = {r["id"]: r["outcomeObligations"] for r in policy["acceptanceRequirements"]}
     for requirement, rows in by_requirement.items():
