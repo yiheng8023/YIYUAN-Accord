@@ -45,7 +45,9 @@ Use `search_skill_catalog` with the actual root workspace `cwd` and `skillQuery`
   The first task-word lookup without an exact name match can also recheck an
   empty or partial list. Use `catalogCoverage.reads`,
   `requestedExactUnconfirmed`, `priorNamespacesMissing` and `recheckFailed` to
-  interpret either an empty or a successful partial query. If a recheck fails
+  interpret either an empty or a successful partial query. A missing family
+  includes one seen earlier in the same lookup. Use the latest list without
+  restoring older entries. If a recheck fails
   after a valid list and the process closes normally, the earlier snapshot
   remains available with that failure. A snapshot alone leaves startup
   completeness unknown. Preparation verifies the exact source against the full

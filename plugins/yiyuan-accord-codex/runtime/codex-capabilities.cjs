@@ -295,7 +295,7 @@ async function inventory(options, requested = null) {
   const catalogKey = JSON.stringify([launch.executable, launch.prefix, process.env.CODEX_HOME,
     windows ? cwd.toLowerCase() : cwd]);
   const prior = recentNamespaces.get(catalogKey);
-  const knownNamespaces = prior?.namespaces || new Set();
+  const knownNamespaces = new Set(prior?.namespaces);
   const linux = process.platform === 'linux';
   const nativeArgs = [...launch.prefix, 'app-server', '--stdio'];
   const child = spawn(linux ? process.execPath : launch.executable, linux
@@ -382,6 +382,9 @@ async function inventory(options, requested = null) {
     let reads = 1, latePreparationReads = 0, recheckFailed = false;
     async function recheck(forceReload) {
       queryPhase = 'skills-list-recheck';
+      // A later list can lose a family seen earlier on this connection.
+      // Keep the gap local to this lookup. Never restore stale Skill rows.
+      for (const name of snapshot.namespaces) knownNamespaces.add(name);
       try { snapshot = await read(forceReload); }
       catch (_) { recheckFailed = true; return; }
       snapshotObservedAt = performance.now();

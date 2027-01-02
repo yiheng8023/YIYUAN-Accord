@@ -154,6 +154,7 @@ rl.on('line',line=>{const m=JSON.parse(line);fs.appendFileSync(log,JSON.stringif
   if(mode==='recheck-timeout'&& reads>1)return;
   const ready = mode==='timed-late' ? performance.now()-began >= LATE_MS : reads === (mode==='cold-list' || coldPeer ? 2 : 1);
   if (!added && ready) { rows.data[0].skills.push(...lateSkills); added=true; }
+  if(mode==='disappear' && reads===2)rows.data[0].skills.pop();
   if(mode==='hang'||mode==='tree')return;
   if(mode==='rpc-error'){process.stdout.write(JSON.stringify({id:m.id,error:{code:-32001,message:'secret-rpc-error'}})+'\\n');return;}
   if(mode==='invalid'){process.stdout.write('{invalid}\\n');return;}
@@ -425,6 +426,14 @@ const options={cwd,codexPath,skillQuery:JSON.parse(query),deadlineMs:2400};
                     self.assertCountEqual([row['name'] for row in value['skills']],
                                           [*initial, 'catalog:installed'])
                     self.assertGreaterEqual(value['catalogCoverage']['reads'], 2)
+
+    def test_task_lookup_reports_plugin_lost_during_the_same_query(self):
+        result = self.inventory('workflow evidence', mode='disappear', load_error=False,
+                                extra_skills=[self.installed_skill()])
+        self.assertGreaterEqual(result['catalogCoverage']['reads'], 2)
+        self.assertEqual(result['totalMatches'], 0)
+        self.assertEqual(result['catalogCoverage']['priorNamespacesMissing'], 1)
+        self.assertIn('Coverage is incomplete', result['nextStep'])
 
     def test_first_task_word_query_rechecks_empty_and_partial_cold_snapshots(self):
         late = self.installed_skill()
